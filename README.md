@@ -21,7 +21,7 @@ Builds the MICPE WinPE image: a Win11 23H2 base with the MICPE-Shell desktop she
 - `explorer.exe` / `taskmgr.exe` hard links point at `MICPE-Shell.exe`, which dispatches on argv0.
 - Writable shell locations are created in the image: `ProgramData\MICPE-Shell`, `System32\MICPE\MICPE-Shell\config`, `Windows\Temp\MICPE-Local` (also set as `LOCALAPPDATA` in the SYSTEM hive).
 - Runtime files the shell may load are extracted from `install.wim` when missing from `boot.wim`: see `config/shell-deps.txt` (delay-loaded and dynamically loaded DLLs, icon resources, fonts) and `config/dwm-files.txt` (DWM component). Core shell startup needs only kernel32/user32/gdi32/advapi32; everything else degrades per the MICPE-Shell 说明文档.
-- DWM is enabled by default (`-DisableDwm` to turn off): DWM files are added, `OneCoreNoBootDWM=0`, MPCManager security descriptor is written from WimBuilder2's DWM component data, and the choice is logged. The shell loads `dwmapi.dll` dynamically and falls back to self-rendered corners when `dwm.exe` is not running.
+- DWM is off in push CI builds (manual dispatch can enable it; local builds use `-DisableDwm` to turn it off): when enabled, DWM files are added, `OneCoreNoBootDWM=0`, the CoreMessagingRegistrar service and DWM registry key are copied from `install.wim`, the MPCManager security descriptor is written from WimBuilder2's DWM component data, and the choice is logged. The shell loads `dwmapi.dll` dynamically and falls back to self-rendered corners when `dwm.exe` is not running.
 - Offline hive edits (`config/Edit-MICPEHives.ps1`, via `reg.exe load`): SYSTEM `LOCALAPPDATA` + CoreMessagingRegistrar allow-start, SOFTWARE DWM values + cursor suppression policy, DEFAULT DWM composition + wallpaper.
 
 ## Build

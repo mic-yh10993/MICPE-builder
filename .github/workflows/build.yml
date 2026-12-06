@@ -9,7 +9,7 @@ on:
       enable_dwm:
         description: Enable DWM component
         type: boolean
-        default: true
+        default: false
   push:
     branches: [main]
 
@@ -67,7 +67,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $dwm = if ('${{ inputs.enable_dwm }}' -eq 'false') { '-DisableDwm' } else { '' }
+          $dwm = if ('${{ inputs.enable_dwm }}' -eq 'true') { '' } else { '-DisableDwm' }
           $tag = if ('${{ inputs.shell_tag }}') { '${{ inputs.shell_tag }}' } else { 'latest' }
           .\Build-MICPE.ps1 -WimBuilder2Dir $env:WB2 -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out $dwm
 
