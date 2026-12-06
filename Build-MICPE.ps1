@@ -133,12 +133,12 @@ $pro = $images | Where-Object { $_.Name -match 'Professional|Pro|专业' } | Sel
 $installIndex = if ($pro) { $pro.Index } else { $images[0].Index }
 Log "install.wim index: $installIndex"
 
-# comctl32 v6 from the base image's WinSxS (the shell exe embeds a v6 manifest).
+# comctl32 v6 stays in the base image's WinSxS (the shell exe embeds a v6
+# manifest and activates it from SxS). Do not overwrite System32\comctl32.dll
+# with the SxS copy: winlogon/logon components load the System32 copy.
 $comctl = $basePaths | Where-Object { $_ -match 'common-controls.*6\.0.*\\comctl32\.dll$' } | Select-Object -First 1
 if (-not $comctl) { throw 'comctl32 v6 not found in base boot.wim WinSxS' }
-Log "comctl32 v6 source: $comctl"
-Invoke-BuildTool $wimlib @('extract', $BaseBootWim, '1', $comctl.Replace('\', '/'),
-    "--dest-dir=$system32", '--no-acls', '--quiet')
+Log "comctl32 v6 in base WinSxS: $comctl (System32 copy left untouched)"
 
 $want = [System.Collections.Generic.List[string]]::new()
 if ($EnableDwm) {
@@ -171,8 +171,12 @@ New-Item -ItemType Directory -Force -Path $hiveFolder | Out-Null
 Invoke-BuildTool $wimlib @('extract', $BaseBootWim, '1', '/Windows/System32/config/SYSTEM',
     '/Windows/System32/config/SOFTWARE', '/Windows/System32/config/DEFAULT',
     "--dest-dir=$hiveFolder", '--no-acls', '--quiet')
+$installHiveFolder = Join-Path $work 'install-hives'
+New-Item -ItemType Directory -Force -Path $installHiveFolder | Out-Null
+Invoke-BuildTool $wimlib @('extract', $InstallWim, "$installIndex", '/Windows/System32/config/SYSTEM',
+    '/Windows/System32/config/SOFTWARE', "--dest-dir=$installHiveFolder", '--no-acls', '--quiet')
 $mpc = Join-Path $WimBuilder2Dir 'Projects\WIN10XPE\01-Components\DWM\TransientObjects_MPCManager.reg'
-& (Join-Path $config 'Edit-MICPEHives.ps1') -HiveFolder $hiveFolder -MpcRegistryFile $mpc -EnableDwm:$EnableDwm
+& (Join-Path $config 'Edit-MICPEHives.ps1') -HiveFolder $hiveFolder -InstallHiveFolder $installHiveFolder -MpcRegistryFile $mpc -EnableDwm:$EnableDwm
 
 # --- Hard-call aliases point at the single shell exe (it dispatches on argv0) ---
 $shellExe = Join-Path $components 'MICPE-Shell.exe'

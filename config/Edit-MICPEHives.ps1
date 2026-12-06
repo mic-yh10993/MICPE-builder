@@ -1,5 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$HiveFolder,
+    [string]$InstallHiveFolder,
     [string]$MpcRegistryFile,
     [switch]$EnableDwm
 )
@@ -30,10 +31,43 @@ function Edit-Hive {
     }
 }
 
+function Copy-InstallKey {
+    param([string]$HiveName, [string]$SourceKey, [string]$DestMount, [string]$DestKey)
+    if (-not $InstallHiveFolder) { return }
+    $file = Join-Path $InstallHiveFolder $HiveName
+    if (-not (Test-Path -LiteralPath $file)) { Write-Host "install hive $HiveName not found; skipping $SourceKey"; return }
+    $item = Get-Item -LiteralPath $file
+    if ($item.IsReadOnly) { $item.IsReadOnly = $false }
+    $mount = "HKLM\MICPE_INSTALL_$HiveName"
+    Invoke-Reg @('load', $mount, $file)
+    try {
+        $tmp = [IO.Path]::GetTempFileName()
+        & reg.exe export "$mount\$SourceKey" $tmp /y | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Host "install key $SourceKey not exported (exit $LASTEXITCODE); skipping"; return }
+        $text = Get-Content -LiteralPath $tmp -Encoding Unicode -Raw
+        $from = "HKEY_LOCAL_MACHINE\MICPE_INSTALL_$HiveName\$SourceKey"
+        $to = "HKEY_LOCAL_MACHINE\$($DestMount -replace '^HKLM\\','')\$DestKey"
+        $text = $text.Replace($from, $to)
+        $tmp2 = [IO.Path]::GetTempFileName()
+        Set-Content -LiteralPath $tmp2 -Value $text -Encoding Unicode
+        Invoke-Reg @('import', $tmp2)
+        Write-Host "copied install key $SourceKey -> $DestKey"
+    } finally {
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        foreach ($attempt in 1..5) {
+            & reg.exe unload $mount | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 2
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        }
+    }
+}
+
 Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     param($m)
     $default = (Get-ItemProperty -Path "Registry::$m\Select").Default
     $cs = 'ControlSet{0:000}' -f $default
+    if ($EnableDwm) { Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\CoreMessagingRegistrar' $m "$cs\Services\CoreMessagingRegistrar" }
     New-Item -Path "Registry::$m\Setup\AllowStart\CoreMessagingRegistrar" -Force | Out-Null
     $env = "Registry::$m\$cs\Control\Session Manager\Environment"
     New-ItemProperty -Path $env -Name 'LOCALAPPDATA' -Value '%SystemRoot%\Temp\MICPE-Local' -PropertyType ExpandString -Force | Out-Null
@@ -41,6 +75,15 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
 
 Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     param($m)
+    $winlogon = Get-ItemProperty -Path "Registry::$m\Microsoft\Windows NT\CurrentVersion\Winlogon" -ErrorAction SilentlyContinue
+    Write-Host "Winlogon Shell=$($winlogon.Shell) Userinit=$($winlogon.Userinit)"
+    if ($EnableDwm) {
+        Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\DWM' $m 'Microsoft\Windows\DWM'
+        Copy-InstallKey 'SOFTWARE' 'Microsoft\WindowsRuntime' $m 'Microsoft\WindowsRuntime'
+        Copy-InstallKey 'SOFTWARE' 'Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel' $m 'Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel'
+        Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\AppModel' $m 'Microsoft\Windows\CurrentVersion\AppModel'
+        Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\AppX' $m 'Microsoft\Windows\CurrentVersion\AppX'
+    }
     $dwm = "Registry::$m\Microsoft\Windows\DWM"
     New-Item -Path $dwm -Force | Out-Null
     New-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -Value ([int](-not $EnableDwm)) -PropertyType DWord -Force | Out-Null
