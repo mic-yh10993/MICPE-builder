@@ -62,21 +62,41 @@ function Test-Png([string]$Path) {
 
 # --- QMP client -------------------------------------------------------------
 $script:QmpClient = $null
-$script:QmpReader = $null
+$script:QmpStream = $null
 $script:QmpWriter = $null
+$script:QmpBuffer = ''
 function Close-Qmp {
     try { if ($script:QmpWriter) { $script:QmpWriter.Dispose() } } catch {}
-    try { if ($script:QmpReader) { $script:QmpReader.Dispose() } } catch {}
+    try { if ($script:QmpStream) { $script:QmpStream.Dispose() } } catch {}
     try { if ($script:QmpClient) { $script:QmpClient.Dispose() } } catch {}
-    $script:QmpClient = $null; $script:QmpReader = $null; $script:QmpWriter = $null
+    $script:QmpClient = $null; $script:QmpStream = $null; $script:QmpWriter = $null; $script:QmpBuffer = ''
+}
+function Read-QmpLine([int]$TimeoutSec) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $bytes = New-Object byte[] 4096
+    while ((Get-Date) -lt $deadline) {
+        $idx = $script:QmpBuffer.IndexOf("`n")
+        if ($idx -ge 0) {
+            $line = $script:QmpBuffer.Substring(0, $idx).TrimEnd("`r")
+            $script:QmpBuffer = $script:QmpBuffer.Substring($idx + 1)
+            return $line
+        }
+        if (-not $script:QmpClient -or -not $script:QmpClient.Connected) { Log 'QMP client disconnected'; return $null }
+        try {
+            if ($script:QmpStream.DataAvailable) {
+                $n = $script:QmpStream.Read($bytes, 0, $bytes.Length)
+                if ($n -le 0) { Log 'QMP stream closed'; return $null }
+                $script:QmpBuffer += [Text.Encoding]::UTF8.GetString($bytes, 0, $n)
+            } else { Start-Sleep -Milliseconds 100 }
+        } catch { Log "QMP read failed: $($_.Exception.Message)"; return $null }
+    }
+    Log "QMP line deadline exceeded (${TimeoutSec}s)"
+    return $null
 }
 function Read-QmpResponse {
-    $deadline = (Get-Date).AddSeconds(20)
     for ($i = 0; $i -lt 8; $i++) {
-        if ((Get-Date) -gt $deadline) { Log 'QMP response deadline exceeded'; return $null }
-        $line = $null
-        try { $line = $script:QmpReader.ReadLine() } catch { Log "QMP read failed: $($_.Exception.Message)"; return $null }
-        if ($null -eq $line) { Log 'QMP stream closed'; return $null }
+        $line = Read-QmpLine 15
+        if ($null -eq $line) { return $null }
         $script:Transcript.Add("<< $line")
         try { $obj = $line | ConvertFrom-Json } catch { continue }
         if ($obj.PSObject.Properties.Name -contains 'event') { continue }
@@ -102,10 +122,11 @@ function Connect-Qmp([int]$Port, [int]$TimeoutSec) {
             if (-not $async.AsyncWaitHandle.WaitOne(2000)) { $client.Dispose(); throw 'connect timeout' }
             $client.EndConnect($async)
             $stream = $client.GetStream()
-            $stream.ReadTimeout = 5000
+            $stream.ReadTimeout = 1000
             $stream.WriteTimeout = 5000
             $script:QmpClient = $client
-            $script:QmpReader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+            $script:QmpStream = $stream
+            $script:QmpBuffer = ''
             $script:QmpWriter = New-Object IO.StreamWriter($stream, (New-Object Text.UTF8Encoding($false)))
             $greeting = Read-QmpResponse
             if (-not $greeting) { throw 'no QMP greeting' }
@@ -226,7 +247,12 @@ function Invoke-QemuAttempt([hashtable]$Attempt, [string]$QemuExe, $Firmware, [d
             foreach ($f in @($stderr, $stdout)) { if (Test-Path $f) { Get-Content $f -Tail 20 | ForEach-Object { Log "qemu-log: $_" } } }
             return $result
         }
-        if (-not (Connect-Qmp $port 60)) { $result.error = 'QMP connect failed'; return $result }
+        Save-Summary
+        if (-not (Connect-Qmp $port 60)) {
+            $result.error = 'QMP connect failed'
+            foreach ($f in @($stderr, $stdout)) { if (Test-Path $f) { Get-Content $f -Tail 20 | ForEach-Object { Log "qemu-log: $_" } } }
+            return $result
+        }
         $attemptDeadline = (Get-Date).AddMinutes([double]$Attempt.Minutes)
         if ($attemptDeadline -gt $OverallDeadline) { $attemptDeadline = $OverallDeadline }
         $frame = 0
@@ -338,6 +364,7 @@ try {
     $script:Summary.iso = $Iso
     Log "QEMU verification for $Iso"
     Log "Python: $script:Python"
+    Save-Summary
     $qemu = Find-Qemu
     if (-not $qemu) { throw 'QEMU executable not found after install attempt' }
     Log "QEMU: $qemu"
