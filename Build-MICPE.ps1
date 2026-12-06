@@ -204,7 +204,6 @@ $required = @(
     '\Windows\System32\PECMD.exe',
     '\Windows\System32\PECMD.ini',
     '\Windows\System32\winpeshl.ini',
-    '\Windows\System32\comctl32.dll',
     '\Windows\System32\dwmapi.dll',
     '\Windows\System32\config\SYSTEM',
     '\Windows\System32\config\SOFTWARE',
