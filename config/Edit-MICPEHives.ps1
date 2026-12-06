@@ -88,6 +88,20 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     New-Item -Path "Registry::$m\Setup\AllowStart\CoreMessagingRegistrar" -Force | Out-Null
     $env = "Registry::$m\$cs\Control\Session Manager\Environment"
     New-ItemProperty -Path $env -Name 'LOCALAPPDATA' -Value '%SystemRoot%\Temp\MICPE-Local' -PropertyType ExpandString -Force | Out-Null
+    # PnP driver database so added DriverStore packages (HDA audio, e1000 NIC) bind.
+    Copy-InstallKey 'SYSTEM' 'DriverDatabase' $m 'DriverDatabase'
+    # Audio + network services.
+    foreach ($svc in @('Audiosrv', 'AudioEndpointBuilder', 'MMCSS', 'HDAudBus', 'Beep', 'camsvc')) {
+        Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$svc" $m "$cs\Services\$svc"
+        New-Item -Path "Registry::$m\Setup\AllowStart\$svc" -Force | Out-Null
+    }
+    foreach ($svc in @('Audiosrv', 'AudioEndpointBuilder', 'MMCSS')) {
+        $svcPath = "Registry::$m\$cs\Services\$svc"
+        if (Test-Path -Path $svcPath) { New-ItemProperty -Path $svcPath -Name 'Start' -Value 2 -PropertyType DWord -Force | Out-Null }
+    }
+    $netprofmPath = "Registry::$m\$cs\Services\netprofm"
+    if (Test-Path -Path $netprofmPath) { New-ItemProperty -Path $netprofmPath -Name 'Start' -Value 2 -PropertyType DWord -Force | Out-Null }
+    New-Item -Path "Registry::$m\Setup\AllowStart\netprofm" -Force | Out-Null
 }
 
 Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
@@ -129,6 +143,18 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     Copy-InstallKey 'SOFTWARE' 'Microsoft\InputMethod' $m 'Microsoft\InputMethod'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\FuzzyDS' $m 'Microsoft\FuzzyDS'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Input' $m 'Microsoft\Input'
+    # Audio endpoint registration (WimBuilder2 03-Audio parity).
+    Copy-InstallKey 'SOFTWARE' 'Classes\AudioEngine' $m 'Classes\AudioEngine'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\Audio' $m 'Microsoft\Windows\CurrentVersion\Audio'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\MMDevices' $m 'Microsoft\Windows\CurrentVersion\MMDevices'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\drivers.desc' $m 'Microsoft\Windows NT\CurrentVersion\drivers.desc'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\Drivers32' $m 'Microsoft\Windows NT\CurrentVersion\Drivers32'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\MCI Extensions' $m 'Microsoft\Windows NT\CurrentVersion\MCI Extensions'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\MCI32' $m 'Microsoft\Windows NT\CurrentVersion\MCI32'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\Multimedia' $m 'Microsoft\Windows NT\CurrentVersion\Multimedia'
+    $mtcuvc = "Registry::$m\Microsoft\Windows NT\CurrentVersion\MTCUVC"
+    New-Item -Path $mtcuvc -Force | Out-Null
+    New-ItemProperty -Path $mtcuvc -Name 'EnableMtcUvc' -Value 0 -PropertyType DWord -Force | Out-Null
 }
 
 Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {

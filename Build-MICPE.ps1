@@ -154,6 +154,9 @@ Get-Content -LiteralPath (Join-Path $config 'shell-deps.txt') |
 Get-Content -LiteralPath (Join-Path $config 'ime-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
+Get-Content -LiteralPath (Join-Path $config 'audio-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { $want.Add($_) }
 $sourcePaths = @($want | Select-Object -Unique | Where-Object { -not (Test-InBase $_) })
 # wimlib extract fails hard on a missing path; keep only paths present in install.wim.
 $installPaths = & $wimlib dir $InstallWim "$installIndex"
@@ -165,7 +168,7 @@ $expanded = [System.Collections.Generic.List[string]]::new()
 foreach ($p in $sourcePaths) {
     $win = $p.Replace('/', '\')
     if ($win.Contains('*')) {
-        $rx = '^' + [regex]::Escape($win).Replace('\*', '[^\\]*') + '$'
+        $rx = '^' + [regex]::Escape($win).Replace('\*', '[^\\]*') + '(\\.*)?$'
         $hits = @($installPaths | Where-Object { $_ -match $rx })
         if ($hits.Count -eq 0) { Log "Skipped (wildcard matched nothing in install.wim): $p" }
         foreach ($h in $hits) { $expanded.Add($h.Replace('\', '/')) }
@@ -201,6 +204,22 @@ if (Test-Path -LiteralPath $inputService) {
     Log "inputService.dll MiniNT patch applied: $patched occurrence(s)"
 } else {
     Log 'inputService.dll not in overlay (already in base or skipped); MiniNT patch not applied'
+}
+# netprofm refuses to run while SystemSetupInProgress is set in PE;
+# WimBuilder2's network component patches the check string.
+$netprofm = Join-Path $system32 'netprofm.dll'
+if (Test-Path -LiteralPath $netprofm) {
+    $bytes = [IO.File]::ReadAllBytes($netprofm)
+    $needle = [Text.Encoding]::Unicode.GetBytes('SystemSetupInProgress')
+    $patch = [Text.Encoding]::Unicode.GetBytes('DisableNetworkListMgr')
+    $patched = 0
+    for ($i = 0; $i -le $bytes.Length - $needle.Length; $i++) {
+        $match = $true
+        for ($j = 0; $j -lt $needle.Length; $j++) { if ($bytes[$i + $j] -ne $needle[$j]) { $match = $false; break } }
+        if ($match) { [Array]::Copy($patch, 0, $bytes, $i, $patch.Length); $patched++; $i += $needle.Length - 1 }
+    }
+    if ($patched -gt 0) { [IO.File]::WriteAllBytes($netprofm, $bytes) }
+    Log "netprofm.dll SystemSetupInProgress patch applied: $patched occurrence(s)"
 }
 
 # --- Office 2016 (slim green build): splits live in the MIC-PE repo app/office

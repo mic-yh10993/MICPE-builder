@@ -162,6 +162,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         "-serial", f"file:{attempt_dir / 'serial.log'}",
         "-no-reboot", "-rtc", "base=localtime",
         "-usb", "-device", "usb-tablet",
+        "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
+        "-audiodev", "none,id=snd0", "-device", "ich9-intel-hda", "-device", "hda-duplex,audiodev=snd0",
     ]
     if use_kvm:
         args += ["-accel", "kvm", "-cpu", "host"]
@@ -335,6 +337,61 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 result["office_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"office frame attempt failed: {exc!r}")
+            # IME shell evidence: open Notepad, type pinyin, capture the
+        # candidate window, commit with Space, capture the committed text.
+        # The IME only counts as working when Chinese text lands on screen.
+        try:
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(3)
+            for ch in "notepad":
+                qmp.key_combo([ch])
+                time.sleep(0.4)
+            qmp.key_combo(["ret"])
+            time.sleep(6)
+            for ch in "nihao":
+                qmp.key_combo([ch])
+                time.sleep(0.7)
+            time.sleep(3)
+            cand_shot = qmp.screendump(attempt_dir / "ime-candidate.png")
+            if cand_shot:
+                shutil.copyfile(cand_shot, outdir / "ime-candidate.png")
+                summary["screenshots"].append("ime-candidate.png")
+                result["ime_candidate_frame"] = True
+            qmp.key_combo(["spc"])
+            time.sleep(2)
+            commit_shot = qmp.screendump(attempt_dir / "ime-committed.png")
+            if commit_shot:
+                shutil.copyfile(commit_shot, outdir / "ime-committed.png")
+                summary["screenshots"].append("ime-committed.png")
+                result["ime_committed_frame"] = True
+        except Exception as exc:  # noqa: BLE001
+            log(f"ime notepad attempt failed: {exc!r}")
+        # Network + audio evidence: ipconfig and audio service state in cmd.
+        try:
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(3)
+            for ch in "cmd":
+                qmp.key_combo([ch])
+                time.sleep(0.4)
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            cmdline = "ipconfig & sc query audiosrv & sc query AudioEndpointBuilder & ping -n 1 10.0.2.2"
+            for ch in cmdline:
+                code = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot"}.get(ch, ch)
+                if code.startswith("shift-"):
+                    qmp.key_combo(["shift", code.split("-")[1]])
+                else:
+                    qmp.key_combo([code])
+                time.sleep(0.15)
+            qmp.key_combo(["ret"])
+            time.sleep(12)
+            net_shot = qmp.screendump(attempt_dir / "netaudio.png")
+            if net_shot:
+                shutil.copyfile(net_shot, outdir / "netaudio.png")
+                summary["screenshots"].append("netaudio.png")
+                result["netaudio_frame"] = True
+        except Exception as exc:  # noqa: BLE001
+            log(f"netaudio attempt failed: {exc!r}")
         return result
     except Exception as exc:  # noqa: BLE001 - evidence over elegance in CI
         result["error"] = repr(exc)
