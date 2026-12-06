@@ -30,6 +30,14 @@ function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm
 
 $wimlib = Join-Path $WimBuilder2Dir 'bin\x64\wimlib-imagex.exe'
 $oscdimg = Join-Path $WimBuilder2Dir 'bin\x64\oscdimg.exe'
+if (-not (Test-Path $wimlib)) {
+    $found = Get-ChildItem -Path $WimBuilder2Dir -Recurse -Filter 'wimlib-imagex.exe' -File | Select-Object -First 1
+    if ($found) { $wimlib = $found.FullName }
+}
+if (-not (Test-Path $oscdimg)) {
+    $found = Get-ChildItem -Path $WimBuilder2Dir -Recurse -Filter 'oscdimg.exe' -File | Select-Object -First 1
+    if ($found) { $oscdimg = $found.FullName }
+}
 $pecmdExe = Get-ChildItem -Path $WimBuilder2Dir -Recurse -Filter 'Pecmd_x64.exe' -File | Select-Object -First 1
 if (-not $pecmdExe) { $pecmdExe = Get-ChildItem -Path $WimBuilder2Dir -Recurse -Filter 'PECMD*.exe' -File | Select-Object -First 1 }
 if (-not (Test-Path $wimlib)) { throw "wimlib-imagex not found under $WimBuilder2Dir" }
@@ -74,6 +82,10 @@ if ($ShellZipPath) {
     $script:ShellHashUsed = $hash
 }
 Invoke-BuildTool 'tar.exe' @('-xf', $shellZip, '-C', $release)
+if (-not (Test-Path (Join-Path $release 'MICPE-Shell.exe'))) {
+    $nested = Get-ChildItem -Path $release -Recurse -Filter 'MICPE-Shell.exe' -File | Select-Object -First 1
+    if ($nested) { $release = $nested.DirectoryName }
+}
 foreach ($f in @('MICPE-Shell.exe', 'MICPE-ShellHook.dll', 'PECMD.ini')) {
     if (-not (Test-Path (Join-Path $release $f))) { throw "MICPE-Shell release is missing $f (single-exe + dll layout expected)" }
 }
@@ -118,8 +130,10 @@ foreach ($line in $info) {
 Log "install.wim index: $installIndex"
 
 # comctl32 v6 from the base image's WinSxS (the shell exe embeds a v6 manifest).
-Invoke-BuildTool $wimlib @('extract', $BaseBootWim, '1',
-    '/Windows/WinSxS/amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.*/comctl32.dll',
+$comctl = $basePaths | Where-Object { $_ -match 'common-controls.*6\.0.*\\comctl32\.dll$' } | Select-Object -First 1
+if (-not $comctl) { throw 'comctl32 v6 not found in base boot.wim WinSxS' }
+Log "comctl32 v6 source: $comctl"
+Invoke-BuildTool $wimlib @('extract', $BaseBootWim, '1', $comctl.Replace('\', '/'),
     "--dest-dir=$system32", '--no-acls', '--quiet')
 
 $want = [System.Collections.Generic.List[string]]::new()
@@ -134,6 +148,13 @@ Get-Content -LiteralPath (Join-Path $config 'shell-deps.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
 $sourcePaths = @($want | Select-Object -Unique | Where-Object { -not (Test-InBase $_) })
+# wimlib extract fails hard on a missing path; keep only paths present in install.wim.
+$installPaths = & $wimlib dir $InstallWim "$installIndex"
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the install WIM directory.' }
+$installSet = @{}; foreach ($p in $installPaths) { $installSet[$p.ToLowerInvariant()] = $true }
+$skipped = @($sourcePaths | Where-Object { -not $installSet.ContainsKey($_.Replace('/', '\').ToLowerInvariant()) })
+if ($skipped.Count -gt 0) { Log "Skipped (not in install.wim index ${installIndex}): $($skipped -join ', ')" }
+$sourcePaths = @($sourcePaths | Where-Object { $installSet.ContainsKey($_.Replace('/', '\').ToLowerInvariant()) })
 Log "Extracting $($sourcePaths.Count) files from install.wim"
 if ($sourcePaths.Count -gt 0) {
     Invoke-BuildTool $wimlib (@('extract', $InstallWim, "$installIndex") + $sourcePaths +
@@ -188,6 +209,9 @@ if ($EnableDwm) { $required += '\Windows\System32\dwm.exe' }
 $missing = @($required | Where-Object { $finalPaths -notcontains $_ })
 if ($missing.Count -gt 0) { throw "boot.wim assertion failed, missing: $($missing -join ', ')" }
 Log "boot.wim file assertions passed ($($required.Count) paths)"
+$pecmdFinal = Get-Content -LiteralPath (Join-Path $system32 'PECMD.ini') -Raw
+if ($pecmdFinal -notmatch 'SHEL .*MICPE-Shell\.exe') { throw 'PECMD.ini assertion failed: SHEL MICPE-Shell.exe line missing' }
+Log 'PECMD.ini SHEL assertion passed'
 
 # --- ISO ---
 foreach ($file in @('boot', 'efi', 'bootmgr', 'bootmgr.efi')) {

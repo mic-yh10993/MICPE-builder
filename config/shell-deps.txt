@@ -6,7 +6,6 @@
 /Windows/System32/oleaut32.dll
 /Windows/System32/shell32.dll
 /Windows/System32/propsys.dll
-/Windows/System32/comctl32.dll
 /Windows/System32/uxtheme.dll
 /Windows/System32/msimg32.dll
 /Windows/System32/powrprof.dll

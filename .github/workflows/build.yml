@@ -31,8 +31,15 @@ jobs:
           Write-Host "WimBuilder2 $($rel.tag_name): $($asset.name)"
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile wb2.7z
           7z x wb2.7z -owb2 -y | Out-Null
-          $dir = Get-ChildItem wb2 -Directory | Select-Object -First 1
-          "WB2=$($dir.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $root = (Resolve-Path wb2).Path
+          if (-not (Test-Path (Join-Path $root 'bin\x64\wimlib-imagex.exe'))) {
+            $found = Get-ChildItem wb2 -Recurse -Filter 'wimlib-imagex.exe' -File | Select-Object -First 1
+            if (-not $found) { throw 'wimlib-imagex.exe not found in WimBuilder2 archive' }
+            $root = Split-Path (Split-Path (Split-Path $found.FullName))
+          }
+          Write-Host "WimBuilder2 root: $root"
+          Get-ChildItem $root | Select-Object Name
+          "WB2=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Download Win11 23H2 r3 base (boot.wim + install.wim + ISO media)
         shell: pwsh
@@ -72,7 +79,7 @@ jobs:
           $qemu = 'C:\Program Files\qemu\qemu-system-x86_64.exe'
           if (Test-Path $qemu) {
             $p = Start-Process $qemu -ArgumentList '-m','2048','-cdrom','out\MICPE.iso','-boot','d','-display','none','-monitor','tcp:127.0.0.1:5555,server,nowait' -PassThru
-            Start-Sleep -Seconds 90
+            Start-Sleep -Seconds 150
             $tcp = New-Object Net.Sockets.TcpClient('127.0.0.1', 5555)
             $w = New-Object IO.StreamWriter($tcp.GetStream()); $w.AutoFlush = $true
             $w.WriteLine('screendump out/qemu.ppm'); Start-Sleep -Seconds 3
@@ -94,6 +101,10 @@ jobs:
             }
           }
           Get-ChildItem out | Select-Object Name, Length
+          $sums = Get-ChildItem out -File | Where-Object { $_.Name -like 'boot.wim*' -or $_.Name -like 'MICPE.iso*' } |
+            ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
+          $sums | Set-Content out\SHA256SUMS.txt -Encoding ASCII
+          Get-Content out\SHA256SUMS.txt
 
       - name: Publish release
         shell: pwsh
