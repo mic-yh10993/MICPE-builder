@@ -120,13 +120,17 @@ $baseSet = @{}; foreach ($p in $basePaths) { $baseSet[$p.ToLowerInvariant()] = $
 function Test-InBase([string]$wimPath) { $baseSet.ContainsKey($wimPath.Replace('/', '\').ToLowerInvariant()) }
 
 $info = & $wimlib info $InstallWim
-$installIndex = 4
-foreach ($line in $info) { if ($line -match 'Name:\s*(.*Professional.*)') { } }
+if ($LASTEXITCODE -ne 0) { throw 'Could not read install.wim info.' }
+$images = @()
 $idx = 0
 foreach ($line in $info) {
     if ($line -match '^Index:\s*(\d+)') { $idx = [int]$Matches[1] }
-    if ($idx -gt 0 -and $line -match '^Name:\s*(.*)$' -and $Matches[1] -match 'Professional') { $installIndex = $idx; break }
+    if ($idx -gt 0 -and $line -match '^Name:\s*(.*)$') { $images += [pscustomobject]@{ Index = $idx; Name = $Matches[1].Trim() }; $idx = 0 }
 }
+if ($images.Count -eq 0) { throw 'No images found in install.wim' }
+Log "install.wim images: $(($images | ForEach-Object { "$($_.Index)=$($_.Name)" }) -join '; ')"
+$pro = $images | Where-Object { $_.Name -match 'Professional|Pro|专业' } | Select-Object -First 1
+$installIndex = if ($pro) { $pro.Index } else { $images[0].Index }
 Log "install.wim index: $installIndex"
 
 # comctl32 v6 from the base image's WinSxS (the shell exe embeds a v6 manifest).
