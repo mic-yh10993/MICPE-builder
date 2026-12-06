@@ -81,7 +81,7 @@ if ($ShellZipPath) {
     $script:ShellTagUsed = $rel.tag_name
     $script:ShellHashUsed = $hash
 }
-Invoke-BuildTool 'tar.exe' @('-xf', $shellZip, '-C', $release)
+Expand-Archive -LiteralPath $shellZip -DestinationPath $release -Force
 if (-not (Test-Path (Join-Path $release 'MICPE-Shell.exe'))) {
     $nested = Get-ChildItem -Path $release -Recurse -Filter 'MICPE-Shell.exe' -File | Select-Object -First 1
     if ($nested) { $release = $nested.DirectoryName }
