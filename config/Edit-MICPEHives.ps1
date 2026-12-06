@@ -41,17 +41,24 @@ function Copy-InstallKey {
     $mount = "HKLM\MICPE_INSTALL_$HiveName"
     Invoke-Reg @('load', $mount, $file)
     try {
-        $tmp = [IO.Path]::GetTempFileName()
-        & reg.exe export "$mount\$SourceKey" $tmp /y | Out-Null
-        if ($LASTEXITCODE -ne 0) { Write-Host "install key $SourceKey not exported (exit $LASTEXITCODE); skipping"; return }
-        $text = Get-Content -LiteralPath $tmp -Encoding Unicode -Raw
-        $from = "HKEY_LOCAL_MACHINE\MICPE_INSTALL_$HiveName\$SourceKey"
-        $to = "HKEY_LOCAL_MACHINE\$($DestMount -replace '^HKLM\\','')\$DestKey"
-        $text = $text.Replace($from, $to)
-        $tmp2 = [IO.Path]::GetTempFileName()
-        Set-Content -LiteralPath $tmp2 -Value $text -Encoding Unicode
-        & reg.exe import $tmp2 | Out-Null
-        if ($LASTEXITCODE -ne 0) { Write-Host "install key $SourceKey import failed (exit $LASTEXITCODE); skipping"; return }
+        $srcRoot = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_INSTALL_$HiveName\$SourceKey")
+        if (-not $srcRoot) { Write-Host "install key $SourceKey not found; skipping"; return }
+        $destMountName = $DestMount -replace '^HKLM\\', ''
+        function Copy-KeyRecursive($src, [string]$destPath) {
+            $dest = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($destPath)
+            foreach ($name in $src.GetValueNames()) {
+                $kind = $src.GetValueKind($name)
+                $value = $src.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                $dest.SetValue($name, $value, $kind)
+            }
+            foreach ($sub in $src.GetSubKeyNames()) {
+                $child = $src.OpenSubKey($sub)
+                if ($child) { Copy-KeyRecursive $child "$destPath\$sub"; $child.Dispose() }
+            }
+            $dest.Dispose()
+        }
+        Copy-KeyRecursive $srcRoot "$destMountName\$DestKey"
+        $srcRoot.Dispose()
         Write-Host "copied install key $SourceKey -> $DestKey"
     } finally {
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
