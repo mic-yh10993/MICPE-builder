@@ -147,4 +147,4 @@ jobs:
           done
           cp qemu-verify/summary.json release/qemu-summary.json
           ls -l release
-          gh release create "$tag" release/* --title "MICPE builder $tag" --notes-file image/build.log
+          gh release create "$tag" release/* --repo mic-yh10993/MICPE-builder --title "MICPE builder $tag" --notes-file image/build.log

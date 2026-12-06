@@ -98,6 +98,22 @@ class Qmp:
         events += [{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": c}}} for c in reversed(codes)]
         return self.execute("input-send-event", {"events": events})
 
+    def mouse_click(self, x_frac, y_frac, double=False):
+        x = int(x_frac * 32767)
+        y = int(y_frac * 32767)
+        events = [
+            {"type": "abs", "data": {"axis": "x", "value": x}},
+            {"type": "abs", "data": {"axis": "y", "value": y}},
+            {"type": "btn", "data": {"down": True, "button": "left"}},
+            {"type": "btn", "data": {"down": False, "button": "left"}},
+        ]
+        if double:
+            events += [
+                {"type": "btn", "data": {"down": True, "button": "left"}},
+                {"type": "btn", "data": {"down": False, "button": "left"}},
+            ]
+        return self.execute("input-send-event", {"events": events})
+
     def close(self):
         try:
             self.sock.close()
@@ -252,6 +268,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             log(f"explorer after second Win+E diff_pct={ediff2}")
             if ediff2 > ediff:
                 eshot, ediff = eshot2, ediff2
+        if ediff < 2:
+            # Open File Explorer from the Start menu's pinned row.
+            qmp.key_combo(["meta_l"])
+            time.sleep(4)
+            qmp.mouse_click(0.27, 0.39)
+            time.sleep(8)
+            eshot3 = qmp.screendump(attempt_dir / "explorer-start-click.png")
+            ediff3 = image_tools.compare(str(desktop_png), str(eshot3))["diff_pct"] if eshot3 else 0
+            log(f"explorer after Start click diff_pct={ediff3}")
+            if ediff3 > ediff:
+                eshot, ediff = eshot3, ediff3
+        if ediff < 2:
+            # Double-click the This PC desktop icon.
+            qmp.key_combo(["esc"])
+            time.sleep(2)
+            qmp.mouse_click(0.042, 0.072, double=True)
+            time.sleep(8)
+            eshot4 = qmp.screendump(attempt_dir / "explorer-thispc-dblclick.png")
+            ediff4 = image_tools.compare(str(desktop_png), str(eshot4))["diff_pct"] if eshot4 else 0
+            log(f"explorer after This PC double-click diff_pct={ediff4}")
+            if ediff4 > ediff:
+                eshot, ediff = eshot4, ediff4
         if eshot:
             shutil.copyfile(eshot, outdir / "explorer.png")
             summary["screenshots"].append("explorer.png")
