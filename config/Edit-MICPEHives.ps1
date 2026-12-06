@@ -50,7 +50,8 @@ function Copy-InstallKey {
         $text = $text.Replace($from, $to)
         $tmp2 = [IO.Path]::GetTempFileName()
         Set-Content -LiteralPath $tmp2 -Value $text -Encoding Unicode
-        Invoke-Reg @('import', $tmp2)
+        & reg.exe import $tmp2 | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Host "install key $SourceKey import failed (exit $LASTEXITCODE); skipping"; return }
         Write-Host "copied install key $SourceKey -> $DestKey"
     } finally {
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
