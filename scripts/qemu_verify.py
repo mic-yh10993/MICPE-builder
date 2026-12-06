@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Boot MICPE.iso in QEMU (Linux CI) and capture QMP screenshots.
+
+Gate: a desktop candidate frame plus a Start-menu frame that differs from the
+desktop. Explorer (Win+E) is attempted and recorded. All frames, QEMU logs and
+a summary.json are written to the output directory either way.
+"""
+import argparse
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import image_tools  # noqa: E402
+
+
+class Qmp:
+    def __init__(self, port):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        self.sock.settimeout(5)
+        self.buf = b""
+        self.transcript = []
+
+    def _readline(self, timeout=15):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            idx = self.buf.find(b"\n")
+            if idx >= 0:
+                line = self.buf[:idx].decode("utf-8", "replace").rstrip("\r")
+                self.buf = self.buf[idx + 1:]
+                return line
+            try:
+                data = self.sock.recv(4096)
+            except socket.timeout:
+                continue
+            if not data:
+                return None
+            self.buf += data
+        return None
+
+    def _response(self):
+        for _ in range(10):
+            line = self._readline(15)
+            if line is None:
+                return None
+            self.transcript.append(f"<< {line}")
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if "event" in obj:
+                continue
+            return obj
+        return None
+
+    def execute(self, command, arguments=None):
+        payload = {"execute": command}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        line = json.dumps(payload)
+        self.transcript.append(f">> {line}")
+        self.sock.sendall((line + "\n").encode())
+        return self._response()
+
+    def connect(self):
+        greeting = self._response()
+        if greeting is None:
+            return False
+        resp = self.execute("qmp_capabilities")
+        return resp is not None and "error" not in resp
+
+    def screendump(self, png_path):
+        png_path.parent.mkdir(parents=True, exist_ok=True)
+        resp = self.execute("screendump", {"filename": str(png_path), "format": "png"})
+        time.sleep(0.8)
+        if png_path.exists() and png_path.stat().st_size > 100:
+            return png_path
+        if resp and "error" in resp:
+            print(f"png screendump error: {resp['error']}", flush=True)
+        ppm_path = png_path.with_suffix(".ppm")
+        resp = self.execute("screendump", {"filename": str(ppm_path)})
+        time.sleep(0.8)
+        if ppm_path.exists():
+            width, height, pixels = image_tools.read_ppm(str(ppm_path))
+            image_tools.write_png(str(png_path), width, height, pixels)
+            return png_path
+        if resp and "error" in resp:
+            print(f"ppm screendump error: {resp['error']}", flush=True)
+        return None
+
+    def key_combo(self, codes):
+        events = [{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": c}}} for c in codes]
+        events += [{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": c}}} for c in reversed(codes)]
+        return self.execute("input-send-event", {"events": events})
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def log(msg):
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def desktop_candidate(m):
+    return (
+        m["width"] >= 640
+        and m["nonblack_pct"] >= 35
+        and m["bottom_nonblack_pct"] >= 25
+        and m["unique_colors"] >= 40
+    )
+
+
+def find_ovmf():
+    pairs = [
+        ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
+        ("/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd"),
+        ("/usr/share/qemu/OVMF_CODE.fd", "/usr/share/qemu/OVMF_VARS.fd"),
+        ("/usr/share/edk2/x64/OVMF_CODE.fd", "/usr/share/edk2/x64/OVMF_VARS.fd"),
+    ]
+    for code, vars_ in pairs:
+        if os.path.exists(code) and os.path.exists(vars_):
+            return code, vars_
+    return None
+
+
+def run_attempt(name, firmware, iso, outdir, deadline, summary):
+    attempt_dir = outdir / name
+    attempt_dir.mkdir(parents=True, exist_ok=True)
+    result = {"name": name, "firmware": firmware, "frames": [], "desktop_candidate": False,
+              "start_changed": False, "explorer_changed": False, "error": None}
+    qemu = shutil.which("qemu-system-x86_64") or "qemu-system-x86_64"
+    use_kvm = os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.R_OK | os.W_OK)
+    args = [
+        qemu, "-m", "4096", "-smp", "2",
+        "-boot", "order=d",
+        "-drive", f"file={iso},format=raw,media=cdrom,readonly=on",
+        "-vga", "std",
+        "-display", "vnc=127.0.0.1:1",
+        "-qmp", "tcp:127.0.0.1:4444,server,nowait",
+        "-serial", f"file:{attempt_dir / 'serial.log'}",
+        "-no-reboot", "-rtc", "base=localtime",
+        "-usb", "-device", "usb-tablet",
+    ]
+    if use_kvm:
+        args += ["-accel", "kvm", "-cpu", "host"]
+    else:
+        args += ["-accel", "tcg,thread=multi", "-cpu", "max"]
+    if firmware == "uefi":
+        ovmf = find_ovmf()
+        if not ovmf:
+            result["error"] = "OVMF firmware not found"
+            return result
+        vars_copy = attempt_dir / "OVMF_VARS.fd"
+        shutil.copyfile(ovmf[1], vars_copy)
+        args += ["-drive", f"if=pflash,format=raw,readonly=on,file={ovmf[0]}",
+                 "-drive", f"if=pflash,format=raw,file={vars_copy}"]
+    log(f"attempt {name} kvm={use_kvm}: {' '.join(args)}")
+    stdout = open(attempt_dir / "qemu.stdout.log", "wb")
+    stderr = open(attempt_dir / "qemu.stderr.log", "wb")
+    proc = subprocess.Popen(args, stdout=stdout, stderr=stderr)
+    qmp = None
+    try:
+        time.sleep(3)
+        if proc.poll() is not None:
+            result["error"] = f"QEMU exited early with code {proc.returncode}"
+            log(result["error"])
+            return result
+        qmp = Qmp(4444)
+        if not qmp.connect():
+            result["error"] = "QMP connect failed"
+            return result
+        log("QMP connected")
+        attempt_deadline = min(deadline, time.time() + 12 * 60)
+        frame = 0
+        candidate_count = 0
+        desktop_png = None
+        while time.time() < attempt_deadline:
+            if proc.poll() is not None:
+                result["error"] = f"QEMU exited during boot with code {proc.returncode}"
+                break
+            frame += 1
+            png = attempt_dir / f"frame-{frame:03d}.png"
+            shot = qmp.screendump(png)
+            if shot:
+                m = image_tools.metrics(str(shot))
+                log(f"frame {frame}: {json.dumps(m)}")
+                result["frames"].append({"file": shot.name, "metrics": m})
+                if desktop_candidate(m):
+                    candidate_count += 1
+                    desktop_png = shot
+                    if candidate_count >= 2:
+                        result["desktop_candidate"] = True
+                        break
+                else:
+                    candidate_count = 0
+            (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
+            time.sleep(15)
+        if not result["desktop_candidate"]:
+            if not result["error"]:
+                result["error"] = "desktop candidate not reached before attempt timeout"
+            log(f"attempt {name}: {result['error']}")
+            return result
+        desktop_final = outdir / "desktop.png"
+        shutil.copyfile(desktop_png, desktop_final)
+        summary["screenshots"].append("desktop.png")
+        log("desktop candidate reached; settling")
+        time.sleep(15)
+        settled = qmp.screendump(attempt_dir / "desktop-settled.png")
+        if settled:
+            shutil.copyfile(settled, desktop_final)
+            desktop_png = desktop_final
+        # Start menu
+        qmp.key_combo(["meta_l"])
+        time.sleep(6)
+        shot = qmp.screendump(attempt_dir / "start-win.png")
+        diff = image_tools.compare(str(desktop_png), str(shot))["diff_pct"] if shot else 0
+        log(f"start after Win diff_pct={diff}")
+        if diff < 2:
+            qmp.key_combo(["ctrl", "esc"])
+            time.sleep(6)
+            shot2 = qmp.screendump(attempt_dir / "start-ctrlesc.png")
+            diff2 = image_tools.compare(str(desktop_png), str(shot2))["diff_pct"] if shot2 else 0
+            log(f"start after Ctrl+Esc diff_pct={diff2}")
+            if diff2 > diff:
+                shot, diff = shot2, diff2
+        if shot:
+            shutil.copyfile(shot, outdir / "start.png")
+            summary["screenshots"].append("start.png")
+        result["start_changed"] = diff >= 2
+        result["start_diff_pct"] = diff
+        # File window
+        qmp.key_combo(["esc"])
+        time.sleep(2)
+        qmp.key_combo(["meta_l", "e"])
+        time.sleep(8)
+        eshot = qmp.screendump(attempt_dir / "explorer-win-e.png")
+        ediff = image_tools.compare(str(desktop_png), str(eshot))["diff_pct"] if eshot else 0
+        log(f"explorer after Win+E diff_pct={ediff}")
+        if ediff < 2:
+            qmp.key_combo(["meta_l", "e"])
+            time.sleep(8)
+            eshot2 = qmp.screendump(attempt_dir / "explorer-win-e2.png")
+            ediff2 = image_tools.compare(str(desktop_png), str(eshot2))["diff_pct"] if eshot2 else 0
+            log(f"explorer after second Win+E diff_pct={ediff2}")
+            if ediff2 > ediff:
+                eshot, ediff = eshot2, ediff2
+        if eshot:
+            shutil.copyfile(eshot, outdir / "explorer.png")
+            summary["screenshots"].append("explorer.png")
+        result["explorer_changed"] = ediff >= 2
+        result["explorer_diff_pct"] = ediff
+        return result
+    except Exception as exc:  # noqa: BLE001 - evidence over elegance in CI
+        result["error"] = repr(exc)
+        log(f"attempt {name} failed: {exc!r}")
+        return result
+    finally:
+        if qmp:
+            try:
+                qmp.execute("quit")
+            except Exception:
+                pass
+            (attempt_dir / "qmp-transcript.txt").write_text("\n".join(qmp.transcript))
+            qmp.close()
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        stdout.close()
+        stderr.close()
+        for f in [attempt_dir / "qemu.stderr.log", attempt_dir / "qemu.stdout.log", attempt_dir / "serial.log"]:
+            if f.exists() and f.stat().st_size == 0:
+                f.write_text("(empty: QEMU produced no output on this stream; see summary.json and qmp-transcript.txt)\n")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--iso", required=True)
+    parser.add_argument("--outdir", required=True)
+    parser.add_argument("--timeout-minutes", type=int, default=25)
+    ns = parser.parse_args()
+    iso = str(Path(ns.iso).resolve())
+    outdir = Path(ns.outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    summary = {"iso": iso, "attempts": [], "desktop_candidate": False,
+               "start_changed": False, "explorer_changed": False, "screenshots": [], "error": None}
+    (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
+    deadline = time.time() + ns.timeout_minutes * 60
+    exit_code = 1
+    for name, firmware in [("uefi", "uefi"), ("bios", "bios")]:
+        if time.time() >= deadline:
+            log("overall timeout reached")
+            break
+        result = run_attempt(name, firmware, iso, outdir, deadline, summary)
+        summary["attempts"].append(result)
+        (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
+        if result["desktop_candidate"] and result["start_changed"]:
+            summary["desktop_candidate"] = True
+            summary["start_changed"] = True
+            summary["explorer_changed"] = bool(result["explorer_changed"])
+            exit_code = 0
+            log("QEMU verification passed the desktop+start gate")
+            break
+        if result["desktop_candidate"]:
+            summary["desktop_candidate"] = True
+        log(f"attempt {name} did not pass the desktop+start gate")
+    if exit_code != 0:
+        summary["error"] = "QEMU screenshots did not prove desktop+taskbar+start; see summary.json and attempt frames"
+    (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
+    log(f"exit code {exit_code}")
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

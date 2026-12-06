@@ -71,46 +71,77 @@ jobs:
           $tag = if ('${{ inputs.shell_tag }}') { '${{ inputs.shell_tag }}' } else { 'latest' }
           .\Build-MICPE.ps1 -WimBuilder2Dir $env:WB2 -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out $dwm
 
-      - name: QEMU boot screenshot verification
-        timeout-minutes: 35
-        shell: pwsh
+      - name: Upload image for QEMU verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: micpe-image-${{ github.run_number }}
+          path: |
+            out/MICPE.iso
+            out/boot.wim
+            out/build.log
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+
+  qemu-verify:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download image
+        uses: actions/download-artifact@v4
+        with:
+          name: micpe-image-${{ github.run_number }}
+          path: image
+
+      - name: Install QEMU and OVMF
         run: |
-          .\scripts\qemu-verify.ps1 -Iso out\MICPE.iso -OutDir out\qemu-verify -TimeoutMinutes 25
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf python3
+          qemu-system-x86_64 --version
+          ls -l /dev/kvm || echo "no /dev/kvm; TCG will be used"
+
+      - name: QEMU boot screenshot verification
+        timeout-minutes: 30
+        run: |
+          python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 25
 
       - name: Upload QEMU verification evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: qemu-verify-${{ github.run_number }}
-          path: |
-            out/qemu-verify/**
-            out/qemu-*.png
+          path: qemu-verify/**
           if-no-files-found: warn
 
-      - name: Split assets over 2 GiB
-        shell: pwsh
-        run: |
-          foreach ($f in @('out\boot.wim','out\MICPE.iso')) {
-            if ((Get-Item $f).Length -gt 2GB) {
-              $bytes = [IO.File]::ReadAllBytes($f); $i = 1
-              for ($o = 0; $o -lt $bytes.Length; $o += 1900MB) {
-                $n = [Math]::Min(1900MB, $bytes.Length - $o)
-                [IO.File]::WriteAllBytes("$f.$('{0:000}' -f $i)", $bytes[$o..($o + $n - 1)]); $i++
-              }
-              Remove-Item $f
-            }
-          }
-          Get-ChildItem out | Select-Object Name, Length
-          $sums = Get-ChildItem out -File | Where-Object { $_.Name -like 'boot.wim*' -or $_.Name -like 'MICPE.iso*' } |
-            ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
-          $sums | Set-Content out\SHA256SUMS.txt -Encoding ASCII
-          Get-Content out\SHA256SUMS.txt
+  publish:
+    needs: [build, qemu-verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download image
+        uses: actions/download-artifact@v4
+        with:
+          name: micpe-image-${{ github.run_number }}
+          path: image
+
+      - name: Download QEMU evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: qemu-verify-${{ github.run_number }}
+          path: qemu-verify
 
       - name: Publish release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "micpe-builder-$env:GITHUB_RUN_NUMBER"
-          $notes = Get-Content out\build.log -Raw
-          gh release create $tag (Get-ChildItem out -File | Where-Object { $_.Length -gt 0 } | ForEach-Object FullName) --title "MICPE builder $tag" --notes $notes
+          tag="micpe-builder-${GITHUB_RUN_NUMBER}"
+          mkdir -p release
+          cp image/boot.wim image/MICPE.iso image/build.log image/SHA256SUMS.txt release/
+          for f in desktop start explorer; do
+            if [ -f "qemu-verify/${f}.png" ]; then cp "qemu-verify/${f}.png" "release/qemu-${f}.png"; fi
+          done
+          cp qemu-verify/summary.json release/qemu-summary.json
+          ls -l release
+          gh release create "$tag" release/* --title "MICPE builder $tag" --notes-file image/build.log
