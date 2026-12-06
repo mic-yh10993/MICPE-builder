@@ -36,7 +36,7 @@ Local (Windows, elevated for `reg load`):
 
 ## Verification
 
-CI runs `wimlib verify`, asserts the required files exist inside `boot.wim` (shell exe/dll, PECMD, `PECMD.ini`, `winpeshl.ini`, comctl32, dwmapi, hives, explorer/taskmgr aliases, `dwm.exe` when DWM is enabled) and checks the ISO tree. A best-effort QEMU boot screenshot is attempted; if it does not produce a screenshot, shell startup is **not** verified by CI and must be checked by booting the ISO (QEMU or real hardware): desktop icons and taskbar visible, Start menu opens, `explorer.exe`/`taskmgr.exe` hard calls work, `X:\Windows\Temp\MICPE-PECMD.log` shows the shell launch.
+CI runs `wimlib verify`, asserts the required files exist inside `boot.wim` (shell exe/dll, PECMD, `PECMD.ini`, `winpeshl.ini`, comctl32, dwmapi, hives, explorer/taskmgr aliases, `dwm.exe` when DWM is enabled) and checks the ISO tree. CI then boots `MICPE.iso` in QEMU (`scripts/qemu-verify.ps1`, QMP screendump): it polls frames until a desktop candidate appears, sends Win to open Start and Win+E to open a file window, and uploads PNG screenshots plus QEMU/QMP logs as the `qemu-verify-<run>` artifact (key screenshots also ship in the release as `qemu-desktop.png`, `qemu-start.png`, `qemu-explorer.png`). The release is published only when the QEMU gate passes; static file assertions alone do not prove shell startup. Real-hardware retest is still needed for PECMD launch details, `X:\Windows\Temp\MICPE-PECMD.log`, DWM fallback on real GPUs, ImDisk mounting and Ctrl+Alt+Del behaviour.
 
 ## Known gaps
 
