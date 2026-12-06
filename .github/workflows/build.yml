@@ -67,9 +67,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $dwm = if ('${{ inputs.enable_dwm }}' -eq 'true') { '' } else { '-DisableDwm' }
           $tag = if ('${{ inputs.shell_tag }}') { '${{ inputs.shell_tag }}' } else { 'latest' }
-          .\Build-MICPE.ps1 -WimBuilder2Dir $env:WB2 -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out $dwm
+          if ('${{ inputs.enable_dwm }}' -eq 'true') {
+            .\Build-MICPE.ps1 -WimBuilder2Dir $env:WB2 -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out
+          } else {
+            .\Build-MICPE.ps1 -WimBuilder2Dir $env:WB2 -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out -DisableDwm
+          }
 
       - name: Upload image for QEMU verification
         uses: actions/upload-artifact@v4
