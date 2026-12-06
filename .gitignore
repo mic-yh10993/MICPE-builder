@@ -9,3 +9,4 @@ WimBuilder2/
 *.zip
 *.dll
 *.exe
+__pycache__/
