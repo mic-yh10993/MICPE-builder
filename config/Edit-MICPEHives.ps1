@@ -78,7 +78,13 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     param($m)
     $default = (Get-ItemProperty -Path "Registry::$m\Select").Default
     $cs = 'ControlSet{0:000}' -f $default
-    if ($EnableDwm) { Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\CoreMessagingRegistrar' $m "$cs\Services\CoreMessagingRegistrar" }
+    if ($EnableDwm) {
+        Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\CoreMessagingRegistrar' $m "$cs\Services\CoreMessagingRegistrar"
+        Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\StateRepository' $m "$cs\Services\StateRepository"
+        Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\Themes' $m "$cs\Services\Themes"
+        New-Item -Path "Registry::$m\Setup\AllowStart\StateRepository" -Force | Out-Null
+        New-Item -Path "Registry::$m\Setup\AllowStart\Themes" -Force | Out-Null
+    }
     New-Item -Path "Registry::$m\Setup\AllowStart\CoreMessagingRegistrar" -Force | Out-Null
     $env = "Registry::$m\$cs\Control\Session Manager\Environment"
     New-ItemProperty -Path $env -Name 'LOCALAPPDATA' -Value '%SystemRoot%\Temp\MICPE-Local' -PropertyType ExpandString -Force | Out-Null
@@ -116,6 +122,13 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     $policy = "Registry::$m\Microsoft\Windows\CurrentVersion\Policies\System"
     New-Item -Path $policy -Force | Out-Null
     New-ItemProperty -Path $policy -Name 'EnableCursorSuppression' -Value 0 -PropertyType DWord -Force | Out-Null
+    # Microsoft Pinyin IME registration (WimBuilder2 IME component parity).
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\CTF' $m 'Microsoft\CTF'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\IME' $m 'Microsoft\IME'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\IMETC' $m 'Microsoft\IMETC'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\InputMethod' $m 'Microsoft\InputMethod'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\FuzzyDS' $m 'Microsoft\FuzzyDS'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Input' $m 'Microsoft\Input'
 }
 
 Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
@@ -129,4 +142,38 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     New-Item -Path $desktop -Force | Out-Null
     New-ItemProperty -Path $desktop -Name 'WallPaper' -Value 'X:\Windows\System32\MICPE\Branding\wallpaper.jpg' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $desktop -Name 'WallpaperStyle' -Value '10' -PropertyType String -Force | Out-Null
+    # zh-CN keyboard + Microsoft Pinyin as the default input method.
+    $preload = "Registry::$m\Keyboard Layout\Preload"
+    New-Item -Path $preload -Force | Out-Null
+    New-ItemProperty -Path $preload -Name '1' -Value '00000804' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $preload -Name '2' -Value '00000409' -PropertyType String -Force | Out-Null
+    $pinyinClsid = '{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}'
+    $pinyinProfile = '{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'
+    $assembly = '{34745C63-B2F0-4784-8B67-5E12C8701A31}'
+    $asm804 = "Registry::$m\Software\Microsoft\CTF\Assemblies\0x00000804\$assembly"
+    New-Item -Path $asm804 -Force | Out-Null
+    New-ItemProperty -Path $asm804 -Name 'Default' -Value $pinyinClsid -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $asm804 -Name 'Profile' -Value $pinyinProfile -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $asm804 -Name 'KeyboardLayout' -Value 0x8040804 -PropertyType DWord -Force | Out-Null
+    $asm409 = "Registry::$m\Software\Microsoft\CTF\Assemblies\0x00000409\$assembly"
+    New-Item -Path $asm409 -Force | Out-Null
+    New-ItemProperty -Path $asm409 -Name 'Default' -Value '{00000000-0000-0000-0000-000000000000}' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $asm409 -Name 'Profile' -Value '{00000000-0000-0000-0000-000000000000}' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $asm409 -Name 'KeyboardLayout' -Value 0x4090409 -PropertyType DWord -Force | Out-Null
+    $sort804 = "Registry::$m\Software\Microsoft\CTF\SortOrder\AssemblyItem\0x00000804\$assembly\00000000"
+    New-Item -Path $sort804 -Force | Out-Null
+    New-ItemProperty -Path $sort804 -Name 'CLSID' -Value $pinyinClsid -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $sort804 -Name 'Profile' -Value $pinyinProfile -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $sort804 -Name 'KeyboardLayout' -Value 0 -PropertyType DWord -Force | Out-Null
+    $lang = "Registry::$m\Software\Microsoft\CTF\SortOrder\Language"
+    New-Item -Path $lang -Force | Out-Null
+    New-ItemProperty -Path $lang -Name '00000000' -Value '00000804' -PropertyType String -Force | Out-Null
+    $tip = "Registry::$m\Software\Microsoft\CTF\TIP\$pinyinClsid\LanguageProfile\0x00000804\$pinyinProfile"
+    New-Item -Path $tip -Force | Out-Null
+    New-ItemProperty -Path $tip -Name 'Enable' -Value 1 -PropertyType DWord -Force | Out-Null
+    $chs = "Registry::$m\Software\Microsoft\InputMethod\Settings\CHS"
+    New-Item -Path $chs -Force | Out-Null
+    New-ItemProperty -Path $chs -Name 'Default Mode' -Value 1 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $chs -Name 'EnableUMode' -Value 1 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $chs -Name 'EnableVMode' -Value 1 -PropertyType DWord -Force | Out-Null
 }

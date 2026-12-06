@@ -1,0 +1,52 @@
+# Microsoft Pinyin (zh-CN) IME files extracted from install.wim when missing
+# from boot.wim. File list follows WimBuilder2 WIN10XPE IME component
+# (Ime_Common.bat + Ime_zh-CN.bat, build 22631). Directory entries extract
+# recursively; entries with * are expanded against the install.wim listing.
+/Windows/IME/SPTIP.DLL
+/Windows/IME/zh-CN/SpTip.dll.mui
+/Windows/InputMethod/CHS
+/Windows/System32/IME/SHARED
+/Windows/System32/InputMethod/SHARED
+/Windows/System32/InputMethod/CHS
+/Windows/System32/inputLocaleManager.dll
+/Windows/System32/inputHost.dll
+/Windows/System32/inputService.dll
+/Windows/System32/msctfime.ime
+/Windows/System32/Msctfp.dll
+/Windows/System32/MSWB7.dll
+/Windows/System32/NOISE.DAT
+/Windows/System32/MTF.dll
+/Windows/System32/MTFServer.dll
+/Windows/System32/TextInputFramework.dll
+/Windows/System32/Winsta.dll
+/Windows/System32/Ctfmon.exe
+/Windows/System32/Globinputhost.dll
+/Windows/System32/input.dll
+/Windows/System32/inputSwitch.dll
+/Windows/System32/msctf.dll
+/Windows/System32/msutb.dll
+/Windows/System32/MsCtfMonitor.dll
+/Windows/System32/MsctfuiManager.dll
+/Windows/System32/Windows.Globalization.dll
+/Windows/System32/Winlangdb.dll
+/Windows/System32/umpdc.dll
+/Windows/System32/clbcatq.dll
+/Windows/System32/dusmapi.dll
+/Windows/System32/netprofm.dll
+/Windows/System32/npmproxy.dll
+/Windows/System32/Windows.Networking.HostName.dll
+/Windows/System32/TextInputMethodFormatter.dll
+/Windows/System32/WordBreakers.dll
+/Windows/System32/Language*.dll
+/Windows/System32/Windows.UI.Core.TextInput.dll
+/Windows/System32/Windows.Web.dll
+/Windows/System32/ime_textinputhelpers.dll
+/Windows/System32/CorePrivacySettingsStore.dll
+/Windows/System32/MSWB70804.dll
+/Windows/System32/NL7Data0804.dll
+/Windows/System32/NL7Lexicons0804.dll
+/Windows/System32/NL7Models0804.dll
+/Windows/System32/NOISE.CHS
+/Windows/System32/chs_singlechar_pinyin.dat
+/Windows/System32/ChsStrokeDS.dll
+/Windows/SystemApps/MicrosoftWindows.Client.Core_cw5n1h2txyewy/SystemTray/Assets/AXPIcons.ttf

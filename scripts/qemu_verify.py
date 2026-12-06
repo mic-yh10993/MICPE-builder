@@ -302,6 +302,39 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             summary["screenshots"].append("explorer.png")
         result["explorer_changed"] = accepted
         result["explorer_diff_pct"] = ediff
+        # IME evidence: type pinyin into the Start search box and capture the
+        # candidate window if the IME is alive. Recorded, not gated.
+        try:
+            qmp.key_combo(["meta_l"])
+            time.sleep(4)
+            for ch in "nihao":
+                qmp.key_combo([ch])
+                time.sleep(0.6)
+            time.sleep(3)
+            ime_shot = qmp.screendump(attempt_dir / "ime-search.png")
+            if ime_shot:
+                shutil.copyfile(ime_shot, outdir / "ime.png")
+                summary["screenshots"].append("ime.png")
+                result["ime_frame"] = True
+            qmp.key_combo(["esc"])
+            time.sleep(2)
+        except Exception as exc:  # noqa: BLE001
+            log(f"ime frame attempt failed: {exc!r}")
+        # Office evidence: search for Word from Start. Recorded, not gated.
+        try:
+            qmp.key_combo(["meta_l"])
+            time.sleep(4)
+            for ch in "word":
+                qmp.key_combo([ch])
+                time.sleep(0.6)
+            time.sleep(3)
+            office_shot = qmp.screendump(attempt_dir / "office-search.png")
+            if office_shot:
+                shutil.copyfile(office_shot, outdir / "office.png")
+                summary["screenshots"].append("office.png")
+                result["office_frame"] = True
+        except Exception as exc:  # noqa: BLE001
+            log(f"office frame attempt failed: {exc!r}")
         return result
     except Exception as exc:  # noqa: BLE001 - evidence over elegance in CI
         result["error"] = repr(exc)

@@ -151,19 +151,99 @@ if ($EnableDwm) {
 Get-Content -LiteralPath (Join-Path $config 'shell-deps.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
+Get-Content -LiteralPath (Join-Path $config 'ime-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { $want.Add($_) }
 $sourcePaths = @($want | Select-Object -Unique | Where-Object { -not (Test-InBase $_) })
 # wimlib extract fails hard on a missing path; keep only paths present in install.wim.
 $installPaths = & $wimlib dir $InstallWim "$installIndex"
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the install WIM directory.' }
 $installSet = @{}; foreach ($p in $installPaths) { $installSet[$p.ToLowerInvariant()] = $true }
-$skipped = @($sourcePaths | Where-Object { -not $installSet.ContainsKey($_.Replace('/', '\').ToLowerInvariant()) })
-if ($skipped.Count -gt 0) { Log "Skipped (not in install.wim index ${installIndex}): $($skipped -join ', ')" }
-$sourcePaths = @($sourcePaths | Where-Object { $installSet.ContainsKey($_.Replace('/', '\').ToLowerInvariant()) })
+# Expand wildcard entries (e.g. Language*.dll) against the install listing;
+# directory entries match when any file under them exists.
+$expanded = [System.Collections.Generic.List[string]]::new()
+foreach ($p in $sourcePaths) {
+    $win = $p.Replace('/', '\')
+    if ($win.Contains('*')) {
+        $rx = '^' + [regex]::Escape($win).Replace('\*', '[^\\]*') + '$'
+        $hits = @($installPaths | Where-Object { $_ -match $rx })
+        if ($hits.Count -eq 0) { Log "Skipped (wildcard matched nothing in install.wim): $p" }
+        foreach ($h in $hits) { $expanded.Add($h.Replace('\', '/')) }
+    } elseif ($installSet.ContainsKey($win.ToLowerInvariant())) {
+        $expanded.Add($p)
+    } elseif (@($installPaths | Where-Object { $_.StartsWith($win + '\') }).Count -gt 0) {
+        $expanded.Add($p)
+    } else {
+        Log "Skipped (not in install.wim index ${installIndex}): $p"
+    }
+}
+$sourcePaths = @($expanded | Select-Object -Unique)
 Log "Extracting $($sourcePaths.Count) files from install.wim"
 if ($sourcePaths.Count -gt 0) {
     Invoke-BuildTool $wimlib (@('extract', $InstallWim, "$installIndex") + $sourcePaths +
         @("--dest-dir=$overlay", '--no-acls', '--preserve-dir-structure', '--quiet'))
 }
+
+# InputService refuses to run under MiniNT (WinPE); WimBuilder2's IME
+# component patches the check string. Apply the same byte patch.
+$inputService = Join-Path $system32 'inputService.dll'
+if (Test-Path -LiteralPath $inputService) {
+    $bytes = [IO.File]::ReadAllBytes($inputService)
+    $needle = [Text.Encoding]::Unicode.GetBytes('MiniNT')
+    $patch = [Text.Encoding]::Unicode.GetBytes('NiniNT')
+    $patched = 0
+    for ($i = 0; $i -le $bytes.Length - $needle.Length; $i++) {
+        $match = $true
+        for ($j = 0; $j -lt $needle.Length; $j++) { if ($bytes[$i + $j] -ne $needle[$j]) { $match = $false; break } }
+        if ($match) { [Array]::Copy($patch, 0, $bytes, $i, $patch.Length); $patched++; $i += $needle.Length - 1 }
+    }
+    if ($patched -gt 0) { [IO.File]::WriteAllBytes($inputService, $bytes) }
+    Log "inputService.dll MiniNT patch applied: $patched occurrence(s)"
+} else {
+    Log 'inputService.dll not in overlay (already in base or skipped); MiniNT patch not applied'
+}
+
+# --- Office 2016 (slim green build): splits live in the MIC-PE repo app/office
+# tree (95 MB parts, pinned commit); CI downloads, merges, verifies SHA256,
+# extracts into Program Files. Nothing Office-sized enters this repo's git. ---
+$officeCommit = 'ed4c31054c60b993bcf5014f41816d5b8824ab93'
+$officeSha = '8a5ec5d7d8b77303029769f2f9e043b5f6c98e0cdd7cf5d6b56dc8e2ef6301f7'
+$officeArchive = Join-Path $work 'office2016-slim.7z'
+$officeParts = @()
+foreach ($part in @('office2016-slim.7z.001', 'office2016-slim.7z.002')) {
+    $dest = Join-Path $work $part
+    $url = "https://raw.githubusercontent.com/mic-yh10993/MIC-PE/$officeCommit/app/office/$part"
+    Log "Office part: $url"
+    Invoke-WebRequest -Uri $url -OutFile $dest
+    $officeParts += $dest
+}
+$merged = [IO.File]::Create($officeArchive)
+try { foreach ($p in $officeParts) { $s = [IO.File]::OpenRead($p); try { $s.CopyTo($merged) } finally { $s.Dispose() } } } finally { $merged.Dispose() }
+$officeHash = Get-Sha256 $officeArchive
+Log "office2016-slim.7z merged SHA256: $officeHash ($((Get-Item $officeArchive).Length) bytes)"
+if ($officeHash -ne $officeSha) { throw "Office archive SHA256 mismatch: $officeHash vs $officeSha" }
+$sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+if (-not $sevenZip) { $sevenZip = (Get-ChildItem -Path $WimBuilder2Dir -Recurse -Filter '7z.exe' -File | Select-Object -First 1).FullName }
+if (-not $sevenZip) { throw '7z not found for Office extraction' }
+$programFiles = Join-Path $overlay 'Program Files'
+New-Item -ItemType Directory -Force -Path $programFiles | Out-Null
+Invoke-BuildTool $sevenZip @('x', $officeArchive, "-o$programFiles", '-y')
+foreach ($exe in @('WINWORD.EXE', 'EXCEL.EXE', 'POWERPNT.EXE')) {
+    if (-not (Test-Path (Join-Path $programFiles "Office2016\Office16\$exe"))) { throw "Office integration incomplete: $exe missing" }
+}
+if (Test-Path (Join-Path $programFiles 'Office2016\Office16\MSACCESS.EXE')) { throw 'Office slim assertion failed: MSACCESS.EXE present' }
+Log 'Office 2016 integrated to Program Files\Office2016 (WINWORD/EXCEL/POWERPNT present, Access absent)'
+# Start-menu entries so Office is reachable from the shell.
+$startMenu = Join-Path $overlay 'ProgramData\Microsoft\Windows\Start Menu\Programs'
+New-Item -ItemType Directory -Force -Path $startMenu | Out-Null
+$wsh = New-Object -ComObject WScript.Shell
+foreach ($app in @(@('Word', 'WINWORD.EXE'), @('Excel', 'EXCEL.EXE'), @('PowerPoint', 'POWERPNT.EXE'))) {
+    $lnk = $wsh.CreateShortcut((Join-Path $startMenu "$($app[0]).lnk"))
+    $lnk.TargetPath = "X:\Program Files\Office2016\Office16\$($app[1])"
+    $lnk.WorkingDirectory = 'X:\Program Files\Office2016\Office16'
+    $lnk.Save()
+}
+Log 'Office Start-menu shortcuts created (Word/Excel/PowerPoint)'
 
 # --- Offline hive edits ---
 $hiveFolder = Join-Path $system32 'config'
@@ -210,7 +290,13 @@ $required = @(
     '\Windows\System32\config\DEFAULT',
     '\Windows\explorer.exe',
     '\Windows\System32\explorer.exe',
-    '\Windows\System32\taskmgr.exe'
+    '\Windows\System32\taskmgr.exe',
+    '\Windows\System32\Ctfmon.exe',
+    '\Windows\System32\msctf.dll',
+    '\Windows\InputMethod\CHS\ChsPinyin.lex',
+    '\Program Files\Office2016\Office16\WINWORD.EXE',
+    '\Program Files\Office2016\Office16\EXCEL.EXE',
+    '\Program Files\Office2016\Office16\POWERPNT.EXE'
 )
 if ($EnableDwm) { $required += '\Windows\System32\dwm.exe' }
 $missing = @($required | Where-Object { $finalPaths -notcontains $_ })
