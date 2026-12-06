@@ -89,11 +89,15 @@ jobs:
               try { $tcp = New-Object Net.Sockets.TcpClient('127.0.0.1', 5555); break } catch { Start-Sleep -Seconds 2 }
             }
             if ($tcp) {
-              $w = New-Object IO.StreamWriter($tcp.GetStream()); $w.AutoFlush = $true
-              $w.WriteLine("screendump $ppm"); Start-Sleep -Seconds 3
+              $stream = $tcp.GetStream()
+              $w = New-Object IO.StreamWriter($stream); $w.AutoFlush = $true
+              $w.WriteLine('screendump qemu.ppm'); Start-Sleep -Seconds 3
+              $buf = New-Object byte[] 4096
+              if ($stream.DataAvailable) { $n = $stream.Read($buf, 0, $buf.Length); Write-Host ([Text.Encoding]::ASCII.GetString($buf, 0, $n)) }
               $w.WriteLine('quit'); Start-Sleep -Seconds 2
             }
             if (-not $p.HasExited) { $p.Kill() }
+            foreach ($cand in @('qemu.ppm', 'out\qemu.ppm')) { if (Test-Path $cand) { Copy-Item $cand out\qemu.ppm -Force } }
             if (Test-Path out\qemu.ppm) { Write-Host "qemu.ppm: $((Get-Item out\qemu.ppm).Length) bytes" } else { Write-Host 'no qemu.ppm produced'; Get-Content out\qemu.err -ErrorAction SilentlyContinue }
           }
 
@@ -123,4 +127,4 @@ jobs:
         run: |
           $tag = "micpe-builder-$env:GITHUB_RUN_NUMBER"
           $notes = Get-Content out\build.log -Raw
-          gh release create $tag (Get-ChildItem out -File | ForEach-Object FullName) --title "MICPE builder $tag" --notes $notes
+          gh release create $tag (Get-ChildItem out -File | Where-Object { $_.Length -gt 0 } | ForEach-Object FullName) --title "MICPE builder $tag" --notes $notes
