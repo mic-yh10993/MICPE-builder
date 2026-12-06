@@ -72,6 +72,7 @@ jobs:
           .\Build-MICPE.ps1 -WimBuilder2Dir $env:WB2 -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out $dwm
 
       - name: QEMU boot screenshot verification
+        timeout-minutes: 35
         shell: pwsh
         run: |
           .\scripts\qemu-verify.ps1 -Iso out\MICPE.iso -OutDir out\qemu-verify -TimeoutMinutes 25

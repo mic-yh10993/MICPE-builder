@@ -71,7 +71,9 @@ function Close-Qmp {
     $script:QmpClient = $null; $script:QmpReader = $null; $script:QmpWriter = $null
 }
 function Read-QmpResponse {
-    for ($i = 0; $i -lt 30; $i++) {
+    $deadline = (Get-Date).AddSeconds(20)
+    for ($i = 0; $i -lt 8; $i++) {
+        if ((Get-Date) -gt $deadline) { Log 'QMP response deadline exceeded'; return $null }
         $line = $null
         try { $line = $script:QmpReader.ReadLine() } catch { Log "QMP read failed: $($_.Exception.Message)"; return $null }
         if ($null -eq $line) { Log 'QMP stream closed'; return $null }
@@ -100,8 +102,8 @@ function Connect-Qmp([int]$Port, [int]$TimeoutSec) {
             if (-not $async.AsyncWaitHandle.WaitOne(2000)) { $client.Dispose(); throw 'connect timeout' }
             $client.EndConnect($async)
             $stream = $client.GetStream()
-            $stream.ReadTimeout = 15000
-            $stream.WriteTimeout = 15000
+            $stream.ReadTimeout = 5000
+            $stream.WriteTimeout = 5000
             $script:QmpClient = $client
             $script:QmpReader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
             $script:QmpWriter = New-Object IO.StreamWriter($stream, (New-Object Text.UTF8Encoding($false)))
@@ -249,6 +251,7 @@ function Invoke-QemuAttempt([hashtable]$Attempt, [string]$QemuExe, $Firmware, [d
                 } else { Log "frame $frame metrics unavailable" }
                 $prevPng = $shot
             }
+            Save-Summary
             Start-Sleep -Seconds 20
         }
         if (-not $result.desktop_candidate) {
@@ -315,7 +318,7 @@ function Invoke-QemuAttempt([hashtable]$Attempt, [string]$QemuExe, $Firmware, [d
         Close-Qmp
         if ($proc -and -not $proc.HasExited) {
             Start-Sleep -Seconds 3
-            if (-not $proc.HasExited) { try { $proc.Kill() } catch {} }
+            if (-not $proc.HasExited) { try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; $proc.WaitForExit(5000) | Out-Null } catch {} }
         }
         if ($proc) { try { $result.qemu_exit_code = $proc.ExitCode } catch {} }
         foreach ($f in @($stderr, $stdout, $serial)) {
@@ -328,6 +331,7 @@ function Invoke-QemuAttempt([hashtable]$Attempt, [string]$QemuExe, $Firmware, [d
 
 # --- Main -------------------------------------------------------------------
 $exitCode = 1
+$overallDeadline = (Get-Date).AddMinutes($TimeoutMinutes)
 try {
     if (-not (Test-Path -LiteralPath $Iso)) { throw "ISO not found: $Iso" }
     $Iso = (Resolve-Path -LiteralPath $Iso).Path
@@ -340,10 +344,8 @@ try {
     & $qemu --version 2>&1 | ForEach-Object { Log "qemu-version: $_" }
     $firmware = Find-Firmware $qemu
     if ($firmware) { Log "UEFI firmware: $($firmware.Code)" } else { Log 'UEFI firmware not found; BIOS attempts only' }
-    $overallDeadline = (Get-Date).AddMinutes($TimeoutMinutes)
     $attempts = @()
     if ($firmware) {
-        $attempts += @{ Name = 'uefi-whpx'; Firmware = 'uefi'; Accel = 'whpx'; Minutes = 6 }
         $attempts += @{ Name = 'uefi-tcg'; Firmware = 'uefi'; Accel = 'tcg'; Minutes = 12 }
     }
     $attempts += @{ Name = 'bios-tcg'; Firmware = 'bios'; Accel = 'tcg'; Minutes = 12 }
