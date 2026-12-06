@@ -1,0 +1,41 @@
+# MICPE-Shell runtime files extracted from install.wim when missing from boot.wim.
+# Core startup needs only kernel32/user32/gdi32/advapi32; these cover delay-loaded
+# and dynamically loaded features (see MICPE-Shell 说明文档 “最小依赖文件”).
+/Windows/System32/combase.dll
+/Windows/System32/ole32.dll
+/Windows/System32/oleaut32.dll
+/Windows/System32/shell32.dll
+/Windows/System32/propsys.dll
+/Windows/System32/comctl32.dll
+/Windows/System32/uxtheme.dll
+/Windows/System32/msimg32.dll
+/Windows/System32/powrprof.dll
+/Windows/System32/pdh.dll
+/Windows/System32/psapi.dll
+/Windows/System32/version.dll
+/Windows/System32/iphlpapi.dll
+/Windows/System32/ws2_32.dll
+/Windows/System32/rasapi32.dll
+/Windows/System32/wininet.dll
+/Windows/System32/comdlg32.dll
+/Windows/System32/wevtapi.dll
+/Windows/System32/wintrust.dll
+/Windows/System32/setupapi.dll
+/Windows/System32/dxgi.dll
+/Windows/System32/DXCore.dll
+/Windows/System32/gdiplus.dll
+/Windows/System32/wlanapi.dll
+/Windows/System32/BluetoothAPIs.dll
+/Windows/System32/windowscodecs.dll
+/Windows/System32/mobilenetworking.dll
+/Windows/System32/onex.dll
+/Windows/System32/wfdsconmgr.dll
+/Windows/System32/mscms.dll
+/Windows/System32/imageres.dll
+/Windows/SystemResources/imageres.dll.mun
+/Windows/SystemResources/shell32.dll.mun
+/Windows/Fonts/SegUIVar.ttf
+/Windows/Fonts/segoeui.ttf
+/Windows/Fonts/SegoeIcons.ttf
+/Windows/Fonts/segmdl2.ttf
+/Windows/Fonts/msyh.ttc

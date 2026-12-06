@@ -1,0 +1,11 @@
+*.wim
+*.swm
+*.iso
+*.7z
+out/
+work/
+sources/
+WimBuilder2/
+*.zip
+*.dll
+*.exe

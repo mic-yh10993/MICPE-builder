@@ -1,0 +1,105 @@
+name: Build MICPE
+
+on:
+  workflow_dispatch:
+    inputs:
+      shell_tag:
+        description: MICPE-Shell release tag (latest = newest release)
+        default: latest
+      enable_dwm:
+        description: Enable DWM component
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download WimBuilder2 (tools + code reference)
+        shell: pwsh
+        run: |
+          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/slorelee/WimBuilder2/releases/latest' -Headers @{ 'User-Agent' = 'MICPE-builder' }
+          $asset = $rel.assets | Where-Object { $_.name -like 'WimBuilder2-Full*.7z' } | Select-Object -First 1
+          Write-Host "WimBuilder2 $($rel.tag_name): $($asset.name)"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile wb2.7z
+          7z x wb2.7z -owb2 -y | Out-Null
+          $dir = Get-ChildItem wb2 -Directory | Select-Object -First 1
+          "WB2=$($dir.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Download Win11 23H2 r3 base (boot.wim + install.wim + ISO media)
+        shell: pwsh
+        run: |
+          $tag = 'win11-23h2-22631.2428-zh-cn-professional-20261204-r3'
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/mic-yh10993/Win11-23H2-Image/releases/tags/$tag" -Headers @{ 'User-Agent' = 'MICPE-builder' }
+          New-Item -ItemType Directory -Force base | Out-Null
+          foreach ($name in @('boot.wim','install.wim.001','install.wim.002','install.wim.003','win11-23h2-22631.2428-zh-cn-professional.iso.001','win11-23h2-22631.2428-zh-cn-professional.iso.002','win11-23h2-22631.2428-zh-cn-professional.iso.003','win11-23h2-22631.2428-zh-cn-professional.iso.004','checksums.sha256')) {
+            $a = $rel.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
+            Invoke-WebRequest -Uri $a.browser_download_url -OutFile "base/$name"
+          }
+          cmd /c copy /b base\install.wim.001+base\install.wim.002+base\install.wim.003 base\install.wim | Out-Null
+          cmd /c copy /b base\win11-23h2-22631.2428-zh-cn-professional.iso.001+base\win11-23h2-22631.2428-zh-cn-professional.iso.002+base\win11-23h2-22631.2428-zh-cn-professional.iso.003+base\win11-23h2-22631.2428-zh-cn-professional.iso.004 base\win11.iso | Out-Null
+          $ih = (Get-FileHash base\install.wim -Algorithm SHA256).Hash.ToLowerInvariant()
+          $xh = (Get-FileHash base\win11.iso -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "install.wim sha256=$ih"
+          Write-Host "win11.iso sha256=$xh"
+          if ($ih -ne '3d0723a105066b91c4a5a1c2efda979a220659794b888a47d64a5ce1a9304972') { throw 'install.wim merged hash mismatch' }
+          if ($xh -ne '47e736bdefe9fbe8fa28f985d790ecadc57dee6a0776c85f23ef67677ecce4d6') { throw 'win11.iso merged hash mismatch' }
+          New-Item -ItemType Directory -Force media | Out-Null
+          7z x base\win11.iso -omedia boot efi bootmgr bootmgr.efi -y | Out-Null
+
+      - name: Build MICPE
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $dwm = if ('${{ inputs.enable_dwm }}' -eq 'false') { '-DisableDwm' } else { '' }
+          $tag = if ('${{ inputs.shell_tag }}') { '${{ inputs.shell_tag }}' } else { 'latest' }
+          .\Build-MICPE.ps1 -WimBuilder2Dir $env:WB2 -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out $dwm
+
+      - name: QEMU boot screenshot (best effort)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          choco install qemu -y --no-progress | Out-Null
+          $qemu = 'C:\Program Files\qemu\qemu-system-x86_64.exe'
+          if (Test-Path $qemu) {
+            $p = Start-Process $qemu -ArgumentList '-m','2048','-cdrom','out\MICPE.iso','-boot','d','-display','none','-monitor','tcp:127.0.0.1:5555,server,nowait' -PassThru
+            Start-Sleep -Seconds 90
+            $tcp = New-Object Net.Sockets.TcpClient('127.0.0.1', 5555)
+            $w = New-Object IO.StreamWriter($tcp.GetStream()); $w.AutoFlush = $true
+            $w.WriteLine('screendump out/qemu.ppm'); Start-Sleep -Seconds 3
+            $w.WriteLine('quit'); Start-Sleep -Seconds 2
+            if (-not $p.HasExited) { $p.Kill() }
+          }
+
+      - name: Split assets over 2 GiB
+        shell: pwsh
+        run: |
+          foreach ($f in @('out\boot.wim','out\MICPE.iso')) {
+            if ((Get-Item $f).Length -gt 2GB) {
+              $bytes = [IO.File]::ReadAllBytes($f); $i = 1
+              for ($o = 0; $o -lt $bytes.Length; $o += 1900MB) {
+                $n = [Math]::Min(1900MB, $bytes.Length - $o)
+                [IO.File]::WriteAllBytes("$f.$('{0:000}' -f $i)", $bytes[$o..($o + $n - 1)]); $i++
+              }
+              Remove-Item $f
+            }
+          }
+          Get-ChildItem out | Select-Object Name, Length
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "micpe-builder-$env:GITHUB_RUN_NUMBER"
+          $notes = Get-Content out\build.log -Raw
+          gh release create $tag (Get-ChildItem out -File | ForEach-Object FullName) --title "MICPE builder $tag" --notes $notes
