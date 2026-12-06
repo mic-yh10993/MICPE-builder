@@ -101,18 +101,16 @@ class Qmp:
     def mouse_click(self, x_frac, y_frac, double=False):
         x = int(x_frac * 32767)
         y = int(y_frac * 32767)
-        events = [
+        self.execute("input-send-event", {"events": [
             {"type": "abs", "data": {"axis": "x", "value": x}},
             {"type": "abs", "data": {"axis": "y", "value": y}},
-            {"type": "btn", "data": {"down": True, "button": "left"}},
-            {"type": "btn", "data": {"down": False, "button": "left"}},
-        ]
-        if double:
-            events += [
-                {"type": "btn", "data": {"down": True, "button": "left"}},
-                {"type": "btn", "data": {"down": False, "button": "left"}},
-            ]
-        return self.execute("input-send-event", {"events": events})
+        ]})
+        time.sleep(0.4)
+        for _ in range(2 if double else 1):
+            self.execute("input-send-event", {"events": [{"type": "btn", "data": {"down": True, "button": "left"}}]})
+            time.sleep(0.15)
+            self.execute("input-send-event", {"events": [{"type": "btn", "data": {"down": False, "button": "left"}}]})
+            time.sleep(0.25)
 
     def close(self):
         try:
@@ -252,48 +250,57 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             summary["screenshots"].append("start.png")
         result["start_changed"] = diff >= 2
         result["start_diff_pct"] = diff
-        # File window
+        # File window. A shot only counts as an explorer window when it differs
+        # from the desktop AND from the open Start menu (an open Start menu
+        # alone must not masquerade as a file window).
+        start_png = shot
+
+        def explorer_score(path):
+            if not path:
+                return 0.0, 0.0, False
+            d_desktop = image_tools.compare(str(desktop_png), str(path))["diff_pct"]
+            d_start = image_tools.compare(str(start_png), str(path))["diff_pct"] if start_png else 100.0
+            return d_desktop, d_start, (d_desktop >= 2 and d_start >= 5)
+
+        eshot = None
+        ediff = 0.0
+        accepted = False
         qmp.key_combo(["esc"])
         time.sleep(2)
-        qmp.key_combo(["meta_l", "e"])
-        time.sleep(8)
-        eshot = qmp.screendump(attempt_dir / "explorer-win-e.png")
-        ediff = image_tools.compare(str(desktop_png), str(eshot))["diff_pct"] if eshot else 0
-        log(f"explorer after Win+E diff_pct={ediff}")
-        if ediff < 2:
+        for label, fname in [("Win+E", "explorer-win-e.png"), ("second Win+E", "explorer-win-e2.png")]:
+            if accepted:
+                break
             qmp.key_combo(["meta_l", "e"])
             time.sleep(8)
-            eshot2 = qmp.screendump(attempt_dir / "explorer-win-e2.png")
-            ediff2 = image_tools.compare(str(desktop_png), str(eshot2))["diff_pct"] if eshot2 else 0
-            log(f"explorer after second Win+E diff_pct={ediff2}")
-            if ediff2 > ediff:
-                eshot, ediff = eshot2, ediff2
-        if ediff < 2:
+            cand = qmp.screendump(attempt_dir / fname)
+            d_desktop, d_start, ok = explorer_score(cand)
+            log(f"explorer after {label} diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
+            eshot, ediff = cand, d_desktop
+            accepted = ok
+        if not accepted:
             # Open File Explorer from the Start menu's pinned row.
             qmp.key_combo(["meta_l"])
             time.sleep(4)
             qmp.mouse_click(0.27, 0.39)
             time.sleep(8)
-            eshot3 = qmp.screendump(attempt_dir / "explorer-start-click.png")
-            ediff3 = image_tools.compare(str(desktop_png), str(eshot3))["diff_pct"] if eshot3 else 0
-            log(f"explorer after Start click diff_pct={ediff3}")
-            if ediff3 > ediff:
-                eshot, ediff = eshot3, ediff3
-        if ediff < 2:
+            cand = qmp.screendump(attempt_dir / "explorer-start-click.png")
+            d_desktop, d_start, ok = explorer_score(cand)
+            log(f"explorer after Start click diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
+            eshot, ediff, accepted = cand, d_desktop, ok
+        if not accepted:
             # Double-click the This PC desktop icon.
             qmp.key_combo(["esc"])
             time.sleep(2)
-            qmp.mouse_click(0.042, 0.072, double=True)
+            qmp.mouse_click(0.042, 0.045, double=True)
             time.sleep(8)
-            eshot4 = qmp.screendump(attempt_dir / "explorer-thispc-dblclick.png")
-            ediff4 = image_tools.compare(str(desktop_png), str(eshot4))["diff_pct"] if eshot4 else 0
-            log(f"explorer after This PC double-click diff_pct={ediff4}")
-            if ediff4 > ediff:
-                eshot, ediff = eshot4, ediff4
+            cand = qmp.screendump(attempt_dir / "explorer-thispc-dblclick.png")
+            d_desktop, d_start, ok = explorer_score(cand)
+            log(f"explorer after This PC double-click diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
+            eshot, ediff, accepted = cand, d_desktop, ok
         if eshot:
             shutil.copyfile(eshot, outdir / "explorer.png")
             summary["screenshots"].append("explorer.png")
-        result["explorer_changed"] = ediff >= 2
+        result["explorer_changed"] = accepted
         result["explorer_diff_pct"] = ediff
         return result
     except Exception as exc:  # noqa: BLE001 - evidence over elegance in CI
@@ -342,18 +349,20 @@ def main():
         result = run_attempt(name, firmware, iso, outdir, deadline, summary)
         summary["attempts"].append(result)
         (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
-        if result["desktop_candidate"] and result["start_changed"]:
+        if result["desktop_candidate"] and result["start_changed"] and result["explorer_changed"]:
             summary["desktop_candidate"] = True
             summary["start_changed"] = True
-            summary["explorer_changed"] = bool(result["explorer_changed"])
+            summary["explorer_changed"] = True
             exit_code = 0
-            log("QEMU verification passed the desktop+start gate")
+            log("QEMU verification passed the desktop+start+explorer gate")
             break
         if result["desktop_candidate"]:
             summary["desktop_candidate"] = True
-        log(f"attempt {name} did not pass the desktop+start gate")
+        if result["start_changed"]:
+            summary["start_changed"] = True
+        log(f"attempt {name} did not pass the desktop+start+explorer gate")
     if exit_code != 0:
-        summary["error"] = "QEMU screenshots did not prove desktop+taskbar+start; see summary.json and attempt frames"
+        summary["error"] = "QEMU screenshots did not prove desktop+taskbar+start+explorer; see summary.json and attempt frames"
     (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
     log(f"exit code {exit_code}")
     return exit_code
