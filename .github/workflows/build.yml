@@ -47,10 +47,14 @@ jobs:
           $tag = 'win11-23h2-22631.2428-zh-cn-professional-20261204-r3'
           $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/mic-yh10993/Win11-23H2-Image/releases/tags/$tag" -Headers @{ 'User-Agent' = 'MICPE-builder' }
           New-Item -ItemType Directory -Force base | Out-Null
-          foreach ($name in @('boot.wim','install.wim.001','install.wim.002','install.wim.003','win11-23h2-22631.2428-zh-cn-professional.iso.001','win11-23h2-22631.2428-zh-cn-professional.iso.002','win11-23h2-22631.2428-zh-cn-professional.iso.003','win11-23h2-22631.2428-zh-cn-professional.iso.004','checksums.sha256')) {
+          $names = @('boot.wim','install.wim.001','install.wim.002','install.wim.003','win11-23h2-22631.2428-zh-cn-professional.iso.001','win11-23h2-22631.2428-zh-cn-professional.iso.002','win11-23h2-22631.2428-zh-cn-professional.iso.003','win11-23h2-22631.2428-zh-cn-professional.iso.004','checksums.sha256')
+          $jobs = foreach ($name in $names) {
             $a = $rel.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
-            Invoke-WebRequest -Uri $a.browser_download_url -OutFile "base/$name"
+            Start-Job -ScriptBlock { param($url, $out) Invoke-WebRequest -Uri $url -OutFile $out } -ArgumentList $a.browser_download_url, "base/$name"
           }
+          $jobs | Wait-Job | Out-Null
+          foreach ($j in $jobs) { if ($j.State -ne 'Completed') { throw "base download job failed: $($j.State)" } }
+          foreach ($name in $names) { if (-not (Test-Path "base/$name")) { throw "base asset missing after download: $name" } }
           cmd /c copy /b base\install.wim.001+base\install.wim.002+base\install.wim.003 base\install.wim | Out-Null
           cmd /c copy /b base\win11-23h2-22631.2428-zh-cn-professional.iso.001+base\win11-23h2-22631.2428-zh-cn-professional.iso.002+base\win11-23h2-22631.2428-zh-cn-professional.iso.003+base\win11-23h2-22631.2428-zh-cn-professional.iso.004 base\win11.iso | Out-Null
           $ih = (Get-FileHash base\install.wim -Algorithm SHA256).Hash.ToLowerInvariant()
