@@ -78,13 +78,23 @@ jobs:
           choco install qemu -y --no-progress | Out-Null
           $qemu = 'C:\Program Files\qemu\qemu-system-x86_64.exe'
           if (Test-Path $qemu) {
-            $p = Start-Process $qemu -ArgumentList '-m','2048','-cdrom','out\MICPE.iso','-boot','d','-display','none','-monitor','tcp:127.0.0.1:5555,server,nowait' -PassThru
+            $iso = (Resolve-Path out\MICPE.iso).Path
+            $ppm = ((Resolve-Path out).Path + '/qemu.ppm') -replace '\\', '/'
+            $p = Start-Process $qemu -ArgumentList '-m','2048','-cdrom',$iso,'-boot','d','-display','none','-no-reboot','-monitor','tcp:127.0.0.1:5555,server,nowait' -PassThru -RedirectStandardError out\qemu.err -RedirectStandardOutput out\qemu.out
             Start-Sleep -Seconds 150
-            $tcp = New-Object Net.Sockets.TcpClient('127.0.0.1', 5555)
-            $w = New-Object IO.StreamWriter($tcp.GetStream()); $w.AutoFlush = $true
-            $w.WriteLine('screendump out/qemu.ppm'); Start-Sleep -Seconds 3
-            $w.WriteLine('quit'); Start-Sleep -Seconds 2
+            if ($p.HasExited) { Write-Host "qemu exited early with $($p.ExitCode)"; Get-Content out\qemu.err -ErrorAction SilentlyContinue; Get-Content out\qemu.out -ErrorAction SilentlyContinue }
+            $tcp = $null
+            foreach ($i in 1..30) {
+              if ($p.HasExited) { break }
+              try { $tcp = New-Object Net.Sockets.TcpClient('127.0.0.1', 5555); break } catch { Start-Sleep -Seconds 2 }
+            }
+            if ($tcp) {
+              $w = New-Object IO.StreamWriter($tcp.GetStream()); $w.AutoFlush = $true
+              $w.WriteLine("screendump $ppm"); Start-Sleep -Seconds 3
+              $w.WriteLine('quit'); Start-Sleep -Seconds 2
+            }
             if (-not $p.HasExited) { $p.Kill() }
+            if (Test-Path out\qemu.ppm) { Write-Host "qemu.ppm: $((Get-Item out\qemu.ppm).Length) bytes" } else { Write-Host 'no qemu.ppm produced'; Get-Content out\qemu.err -ErrorAction SilentlyContinue }
           }
 
       - name: Split assets over 2 GiB
