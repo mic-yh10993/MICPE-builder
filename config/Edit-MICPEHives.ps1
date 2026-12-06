@@ -14,8 +14,20 @@ function Invoke-Reg {
 function Edit-Hive {
     param([string]$Name, [string]$Mount, [scriptblock]$Edit)
     $file = Join-Path $HiveFolder $Name
+    $item = Get-Item -LiteralPath $file
+    if ($item.IsReadOnly) { $item.IsReadOnly = $false }
     Invoke-Reg @('load', $Mount, $file)
-    try { & $Edit $Mount } finally { Invoke-Reg @('unload', $Mount) }
+    try { & $Edit $Mount } finally {
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        $unloaded = $false
+        foreach ($attempt in 1..5) {
+            & reg.exe unload $Mount | Out-Null
+            if ($LASTEXITCODE -eq 0) { $unloaded = $true; break }
+            Start-Sleep -Seconds 2
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        }
+        if (-not $unloaded) { throw "reg.exe unload $Mount failed with $LASTEXITCODE" }
+    }
 }
 
 Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
