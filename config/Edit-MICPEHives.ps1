@@ -57,9 +57,12 @@ function Copy-InstallKey {
             }
             $dest.Dispose()
         }
-        Copy-KeyRecursive $srcRoot "$destMountName\$DestKey"
-        $srcRoot.Dispose()
-        Write-Host "copied install key $SourceKey -> $DestKey"
+        try {
+            Copy-KeyRecursive $srcRoot "$destMountName\$DestKey"
+            Write-Host "copied install key $SourceKey -> $DestKey"
+        } catch {
+            Write-Host "install key $SourceKey copy failed: $($_.Exception.Message); skipping"
+        } finally { $srcRoot.Dispose() }
     } finally {
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
         foreach ($attempt in 1..5) {
