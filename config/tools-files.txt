@@ -1,0 +1,5 @@
+# Small CLI tools the QEMU acceptance test needs inside the PE (all present in
+# install.wim System32; the ADK WinPE base lacks them, so run 25's
+# "sc query audiosrv" died with "'sc' 不是内部或外部命令").
+/Windows/System32/sc.exe
+/Windows/System32/tasklist.exe

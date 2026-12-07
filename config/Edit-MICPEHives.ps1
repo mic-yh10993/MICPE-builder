@@ -88,6 +88,16 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     New-Item -Path "Registry::$m\Setup\AllowStart\CoreMessagingRegistrar" -Force | Out-Null
     $env = "Registry::$m\$cs\Control\Session Manager\Environment"
     New-ItemProperty -Path $env -Name 'LOCALAPPDATA' -Value '%SystemRoot%\Temp\MICPE-Local' -PropertyType ExpandString -Force | Out-Null
+    # Office on PATH so Win+R / cmd can launch it by exe name (winword etc.).
+    $officeDir = 'X:\Program Files\Office2016\Office16'
+    $curPath = (Get-ItemProperty -Path $env -Name 'Path' -ErrorAction SilentlyContinue).Path
+    if ($curPath -and $curPath -notlike "*$officeDir*") {
+        New-ItemProperty -Path $env -Name 'Path' -Value "$curPath;$officeDir" -PropertyType ExpandString -Force | Out-Null
+        Write-Host 'PATH extended with Office16 dir'
+    } elseif (-not $curPath) {
+        New-ItemProperty -Path $env -Name 'Path' -Value $officeDir -PropertyType ExpandString -Force | Out-Null
+        Write-Host 'PATH set to Office16 dir (was empty)'
+    }
     # PnP driver database so added DriverStore packages (HDA audio, e1000 NIC) bind.
     Copy-InstallKey 'SYSTEM' 'DriverDatabase' $m 'DriverDatabase'
     # Audio + network services.
@@ -102,6 +112,42 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     $netprofmPath = "Registry::$m\$cs\Services\netprofm"
     if (Test-Path -Path $netprofmPath) { New-ItemProperty -Path $netprofmPath -Name 'Start' -Value 2 -PropertyType DWord -Force | Out-Null }
     New-Item -Path "Registry::$m\Setup\AllowStart\netprofm" -Force | Out-Null
+    # Microsoft Pinyin: mirror WimBuilder2's SYSTEM-hive IME keys (Ime_zh-CN.bat
+    # :UDPATE_IME_REGISTY Tmp_System). The PE runs as SYSTEM; the DEFAULT-hive
+    # copy alone did not activate the TIP in the run-25 QEMU test (typing
+    # stayed Latin, no candidate window).
+    $pinyinClsidSys = '{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}'
+    $pinyinProfileSys = '{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'
+    $assemblySys = '{34745C63-B2F0-4784-8B67-5E12C8701A31}'
+    $preloadSys = "Registry::$m\Keyboard Layout\Preload"
+    New-Item -Path $preloadSys -Force | Out-Null
+    New-ItemProperty -Path $preloadSys -Name '1' -Value '00000804' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $preloadSys -Name '2' -Value '00000409' -PropertyType String -Force | Out-Null
+    $asm804Sys = "Registry::$m\Software\Microsoft\CTF\Assemblies\0x00000804\$assemblySys"
+    New-Item -Path $asm804Sys -Force | Out-Null
+    New-ItemProperty -Path $asm804Sys -Name 'Default' -Value $pinyinClsidSys -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $asm804Sys -Name 'Profile' -Value $pinyinProfileSys -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $asm804Sys -Name 'KeyboardLayout' -Value 0x8040804 -PropertyType DWord -Force | Out-Null
+    $asm409Sys = "Registry::$m\Software\Microsoft\CTF\Assemblies\0x00000409\$assemblySys"
+    New-Item -Path $asm409Sys -Force | Out-Null
+    New-ItemProperty -Path $asm409Sys -Name 'Default' -Value '{00000000-0000-0000-0000-000000000000}' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $asm409Sys -Name 'Profile' -Value '{00000000-0000-0000-0000-000000000000}' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $asm409Sys -Name 'KeyboardLayout' -Value 0x4090409 -PropertyType DWord -Force | Out-Null
+    $sort804Sys = "Registry::$m\Software\Microsoft\CTF\SortOrder\AssemblyItem\0x00000804\$assemblySys\00000000"
+    New-Item -Path $sort804Sys -Force | Out-Null
+    New-ItemProperty -Path $sort804Sys -Name 'CLSID' -Value $pinyinClsidSys -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $sort804Sys -Name 'Profile' -Value $pinyinProfileSys -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $sort804Sys -Name 'KeyboardLayout' -Value 0 -PropertyType DWord -Force | Out-Null
+    $langSys = "Registry::$m\Software\Microsoft\CTF\SortOrder\Language"
+    New-Item -Path $langSys -Force | Out-Null
+    New-ItemProperty -Path $langSys -Name '00000000' -Value '00000804' -PropertyType String -Force | Out-Null
+    $hiddenSys = "Registry::$m\Software\Microsoft\CTF\HiddenDummyLayouts"
+    New-Item -Path $hiddenSys -Force | Out-Null
+    New-ItemProperty -Path $hiddenSys -Name '00000804' -Value '00000804' -PropertyType String -Force | Out-Null
+    $tipSys = "Registry::$m\Software\Microsoft\CTF\TIP\$pinyinClsidSys\LanguageProfile\0x00000804\$pinyinProfileSys"
+    New-Item -Path $tipSys -Force | Out-Null
+    New-ItemProperty -Path $tipSys -Name 'Enable' -Value 1 -PropertyType DWord -Force | Out-Null
+    Write-Host 'IME SYSTEM-hive CTF keys mirrored (WimBuilder2 parity)'
 }
 
 Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
@@ -143,6 +189,16 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     Copy-InstallKey 'SOFTWARE' 'Microsoft\InputMethod' $m 'Microsoft\InputMethod'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\FuzzyDS' $m 'Microsoft\FuzzyDS'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Input' $m 'Microsoft\Input'
+    # Previous-version Microsoft Pinyin (all-users policy): the modern
+    # candidate window is a XAML window hosted by TextInputHost, which needs
+    # DWM composition; with DWM off the classic candidate window (plain Win32,
+    # no DWM needed) is the one that can actually appear. Registry value per
+    # Microsoft Q&A: Policies\Microsoft\InputMethod\Settings\CHS\
+    # ConfigureImeVersion (DWORD): 0 = new version, 1 = previous version.
+    $imePolicy = "Registry::$m\Policies\Microsoft\InputMethod\Settings\CHS"
+    New-Item -Path $imePolicy -Force | Out-Null
+    New-ItemProperty -Path $imePolicy -Name 'ConfigureImeVersion' -Value 1 -PropertyType DWord -Force | Out-Null
+    Write-Host 'IME: ConfigureImeVersion=1 (previous-version Pinyin, classic candidate window)'
     # Audio endpoint registration (WimBuilder2 03-Audio parity).
     Copy-InstallKey 'SOFTWARE' 'Classes\AudioEngine' $m 'Classes\AudioEngine'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\Audio' $m 'Microsoft\Windows\CurrentVersion\Audio'
@@ -199,7 +255,15 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     New-ItemProperty -Path $tip -Name 'Enable' -Value 1 -PropertyType DWord -Force | Out-Null
     $chs = "Registry::$m\Software\Microsoft\InputMethod\Settings\CHS"
     New-Item -Path $chs -Force | Out-Null
-    New-ItemProperty -Path $chs -Name 'Default Mode' -Value 1 -PropertyType DWord -Force | Out-Null
+    # Default Mode for CHS IMEs (WimBuilder2 Ime_zh-CN.bat): 0 = Chinese,
+    # 1 = English. Run 25 shipped 1, so Pinyin started in English mode and
+    # typing "nihao" stayed Latin with no candidate window. Stock zh-CN
+    # Windows defaults to Chinese mode (0).
+    New-ItemProperty -Path $chs -Name 'Default Mode' -Value 0 -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $chs -Name 'EnableUMode' -Value 1 -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $chs -Name 'EnableVMode' -Value 1 -PropertyType DWord -Force | Out-Null
+    $imePolicyUser = "Registry::$m\Software\Policies\Microsoft\InputMethod\Settings\CHS"
+    New-Item -Path $imePolicyUser -Force | Out-Null
+    New-ItemProperty -Path $imePolicyUser -Name 'ConfigureImeVersion' -Value 1 -PropertyType DWord -Force | Out-Null
+    Write-Host 'IME: Default Mode=0 (Chinese), ConfigureImeVersion=1 (previous-version Pinyin)'
 }

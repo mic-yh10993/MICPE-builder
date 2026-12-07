@@ -123,6 +123,25 @@ def log(msg):
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
+# QMP qcodes are lowercase; the old inline typer silently dropped uppercase
+# letters (run 25 typed "udionpointuilder" for AudioEndpointBuilder). All
+# command text passed here must be lowercase (cmd/service names are
+# case-insensitive, so this loses nothing).
+_TYPE_MAP = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot",
+             '"': "shift-apostrophe", "/": "slash", "=": "equal",
+             ":": "shift-semicolon"}
+
+
+def type_text(qmp, text):
+    for ch in text:
+        code = _TYPE_MAP.get(ch, ch)
+        if code.startswith("shift-"):
+            qmp.key_combo(["shift", code.split("-", 1)[1]])
+        else:
+            qmp.key_combo([code])
+        time.sleep(0.15)
+
+
 def desktop_candidate(m):
     return (
         m["width"] >= 640
@@ -322,24 +341,36 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(2)
         except Exception as exc:  # noqa: BLE001
             log(f"ime frame attempt failed: {exc!r}")
-        # Office evidence: search for Word from Start. Recorded, not gated.
+        # Office evidence: launch Word from Run (Office16 is on the system
+        # PATH) and capture the real application window. Recorded, not gated.
+        # The old Start-search step never opened Start (toggle-state race
+        # after the IME step) and its screenshot was pixel-identical to the
+        # explorer frame, proving nothing.
         try:
-            qmp.key_combo(["meta_l"])
-            time.sleep(4)
-            for ch in "word":
-                qmp.key_combo([ch])
-                time.sleep(0.6)
+            qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
-            office_shot = qmp.screendump(attempt_dir / "office-search.png")
+            for ch in "winword":
+                qmp.key_combo([ch])
+                time.sleep(0.4)
+            qmp.key_combo(["ret"])
+            time.sleep(25)
+            office_shot = qmp.screendump(attempt_dir / "office.png")
             if office_shot:
                 shutil.copyfile(office_shot, outdir / "office.png")
                 summary["screenshots"].append("office.png")
                 result["office_frame"] = True
+            time.sleep(15)
+            office_settled = qmp.screendump(attempt_dir / "office-settled.png")
+            if office_settled:
+                shutil.copyfile(office_settled, outdir / "office.png")
         except Exception as exc:  # noqa: BLE001
-            log(f"office frame attempt failed: {exc!r}")
-            # IME shell evidence: open Notepad, type pinyin, capture the
+            log(f"office launch attempt failed: {exc!r}")
+        # IME shell evidence: open Notepad, type pinyin, capture the
         # candidate window, commit with Space, capture the committed text.
         # The IME only counts as working when Chinese text lands on screen.
+        # Phase 2 (diagnostic): select all, delete, press Shift once to flip
+        # CN/EN mode, retype, capture again — this tells a stuck-English-mode
+        # failure apart from a TIP that never loaded.
         try:
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
@@ -364,9 +395,35 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(commit_shot, outdir / "ime-committed.png")
                 summary["screenshots"].append("ime-committed.png")
                 result["ime_committed_frame"] = True
+            qmp.key_combo(["ctrl", "a"])
+            time.sleep(1)
+            qmp.key_combo(["delete"])
+            time.sleep(1)
+            qmp.key_combo(["shift"])
+            time.sleep(2)
+            for ch in "nihao":
+                qmp.key_combo([ch])
+                time.sleep(0.7)
+            time.sleep(3)
+            cand2 = qmp.screendump(attempt_dir / "ime-candidate-shift.png")
+            if cand2:
+                shutil.copyfile(cand2, outdir / "ime-candidate-shift.png")
+                summary["screenshots"].append("ime-candidate-shift.png")
+                result["ime_candidate_shift_frame"] = True
+            qmp.key_combo(["spc"])
+            time.sleep(2)
+            commit2 = qmp.screendump(attempt_dir / "ime-committed-shift.png")
+            if commit2:
+                shutil.copyfile(commit2, outdir / "ime-committed-shift.png")
+                summary["screenshots"].append("ime-committed-shift.png")
+                result["ime_committed_shift_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"ime notepad attempt failed: {exc!r}")
-        # Network + audio evidence: ipconfig and audio service state in cmd.
+        # Network + audio evidence. All lowercase (see type_text): the old
+        # inline typer dropped uppercase letters and sc.exe did not exist in
+        # the PE at all. Audio: sc query state, a start attempt, then the
+        # state again, plus a ctfmon process check — one screenshot of the
+        # tail of the output. SndVol is the audio-endpoint / volume proof.
         try:
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
@@ -375,14 +432,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
             time.sleep(5)
-            cmdline = "ipconfig & sc query audiosrv & sc query AudioEndpointBuilder & ping -n 1 10.0.2.2"
-            for ch in cmdline:
-                code = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot"}.get(ch, ch)
-                if code.startswith("shift-"):
-                    qmp.key_combo(["shift", code.split("-")[1]])
-                else:
-                    qmp.key_combo([code])
-                time.sleep(0.15)
+            type_text(qmp, "ipconfig & ping -n 1 10.0.2.2")
             qmp.key_combo(["ret"])
             time.sleep(12)
             net_shot = qmp.screendump(attempt_dir / "netaudio.png")
@@ -390,8 +440,37 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(net_shot, outdir / "netaudio.png")
                 summary["screenshots"].append("netaudio.png")
                 result["netaudio_frame"] = True
+            type_text(qmp, "cls")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            type_text(qmp, "sc query audiosrv & sc query audioendpointbuilder & sc start audiosrv & sc query audiosrv")
+            qmp.key_combo(["ret"])
+            time.sleep(10)
+            type_text(qmp, 'tasklist /fi "imagename eq ctfmon.exe"')
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            audio_shot = qmp.screendump(attempt_dir / "audio.png")
+            if audio_shot:
+                shutil.copyfile(audio_shot, outdir / "audio.png")
+                summary["screenshots"].append("audio.png")
+                result["audio_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"netaudio attempt failed: {exc!r}")
+        try:
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(3)
+            for ch in "sndvol":
+                qmp.key_combo([ch])
+                time.sleep(0.4)
+            qmp.key_combo(["ret"])
+            time.sleep(8)
+            vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
+            if vol_shot:
+                shutil.copyfile(vol_shot, outdir / "sndvol.png")
+                summary["screenshots"].append("sndvol.png")
+                result["sndvol_frame"] = True
+        except Exception as exc:  # noqa: BLE001
+            log(f"sndvol attempt failed: {exc!r}")
         return result
     except Exception as exc:  # noqa: BLE001 - evidence over elegance in CI
         result["error"] = repr(exc)

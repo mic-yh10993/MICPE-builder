@@ -149,7 +149,7 @@ jobs:
           tag="micpe-builder-${GITHUB_RUN_NUMBER}"
           mkdir -p release
           cp image/boot.wim image/MICPE.iso image/build.log image/SHA256SUMS.txt release/
-          for f in desktop start explorer ime office ime-candidate ime-committed netaudio; do
+          for f in desktop start explorer ime office ime-candidate ime-committed ime-candidate-shift ime-committed-shift netaudio audio sndvol; do
             if [ -f "qemu-verify/${f}.png" ]; then cp "qemu-verify/${f}.png" "release/qemu-${f}.png"; fi
           done
           cp qemu-verify/summary.json release/qemu-summary.json

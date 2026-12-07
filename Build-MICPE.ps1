@@ -157,6 +157,9 @@ Get-Content -LiteralPath (Join-Path $config 'ime-files.txt') |
 Get-Content -LiteralPath (Join-Path $config 'audio-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
+Get-Content -LiteralPath (Join-Path $config 'tools-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { $want.Add($_) }
 $sourcePaths = @($want | Select-Object -Unique | Where-Object { -not (Test-InBase $_) })
 # wimlib extract fails hard on a missing path; keep only paths present in install.wim.
 $installPaths = & $wimlib dir $InstallWim "$installIndex"
@@ -262,7 +265,10 @@ foreach ($app in @(@('Word', 'WINWORD.EXE'), @('Excel', 'EXCEL.EXE'), @('PowerPo
     $lnk.WorkingDirectory = 'X:\Program Files\Office2016\Office16'
     $lnk.Save()
 }
-Log 'Office Start-menu shortcuts created (Word/Excel/PowerPoint)'
+foreach ($lnkName in @('Word.lnk', 'Excel.lnk', 'PowerPoint.lnk')) {
+    if (-not (Test-Path (Join-Path $startMenu $lnkName))) { throw "Office Start-menu shortcut missing: $lnkName" }
+}
+Log 'Office Start-menu shortcuts verified (Word/Excel/PowerPoint)'
 
 # --- Offline hive edits ---
 $hiveFolder = Join-Path $system32 'config'
@@ -312,6 +318,8 @@ $required = @(
     '\Windows\System32\taskmgr.exe',
     '\Windows\System32\Ctfmon.exe',
     '\Windows\System32\msctf.dll',
+    '\Windows\System32\sc.exe',
+    '\Windows\System32\tasklist.exe',
     '\Windows\InputMethod\CHS\ChsPinyin.lex',
     '\Program Files\Office2016\Office16\WINWORD.EXE',
     '\Program Files\Office2016\Office16\EXCEL.EXE',
