@@ -121,18 +121,20 @@ New-Item -ItemType Directory -Force -Path (Join-Path $components 'config') | Out
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'Windows\Temp\MICPE-Local') | Out-Null
 
 # --- Native WinPE startup chain: winpeshl.ini [LaunchApps] runs wpeinit,
-# then cmd /c startnet.cmd, which starts ctfmon and launches the shell in
-# the foreground. No PECMD anywhere in this build anymore. The shell
+# then cmd /c startnet.cmd, which starts ctfmon and launches the shell
+# detached (`start "" ...`), then ends so its console closes and leaves the
+# desktop uncovered. No PECMD anywhere in this build anymore. The shell
 # release's own PECMD.ini / startnet.cmd fragments are NOT used: the
 # release's PECMD.ini only carried IFEX hard-call links + SHEL (both
 # superseded: hard links are created below, SHEL is replaced by the
-# foreground launch in config/startnet.cmd). ---
+# detached launch in config/startnet.cmd). ---
 Copy-Item -LiteralPath (Join-Path $config 'winpeshl.ini') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'startnet.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'branding') -Destination (Join-Path $system32 'MICPE\Branding') -Recurse
 $startnetText = Get-Content -LiteralPath (Join-Path $system32 'startnet.cmd') -Raw
 if ($startnetText -notmatch 'MICPE-Shell\.exe') { throw 'startnet.cmd assertion failed: MICPE-Shell.exe launch line missing' }
-Log 'Native startup chain staged: winpeshl.ini + startnet.cmd (shell launched in foreground)'
+if ($startnetText -notmatch 'start\s+""\s+"%WinDir%\\System32\\MICPE\\MICPE-Shell\\MICPE-Shell\.exe"') { throw 'startnet.cmd assertion failed: shell must be launched detached (start "" ...) so the startnet console closes' }
+Log 'Native startup chain staged: winpeshl.ini + startnet.cmd (shell launched detached; startnet console closes)'
 
 # --- Base / install WIM inspection ---
 $basePaths = & $wimlib dir $BaseBootWim 1

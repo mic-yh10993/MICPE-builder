@@ -18,10 +18,15 @@ rem hard-call links + SHEL), and the shell draws its own desktop icons;
 rem Office Start-menu .lnk files are baked into the image at build time
 rem (Build-MICPE.ps1), so no shortcut generation is needed here.
 rem
-rem Shell exit semantics: the shell is started in the foreground, so this
-rem script waits for it. When the shell exits, startnet.cmd ends and WinPE
-rem restarts, matching PECMD SHEL semantics. (Exit path not yet verified
-rem in QEMU; the QEMU gate only proves startup.)
+rem Shell launch semantics: the shell is started detached (`start "" ...`),
+rem so this script does NOT wait for it. When startnet.cmd ends, the
+rem cmd /c console exits and closes, leaving the desktop uncovered; the
+rem shell and ctfmon keep running as independent processes (winpeshl's
+rem LaunchApps only waits for startnet.cmd itself, not for processes it
+rem detached). Shell-exit behaviour is unverified either way -- the old
+rem foreground claim (shell exit ends startnet.cmd and WinPE restarts,
+rem PECMD SHEL semantics) was never proven in QEMU; this chain no longer
+rem ties WinPE lifetime to the shell.
 echo MICPE startnet: %DATE% %TIME% > "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
 if not exist "%WinDir%\System32\MICPE\MICPE-Shell\MICPE-Shell.exe" (
@@ -30,7 +35,7 @@ if not exist "%WinDir%\System32\MICPE\MICPE-Shell\MICPE-Shell.exe" (
   cmd.exe
   goto :EOF
 )
-echo MICPE startnet: launching MICPE-Shell.exe >> "%WinDir%\Temp\MICPE-startnet.log"
-"%WinDir%\System32\MICPE\MICPE-Shell\MICPE-Shell.exe"
-echo MICPE startnet: shell exited with errorlevel %ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
+echo MICPE startnet: launching MICPE-Shell.exe detached >> "%WinDir%\Temp\MICPE-startnet.log"
+start "" "%WinDir%\System32\MICPE\MICPE-Shell\MICPE-Shell.exe"
+echo MICPE startnet: shell launched detached; startnet.cmd ends, console closes >> "%WinDir%\Temp\MICPE-startnet.log"
 :EOF
