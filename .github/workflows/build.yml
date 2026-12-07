@@ -7,9 +7,9 @@ on:
         description: MICPE-Shell release tag (latest = newest release)
         default: latest
       enable_dwm:
-        description: Enable DWM component (default on; only uncheck to fall back)
+        description: Enable DWM component (default off; only check to enable)
         type: boolean
-        default: true
+        default: false
   push:
     branches: [main]
 
@@ -72,9 +72,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = if ('${{ inputs.shell_tag }}') { '${{ inputs.shell_tag }}' } else { 'latest' }
-          # DWM is integrated by default; only an explicit workflow_dispatch
-          # opt-out disables it (push runs have no input and keep DWM on).
-          if ('${{ inputs.enable_dwm }}' -eq 'false') {
+          # DWM is off by default (single-variable test vs run 47694344404);
+          # only an explicit workflow_dispatch with enable_dwm=true turns it
+          # on. Push runs have no input and keep DWM off (builder-21 state).
+          if ('${{ inputs.enable_dwm }}' -eq 'false' -or '${{ github.event_name }}' -eq 'push') {
             .\Build-MICPE.ps1 -WimBuilder2Dir $env:WB2 -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out -DisableDwm
           } else {
             .\Build-MICPE.ps1 -WimBuilder2Dir $env:WB2 -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out
