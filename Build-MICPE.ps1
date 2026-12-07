@@ -18,11 +18,21 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $EnableDwm = -not $DisableDwm
-# DIAG-45: skip the whole WOW64 file extraction (BSOD bisect 5). The full
-# content-hash diff of run26 (boots) vs run44 (BSOD 0xC000021A) proved the
-# only unexplained file difference is the 88 WOW64 files; every other file
-# is byte-identical, the hive diffs are fully explained, and the ISO/BCD
-# is identical. Revert with the flag.
+# WOW64 files are EXCLUDED (was DIAG-45, now a proven root-cause decision).
+# Run 47 (head 0324ed4) proved it by single-variable bisect against run 44:
+# the only code difference was skipping these 88 files (83 SysWOW64 32-bit
+# DLLs + wow64.dll/wow64cpu.dll/wow64win.dll in System32 + WinSxS x86
+# comctl32), and the 0xC000021A BSOD that killed runs 39-44 on both UEFI
+# and BIOS disappeared -- run 47 boots cleanly to a cmd prompt on both.
+# Every other candidate was exonerated first (hive copies, start chain,
+# shell, wimlib/oscdimg, ISO/BCD; all boot-critical binaries byte-identical
+# between the booting builder-26 image and the BSOD image). The precise
+# in-kernel mechanism (which WOW64 file, or which missing registry key it
+# trips over) is NOT yet proven -- kernel debugging would be needed for that.
+# Consequence, flagged openly: 32-bit Office 2016 cannot run without WOW64
+# (Word fails with "此应用无法在你的电脑上运行", as in builder-26), so the
+# Office/WOW64 problem needs its own fix; do NOT silently re-enable this
+# list. To re-enable, set this to $false AND re-add the $required entries.
 $script:DiagSkipWow64 = $true
 $root = $PSScriptRoot
 $config = Join-Path $root 'config'
@@ -121,9 +131,7 @@ Copy-Item -LiteralPath (Join-Path $config 'winpeshl.ini') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'startnet.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'branding') -Destination (Join-Path $system32 'MICPE\Branding') -Recurse
 $startnetText = Get-Content -LiteralPath (Join-Path $system32 'startnet.cmd') -Raw
-# DIAG-42: the diagnostic startnet.cmd (cmd-only, no shell) carries the
-# DIAG-42 marker instead of the shell launch line; revert with it.
-if (($startnetText -notmatch 'MICPE-Shell\.exe') -and ($startnetText -notmatch 'DIAG-42')) { throw 'startnet.cmd assertion failed: MICPE-Shell.exe launch line missing' }
+if ($startnetText -notmatch 'MICPE-Shell\.exe') { throw 'startnet.cmd assertion failed: MICPE-Shell.exe launch line missing' }
 Log 'Native startup chain staged: winpeshl.ini + startnet.cmd (shell launched in foreground)'
 
 # --- Base / install WIM inspection ---
@@ -167,13 +175,13 @@ Get-Content -LiteralPath (Join-Path $config 'shell-deps.txt') |
 Get-Content -LiteralPath (Join-Path $config 'ime-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
-# DIAG-45: skip the whole WOW64 file list (BSOD bisect 5); revert with it.
+# WOW64 file list is excluded (proven BSOD cause, run 47); see the flag above.
 if (-not $script:DiagSkipWow64) {
     Get-Content -LiteralPath (Join-Path $config 'wow64-files.txt') |
         Where-Object { $_ -and -not $_.StartsWith('#') } |
         ForEach-Object { $want.Add($_) }
 } else {
-    Log 'DIAG-45: WOW64 file extraction skipped (wow64-files.txt not read)'
+    Log 'WOW64 file extraction skipped (wow64-files.txt not read; proven BSOD cause)'
 }
 Get-Content -LiteralPath (Join-Path $config 'audio-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
@@ -228,8 +236,8 @@ if ($sourcePaths.Count -gt 0) {
 $vcDlls = @('vcruntime140.dll', 'msvcp140.dll')
 $syswow64 = Join-Path $overlay 'Windows\SysWOW64'
 $missingVc = @($vcDlls | Where-Object { -not (Test-Path (Join-Path $syswow64 $_)) })
-# DIAG-45: the VC fallback also writes into SysWOW64, so it is skipped
-# together with the WOW64 extraction; revert with the flag.
+# The VC fallback also writes into SysWOW64, so it stays skipped together
+# with the WOW64 exclusion (see the flag above).
 if (-not $script:DiagSkipWow64 -and $missingVc.Count -gt 0) {
     Log "VC runtime missing from install.wim: $($missingVc -join ', '); downloading official vc_redist.x86.exe"
     $vcExe = Join-Path $work 'vc_redist.x86.exe'
@@ -289,7 +297,7 @@ if (-not $script:DiagSkipWow64 -and $missingVc.Count -gt 0) {
 } elseif (-not $script:DiagSkipWow64) {
     Log 'VC runtime x86 present from install.wim (vcruntime140/msvcp140)'
 } else {
-    Log 'DIAG-45: WOW64 skipped, VC runtime fallback not run'
+    Log 'WOW64 excluded, VC runtime fallback not run'
 }
 
 # InputService refuses to run under MiniNT (WinPE); WimBuilder2's IME
@@ -481,7 +489,7 @@ $required = @(
     '\Windows\System32\sc.exe',
     '\Windows\System32\tasklist.exe',
     # NOTE: the WOW64 $required entries live in the conditional block below
-    # (DIAG-45); do not re-add them here.
+    # (excluded: proven BSOD cause); do not re-add them here.
     # NOTE: api-ms-win-crt-runtime-l1-1-0.dll is deliberately NOT asserted.
     # It is an API-set forwarder: the loader resolves the api-ms-win-crt-*
     # contract through the API-set schema to ucrtbase.dll (already asserted
@@ -498,8 +506,8 @@ $required = @(
     '\Program Files\Office2016\Office16\EXCEL.EXE',
     '\Program Files\Office2016\Office16\POWERPNT.EXE'
 )
-# DIAG-45: WOW64 file assertions only when the WOW64 extraction runs;
-# revert with the skip flag.
+# WOW64 file assertions only when the WOW64 exclusion is lifted;
+# see the flag above.
 if (-not $script:DiagSkipWow64) {
     $required += @(
         '\Windows\System32\wow64.dll',
@@ -531,9 +539,7 @@ $missing = @($required | Where-Object { $finalPaths -notcontains $_ })
 if ($missing.Count -gt 0) { throw "boot.wim assertion failed, missing: $($missing -join ', ')" }
 Log "boot.wim file assertions passed ($($required.Count) paths)"
 $winpeshlFinal = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
-# DIAG-43: the diagnostic winpeshl.ini (cmd-only) carries the DIAG-43
-# marker instead of wpeinit+startnet entries; revert with it.
-if (($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'startnet\.cmd') -and ($winpeshlFinal -notmatch 'DIAG-43')) { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + startnet.cmd LaunchApps entries' }
+if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + startnet.cmd LaunchApps entries' }
 Log 'winpeshl.ini assertion passed (wpeinit + startnet.cmd)'
 
 # --- ISO ---
