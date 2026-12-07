@@ -6,6 +6,17 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# DIAGNOSTIC run 41: skip every builder-27 hive addition (services, Wow /
+# Control\WOW, IME copies + CTF mirrors, Audio / Drivers32 / MCI /
+# Multimedia, SxS Winners). Run 40 proved the 6 previously-failing keys
+# are NOT the BSOD cause (identical 0xC000021A with them skipped), so this
+# round restores builder-26's effective hive content while keeping the
+# native winpeshl+startnet chain, shell v0.3.3 and official wimlib 1.14.5.
+# Desktop => the cause is inside the builder-27 hive additions; BSOD
+# again => the hive additions are fully exonerated and the cause is the
+# start chain, the shell, or the toolchain.
+$script:DiagSkipB27Hives = $true
+
 # P/Invoke helper: enable privileges in the current token, and open
 # registry keys with REG_OPTION_BACKUP_RESTORE. The backup flag is the
 # mechanism that bypasses a key's DACL: with SeBackupPrivilege enabled the
@@ -510,6 +521,7 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # wimlib. If this round reaches the desktop, one of these 6 keys is
     # the BSOD cause; if it still BSODs, the hive copies are exonerated.
     # Copy-InstallKey 'SYSTEM' 'DriverDatabase' $m 'DriverDatabase' -Critical
+    if (-not $script:DiagSkipB27Hives) {
     # Audio + network services.
     foreach ($svc in @('Audiosrv', 'AudioEndpointBuilder', 'MMCSS', 'HDAudBus', 'Beep', 'camsvc')) {
         Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$svc" $m "$cs\Services\$svc"
@@ -564,6 +576,7 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     New-Item -Path $tipSys -Force | Out-Null
     New-ItemProperty -Path $tipSys -Name 'Enable' -Value 1 -PropertyType DWord -Force | Out-Null
     Write-Host 'IME SYSTEM-hive CTF keys mirrored (WimBuilder2 parity)'
+    } # end DIAG-41: skip builder-27 hive additions
 }
 
 Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
@@ -601,6 +614,7 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     $policy = "Registry::$m\Microsoft\Windows\CurrentVersion\Policies\System"
     New-Item -Path $policy -Force | Out-Null
     New-ItemProperty -Path $policy -Name 'EnableCursorSuppression' -Value 0 -PropertyType DWord -Force | Out-Null
+    if (-not $script:DiagSkipB27Hives) {
     # Microsoft Pinyin IME registration (WimBuilder2 IME component parity).
     # Critical: run 47810870672 denied Microsoft\CTF\Modern mid-copy; a
     # partial CTF tree means the TIP can never load.
@@ -646,6 +660,7 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # Copy-InstallKey 'SOFTWARE' 'Classes\WOW6432Node' $m 'Classes\WOW6432Node' -Critical
     # Copy-InstallKey 'SOFTWARE' 'WOW6432Node' $m 'WOW6432Node' -Critical
     Copy-InstallWinnersX86CommonControls $m
+    } # end DIAG-41: skip builder-27 hive additions
 }
 
 Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
