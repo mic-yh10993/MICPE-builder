@@ -190,7 +190,8 @@ function Copy-KeyRecursive($src, [string]$srcPath, [string]$destPath) {
     }
     foreach ($sub in $src.GetSubKeyNames()) {
         $child = Open-SourceKey "$srcPath\$sub"
-        if ($child) { Copy-KeyRecursive $child "$srcPath\$sub" "$destPath\$sub"; $child.Dispose() }
+        if (-not $child) { throw "copy: source subkey $srcPath\$sub enumerated but cannot be opened; refusing to ship a partial tree" }
+        Copy-KeyRecursive $child "$srcPath\$sub" "$destPath\$sub"; $child.Dispose()
     }
     $dest.Dispose()
 }
@@ -306,18 +307,56 @@ function Copy-InstallKeyViaRegExe {
     }
 }
 
+# Post-copy readback for a -Critical key: the destination tree must be
+# present AND non-empty in the target hive, or the build fails here.
+# Run 47810870672 proved an exception-free copy is not proof of a landed
+# copy: its Copy-InstallKey swallowed every denial as "skipping" and the
+# build sailed on with a partial hive. The $VerifySubkeys are descendant
+# paths (relative to the destination root) that must exist too -- each one
+# is a key run 47810870672 was denied mid-copy, quoted verbatim from that
+# run's log, so a denial at the same spot fails the build instead of
+# shipping a partial tree again. Read-only opens: the target hive is
+# loaded and the runner created/repaired these keys, so a read open that
+# fails means the copy really did not land.
+function Assert-CopiedKey {
+    param([string]$DestMountName, [string]$DestKey, [string[]]$VerifySubkeys, [string]$SourceKey)
+    $destPath = "$DestMountName\$DestKey"
+    $root = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($destPath)
+    if (-not $root) { throw "readback failed: critical install key $SourceKey did not land in target hive ($destPath missing)" }
+    try {
+        $subs = @($root.GetSubKeyNames()); $vals = @($root.GetValueNames())
+        if (($subs.Count + $vals.Count) -eq 0) { throw "readback failed: critical install key $SourceKey landed empty in target hive ($destPath has no subkeys or values)" }
+        Write-Host "readback: $DestKey present ($($subs.Count) subkeys, $($vals.Count) values)"
+        foreach ($sub in $VerifySubkeys) {
+            $child = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$destPath\$sub")
+            if (-not $child) { throw "readback failed: critical install key $SourceKey landed without required subkey $sub ($destPath\$sub missing)" }
+            $child.Dispose()
+            Write-Host "readback: $DestKey\$sub present"
+        }
+    } finally { $root.Dispose() }
+}
+
 function Copy-InstallKey {
-    param([string]$HiveName, [string]$SourceKey, [string]$DestMount, [string]$DestKey, [switch]$Critical)
-    if (-not $InstallHiveFolder) { return }
+    param([string]$HiveName, [string]$SourceKey, [string]$DestMount, [string]$DestKey, [switch]$Critical, [string[]]$VerifySubkeys)
+    if (-not $InstallHiveFolder) {
+        if ($Critical) { throw "critical install key $SourceKey cannot be copied: no install hive folder given" }
+        return
+    }
     $file = Join-Path $InstallHiveFolder $HiveName
-    if (-not (Test-Path -LiteralPath $file)) { Write-Host "install hive $HiveName not found; skipping $SourceKey"; return }
+    if (-not (Test-Path -LiteralPath $file)) {
+        if ($Critical) { throw "critical install key $SourceKey cannot be copied: install hive $HiveName not found in $InstallHiveFolder" }
+        Write-Host "install hive $HiveName not found; skipping $SourceKey"; return
+    }
     $item = Get-Item -LiteralPath $file
     if ($item.IsReadOnly) { $item.IsReadOnly = $false }
     $mount = "HKLM\MICPE_INSTALL_$HiveName"
     Invoke-Reg @('load', $mount, $file)
     try {
         $srcRoot = Open-SourceKey "MICPE_INSTALL_$HiveName\$SourceKey"
-        if (-not $srcRoot) { Write-Host "install key $SourceKey not found; skipping"; return }
+        if (-not $srcRoot) {
+            if ($Critical) { throw "critical install key $SourceKey not found in install hive $HiveName; cannot copy" }
+            Write-Host "install key $SourceKey not found; skipping"; return
+        }
         $destMountName = $DestMount -replace '^HKLM\\', ''
         $srcPath = "MICPE_INSTALL_$HiveName\$SourceKey"
         try {
@@ -369,10 +408,15 @@ function Copy-InstallKey {
             # (throw for -Critical keys, skip otherwise).
             if (Copy-InstallKeyViaRegExe $HiveName $SourceKey $DestMount $DestKey) {
                 Write-Host "copied install key $SourceKey -> $DestKey (reg.exe fallback)"
-                return
+                $copied = $true
             }
-            if ($Critical) { throw "critical install key $SourceKey copy failed (.NET + reg.exe): $err" }
-            Write-Host "install key $SourceKey copy failed: $err; skipping (non-critical)"
+            if (-not $copied) {
+                if ($Critical) { throw "critical install key $SourceKey copy failed (.NET + reg.exe): $err" }
+                Write-Host "install key $SourceKey copy failed: $err; skipping (non-critical)"
+            }
+        }
+        if ($copied -and $Critical) {
+            Assert-CopiedKey -DestMountName $destMountName -DestKey $DestKey -VerifySubkeys $VerifySubkeys -SourceKey $SourceKey
         }
         } finally { $srcRoot.Dispose() }
     } finally {
@@ -400,7 +444,7 @@ function Copy-InstallValue {
         $srcKey = Open-SourceKey "MICPE_INSTALL_$HiveName\$SourceKey"
         if (-not $srcKey) { Write-Host "install key $SourceKey not found; skipping value $ValueName"; return }
         try {
-            if ($srcKey.GetValueNames() -notcontains $ValueName) { Write-Host "install value $SourceKey\$ValueName not found; skipping"; return }
+            if ($srcKey.GetValueNames() -notcontains $ValueName) { Write-Host "WARNING: install value $SourceKey\$ValueName not found in install hive $HiveName; skipping (run 47810870672: the SubSystems Wow value is absent from install.wim -- do NOT fabricate a value here; the QEMU Word gate decides whether 32-bit launch needs it)"; return }
             $kind = $srcKey.GetValueKind($ValueName)
             $value = $srcKey.GetValue($ValueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
             if ($null -eq $value) {
@@ -417,7 +461,9 @@ function Copy-InstallValue {
                 else { $value = [byte[]]::new(0) }
             }
             $destMountName = $DestMount -replace '^HKLM\\', ''
-            $dest = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey("$destMountName\$DestKey")
+            # Same denial class as the key copies (base WinPE hive DACL):
+            # use the backup-semantics open, not a plain CreateSubKey.
+            $dest = Open-TargetKey "$destMountName\$DestKey"
             $dest.SetValue($ValueName, $value, $kind)
             $dest.Dispose()
             Write-Host "copied install value $SourceKey\$ValueName -> $DestKey"
@@ -455,12 +501,11 @@ function Copy-InstallWinnersX86CommonControls {
             foreach ($sub in $winners.GetSubKeyNames()) {
                 if ($sub -like 'x86_microsoft.windows.common-controls_*') {
                     $child = Open-SourceKey "$winnersPath\$sub"
-                    if ($child) {
-                        Copy-KeyRecursive $child "$winnersPath\$sub" "$destMountName\Microsoft\Windows\CurrentVersion\SideBySide\Winners\$sub"
-                        $child.Dispose()
-                        $copied++
-                        Write-Host "copied SxS Winners key $sub"
-                    }
+                    if (-not $child) { throw "copy: SxS Winners source key $winnersPath\$sub enumerated but cannot be opened" }
+                    Copy-KeyRecursive $child "$winnersPath\$sub" "$destMountName\Microsoft\Windows\CurrentVersion\SideBySide\Winners\$sub"
+                    $child.Dispose()
+                    $copied++
+                    Write-Host "copied SxS Winners key $sub"
                 }
             }
         } finally { $winners.Dispose() }
@@ -502,7 +547,8 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     }
     # PnP driver database so added DriverStore packages (HDA audio, e1000 NIC) bind.
     # Critical: run 47810870672 denied this whole tree (CreateSubKey on the
-    # root); a PE without it cannot bind the audio/NIC drivers.
+    # root); a PE without it cannot bind the audio/NIC drivers. Readback
+    # verifies the root landed non-empty (see Assert-CopiedKey).
     Copy-InstallKey 'SYSTEM' 'DriverDatabase' $m 'DriverDatabase' -Critical
     # Audio + network services.
     foreach ($svc in @('Audiosrv', 'AudioEndpointBuilder', 'MMCSS', 'HDAudBus', 'Beep', 'camsvc')) {
@@ -597,8 +643,9 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     New-ItemProperty -Path $policy -Name 'EnableCursorSuppression' -Value 0 -PropertyType DWord -Force | Out-Null
     # Microsoft Pinyin IME registration (WimBuilder2 IME component parity).
     # Critical: run 47810870672 denied Microsoft\CTF\Modern mid-copy; a
-    # partial CTF tree means the TIP can never load.
-    Copy-InstallKey 'SOFTWARE' 'Microsoft\CTF' $m 'Microsoft\CTF' -Critical
+    # partial CTF tree means the TIP can never load. Readback verifies
+    # Modern landed (see Assert-CopiedKey).
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\CTF' $m 'Microsoft\CTF' -Critical -VerifySubkeys @('Modern')
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IME' $m 'Microsoft\IME'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IMETC' $m 'Microsoft\IMETC'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\InputMethod' $m 'Microsoft\InputMethod'
@@ -617,7 +664,8 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # Audio endpoint registration (WimBuilder2 03-Audio parity).
     # Critical: run 47810870672 denied an AudioEngine APO subtree and the
     # whole MMDevices tree; without them there are no audio endpoints.
-    Copy-InstallKey 'SOFTWARE' 'Classes\AudioEngine' $m 'Classes\AudioEngine' -Critical
+    # Readback verifies the denied APO key landed (see Assert-CopiedKey).
+    Copy-InstallKey 'SOFTWARE' 'Classes\AudioEngine' $m 'Classes\AudioEngine' -Critical -VerifySubkeys @('AudioProcessingObjects\{06587E71-F043-403A-BF49-CB591BA6E103}')
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\Audio' $m 'Microsoft\Windows\CurrentVersion\Audio'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\MMDevices' $m 'Microsoft\Windows\CurrentVersion\MMDevices' -Critical
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\drivers.desc' $m 'Microsoft\Windows NT\CurrentVersion\drivers.desc'
@@ -633,8 +681,9 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # for the x86 common-controls assembly MSO.DLL's manifest depends on.
     # Critical: run 47810870672 denied a WOW6432Node CLSID and a WCN key
     # mid-copy; 32-bit Office COM registration must be complete, not partial.
-    Copy-InstallKey 'SOFTWARE' 'Classes\WOW6432Node' $m 'Classes\WOW6432Node' -Critical
-    Copy-InstallKey 'SOFTWARE' 'WOW6432Node' $m 'WOW6432Node' -Critical
+    # Readback verifies both denied descendants landed (see Assert-CopiedKey).
+    Copy-InstallKey 'SOFTWARE' 'Classes\WOW6432Node' $m 'Classes\WOW6432Node' -Critical -VerifySubkeys @('CLSID\{0000030B-0000-0000-C000-000000000046}')
+    Copy-InstallKey 'SOFTWARE' 'WOW6432Node' $m 'WOW6432Node' -Critical -VerifySubkeys @('Microsoft\Device Association Framework\InboxProviders\WCN')
     Copy-InstallWinnersX86CommonControls $m
 }
 

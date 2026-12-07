@@ -18,22 +18,22 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $EnableDwm = -not $DisableDwm
-# WOW64 files are EXCLUDED (was DIAG-45, now a proven root-cause decision).
-# Run 47 (head 0324ed4) proved it by single-variable bisect against run 44:
-# the only code difference was skipping these 88 files (83 SysWOW64 32-bit
-# DLLs + wow64.dll/wow64cpu.dll/wow64win.dll in System32 + WinSxS x86
-# comctl32), and the 0xC000021A BSOD that killed runs 39-44 on both UEFI
-# and BIOS disappeared -- run 47 boots cleanly to a cmd prompt on both.
-# Every other candidate was exonerated first (hive copies, start chain,
-# shell, wimlib/oscdimg, ISO/BCD; all boot-critical binaries byte-identical
-# between the booting builder-26 image and the BSOD image). The precise
+# WOW64 files are RE-ENABLED (user decision 2026-12-08 06:43 CST:
+# "补 WOW64 注册表再试" -- file side + registry side together, not one
+# side only). This supersedes the run-47 exclusion below: run 47 (head
+# 0324ed4) proved by single-variable bisect against run 44 that skipping
+# the WOW64 file list (SysWOW64 32-bit DLLs + wow64.dll/wow64cpu.dll/
+# wow64win.dll in System32 + WinSxS x86 comctl32) made the 0xC000021A
+# BSOD that killed runs 39-44 disappear on both UEFI and BIOS. The precise
 # in-kernel mechanism (which WOW64 file, or which missing registry key it
-# trips over) is NOT yet proven -- kernel debugging would be needed for that.
-# Consequence, flagged openly: 32-bit Office 2016 cannot run without WOW64
-# (Word fails with "此应用无法在你的电脑上运行", as in builder-26), so the
-# Office/WOW64 problem needs its own fix; do NOT silently re-enable this
-# list. To re-enable, set this to $false AND re-add the $required entries.
-$script:DiagSkipWow64 = $true
+# trips over) was never proven. The user's decision is to complement the
+# missing half instead: the registry copies that run 47810870672 lost to
+# CreateSubKey denials (DriverDatabase, CTF\Modern, AudioEngine APO,
+# MMDevices, WOW6432Node CLSID/WCN) are now -Critical with post-copy
+# readback in config/Edit-MICPEHives.ps1, so files and registry land
+# together. If this still BSODs 0xC000021A, report it as-is -- do NOT
+# silently re-exclude the WOW64 files again.
+$script:DiagSkipWow64 = $false
 $root = $PSScriptRoot
 $config = Join-Path $root 'config'
 $out = if ($OutDir) { $OutDir } else { Join-Path $root 'out' }
@@ -186,7 +186,8 @@ Get-Content -LiteralPath (Join-Path $config 'shell-deps.txt') |
 Get-Content -LiteralPath (Join-Path $config 'ime-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
-# WOW64 file list is excluded (proven BSOD cause, run 47); see the flag above.
+# WOW64 file list is re-enabled per user decision 2026-12-08 (see the flag
+# above); file side + registry side land together.
 if (-not $script:DiagSkipWow64) {
     Get-Content -LiteralPath (Join-Path $config 'wow64-files.txt') |
         Where-Object { $_ -and -not $_.StartsWith('#') } |
@@ -247,8 +248,8 @@ if ($sourcePaths.Count -gt 0) {
 $vcDlls = @('vcruntime140.dll', 'msvcp140.dll')
 $syswow64 = Join-Path $overlay 'Windows\SysWOW64'
 $missingVc = @($vcDlls | Where-Object { -not (Test-Path (Join-Path $syswow64 $_)) })
-# The VC fallback also writes into SysWOW64, so it stays skipped together
-# with the WOW64 exclusion (see the flag above).
+# The VC fallback also writes into SysWOW64, so it is gated on the same
+# flag as the WOW64 file list (see the flag above); re-enabled with it.
 if (-not $script:DiagSkipWow64 -and $missingVc.Count -gt 0) {
     Log "VC runtime missing from install.wim: $($missingVc -join ', '); downloading official vc_redist.x86.exe"
     $vcExe = Join-Path $work 'vc_redist.x86.exe'
@@ -500,7 +501,7 @@ $required = @(
     '\Windows\System32\sc.exe',
     '\Windows\System32\tasklist.exe',
     # NOTE: the WOW64 $required entries live in the conditional block below
-    # (excluded: proven BSOD cause); do not re-add them here.
+    # (active now that the flag is $false); do not re-add them here.
     # NOTE: api-ms-win-crt-runtime-l1-1-0.dll is deliberately NOT asserted.
     # It is an API-set forwarder: the loader resolves the api-ms-win-crt-*
     # contract through the API-set schema to ucrtbase.dll (already asserted
@@ -517,8 +518,8 @@ $required = @(
     '\Program Files\Office2016\Office16\EXCEL.EXE',
     '\Program Files\Office2016\Office16\POWERPNT.EXE'
 )
-# WOW64 file assertions only when the WOW64 exclusion is lifted;
-# see the flag above.
+# WOW64 file assertions run when the WOW64 files are enabled
+# (flag $false since user decision 2026-12-08); see the flag above.
 if (-not $script:DiagSkipWow64) {
     $required += @(
         '\Windows\System32\wow64.dll',
