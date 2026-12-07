@@ -169,19 +169,22 @@ function Copy-KeyRecursive($src, [string]$srcPath, [string]$destPath) {
         if ($null -eq $value) {
             # .NET returns null for a value entry it cannot represent
             # (run 37: an install-hive DriverDatabase property value under
-            # DriverPackages\...\Properties\{guid}\000D). Preserve the
+            # DriverPackages\...\Properties\{guid}\000D -- kind Unknown,
+            # i.e. REG_NONE, default value with no data). Preserve the
             # value's existence and kind with empty data instead of
             # failing the whole tree copy; log it so the run shows how
             # many there were and of which kind.
+            # NOTE: do NOT build the placeholder via a switch expression
+            # -- PowerShell enumerates an empty array out of existence,
+            # so `switch { default { [byte[]]@() } }` yields $null and
+            # SetValue throws 'Value cannot be null' again (run 38).
+            # Plain if/elseif assignment keeps byte[0] non-null.
             Write-Host "copy: null value data, writing empty ($kind): $srcPath [$name]"
-            $value = switch ($kind) {
-                'String' { '' }
-                'ExpandString' { '' }
-                'MultiString' { [string[]]@() }
-                'DWord' { 0 }
-                'QWord' { [long]0 }
-                default { [byte[]]@() }
-            }
+            if ($kind -eq 'String' -or $kind -eq 'ExpandString') { $value = '' }
+            elseif ($kind -eq 'MultiString') { $value = [string[]]::new(0) }
+            elseif ($kind -eq 'DWord') { $value = 0 }
+            elseif ($kind -eq 'QWord') { $value = [long]0 }
+            else { $value = [byte[]]::new(0) }
         }
         $dest.SetValue($name, $value, $kind)
     }
@@ -402,16 +405,16 @@ function Copy-InstallValue {
             $value = $srcKey.GetValue($ValueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
             if ($null -eq $value) {
                 # Same null-data case as Copy-KeyRecursive (run 37): keep
-                # the value's existence and kind with empty data.
+                # the value's existence and kind with empty data. (Plain
+                # if/elseif, not a switch expression -- see the run 38
+                # note there: an empty array enumerated out of a switch
+                # yields $null again.)
                 Write-Host "copy: null value data, writing empty ($kind): $SourceKey [$ValueName]"
-                $value = switch ($kind) {
-                    'String' { '' }
-                    'ExpandString' { '' }
-                    'MultiString' { [string[]]@() }
-                    'DWord' { 0 }
-                    'QWord' { [long]0 }
-                    default { [byte[]]@() }
-                }
+                if ($kind -eq 'String' -or $kind -eq 'ExpandString') { $value = '' }
+                elseif ($kind -eq 'MultiString') { $value = [string[]]::new(0) }
+                elseif ($kind -eq 'DWord') { $value = 0 }
+                elseif ($kind -eq 'QWord') { $value = [long]0 }
+                else { $value = [byte[]]::new(0) }
             }
             $destMountName = $DestMount -replace '^HKLM\\', ''
             $dest = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey("$destMountName\$DestKey")
