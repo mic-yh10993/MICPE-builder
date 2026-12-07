@@ -143,13 +143,44 @@ def type_text(qmp, text):
         time.sleep(0.15)
 
 
+# Desktop test, calibrated on real QEMU frames (run 48 artifact +
+# run-25 desktop, run-24 boot/dialog frames):
+# - Bright desktop (wallpaper / light theme): run-25 desktop
+#   nonblack 97.59 / bottom 96.12 / colors 620 / bottom-colors 36;
+#   run-48 BIOS desktop nonblack 39.86 / bottom 95.77 / colors 240 /
+#   bottom-colors 38.
+# - Dark desktop (black wallpaper, DWM off): run-48 UEFI frame-010..044
+#   nonblack 10.66 / bottom 69.84 / colors 56 / bottom-colors 13 /
+#   bottom-rows>=50% 70.0. The old rule (nonblack >= 35) screened this
+#   out even though the taskbar + icons were plainly there; the failing
+#   clause was nonblack only (bottom and colors already passed).
+# - Must NOT trigger: pure black (nonblack 0 / bottom 0 / colors 1),
+#   boot text (nonblack 1.5-1.7 / bottom 0 / colors 6-31), the
+#   logon-failure dialog (nonblack 5.4-7.1 / bottom 0 / colors 12-31),
+#   a full-white flash frame (nonblack 100 / bottom 100 / colors 78 but
+#   bottom-colors 5 -- a flat band, not a taskbar with icons/text).
+# The dark-desktop branch therefore keys on the taskbar band: most of the
+# bottom strip lit, with icon/text colour variety, and most of its rows
+# at least half lit. Two consecutive candidate frames are still required
+# by the caller, so a one-frame flash cannot pass either branch.
 def desktop_candidate(m):
-    return (
-        m["width"] >= 640
-        and m["nonblack_pct"] >= 35
+    if m["width"] < 640:
+        return False
+    bottom_colors = m.get("bottom_unique_colors", 0)
+    bright = (
+        m["nonblack_pct"] >= 35
         and m["bottom_nonblack_pct"] >= 25
         and m["unique_colors"] >= 40
+        and bottom_colors >= 8
     )
+    dark = (
+        m["nonblack_pct"] >= 8
+        and m["unique_colors"] >= 40
+        and m["bottom_nonblack_pct"] >= 50
+        and bottom_colors >= 8
+        and m.get("bottom_rows_ge50_pct", 0) >= 50
+    )
+    return bright or dark
 
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")

@@ -63,7 +63,7 @@ if (-not (Test-Path $wimlibDll)) { throw "libwim-15.dll not found next to $wimli
 if (-not (Test-Path $oscdimg)) { throw "oscdimg not found at $oscdimg" }
 Log "wimlib: $wimlib (libwim-15.dll present)"
 Log "oscdimg: $oscdimg"
-Log 'Startup chain: native WinPE (winpeshl.ini + startnet.cmd), no PECMD'
+Log 'Startup chain: native WinPE (winpeshl.ini + prep.cmd + MICPE-Shell.exe), no PECMD'
 Log "EnableDwm: $EnableDwm"
 
 $work = Join-Path $out 'work'
@@ -121,20 +121,29 @@ New-Item -ItemType Directory -Force -Path (Join-Path $components 'config') | Out
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'Windows\Temp\MICPE-Local') | Out-Null
 
 # --- Native WinPE startup chain: winpeshl.ini [LaunchApps] runs wpeinit,
-# then cmd /c startnet.cmd, which starts ctfmon and launches the shell
-# detached (`start "" ...`), then ends so its console closes and leaves the
-# desktop uncovered. No PECMD anywhere in this build anymore. The shell
-# release's own PECMD.ini / startnet.cmd fragments are NOT used: the
-# release's PECMD.ini only carried IFEX hard-call links + SHEL (both
-# superseded: hard links are created below, SHEL is replaced by the
-# detached launch in config/startnet.cmd). ---
+# then cmd /c prep.cmd (ctfmon + logging, exits before the shell starts so
+# its console never covers the desktop), then MICPE-Shell.exe itself as
+# the LAST item, in the foreground -- WinPE lifetime is tied to the shell
+# (shell runs, session runs; shell exits, WinPE restarts), PECMD SHEL
+# semantics. No PECMD anywhere in this build anymore. The shell release's
+# own PECMD.ini / startnet.cmd fragments are NOT used: the release's
+# PECMD.ini only carried IFEX hard-call links + SHEL (both superseded:
+# hard links are created below, SHEL is replaced by the shell being the
+# last LaunchApps item). Never launch the shell detached (`start "" ...`)
+# from prep.cmd: a detached shell leaves nothing holding the WinPE
+# session open and the guest resets as soon as prep.cmd ends (run 49). ---
 Copy-Item -LiteralPath (Join-Path $config 'winpeshl.ini') -Destination $system32
-Copy-Item -LiteralPath (Join-Path $config 'startnet.cmd') -Destination $system32
+Copy-Item -LiteralPath (Join-Path $config 'prep.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'branding') -Destination (Join-Path $system32 'MICPE\Branding') -Recurse
-$startnetText = Get-Content -LiteralPath (Join-Path $system32 'startnet.cmd') -Raw
-if ($startnetText -notmatch 'MICPE-Shell\.exe') { throw 'startnet.cmd assertion failed: MICPE-Shell.exe launch line missing' }
-if ($startnetText -notmatch 'start\s+""\s+"%WinDir%\\System32\\MICPE\\MICPE-Shell\\MICPE-Shell\.exe"') { throw 'startnet.cmd assertion failed: shell must be launched detached (start "" ...) so the startnet console closes' }
-Log 'Native startup chain staged: winpeshl.ini + startnet.cmd (shell launched detached; startnet console closes)'
+$prepText = Get-Content -LiteralPath (Join-Path $system32 'prep.cmd') -Raw
+if ($prepText -notmatch 'ctfmon\.exe') { throw 'prep.cmd assertion failed: ctfmon.exe launch line missing' }
+if ($prepText -match 'start\s+""\s+.*MICPE-Shell\.exe') { throw 'prep.cmd assertion failed: shell must NOT be launched detached (start "" ...) -- the shell itself is the last LaunchApps item' }
+if ($prepText -notmatch 'MICPE-Shell\.exe') { throw 'prep.cmd assertion failed: missing-shell fallback (MICPE-Shell.exe existence check) missing' }
+$winpeshlText = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
+if ($winpeshlText -match 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: startnet.cmd is gone; use prep.cmd' }
+if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'prep\.cmd' -or $winpeshlText -notmatch 'MICPE-Shell\.exe') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + prep.cmd + MICPE-Shell.exe LaunchApps entries' }
+if ($winpeshlText.IndexOf('MICPE-Shell.exe') -lt $winpeshlText.IndexOf('prep.cmd')) { throw 'winpeshl.ini assertion failed: MICPE-Shell.exe must be the last LaunchApps item, after prep.cmd' }
+Log 'Native startup chain staged: winpeshl.ini (wpeinit + prep.cmd + MICPE-Shell.exe last, foreground)'
 
 # --- Base / install WIM inspection ---
 $basePaths = & $wimlib dir $BaseBootWim 1
@@ -478,7 +487,7 @@ $required = @(
     '\Windows\System32\MICPE\MICPE-Shell\MICPE-Shell.exe',
     '\Windows\System32\MICPE\MICPE-Shell\MICPE-ShellHook.dll',
     '\Windows\System32\winpeshl.ini',
-    '\Windows\System32\startnet.cmd',
+    '\Windows\System32\prep.cmd',
     '\Windows\System32\dwmapi.dll',
     '\Windows\System32\config\SYSTEM',
     '\Windows\System32\config\SOFTWARE',
@@ -541,8 +550,10 @@ $missing = @($required | Where-Object { $finalPaths -notcontains $_ })
 if ($missing.Count -gt 0) { throw "boot.wim assertion failed, missing: $($missing -join ', ')" }
 Log "boot.wim file assertions passed ($($required.Count) paths)"
 $winpeshlFinal = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
-if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + startnet.cmd LaunchApps entries' }
-Log 'winpeshl.ini assertion passed (wpeinit + startnet.cmd)'
+if ($winpeshlFinal -match 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: startnet.cmd is gone; use prep.cmd' }
+if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'prep\.cmd' -or $winpeshlFinal -notmatch 'MICPE-Shell\.exe') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + prep.cmd + MICPE-Shell.exe LaunchApps entries' }
+if ($winpeshlFinal.IndexOf('MICPE-Shell.exe') -lt $winpeshlFinal.IndexOf('prep.cmd')) { throw 'winpeshl.ini assertion failed: MICPE-Shell.exe must be the last LaunchApps item, after prep.cmd' }
+Log 'winpeshl.ini assertion passed (wpeinit + prep.cmd + MICPE-Shell.exe last)'
 
 # --- ISO ---
 foreach ($file in @('boot', 'efi', 'bootmgr', 'bootmgr.efi')) {

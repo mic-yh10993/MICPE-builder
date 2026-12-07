@@ -161,10 +161,14 @@ def metrics(path):
     bottom_total = 0
     bottom_nonblack = 0
     bottom_colors = set()
+    bottom_row_hits = 0
+    bottom_rows = 0
     center_total = 0
     center_nonblack = 0
     bottom_y = max(0, height - 56)
     for y in range(0, height, sy):
+        row_nonblack = 0
+        row_total = 0
         for x in range(0, width, sx):
             r, g, b = pixels[y][x]
             total += 1
@@ -174,13 +178,19 @@ def metrics(path):
             colors.add((r >> 4, g >> 4, b >> 4))
             if y >= bottom_y:
                 bottom_total += 1
+                row_total += 1
                 if nb:
                     bottom_nonblack += 1
+                    row_nonblack += 1
                 bottom_colors.add((r >> 4, g >> 4, b >> 4))
             if height // 4 <= y < (3 * height) // 4:
                 center_total += 1
                 if nb:
                     center_nonblack += 1
+        if y >= bottom_y and row_total:
+            bottom_rows += 1
+            if row_nonblack * 2 >= row_total:
+                bottom_row_hits += 1
     return {
         "width": width,
         "height": height,
@@ -188,6 +198,10 @@ def metrics(path):
         "unique_colors": len(colors),
         "bottom_nonblack_pct": round(100.0 * bottom_nonblack / bottom_total, 2) if bottom_total else 0,
         "bottom_unique_colors": len(bottom_colors),
+        # Fraction of sampled rows in the bottom 56px strip that are at
+        # least half nonblack: a taskbar lights most rows across most of
+        # the width, a centred dialog or boot text lights none.
+        "bottom_rows_ge50_pct": round(100.0 * bottom_row_hits / bottom_rows, 2) if bottom_rows else 0,
         "center_nonblack_pct": round(100.0 * center_nonblack / center_total, 2) if center_total else 0,
     }
 
