@@ -45,16 +45,41 @@ function Copy-KeyRecursive($src, [string]$destPath) {
     $dest.Dispose()
 }
 
-# reg.exe contrast test / fallback for a .NET copy failure.
-# .NET CreateSubKey opens an existing key asking for write access; a few
-# install.wim keys (run 47810870672: DriverDatabase, CTF\Modern, an
-# AudioEngine APO key, MMDevices, a WOW6432Node CLSID, a WCN key) are denied
-# that way even though the same hive accepts every other copy. Before
-# concluding anything about ACLs, this tries the other tool that writes
-# registry keys: reg.exe export of the source subtree, rewrite of the root
-# key path, reg.exe import into the target hive. If reg.exe succeeds where
-# .NET failed, the copy is done and the run learns something; if it fails
-# too, the caller decides (throw for -Critical keys, skip otherwise).
+# ACL repair for a denied target key. Diagnosed cause (run 32, printed by
+# the copy-failure diagnostic): the target key already exists in the base
+# WinPE hive with owner BUILTIN\Administrators and a DACL of
+# Everyone=ReadKey, OWNER RIGHTS=ReadPermissions, SYSTEM=FullControl --
+# i.e. the runner admin can READ it but not write it, while SYSTEM has full
+# control. The owner of an object implicitly holds WRITE_DAC, so an admin
+# can open the key for ChangePermissions and grant Administrators
+# FullControl without taking ownership or enabling any privilege. The
+# shipped hive then carries one extra Administrators:FullControl ACE on
+# that key; SYSTEM keeps its FullControl, so PE runtime access is unchanged.
+function Repair-TargetKeyAcl {
+    param([string]$KeyPath)  # mount-relative, e.g. 'MICPE_SYSTEM\DriverDatabase'
+    try {
+        $rights = [System.Security.AccessControl.RegistryRights]::ChangePermissions
+        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($KeyPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, $rights)
+        if (-not $key) { Write-Host "ACL repair: target key $KeyPath does not exist (nothing to repair)"; return $false }
+        $sec = $key.GetAccessControl()
+        $admin = New-Object System.Security.Principal.NTAccount('BUILTIN', 'Administrators')
+        $rule = New-Object System.Security.AccessControl.RegistryAccessRule($admin, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+        $sec.AddAccessRule($rule)
+        $key.SetAccessControl($sec)
+        $key.Dispose()
+        Write-Host "ACL repair: granted Administrators FullControl on $KeyPath (owner-implicit WRITE_DAC)"
+        return $true
+    } catch {
+        Write-Host "ACL repair failed for $KeyPath : $($_.Exception.Message)"
+        return $false
+    }
+}
+# reg.exe fallback for a .NET copy failure, used only after the ACL
+# repair + retry loop in Copy-InstallKey has failed: reg.exe export of the
+# source subtree, rewrite of the root key path, reg.exe import into the
+# target hive. (Run 32 proved reg.exe alone does NOT bypass the denial --
+# import failed with "Error accessing the registry" on the same key -- so
+# this is a second fallback, not the fix. The fix is Repair-TargetKeyAcl.)
 # Import over a partially-copied tree is idempotent: same values land on
 # the same keys again.
 function Copy-InstallKeyViaRegExe {
@@ -101,33 +126,59 @@ function Copy-InstallKey {
         if (-not $srcRoot) { Write-Host "install key $SourceKey not found; skipping"; return }
         $destMountName = $DestMount -replace '^HKLM\\', ''
         try {
-            Copy-KeyRecursive $srcRoot "$destMountName\$DestKey"
-            Write-Host "copied install key $SourceKey -> $DestKey"
-        } catch {
-            $err = $_.Exception.Message
-            Write-Host "install key $SourceKey .NET copy failed: $err"
-            # Diagnostic, run on the runner where the failure happens: does
-            # the denied target key already exist, and what is its ACL?
-            # (Do NOT claim "permission denied" as a proven cause until this
-            # prints; the ACL line below is the evidence either way.)
-            if ($err -match "'(HKEY_LOCAL_MACHINE\\[^']+)'") {
-                $denied = $Matches[1]
-                $exists = Test-Path -Path ("Registry::" + ($denied -replace '^HKEY_LOCAL_MACHINE\\', 'HKLM\'))
-                Write-Host "copy-failure diagnostic: target key exists=$exists path=$denied"
-                try {
-                    $acl = Get-Acl -Path ("Registry::" + ($denied -replace '^HKEY_LOCAL_MACHINE\\', 'HKLM\'))
-                    $rules = @($acl.Access | ForEach-Object { "$($_.IdentityReference):$($_.RegistryRights):$($_.AccessControlType)" }) -join '; '
-                    Write-Host "copy-failure diagnostic ACL: owner=$($acl.Owner) access=[$rules]"
-                } catch {
-                    Write-Host "copy-failure diagnostic ACL read failed: $($_.Exception.Message)"
+        $copied = $false
+        $lastErr = $null
+        # Retry loop: each failure names the denied target key; repair that
+        # key's ACL (owner-implicit WRITE_DAC, see Repair-TargetKeyAcl) and
+        # retry the whole copy. Re-running over a partially-copied tree is
+        # idempotent: same values land on the same keys again.
+        for ($attempt = 1; $attempt -le 3 -and -not $copied; $attempt++) {
+            try {
+                Copy-KeyRecursive $srcRoot "$destMountName\$DestKey"
+                Write-Host "copied install key $SourceKey -> $DestKey"
+                $copied = $true
+            } catch {
+                $lastErr = $_.Exception.Message
+                Write-Host "install key $SourceKey .NET copy failed (attempt $attempt): $lastErr"
+                # Diagnostic, run on the runner where the failure happens:
+                # does the denied target key already exist, and what is its
+                # ACL? (Do NOT claim "permission denied" as a proven cause
+                # until this prints; the ACL line below is the evidence.)
+                $deniedRelative = $null
+                if ($lastErr -match "'(HKEY_LOCAL_MACHINE\\[^']+)'") {
+                    $denied = $Matches[1]
+                    $deniedRelative = $denied -replace '^HKEY_LOCAL_MACHINE\\', ''
+                    $exists = Test-Path -Path ("Registry::" + ($denied -replace '^HKEY_LOCAL_MACHINE\\', 'HKLM\'))
+                    Write-Host "copy-failure diagnostic: target key exists=$exists path=$denied"
+                    try {
+                        $acl = Get-Acl -Path ("Registry::" + ($denied -replace '^HKEY_LOCAL_MACHINE\\', 'HKLM\'))
+                        $rules = @($acl.Access | ForEach-Object { "$($_.IdentityReference):$($_.RegistryRights):$($_.AccessControlType)" }) -join '; '
+                        Write-Host "copy-failure diagnostic ACL: owner=$($acl.Owner) access=[$rules]"
+                    } catch {
+                        Write-Host "copy-failure diagnostic ACL read failed: $($_.Exception.Message)"
+                    }
                 }
+                if ($deniedRelative -and (Repair-TargetKeyAcl $deniedRelative)) {
+                    Write-Host "install key $SourceKey : ACL repaired, retrying copy"
+                    continue
+                }
+                break
             }
+        }
+        if (-not $copied) {
+            $err = $lastErr
+            # reg.exe contrast test / fallback: export the source subtree,
+            # rewrite the root key path, import into the target hive. If
+            # reg.exe succeeds where .NET failed, the copy is done and the
+            # run learns something; if it fails too, the caller decides
+            # (throw for -Critical keys, skip otherwise).
             if (Copy-InstallKeyViaRegExe $HiveName $SourceKey $DestMount $DestKey) {
                 Write-Host "copied install key $SourceKey -> $DestKey (reg.exe fallback)"
                 return
             }
             if ($Critical) { throw "critical install key $SourceKey copy failed (.NET + reg.exe): $err" }
             Write-Host "install key $SourceKey copy failed: $err; skipping (non-critical)"
+        }
         } finally { $srcRoot.Dispose() }
     } finally {
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
