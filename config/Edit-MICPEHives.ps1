@@ -6,9 +6,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-# P/Invoke helper to enable a privilege in the current token
-# (SeTakeOwnershipPrivilege / SeRestorePrivilege). Used by
-# Repair-TargetKeyAcl only; loaded lazily on first repair attempt.
+# P/Invoke helper: enable privileges in the current token, and open
+# registry keys with REG_OPTION_BACKUP_RESTORE. The backup flag is the
+# mechanism that bypasses a key's DACL: with SeBackupPrivilege enabled the
+# key opens for read, with SeRestorePrivilege enabled it opens for write
+# (per RegOpenKeyEx / RegCreateKeyEx docs) -- no ownership take, no DACL
+# mutation in the shipped hive. Loaded lazily on first use.
 $script:MicpePrivCode = @'
 using System;
 using System.Runtime.InteropServices;
@@ -21,6 +24,10 @@ public static class MicpePriv {
   static extern bool AdjustTokenPrivileges(IntPtr t, bool d, ref TokPriv p, uint len, IntPtr prev, IntPtr rl);
   [DllImport("kernel32.dll")]
   static extern IntPtr GetCurrentProcess();
+  [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Auto)]
+  static extern int RegOpenKeyEx(IntPtr hKey, string subKey, uint options, uint sam, out IntPtr phkResult);
+  [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Auto)]
+  static extern int RegCreateKeyEx(IntPtr hKey, string subKey, uint reserved, string cls, uint options, uint sam, IntPtr secAttr, out IntPtr phkResult, out uint disp);
   [StructLayout(LayoutKind.Sequential, Pack = 4)]
   struct TokPriv { public uint Count; public long Luid; public uint Attr; }
   public static int LastError = 0;
@@ -33,6 +40,19 @@ public static class MicpePriv {
     if (!AdjustTokenPrivileges(tok, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero)) { LastError = Marshal.GetLastWin32Error(); return false; }
     LastError = Marshal.GetLastWin32Error();
     return LastError == 0;
+  }
+  static IntPtr Hklm() { return new IntPtr(unchecked((int)0x80000002)); }
+  public static IntPtr OpenBackupRead(string relPath) {
+    IntPtr h;
+    int rc = RegOpenKeyEx(Hklm(), relPath, 4, 0x20019, out h);
+    LastError = rc;
+    return rc == 0 ? h : IntPtr.Zero;
+  }
+  public static IntPtr CreateBackupWrite(string relPath) {
+    IntPtr h; uint d;
+    int rc = RegCreateKeyEx(Hklm(), relPath, 0, null, 4, 0xF003F, IntPtr.Zero, out h, out d);
+    LastError = rc;
+    return rc == 0 ? h : IntPtr.Zero;
   }
 }
 '@
@@ -64,16 +84,75 @@ function Edit-Hive {
     }
 }
 
-function Copy-KeyRecursive($src, [string]$destPath) {
+# Enable the three privileges the hive copy needs, once per process (they
+# stay enabled in the token). TakeOwnership+Restore power the last-resort
+# ACL repair; Backup+Restore power the REG_OPTION_BACKUP_RESTORE opens
+# that bypass a key's DACL without mutating the shipped hive.
+$script:MicpePrivEnabled = $false
+function Enable-MicpePrivileges {
+    if ($script:MicpePrivEnabled) { return $true }
+    if (-not $script:MicpePrivLoaded) {
+        try {
+            Add-Type -TypeDefinition $script:MicpePrivCode -ErrorAction Stop
+            $script:MicpePrivLoaded = $true
+        } catch {
+            Write-Host "privileges: Add-Type for helper failed: $($_.Exception.Message)"
+            return $false
+        }
+    }
+    $took = [MicpePriv]::Enable('SeTakeOwnershipPrivilege'); $tookErr = [MicpePriv]::LastError
+    $restored = [MicpePriv]::Enable('SeRestorePrivilege'); $restoredErr = [MicpePriv]::LastError
+    $backed = [MicpePriv]::Enable('SeBackupPrivilege'); $backedErr = [MicpePriv]::LastError
+    Write-Host "privileges: SeTakeOwnershipPrivilege=$took (LastError=$tookErr) SeRestorePrivilege=$restored (LastError=$restoredErr) SeBackupPrivilege=$backed (LastError=$backedErr)"
+    $script:MicpePrivEnabled = ($took -and $restored -and $backed)
+    return $script:MicpePrivEnabled
+}
+
+# Open a SOURCE (install hive) key for read: normal open first, backup
+# semantics on denial. $RelativePath is mount-relative, e.g.
+# 'MICPE_INSTALL_SYSTEM\DriverDatabase\DeviceIds'. Returns $null when the
+# key genuinely does not exist.
+function Open-SourceKey {
+    param([string]$RelativePath)
+    try {
+        $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($RelativePath)
+        if ($k) { return $k }
+        return $null
+    } catch {
+        if (-not (Enable-MicpePrivileges)) { throw }
+        $h = [MicpePriv]::OpenBackupRead($RelativePath)
+        if ($h -eq [IntPtr]::Zero) { throw "cannot open source key $RelativePath (normal + backup open failed, LastError=$([MicpePriv]::LastError))" }
+        $safe = New-Object Microsoft.Win32.SafeHandles.SafeRegistryHandle($h, $true)
+        Write-Host "copy: source key $RelativePath opened with backup semantics (normal open denied)"
+        return [Microsoft.Win32.RegistryKey]::FromHandle($safe, [Microsoft.Win32.RegistryView]::Default)
+    }
+}
+
+# Create (or open for write) a TARGET (PE hive) key: normal CreateSubKey
+# first, backup semantics on denial. Leaves the shipped hive's DACLs
+# untouched -- the backup open bypasses them instead of rewriting them.
+function Open-TargetKey {
+    param([string]$RelativePath)
+    try {
+        return [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($RelativePath)
+    } catch {
+        if (-not (Enable-MicpePrivileges)) { throw }
+        $h = [MicpePriv]::CreateBackupWrite($RelativePath)
+        if ($h -eq [IntPtr]::Zero) { throw }
+        $safe = New-Object Microsoft.Win32.SafeHandles.SafeRegistryHandle($h, $true)
+        Write-Host "copy: target key $RelativePath opened with backup semantics (normal create denied)"
+        return [Microsoft.Win32.RegistryKey]::FromHandle($safe, [Microsoft.Win32.RegistryView]::Default)
+    }
+}
+
+function Copy-KeyRecursive($src, [string]$srcPath, [string]$destPath) {
     $dest = $null
     try {
-        $dest = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($destPath)
+        $dest = Open-TargetKey $destPath
     } catch {
-        # The base WinPE hive already contains this key with a restrictive
-        # DACL (Everyone=ReadKey, SYSTEM=FullControl), so opening it for
-        # write is denied even though the parent is writable. Repair that
-        # one key's ACL in place (privilege enable + take ownership +
-        # grant Administrators FullControl) and retry once, right here --
+        # Backup open also failed: last resort is the in-place ACL repair
+        # (privilege enable + take ownership + grant Administrators
+        # FullControl) on that one key, then retry once, right here --
         # restarting the whole tree per denied key would be O(n^2) on a
         # tree like DriverDatabase, where EVERY nested key denies.
         $msg = $_.Exception.Message
@@ -90,8 +169,8 @@ function Copy-KeyRecursive($src, [string]$destPath) {
         $dest.SetValue($name, $value, $kind)
     }
     foreach ($sub in $src.GetSubKeyNames()) {
-        $child = $src.OpenSubKey($sub)
-        if ($child) { Copy-KeyRecursive $child "$destPath\$sub"; $child.Dispose() }
+        $child = Open-SourceKey "$srcPath\$sub"
+        if ($child) { Copy-KeyRecursive $child "$srcPath\$sub" "$destPath\$sub"; $child.Dispose() }
     }
     $dest.Dispose()
 }
@@ -105,12 +184,16 @@ function Copy-KeyRecursive($src, [string]$destPath) {
 # for ChangePermissions fails with "Requested registry access is not
 # allowed", i.e. the owner-implicit WRITE_DAC does not reach this token
 # (whatever the token's group state is, the direct open is denied).
-# So this version enables SeTakeOwnershipPrivilege + SeRestorePrivilege in
-# the token (P/Invoke), takes ownership as the current USER (owner-implicit
-# WRITE_DAC then applies to the token user for certain), grants
-# Administrators FullControl, and verifies the key opens for write. The
-# shipped hive then carries one extra Administrators:FullControl ACE on
-# that key; SYSTEM keeps its FullControl, so PE runtime access is unchanged.
+# So this version enables the privileges in the token (P/Invoke, via
+# Enable-MicpePrivileges), takes ownership as the current USER
+# (owner-implicit WRITE_DAC then applies to the token user for certain),
+# grants Administrators FullControl, and verifies the key opens for write.
+# NOTE: this is the LAST resort now, not the first fix. The first fix is
+# the REG_OPTION_BACKUP_RESTORE open (Open-TargetKey), which bypasses the
+# DACL without mutating the shipped hive. This repair mutates the hive
+# (adds an Administrators:FullControl ACE, moves the owner to the runner
+# account), so it only runs when the backup open also failed. SYSTEM keeps
+# its FullControl either way, so PE runtime access is unchanged.
 # Token diagnostics (whoami) print first, so a further failure names the
 # token state instead of guessing.
 function Repair-TargetKeyAcl {
@@ -128,20 +211,10 @@ function Repair-TargetKeyAcl {
             Write-Host "ACL repair token diagnostics failed: $($_.Exception.Message)"
         }
     }
-    if (-not $script:MicpePrivLoaded) {
-        try {
-            Add-Type -TypeDefinition $script:MicpePrivCode -ErrorAction Stop
-            $script:MicpePrivLoaded = $true
-        } catch {
-            Write-Host "ACL repair: Add-Type for privilege helper failed: $($_.Exception.Message)"
-            return $false
-        }
+    if (-not (Enable-MicpePrivileges)) {
+        Write-Host "ACL repair: privilege enable failed"
+        return $false
     }
-    $took = [MicpePriv]::Enable('SeTakeOwnershipPrivilege')
-    $tookErr = [MicpePriv]::LastError
-    $restored = [MicpePriv]::Enable('SeRestorePrivilege')
-    $restoredErr = [MicpePriv]::LastError
-    Write-Host "ACL repair: enable SeTakeOwnershipPrivilege=$took (LastError=$tookErr) SeRestorePrivilege=$restored (LastError=$restoredErr)"
     try {
         $takeRights = [System.Security.AccessControl.RegistryRights]::TakeOwnership
         $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($KeyPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, $takeRights)
@@ -175,12 +248,12 @@ function Repair-TargetKeyAcl {
         return $false
     }
 }
-# reg.exe fallback for a .NET copy failure, used only after the ACL
-# repair + retry loop in Copy-InstallKey has failed: reg.exe export of the
-# source subtree, rewrite of the root key path, reg.exe import into the
-# target hive. (Run 32 proved reg.exe alone does NOT bypass the denial --
-# import failed with "Error accessing the registry" on the same key -- so
-# this is a second fallback, not the fix. The fix is Repair-TargetKeyAcl.)
+# reg.exe fallback for a .NET copy failure, used only after the backup
+# opens and the ACL repair + retry loop in Copy-InstallKey have failed:
+# reg.exe export of the source subtree, rewrite of the root key path,
+# reg.exe import into the target hive. (Run 32 proved reg.exe alone does
+# NOT bypass the denial -- import failed with "Error accessing the
+# registry" on the same key -- so this is a last fallback, not the fix.)
 # Import over a partially-copied tree is idempotent: same values land on
 # the same keys again.
 function Copy-InstallKeyViaRegExe {
@@ -223,9 +296,10 @@ function Copy-InstallKey {
     $mount = "HKLM\MICPE_INSTALL_$HiveName"
     Invoke-Reg @('load', $mount, $file)
     try {
-        $srcRoot = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_INSTALL_$HiveName\$SourceKey")
+        $srcRoot = Open-SourceKey "MICPE_INSTALL_$HiveName\$SourceKey"
         if (-not $srcRoot) { Write-Host "install key $SourceKey not found; skipping"; return }
         $destMountName = $DestMount -replace '^HKLM\\', ''
+        $srcPath = "MICPE_INSTALL_$HiveName\$SourceKey"
         try {
         $copied = $false
         $lastErr = $null
@@ -235,7 +309,7 @@ function Copy-InstallKey {
         # idempotent: same values land on the same keys again.
         for ($attempt = 1; $attempt -le 3 -and -not $copied; $attempt++) {
             try {
-                Copy-KeyRecursive $srcRoot "$destMountName\$DestKey"
+                Copy-KeyRecursive $srcRoot $srcPath "$destMountName\$DestKey"
                 Write-Host "copied install key $SourceKey -> $DestKey"
                 $copied = $true
             } catch {
@@ -303,7 +377,7 @@ function Copy-InstallValue {
     $mount = "HKLM\MICPE_INSTALL_$HiveName"
     Invoke-Reg @('load', $mount, $file)
     try {
-        $srcKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_INSTALL_$HiveName\$SourceKey")
+        $srcKey = Open-SourceKey "MICPE_INSTALL_$HiveName\$SourceKey"
         if (-not $srcKey) { Write-Host "install key $SourceKey not found; skipping value $ValueName"; return }
         try {
             if ($srcKey.GetValueNames() -notcontains $ValueName) { Write-Host "install value $SourceKey\$ValueName not found; skipping"; return }
@@ -339,16 +413,17 @@ function Copy-InstallWinnersX86CommonControls {
     $mount = 'HKLM\MICPE_INSTALL_SOFTWARE'
     Invoke-Reg @('load', $mount, $file)
     try {
-        $winners = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('MICPE_INSTALL_SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide\Winners')
+        $winners = Open-SourceKey 'MICPE_INSTALL_SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide\Winners'
         if (-not $winners) { Write-Host 'install SideBySide Winners key not found; skipping'; return }
         $destMountName = $DestMount -replace '^HKLM\\', ''
+        $winnersPath = 'MICPE_INSTALL_SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide\Winners'
         $copied = 0
         try {
             foreach ($sub in $winners.GetSubKeyNames()) {
                 if ($sub -like 'x86_microsoft.windows.common-controls_*') {
-                    $child = $winners.OpenSubKey($sub)
+                    $child = Open-SourceKey "$winnersPath\$sub"
                     if ($child) {
-                        Copy-KeyRecursive $child "$destMountName\Microsoft\Windows\CurrentVersion\SideBySide\Winners\$sub"
+                        Copy-KeyRecursive $child "$winnersPath\$sub" "$destMountName\Microsoft\Windows\CurrentVersion\SideBySide\Winners\$sub"
                         $child.Dispose()
                         $copied++
                         Write-Host "copied SxS Winners key $sub"
