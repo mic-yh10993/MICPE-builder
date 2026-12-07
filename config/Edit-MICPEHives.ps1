@@ -21,16 +21,18 @@ public static class MicpePriv {
   static extern bool AdjustTokenPrivileges(IntPtr t, bool d, ref TokPriv p, uint len, IntPtr prev, IntPtr rl);
   [DllImport("kernel32.dll")]
   static extern IntPtr GetCurrentProcess();
-  [StructLayout(LayoutKind.Sequential)]
+  [StructLayout(LayoutKind.Sequential, Pack = 4)]
   struct TokPriv { public uint Count; public long Luid; public uint Attr; }
+  public static int LastError = 0;
   public static bool Enable(string name) {
     IntPtr tok;
-    if (!OpenProcessToken(GetCurrentProcess(), 0x28, out tok)) return false;
+    if (!OpenProcessToken(GetCurrentProcess(), 0x28, out tok)) { LastError = Marshal.GetLastWin32Error(); return false; }
     long luid;
-    if (!LookupPrivilegeValue(null, name, out luid)) return false;
+    if (!LookupPrivilegeValue(null, name, out luid)) { LastError = Marshal.GetLastWin32Error(); return false; }
     TokPriv tp = new TokPriv { Count = 1, Luid = luid, Attr = 2 };
-    if (!AdjustTokenPrivileges(tok, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero)) return false;
-    return Marshal.GetLastWin32Error() == 0;
+    if (!AdjustTokenPrivileges(tok, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero)) { LastError = Marshal.GetLastWin32Error(); return false; }
+    LastError = Marshal.GetLastWin32Error();
+    return LastError == 0;
   }
 }
 '@
@@ -112,8 +114,10 @@ function Repair-TargetKeyAcl {
         }
     }
     $took = [MicpePriv]::Enable('SeTakeOwnershipPrivilege')
+    $tookErr = [MicpePriv]::LastError
     $restored = [MicpePriv]::Enable('SeRestorePrivilege')
-    Write-Host "ACL repair: enable SeTakeOwnershipPrivilege=$took SeRestorePrivilege=$restored"
+    $restoredErr = [MicpePriv]::LastError
+    Write-Host "ACL repair: enable SeTakeOwnershipPrivilege=$took (LastError=$tookErr) SeRestorePrivilege=$restored (LastError=$restoredErr)"
     try {
         $takeRights = [System.Security.AccessControl.RegistryRights]::TakeOwnership
         $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($KeyPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, $takeRights)
