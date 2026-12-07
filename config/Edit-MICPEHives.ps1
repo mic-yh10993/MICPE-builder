@@ -166,6 +166,23 @@ function Copy-KeyRecursive($src, [string]$srcPath, [string]$destPath) {
     foreach ($name in $src.GetValueNames()) {
         $kind = $src.GetValueKind($name)
         $value = $src.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if ($null -eq $value) {
+            # .NET returns null for a value entry it cannot represent
+            # (run 37: an install-hive DriverDatabase property value under
+            # DriverPackages\...\Properties\{guid}\000D). Preserve the
+            # value's existence and kind with empty data instead of
+            # failing the whole tree copy; log it so the run shows how
+            # many there were and of which kind.
+            Write-Host "copy: null value data, writing empty ($kind): $srcPath [$name]"
+            $value = switch ($kind) {
+                'String' { '' }
+                'ExpandString' { '' }
+                'MultiString' { [string[]]@() }
+                'DWord' { 0 }
+                'QWord' { [long]0 }
+                default { [byte[]]@() }
+            }
+        }
         $dest.SetValue($name, $value, $kind)
     }
     foreach ($sub in $src.GetSubKeyNames()) {
@@ -383,6 +400,19 @@ function Copy-InstallValue {
             if ($srcKey.GetValueNames() -notcontains $ValueName) { Write-Host "install value $SourceKey\$ValueName not found; skipping"; return }
             $kind = $srcKey.GetValueKind($ValueName)
             $value = $srcKey.GetValue($ValueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($null -eq $value) {
+                # Same null-data case as Copy-KeyRecursive (run 37): keep
+                # the value's existence and kind with empty data.
+                Write-Host "copy: null value data, writing empty ($kind): $SourceKey [$ValueName]"
+                $value = switch ($kind) {
+                    'String' { '' }
+                    'ExpandString' { '' }
+                    'MultiString' { [string[]]@() }
+                    'DWord' { 0 }
+                    'QWord' { [long]0 }
+                    default { [byte[]]@() }
+                }
+            }
             $destMountName = $DestMount -replace '^HKLM\\', ''
             $dest = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey("$destMountName\$DestKey")
             $dest.SetValue($ValueName, $value, $kind)
