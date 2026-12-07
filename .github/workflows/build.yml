@@ -128,6 +128,27 @@ jobs:
           path: qemu-verify/**
           if-no-files-found: warn
 
+  gate-proof:
+    # Negative control for the OCR content gates in scripts/qemu_verify.py:
+    # proves the gates actually reject the known-bad builder-26 screenshots
+    # in tests/fixtures/builder26-bad/, instead of passing vacuously.
+    # Independent of the build job: no ~1 GB image download, runs on every
+    # push / workflow_dispatch alongside the other jobs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tesseract and Pillow
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim python3-pil
+          tesseract --list-langs
+
+      - name: Prove content gates reject builder-26 bad screenshots
+        run: |
+          python3 scripts/gate_proof.py --fixtures tests/fixtures/builder26-bad
+
   publish:
     needs: [build, qemu-verify]
     runs-on: ubuntu-latest

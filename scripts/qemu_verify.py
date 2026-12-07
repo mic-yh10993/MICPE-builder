@@ -196,6 +196,9 @@ def content_gates(outdir):
     IME committed text is Latin-only, Office shows the "cannot run on
     this PC" error dialog, sndvol shows a cmd window. A gate that cannot
     run (no tesseract / no screenshot) counts as failed, never as passed.
+    Proof: the gate-proof job in .github/workflows/build.yml runs
+    scripts/gate_proof.py against tests/fixtures/builder26-bad/ (these
+    builder-26 screenshots) and requires all three gates to be False.
     """
     gates = {}
     ime_text = ocr_text(outdir / "ime-committed.png", "chi_sim+eng", crop=_IME_TEXT_CROP)

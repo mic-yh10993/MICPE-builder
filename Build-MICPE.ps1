@@ -196,7 +196,17 @@ if ($sourcePaths.Count -gt 0) {
 # --- VC++ 2015-2022 x86 runtime fallback: MSO.dll/WINWORD.EXE link
 # VCRUNTIME140.dll etc. These are inbox on Win11, but if install.wim lacks
 # any of them, fetch the official Microsoft redistributable instead of
-# shipping an Office that cannot start. Only runs when files are missing. ---
+# shipping an Office that cannot start. Only runs when files are missing.
+# NOTE (builder-27, run 47808168694): vc_redist.x86.exe is a WiX burn
+# bundle, NOT a self-extracting archive — 7z only yields 32 extensionless
+# files (u0-u31), no .cab/.msi, so 7z extraction can never work. Do not
+# reintroduce it. Primary route runs the official installer; fallback
+# unpacks the burn bundle with dark.exe (WiX Toolset) and expands the
+# MSIs with msiexec /a. Only the two DLLs below are copied: PE import
+# analysis of WINWORD/EXCEL/POWERPNT/MSO.DLL (all PE32, Machine 0x014c)
+# shows the Office startup closure needs exactly vcruntime140.dll and
+# msvcp140.dll from the VC runtime; the api-ms-win-crt-* forwarders they
+# also import resolve to ucrtbase.dll, already in the WOW64 list. ---
 $vcDlls = @('vcruntime140.dll', 'msvcp140.dll')
 $syswow64 = Join-Path $overlay 'Windows\SysWOW64'
 $missingVc = @($vcDlls | Where-Object { -not (Test-Path (Join-Path $syswow64 $_)) })
@@ -204,23 +214,57 @@ if ($missingVc.Count -gt 0) {
     Log "VC runtime missing from install.wim: $($missingVc -join ', '); downloading official vc_redist.x86.exe"
     $vcExe = Join-Path $work 'vc_redist.x86.exe'
     Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x86.exe' -OutFile $vcExe
-    $vcDir = Join-Path $work 'vcredist'
-    $sevenZipVc = (Get-Command 7z -ErrorAction SilentlyContinue).Source
-    if (-not $sevenZipVc) { $sevenZipVc = (Get-ChildItem -Path $WimBuilder2Dir -Recurse -Filter '7z.exe' -File | Select-Object -First 1).FullName }
-    if (-not $sevenZipVc) { throw '7z not found for VC redist extraction' }
-    New-Item -ItemType Directory -Force -Path $vcDir | Out-Null
-    & $sevenZipVc @('x', $vcExe, "-o$vcDir", '-y') | Out-Null
-    if ($LASTEXITCODE -gt 1) { throw "7z extract of vc_redist.x86.exe failed with $LASTEXITCODE" }
-    foreach ($inner in @(Get-ChildItem -Path $vcDir -Recurse -Include '*.cab', '*.msi' -File)) {
-        & $sevenZipVc @('x', $inner.FullName, "-o$vcDir", '-y') | Out-Null
-        if ($LASTEXITCODE -gt 1) { throw "7z extract of $($inner.Name) failed with $LASTEXITCODE" }
-    }
     New-Item -ItemType Directory -Force -Path $syswow64 | Out-Null
-    foreach ($dll in $missingVc) {
-        $foundVc = Get-ChildItem -Path $vcDir -Recurse -Filter $dll -File | Select-Object -First 1
-        if (-not $foundVc) { throw "VC redist does not contain $dll" }
-        Copy-Item -LiteralPath $foundVc.FullName -Destination (Join-Path $syswow64 $dll)
-        Log "VC runtime fallback: $dll from vc_redist.x86.exe"
+    $stillMissingVc = @($missingVc)
+    # Primary route: run the official installer, then take the DLLs from
+    # the runner's own SysWOW64 (the 32-bit system directory on 64-bit
+    # Windows). Exit 0 = installed, 3010 = reboot required, 1638 = a newer
+    # runtime is already installed; all three leave the DLLs in place.
+    try {
+        $vcProc = Start-Process -FilePath $vcExe -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
+        if ($vcProc.ExitCode -in @(0, 3010, 1638)) {
+            Log "vc_redist.x86.exe installer exit code $($vcProc.ExitCode)"
+        } else {
+            Log "vc_redist.x86.exe installer exit code $($vcProc.ExitCode); falling back to dark.exe extraction"
+        }
+    } catch {
+        Log "vc_redist.x86.exe run failed: $($_.Exception.Message); falling back to dark.exe extraction"
+    }
+    foreach ($dll in @($stillMissingVc)) {
+        $src = Join-Path $env:SystemRoot "SysWOW64\$dll"
+        if (Test-Path -LiteralPath $src) {
+            Copy-Item -LiteralPath $src -Destination (Join-Path $syswow64 $dll)
+            Log "VC runtime fallback: $dll from installed vc_redist.x86.exe (runner SysWOW64)"
+            $stillMissingVc = @($stillMissingVc | Where-Object { $_ -ne $dll })
+        }
+    }
+    if ($stillMissingVc.Count -gt 0) {
+        # Fallback route: dark.exe unpacks the WiX burn bundle payloads
+        # (the MSIs), msiexec /a expands each MSI, then copy the DLLs.
+        # WiX Toolset 3.14.1 binaries (verified 2026-12-07: the release
+        # asset URL answers 302 to the download).
+        $wixZip = Join-Path $work 'wix314-binaries.zip'
+        Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $wixZip
+        $wixDir = Join-Path $work 'wix314'
+        Expand-Archive -LiteralPath $wixZip -DestinationPath $wixDir -Force
+        $darkExe = Join-Path $wixDir 'dark.exe'
+        if (-not (Test-Path -LiteralPath $darkExe)) { throw 'dark.exe not found in WiX Toolset binaries' }
+        $vcDir = Join-Path $work 'vcredist'
+        New-Item -ItemType Directory -Force -Path $vcDir | Out-Null
+        & $darkExe @('-x', $vcDir, $vcExe) | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "dark.exe extract of vc_redist.x86.exe failed with $LASTEXITCODE" }
+        foreach ($msi in @(Get-ChildItem -Path $vcDir -Recurse -Filter '*.msi' -File)) {
+            $msiDir = Join-Path $work ("msi_" + $msi.BaseName)
+            New-Item -ItemType Directory -Force -Path $msiDir | Out-Null
+            $msiProc = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$msiDir`"" -Wait -PassThru
+            if ($msiProc.ExitCode -ne 0) { throw "msiexec /a of $($msi.Name) failed with $($msiProc.ExitCode)" }
+        }
+        foreach ($dll in @($stillMissingVc)) {
+            $foundVc = Get-ChildItem -Path $work -Recurse -Filter $dll -File | Where-Object { $_.FullName -like "*msi_*" } | Select-Object -First 1
+            if (-not $foundVc) { throw "VC redist does not contain $dll" }
+            Copy-Item -LiteralPath $foundVc.FullName -Destination (Join-Path $syswow64 $dll)
+            Log "VC runtime fallback: $dll from vc_redist.x86.exe via dark.exe + msiexec /a"
+        }
     }
 } else {
     Log 'VC runtime x86 present from install.wim (vcruntime140/msvcp140)'
