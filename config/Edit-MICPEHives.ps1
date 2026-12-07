@@ -6,6 +6,36 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# P/Invoke helper to enable a privilege in the current token
+# (SeTakeOwnershipPrivilege / SeRestorePrivilege). Used by
+# Repair-TargetKeyAcl only; loaded lazily on first repair attempt.
+$script:MicpePrivCode = @'
+using System;
+using System.Runtime.InteropServices;
+public static class MicpePriv {
+  [DllImport("advapi32.dll", SetLastError=true)]
+  static extern bool OpenProcessToken(IntPtr h, uint a, out IntPtr t);
+  [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Auto)]
+  static extern bool LookupPrivilegeValue(string s, string n, out long l);
+  [DllImport("advapi32.dll", SetLastError=true)]
+  static extern bool AdjustTokenPrivileges(IntPtr t, bool d, ref TokPriv p, uint len, IntPtr prev, IntPtr rl);
+  [DllImport("kernel32.dll")]
+  static extern IntPtr GetCurrentProcess();
+  [StructLayout(LayoutKind.Sequential)]
+  struct TokPriv { public uint Count; public long Luid; public uint Attr; }
+  public static bool Enable(string name) {
+    IntPtr tok;
+    if (!OpenProcessToken(GetCurrentProcess(), 0x28, out tok)) return false;
+    long luid;
+    if (!LookupPrivilegeValue(null, name, out luid)) return false;
+    TokPriv tp = new TokPriv { Count = 1, Luid = luid, Attr = 2 };
+    if (!AdjustTokenPrivileges(tok, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero)) return false;
+    return Marshal.GetLastWin32Error() == 0;
+  }
+}
+'@
+$script:MicpePrivLoaded = $false
+
 function Invoke-Reg {
     param([string[]]$Arguments)
     & reg.exe @Arguments | Out-Null
@@ -50,27 +80,70 @@ function Copy-KeyRecursive($src, [string]$destPath) {
 # WinPE hive with owner BUILTIN\Administrators and a DACL of
 # Everyone=ReadKey, OWNER RIGHTS=ReadPermissions, SYSTEM=FullControl --
 # i.e. the runner admin can READ it but not write it, while SYSTEM has full
-# control. The owner of an object implicitly holds WRITE_DAC, so an admin
-# can open the key for ChangePermissions and grant Administrators
-# FullControl without taking ownership or enabling any privilege. The
+# control. Run 33 proved the naive repair does NOT work: opening the key
+# for ChangePermissions fails with "Requested registry access is not
+# allowed", i.e. the owner-implicit WRITE_DAC does not reach this token
+# (whatever the token's group state is, the direct open is denied).
+# So this version enables SeTakeOwnershipPrivilege + SeRestorePrivilege in
+# the token (P/Invoke), takes ownership as the current USER (owner-implicit
+# WRITE_DAC then applies to the token user for certain), grants
+# Administrators FullControl, and verifies the key opens for write. The
 # shipped hive then carries one extra Administrators:FullControl ACE on
 # that key; SYSTEM keeps its FullControl, so PE runtime access is unchanged.
+# Token diagnostics (whoami) print first, so a further failure names the
+# token state instead of guessing.
 function Repair-TargetKeyAcl {
     param([string]$KeyPath)  # mount-relative, e.g. 'MICPE_SYSTEM\DriverDatabase'
     try {
-        $rights = [System.Security.AccessControl.RegistryRights]::ChangePermissions
-        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($KeyPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, $rights)
+        $whoUser = (& whoami.exe /user | Select-Object -Last 1).Trim()
+        $whoGroups = ((& whoami.exe /groups | Select-String -Pattern 'BUILTIN\\Administrators|S-1-5-32-544' | ForEach-Object { $_.Line.Trim() }) -join ' | ')
+        $whoPriv = ((& whoami.exe /priv | Select-String -Pattern 'SeTakeOwnershipPrivilege|SeRestorePrivilege|SeBackupPrivilege' | ForEach-Object { $_.Line.Trim() }) -join ' | ')
+        Write-Host "ACL repair token: user=[$whoUser] groups=[$whoGroups] privs=[$whoPriv]"
+    } catch {
+        Write-Host "ACL repair token diagnostics failed: $($_.Exception.Message)"
+    }
+    if (-not $script:MicpePrivLoaded) {
+        try {
+            Add-Type -TypeDefinition $script:MicpePrivCode -ErrorAction Stop
+            $script:MicpePrivLoaded = $true
+        } catch {
+            Write-Host "ACL repair: Add-Type for privilege helper failed: $($_.Exception.Message)"
+            return $false
+        }
+    }
+    $took = [MicpePriv]::Enable('SeTakeOwnershipPrivilege')
+    $restored = [MicpePriv]::Enable('SeRestorePrivilege')
+    Write-Host "ACL repair: enable SeTakeOwnershipPrivilege=$took SeRestorePrivilege=$restored"
+    try {
+        $takeRights = [System.Security.AccessControl.RegistryRights]::TakeOwnership
+        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($KeyPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, $takeRights)
         if (-not $key) { Write-Host "ACL repair: target key $KeyPath does not exist (nothing to repair)"; return $false }
+        $sec = $key.GetAccessControl()
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        $sec.SetOwner($me)
+        $key.SetAccessControl($sec)
+        $key.Dispose()
+        Write-Host "ACL repair: owner of $KeyPath set to $me"
+    } catch {
+        Write-Host "ACL repair: take-ownership failed for $KeyPath : $($_.Exception.Message)"
+        return $false
+    }
+    try {
+        $chgRights = [System.Security.AccessControl.RegistryRights]::ChangePermissions
+        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($KeyPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, $chgRights)
         $sec = $key.GetAccessControl()
         $admin = New-Object System.Security.Principal.NTAccount('BUILTIN', 'Administrators')
         $rule = New-Object System.Security.AccessControl.RegistryAccessRule($admin, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
         $sec.AddAccessRule($rule)
         $key.SetAccessControl($sec)
         $key.Dispose()
-        Write-Host "ACL repair: granted Administrators FullControl on $KeyPath (owner-implicit WRITE_DAC)"
+        $verify = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($KeyPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]::SetValue)
+        if (-not $verify) { Write-Host "ACL repair: verify open for write failed on $KeyPath"; return $false }
+        $verify.Dispose()
+        Write-Host "ACL repair: Administrators FullControl granted + verified on $KeyPath"
         return $true
     } catch {
-        Write-Host "ACL repair failed for $KeyPath : $($_.Exception.Message)"
+        Write-Host "ACL repair: grant failed for $KeyPath : $($_.Exception.Message)"
         return $false
     }
 }
