@@ -54,41 +54,60 @@ jobs:
         run: |
           # oscdimg.exe is a Microsoft ADK tool; it is never vendored or
           # taken from a third-party bundle. ADK 10.1.26100.9457 (September
-          # 2026, covers Win11 23H2/24H2/25H2/26H2) via the download link on
-          # Microsoft Learn "Download and Install the Windows ADK"
-          # (go.microsoft.com/fwlink/?linkid=2289980). Only the Deployment
-          # Tools feature is installed (no WinPE add-on needed: we only
-          # need oscdimg for ISO generation).
-          # Run 30 lesson: adksetup.exe exits 1001 in ~5 seconds on this
-          # runner. The ADK offline-install doc requires running setup on a
-          # machine "without a copy of Windows ADK installed", and the
-          # windows-latest runner may already ship one -- so check for a
-          # usable oscdimg FIRST and skip the install entirely when present.
-          $candidates = @(
-            'C:\ADK\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe',
-            'C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe'
-          )
-          $oscdimg = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if ($oscdimg) {
-            Write-Host "oscdimg already on runner, install skipped: $oscdimg"
-            "OSCDIMG_EXE=$oscdimg" | Out-File -FilePath $env:GITHUB_ENV -Append
+          # 2026) via the download link on Microsoft Learn "Download and
+          # Install the Windows ADK" (go.microsoft.com/fwlink/?linkid=2289980).
+          # Only the Deployment Tools feature is installed (no WinPE add-on
+          # needed: we only need oscdimg for ISO generation).
+          # Run 30/31 lesson: adksetup.exe exits 1001 in ~4 seconds. Two
+          # leads, both checked in this step: (a) another CI project found
+          # the runner image already ships ADK 10.1.26100 Deployment Tools
+          # and adksetup refuses beside it (exit 1001); (b) the ADKSetup
+          # command-line doc says installing to a path that does not match
+          # a previous ADK install path errors out. So: search the whole
+          # runner for oscdimg + previous-ADK registry evidence FIRST, and
+          # install to the DEFAULT path (no /installpath) if nothing is found.
+          $found = $null
+          $cmd = (Get-Command oscdimg -ErrorAction SilentlyContinue).Source
+          if ($cmd) { $found = $cmd }
+          if (-not $found) {
+            foreach ($root in @('C:\Program Files (x86)\Windows Kits', 'C:\Program Files\Windows Kits')) {
+              if (Test-Path $root) {
+                $hit = Get-ChildItem -Path $root -Recurse -Filter 'oscdimg.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($hit) { $found = $hit.FullName; break }
+              }
+            }
+          }
+          if ($found) {
+            Write-Host "oscdimg already on runner, install skipped: $found"
+            "OSCDIMG_EXE=$found" | Out-File -FilePath $env:GITHUB_ENV -Append
             return
           }
-          Write-Host 'No preinstalled oscdimg found; installing ADK Deployment Tools'
+          Write-Host 'No oscdimg anywhere on runner; checking for a previous ADK install (registry)'
+          foreach ($key in @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots', 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots')) {
+            if (Test-Path $key) { Get-ItemProperty $key -ErrorAction SilentlyContinue | Format-List | Out-String | Write-Host }
+          }
+          Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+            ForEach-Object { $n = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName; if ($n -match 'Assessment|Deployment Tools') { Write-Host "Uninstall entry: $n" } }
+          Get-ChildItem 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+            ForEach-Object { $n = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName; if ($n -match 'Assessment|Deployment Tools') { Write-Host "Uninstall entry (WOW): $n" } }
+          Write-Host 'Installing ADK Deployment Tools to the DEFAULT path (no /installpath)'
           $t0 = Get-Date
           Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/?linkid=2289980' -OutFile adksetup.exe
           $stubSize = (Get-Item adksetup.exe).Length
           Write-Host "adksetup.exe downloaded: $stubSize bytes"
           if ($stubSize -lt 100000) { throw "adksetup.exe download looks wrong ($stubSize bytes, expected the ~2 MB stub)" }
-          $proc = Start-Process -FilePath .\adksetup.exe -ArgumentList '/quiet', '/installpath', 'C:\ADK', '/features', 'OptionId.DeploymentTools' -Wait -PassThru
+          $proc = Start-Process -FilePath .\adksetup.exe -ArgumentList '/quiet', '/features', 'OptionId.DeploymentTools' -Wait -PassThru
           Write-Host "adksetup.exe exit code $($proc.ExitCode) after $([math]::Round(((Get-Date) - $t0).TotalMinutes, 1)) minutes"
           if ($proc.ExitCode -notin @(0, 3010)) {
             Write-Host '--- ADK failure diagnostics ---'
-            Get-ChildItem $env:TEMP -Filter '*adk*' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEMP: $($_.FullName) ($($_.Length) bytes)" }
-            Get-ChildItem $env:TEMP -Filter '*setup*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object { Write-Host "=== $($_.FullName) ==="; Get-Content -LiteralPath $_.FullName -Tail 30 -ErrorAction SilentlyContinue }
-            if (Test-Path 'C:\Program Files (x86)\Windows Kits\10') { Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Windows Kits 10: $($_.Name)" } }
+            if (Test-Path "$env:TEMP\adk") { Get-ChildItem "$env:TEMP\adk" -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEMP\adk: $($_.FullName)" } }
+            Get-ChildItem $env:TEMP -Filter '*.log' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $t0 } | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object { Write-Host "=== $($_.FullName) ==="; Get-Content -LiteralPath $_.FullName -Tail 40 -ErrorAction SilentlyContinue }
             throw "adksetup.exe failed with exit code $($proc.ExitCode)"
           }
+          $candidates = @(
+            'C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe',
+            'C:\ADK\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe'
+          )
           $oscdimg = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $oscdimg) { throw "oscdimg.exe not found after ADK install (checked: $($candidates -join '; '))" }
           Write-Host "oscdimg: $oscdimg"
