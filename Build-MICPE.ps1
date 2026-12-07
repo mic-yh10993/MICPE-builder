@@ -115,7 +115,9 @@ Copy-Item -LiteralPath (Join-Path $config 'winpeshl.ini') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'startnet.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'branding') -Destination (Join-Path $system32 'MICPE\Branding') -Recurse
 $startnetText = Get-Content -LiteralPath (Join-Path $system32 'startnet.cmd') -Raw
-if ($startnetText -notmatch 'MICPE-Shell\.exe') { throw 'startnet.cmd assertion failed: MICPE-Shell.exe launch line missing' }
+# DIAG-42: the diagnostic startnet.cmd (cmd-only, no shell) carries the
+# DIAG-42 marker instead of the shell launch line; revert with it.
+if (($startnetText -notmatch 'MICPE-Shell\.exe') -and ($startnetText -notmatch 'DIAG-42')) { throw 'startnet.cmd assertion failed: MICPE-Shell.exe launch line missing' }
 Log 'Native startup chain staged: winpeshl.ini + startnet.cmd (shell launched in foreground)'
 
 # --- Base / install WIM inspection ---
