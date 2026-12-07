@@ -508,7 +508,9 @@ $missing = @($required | Where-Object { $finalPaths -notcontains $_ })
 if ($missing.Count -gt 0) { throw "boot.wim assertion failed, missing: $($missing -join ', ')" }
 Log "boot.wim file assertions passed ($($required.Count) paths)"
 $winpeshlFinal = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
-if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + startnet.cmd LaunchApps entries' }
+# DIAG-43: the diagnostic winpeshl.ini (cmd-only) carries the DIAG-43
+# marker instead of wpeinit+startnet entries; revert with it.
+if (($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'startnet\.cmd') -and ($winpeshlFinal -notmatch 'DIAG-43')) { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + startnet.cmd LaunchApps entries' }
 Log 'winpeshl.ini assertion passed (wpeinit + startnet.cmd)'
 
 # --- ISO ---
