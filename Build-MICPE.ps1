@@ -18,6 +18,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $EnableDwm = -not $DisableDwm
+# DIAG-45: skip the whole WOW64 file extraction (BSOD bisect 5). The full
+# content-hash diff of run26 (boots) vs run44 (BSOD 0xC000021A) proved the
+# only unexplained file difference is the 88 WOW64 files; every other file
+# is byte-identical, the hive diffs are fully explained, and the ISO/BCD
+# is identical. Revert with the flag.
+$script:DiagSkipWow64 = $true
 $root = $PSScriptRoot
 $config = Join-Path $root 'config'
 $out = if ($OutDir) { $OutDir } else { Join-Path $root 'out' }
@@ -161,9 +167,14 @@ Get-Content -LiteralPath (Join-Path $config 'shell-deps.txt') |
 Get-Content -LiteralPath (Join-Path $config 'ime-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
-Get-Content -LiteralPath (Join-Path $config 'wow64-files.txt') |
-    Where-Object { $_ -and -not $_.StartsWith('#') } |
-    ForEach-Object { $want.Add($_) }
+# DIAG-45: skip the whole WOW64 file list (BSOD bisect 5); revert with it.
+if (-not $script:DiagSkipWow64) {
+    Get-Content -LiteralPath (Join-Path $config 'wow64-files.txt') |
+        Where-Object { $_ -and -not $_.StartsWith('#') } |
+        ForEach-Object { $want.Add($_) }
+} else {
+    Log 'DIAG-45: WOW64 file extraction skipped (wow64-files.txt not read)'
+}
 Get-Content -LiteralPath (Join-Path $config 'audio-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
@@ -217,7 +228,9 @@ if ($sourcePaths.Count -gt 0) {
 $vcDlls = @('vcruntime140.dll', 'msvcp140.dll')
 $syswow64 = Join-Path $overlay 'Windows\SysWOW64'
 $missingVc = @($vcDlls | Where-Object { -not (Test-Path (Join-Path $syswow64 $_)) })
-if ($missingVc.Count -gt 0) {
+# DIAG-45: the VC fallback also writes into SysWOW64, so it is skipped
+# together with the WOW64 extraction; revert with the flag.
+if (-not $script:DiagSkipWow64 -and $missingVc.Count -gt 0) {
     Log "VC runtime missing from install.wim: $($missingVc -join ', '); downloading official vc_redist.x86.exe"
     $vcExe = Join-Path $work 'vc_redist.x86.exe'
     Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x86.exe' -OutFile $vcExe
@@ -273,8 +286,10 @@ if ($missingVc.Count -gt 0) {
             Log "VC runtime fallback: $dll from vc_redist.x86.exe via dark.exe + msiexec /a"
         }
     }
-} else {
+} elseif (-not $script:DiagSkipWow64) {
     Log 'VC runtime x86 present from install.wim (vcruntime140/msvcp140)'
+} else {
+    Log 'DIAG-45: WOW64 skipped, VC runtime fallback not run'
 }
 
 # InputService refuses to run under MiniNT (WinPE); WimBuilder2's IME
@@ -465,28 +480,8 @@ $required = @(
     '\Windows\System32\msctf.dll',
     '\Windows\System32\sc.exe',
     '\Windows\System32\tasklist.exe',
-    '\Windows\System32\wow64.dll',
-    '\Windows\System32\wow64win.dll',
-    '\Windows\System32\wow64cpu.dll',
-    '\Windows\SysWOW64\ntdll.dll',
-    '\Windows\SysWOW64\kernel32.dll',
-    '\Windows\SysWOW64\KernelBase.dll',
-    '\Windows\SysWOW64\user32.dll',
-    '\Windows\SysWOW64\gdi32.dll',
-    '\Windows\SysWOW64\gdi32full.dll',
-    '\Windows\SysWOW64\win32u.dll',
-    '\Windows\SysWOW64\advapi32.dll',
-    '\Windows\SysWOW64\ole32.dll',
-    '\Windows\SysWOW64\oleaut32.dll',
-    '\Windows\SysWOW64\combase.dll',
-    '\Windows\SysWOW64\shell32.dll',
-    '\Windows\SysWOW64\msvcrt.dll',
-    '\Windows\SysWOW64\ucrtbase.dll',
-    '\Windows\SysWOW64\comctl32.dll',
-    '\Windows\SysWOW64\msctf.dll',
-    '\Windows\SysWOW64\imm32.dll',
-    '\Windows\SysWOW64\vcruntime140.dll',
-    '\Windows\SysWOW64\msvcp140.dll',
+    # NOTE: the WOW64 $required entries live in the conditional block below
+    # (DIAG-45); do not re-add them here.
     # NOTE: api-ms-win-crt-runtime-l1-1-0.dll is deliberately NOT asserted.
     # It is an API-set forwarder: the loader resolves the api-ms-win-crt-*
     # contract through the API-set schema to ucrtbase.dll (already asserted
@@ -503,6 +498,34 @@ $required = @(
     '\Program Files\Office2016\Office16\EXCEL.EXE',
     '\Program Files\Office2016\Office16\POWERPNT.EXE'
 )
+# DIAG-45: WOW64 file assertions only when the WOW64 extraction runs;
+# revert with the skip flag.
+if (-not $script:DiagSkipWow64) {
+    $required += @(
+        '\Windows\System32\wow64.dll',
+        '\Windows\System32\wow64win.dll',
+        '\Windows\System32\wow64cpu.dll',
+        '\Windows\SysWOW64\ntdll.dll',
+        '\Windows\SysWOW64\kernel32.dll',
+        '\Windows\SysWOW64\KernelBase.dll',
+        '\Windows\SysWOW64\user32.dll',
+        '\Windows\SysWOW64\gdi32.dll',
+        '\Windows\SysWOW64\gdi32full.dll',
+        '\Windows\SysWOW64\win32u.dll',
+        '\Windows\SysWOW64\advapi32.dll',
+        '\Windows\SysWOW64\ole32.dll',
+        '\Windows\SysWOW64\oleaut32.dll',
+        '\Windows\SysWOW64\combase.dll',
+        '\Windows\SysWOW64\shell32.dll',
+        '\Windows\SysWOW64\msvcrt.dll',
+        '\Windows\SysWOW64\ucrtbase.dll',
+        '\Windows\SysWOW64\comctl32.dll',
+        '\Windows\SysWOW64\msctf.dll',
+        '\Windows\SysWOW64\imm32.dll',
+        '\Windows\SysWOW64\vcruntime140.dll',
+        '\Windows\SysWOW64\msvcp140.dll'
+    )
+}
 if ($EnableDwm) { $required += '\Windows\System32\dwm.exe' }
 $missing = @($required | Where-Object { $finalPaths -notcontains $_ })
 if ($missing.Count -gt 0) { throw "boot.wim assertion failed, missing: $($missing -join ', ')" }
