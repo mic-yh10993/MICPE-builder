@@ -37,6 +37,7 @@ public static class MicpePriv {
 }
 '@
 $script:MicpePrivLoaded = $false
+$script:MicpePrivTokenLogged = $false
 
 function Invoke-Reg {
     param([string[]]$Arguments)
@@ -64,7 +65,25 @@ function Edit-Hive {
 }
 
 function Copy-KeyRecursive($src, [string]$destPath) {
-    $dest = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($destPath)
+    $dest = $null
+    try {
+        $dest = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($destPath)
+    } catch {
+        # The base WinPE hive already contains this key with a restrictive
+        # DACL (Everyone=ReadKey, SYSTEM=FullControl), so opening it for
+        # write is denied even though the parent is writable. Repair that
+        # one key's ACL in place (privilege enable + take ownership +
+        # grant Administrators FullControl) and retry once, right here --
+        # restarting the whole tree per denied key would be O(n^2) on a
+        # tree like DriverDatabase, where EVERY nested key denies.
+        $msg = $_.Exception.Message
+        if (($_.Exception.InnerException -is [System.UnauthorizedAccessException] -or $msg -match 'Access to the registry key') -and (Repair-TargetKeyAcl $destPath)) {
+            Write-Host "copy: ACL repaired, retrying CreateSubKey $destPath"
+            $dest = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($destPath)
+        } else {
+            throw
+        }
+    }
     foreach ($name in $src.GetValueNames()) {
         $kind = $src.GetValueKind($name)
         $value = $src.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
@@ -96,13 +115,18 @@ function Copy-KeyRecursive($src, [string]$destPath) {
 # token state instead of guessing.
 function Repair-TargetKeyAcl {
     param([string]$KeyPath)  # mount-relative, e.g. 'MICPE_SYSTEM\DriverDatabase'
-    try {
-        $whoUser = (& whoami.exe /user | Select-Object -Last 1).Trim()
-        $whoGroups = ((& whoami.exe /groups | Select-String -Pattern 'BUILTIN\\Administrators|S-1-5-32-544' | ForEach-Object { $_.Line.Trim() }) -join ' | ')
-        $whoPriv = ((& whoami.exe /priv | Select-String -Pattern 'SeTakeOwnershipPrivilege|SeRestorePrivilege|SeBackupPrivilege' | ForEach-Object { $_.Line.Trim() }) -join ' | ')
-        Write-Host "ACL repair token: user=[$whoUser] groups=[$whoGroups] privs=[$whoPriv]"
-    } catch {
-        Write-Host "ACL repair token diagnostics failed: $($_.Exception.Message)"
+    # Token diagnostics print once per process (whoami is slow; the token
+    # does not change mid-run).
+    if (-not $script:MicpePrivTokenLogged) {
+        $script:MicpePrivTokenLogged = $true
+        try {
+            $whoUser = (& whoami.exe /user | Select-Object -Last 1).Trim()
+            $whoGroups = ((& whoami.exe /groups | Select-String -Pattern 'BUILTIN\\Administrators|S-1-5-32-544' | ForEach-Object { $_.Line.Trim() }) -join ' | ')
+            $whoPriv = ((& whoami.exe /priv | Select-String -Pattern 'SeTakeOwnershipPrivilege|SeRestorePrivilege|SeBackupPrivilege' | ForEach-Object { $_.Line.Trim() }) -join ' | ')
+            Write-Host "ACL repair token: user=[$whoUser] groups=[$whoGroups] privs=[$whoPriv]"
+        } catch {
+            Write-Host "ACL repair token diagnostics failed: $($_.Exception.Message)"
+        }
     }
     if (-not $script:MicpePrivLoaded) {
         try {
