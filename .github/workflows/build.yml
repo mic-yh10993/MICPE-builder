@@ -58,17 +58,37 @@ jobs:
           # Microsoft Learn "Download and Install the Windows ADK"
           # (go.microsoft.com/fwlink/?linkid=2289980). Only the Deployment
           # Tools feature is installed (no WinPE add-on needed: we only
-          # need oscdimg for ISO generation). Install time is logged so a
-          # slow ADK download is visible, not silent.
-          $t0 = Get-Date
-          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/?linkid=2289980' -OutFile adksetup.exe
-          $proc = Start-Process -FilePath .\adksetup.exe -ArgumentList '/quiet', '/installpath', 'C:\ADK', '/features', 'OptionId.DeploymentTools' -Wait -PassThru
-          Write-Host "adksetup.exe exit code $($proc.ExitCode) after $([math]::Round(((Get-Date) - $t0).TotalMinutes, 1)) minutes"
-          if ($proc.ExitCode -notin @(0, 3010)) { throw "adksetup.exe failed with exit code $($proc.ExitCode)" }
+          # need oscdimg for ISO generation).
+          # Run 30 lesson: adksetup.exe exits 1001 in ~5 seconds on this
+          # runner. The ADK offline-install doc requires running setup on a
+          # machine "without a copy of Windows ADK installed", and the
+          # windows-latest runner may already ship one -- so check for a
+          # usable oscdimg FIRST and skip the install entirely when present.
           $candidates = @(
             'C:\ADK\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe',
             'C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe'
           )
+          $oscdimg = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($oscdimg) {
+            Write-Host "oscdimg already on runner, install skipped: $oscdimg"
+            "OSCDIMG_EXE=$oscdimg" | Out-File -FilePath $env:GITHUB_ENV -Append
+            return
+          }
+          Write-Host 'No preinstalled oscdimg found; installing ADK Deployment Tools'
+          $t0 = Get-Date
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/?linkid=2289980' -OutFile adksetup.exe
+          $stubSize = (Get-Item adksetup.exe).Length
+          Write-Host "adksetup.exe downloaded: $stubSize bytes"
+          if ($stubSize -lt 100000) { throw "adksetup.exe download looks wrong ($stubSize bytes, expected the ~2 MB stub)" }
+          $proc = Start-Process -FilePath .\adksetup.exe -ArgumentList '/quiet', '/installpath', 'C:\ADK', '/features', 'OptionId.DeploymentTools' -Wait -PassThru
+          Write-Host "adksetup.exe exit code $($proc.ExitCode) after $([math]::Round(((Get-Date) - $t0).TotalMinutes, 1)) minutes"
+          if ($proc.ExitCode -notin @(0, 3010)) {
+            Write-Host '--- ADK failure diagnostics ---'
+            Get-ChildItem $env:TEMP -Filter '*adk*' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEMP: $($_.FullName) ($($_.Length) bytes)" }
+            Get-ChildItem $env:TEMP -Filter '*setup*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object { Write-Host "=== $($_.FullName) ==="; Get-Content -LiteralPath $_.FullName -Tail 30 -ErrorAction SilentlyContinue }
+            if (Test-Path 'C:\Program Files (x86)\Windows Kits\10') { Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "Windows Kits 10: $($_.Name)" } }
+            throw "adksetup.exe failed with exit code $($proc.ExitCode)"
+          }
           $oscdimg = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $oscdimg) { throw "oscdimg.exe not found after ADK install (checked: $($candidates -join '; '))" }
           Write-Host "oscdimg: $oscdimg"
