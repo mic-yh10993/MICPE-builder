@@ -31,6 +31,20 @@ function Edit-Hive {
     }
 }
 
+function Copy-KeyRecursive($src, [string]$destPath) {
+    $dest = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($destPath)
+    foreach ($name in $src.GetValueNames()) {
+        $kind = $src.GetValueKind($name)
+        $value = $src.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $dest.SetValue($name, $value, $kind)
+    }
+    foreach ($sub in $src.GetSubKeyNames()) {
+        $child = $src.OpenSubKey($sub)
+        if ($child) { Copy-KeyRecursive $child "$destPath\$sub"; $child.Dispose() }
+    }
+    $dest.Dispose()
+}
+
 function Copy-InstallKey {
     param([string]$HiveName, [string]$SourceKey, [string]$DestMount, [string]$DestKey)
     if (-not $InstallHiveFolder) { return }
@@ -44,25 +58,88 @@ function Copy-InstallKey {
         $srcRoot = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_INSTALL_$HiveName\$SourceKey")
         if (-not $srcRoot) { Write-Host "install key $SourceKey not found; skipping"; return }
         $destMountName = $DestMount -replace '^HKLM\\', ''
-        function Copy-KeyRecursive($src, [string]$destPath) {
-            $dest = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($destPath)
-            foreach ($name in $src.GetValueNames()) {
-                $kind = $src.GetValueKind($name)
-                $value = $src.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-                $dest.SetValue($name, $value, $kind)
-            }
-            foreach ($sub in $src.GetSubKeyNames()) {
-                $child = $src.OpenSubKey($sub)
-                if ($child) { Copy-KeyRecursive $child "$destPath\$sub"; $child.Dispose() }
-            }
-            $dest.Dispose()
-        }
         try {
             Copy-KeyRecursive $srcRoot "$destMountName\$DestKey"
             Write-Host "copied install key $SourceKey -> $DestKey"
         } catch {
             Write-Host "install key $SourceKey copy failed: $($_.Exception.Message); skipping"
         } finally { $srcRoot.Dispose() }
+    } finally {
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        foreach ($attempt in 1..5) {
+            & reg.exe unload $mount | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 2
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        }
+    }
+}
+
+# Copy one named value (kind preserved) from an install hive into the PE hive.
+function Copy-InstallValue {
+    param([string]$HiveName, [string]$SourceKey, [string]$ValueName, [string]$DestMount, [string]$DestKey)
+    if (-not $InstallHiveFolder) { return }
+    $file = Join-Path $InstallHiveFolder $HiveName
+    if (-not (Test-Path -LiteralPath $file)) { Write-Host "install hive $HiveName not found; skipping $SourceKey\$ValueName"; return }
+    $item = Get-Item -LiteralPath $file
+    if ($item.IsReadOnly) { $item.IsReadOnly = $false }
+    $mount = "HKLM\MICPE_INSTALL_$HiveName"
+    Invoke-Reg @('load', $mount, $file)
+    try {
+        $srcKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_INSTALL_$HiveName\$SourceKey")
+        if (-not $srcKey) { Write-Host "install key $SourceKey not found; skipping value $ValueName"; return }
+        try {
+            if ($srcKey.GetValueNames() -notcontains $ValueName) { Write-Host "install value $SourceKey\$ValueName not found; skipping"; return }
+            $kind = $srcKey.GetValueKind($ValueName)
+            $value = $srcKey.GetValue($ValueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $destMountName = $DestMount -replace '^HKLM\\', ''
+            $dest = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey("$destMountName\$DestKey")
+            $dest.SetValue($ValueName, $value, $kind)
+            $dest.Dispose()
+            Write-Host "copied install value $SourceKey\$ValueName -> $DestKey"
+        } finally { $srcKey.Dispose() }
+    } finally {
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        foreach ($attempt in 1..5) {
+            & reg.exe unload $mount | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 2
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        }
+    }
+}
+
+# Copy the SideBySide Winners keys for the x86 common-controls SxS assembly
+# only (MSO.DLL's manifest depends on it); the whole Winners tree is far
+# bigger than Office needs.
+function Copy-InstallWinnersX86CommonControls {
+    param([string]$DestMount)
+    if (-not $InstallHiveFolder) { return }
+    $file = Join-Path $InstallHiveFolder 'SOFTWARE'
+    if (-not (Test-Path -LiteralPath $file)) { Write-Host 'install hive SOFTWARE not found; skipping SxS Winners copy'; return }
+    $item = Get-Item -LiteralPath $file
+    if ($item.IsReadOnly) { $item.IsReadOnly = $false }
+    $mount = 'HKLM\MICPE_INSTALL_SOFTWARE'
+    Invoke-Reg @('load', $mount, $file)
+    try {
+        $winners = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('MICPE_INSTALL_SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide\Winners')
+        if (-not $winners) { Write-Host 'install SideBySide Winners key not found; skipping'; return }
+        $destMountName = $DestMount -replace '^HKLM\\', ''
+        $copied = 0
+        try {
+            foreach ($sub in $winners.GetSubKeyNames()) {
+                if ($sub -like 'x86_microsoft.windows.common-controls_*') {
+                    $child = $winners.OpenSubKey($sub)
+                    if ($child) {
+                        Copy-KeyRecursive $child "$destMountName\Microsoft\Windows\CurrentVersion\SideBySide\Winners\$sub"
+                        $child.Dispose()
+                        $copied++
+                        Write-Host "copied SxS Winners key $sub"
+                    }
+                }
+            }
+        } finally { $winners.Dispose() }
+        Write-Host "SxS Winners x86 common-controls keys copied: $copied"
     } finally {
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
         foreach ($attempt in 1..5) {
@@ -112,6 +189,12 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     $netprofmPath = "Registry::$m\$cs\Services\netprofm"
     if (Test-Path -Path $netprofmPath) { New-ItemProperty -Path $netprofmPath -Name 'Start' -Value 2 -PropertyType DWord -Force | Out-Null }
     New-Item -Path "Registry::$m\Setup\AllowStart\netprofm" -Force | Out-Null
+    # WOW64: the kernel finds the 32-bit subsystem through the Session
+    # Manager SubSystems "Wow" value; without it a 32-bit exe fails with
+    # "the subsystem needed to support the image type is not present"
+    # (the builder-26 Word error). Copy the value verbatim from install.wim.
+    Copy-InstallValue 'SYSTEM' 'ControlSet001\Control\Session Manager\SubSystems' 'Wow' $m "$cs\Control\Session Manager\SubSystems"
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Control\WOW' $m "$cs\Control\WOW"
     # Microsoft Pinyin: mirror WimBuilder2's SYSTEM-hive IME keys (Ime_zh-CN.bat
     # :UDPATE_IME_REGISTY Tmp_System). The PE runs as SYSTEM; the DEFAULT-hive
     # copy alone did not activate the TIP in the run-25 QEMU test (typing
@@ -211,6 +294,12 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     $mtcuvc = "Registry::$m\Microsoft\Windows NT\CurrentVersion\MTCUVC"
     New-Item -Path $mtcuvc -Force | Out-Null
     New-ItemProperty -Path $mtcuvc -Name 'EnableMtcUvc' -Value 0 -PropertyType DWord -Force | Out-Null
+    # WOW64 registry: 32-bit COM registration (Classes\WOW6432Node) and
+    # 32-bit application settings (WOW6432Node), plus the SxS Winners keys
+    # for the x86 common-controls assembly MSO.DLL's manifest depends on.
+    Copy-InstallKey 'SOFTWARE' 'Classes\WOW6432Node' $m 'Classes\WOW6432Node'
+    Copy-InstallKey 'SOFTWARE' 'WOW6432Node' $m 'WOW6432Node'
+    Copy-InstallWinnersX86CommonControls $m
 }
 
 Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {

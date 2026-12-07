@@ -154,6 +154,9 @@ Get-Content -LiteralPath (Join-Path $config 'shell-deps.txt') |
 Get-Content -LiteralPath (Join-Path $config 'ime-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
+Get-Content -LiteralPath (Join-Path $config 'wow64-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { $want.Add($_) }
 Get-Content -LiteralPath (Join-Path $config 'audio-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
@@ -188,6 +191,39 @@ Log "Extracting $($sourcePaths.Count) files from install.wim"
 if ($sourcePaths.Count -gt 0) {
     Invoke-BuildTool $wimlib (@('extract', $InstallWim, "$installIndex") + $sourcePaths +
         @("--dest-dir=$overlay", '--no-acls', '--preserve-dir-structure', '--quiet'))
+}
+
+# --- VC++ 2015-2022 x86 runtime fallback: MSO.dll/WINWORD.EXE link
+# VCRUNTIME140.dll etc. These are inbox on Win11, but if install.wim lacks
+# any of them, fetch the official Microsoft redistributable instead of
+# shipping an Office that cannot start. Only runs when files are missing. ---
+$vcDlls = @('vcruntime140.dll', 'msvcp140.dll', 'concrt140.dll', 'mfc140u.dll')
+$syswow64 = Join-Path $overlay 'Windows\SysWOW64'
+$missingVc = @($vcDlls | Where-Object { -not (Test-Path (Join-Path $syswow64 $_)) })
+if ($missingVc.Count -gt 0) {
+    Log "VC runtime missing from install.wim: $($missingVc -join ', '); downloading official vc_redist.x86.exe"
+    $vcExe = Join-Path $work 'vc_redist.x86.exe'
+    Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x86.exe' -OutFile $vcExe
+    $vcDir = Join-Path $work 'vcredist'
+    $sevenZipVc = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+    if (-not $sevenZipVc) { $sevenZipVc = (Get-ChildItem -Path $WimBuilder2Dir -Recurse -Filter '7z.exe' -File | Select-Object -First 1).FullName }
+    if (-not $sevenZipVc) { throw '7z not found for VC redist extraction' }
+    New-Item -ItemType Directory -Force -Path $vcDir | Out-Null
+    & $sevenZipVc @('x', $vcExe, "-o$vcDir", '-y') | Out-Null
+    if ($LASTEXITCODE -gt 1) { throw "7z extract of vc_redist.x86.exe failed with $LASTEXITCODE" }
+    foreach ($inner in @(Get-ChildItem -Path $vcDir -Recurse -Include '*.cab', '*.msi' -File)) {
+        & $sevenZipVc @('x', $inner.FullName, "-o$vcDir", '-y') | Out-Null
+        if ($LASTEXITCODE -gt 1) { throw "7z extract of $($inner.Name) failed with $LASTEXITCODE" }
+    }
+    New-Item -ItemType Directory -Force -Path $syswow64 | Out-Null
+    foreach ($dll in $missingVc) {
+        $foundVc = Get-ChildItem -Path $vcDir -Recurse -Filter $dll -File | Select-Object -First 1
+        if (-not $foundVc) { throw "VC redist does not contain $dll" }
+        Copy-Item -LiteralPath $foundVc.FullName -Destination (Join-Path $syswow64 $dll)
+        Log "VC runtime fallback: $dll from vc_redist.x86.exe"
+    }
+} else {
+    Log 'VC runtime x86 present from install.wim (vcruntime140/msvcp140/concrt140/mfc140u)'
 }
 
 # InputService refuses to run under MiniNT (WinPE); WimBuilder2's IME
@@ -283,6 +319,46 @@ Invoke-BuildTool $wimlib @('extract', $InstallWim, "$installIndex", '/Windows/Sy
 $mpc = Join-Path $WimBuilder2Dir 'Projects\WIN10XPE\01-Components\DWM\TransientObjects_MPCManager.reg'
 & (Join-Path $config 'Edit-MICPEHives.ps1') -HiveFolder $hiveFolder -InstallHiveFolder $installHiveFolder -MpcRegistryFile $mpc -EnableDwm:$EnableDwm
 
+# --- IME registry readback: the values Edit-MICPEHives.ps1 just wrote must
+# read back correctly from the edited hive files, or the build fails here
+# instead of shipping an IME whose TIP can never load. Logged to build.log.
+# Default Mode is deliberately NOT changed here (already 0 = Chinese). ---
+$imeChecks = @(
+    @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Software\Microsoft\InputMethod\Settings\CHS'; Name = 'Default Mode'; Expected = 0 },
+    @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Software\Microsoft\CTF\Assemblies\0x00000804\{34745C63-B2F0-4784-8B67-5E12C8701A31}'; Name = 'Default'; Expected = '{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' },
+    @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Software\Microsoft\CTF\TIP\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LanguageProfile\0x00000804\{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'; Name = 'Enable'; Expected = 1 },
+    @{ HiveFile = 'SYSTEM'; Mount = 'MICPE_VERIFY_SYSTEM'; Path = 'Software\Microsoft\CTF\Assemblies\0x00000804\{34745C63-B2F0-4784-8B67-5E12C8701A31}'; Name = 'Default'; Expected = '{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' },
+    @{ HiveFile = 'SYSTEM'; Mount = 'MICPE_VERIFY_SYSTEM'; Path = 'Software\Microsoft\CTF\TIP\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LanguageProfile\0x00000804\{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'; Name = 'Enable'; Expected = 1 }
+)
+$loadedVerify = @()
+try {
+    foreach ($h in @('DEFAULT', 'SYSTEM')) {
+        $file = Join-Path $hiveFolder $h
+        & reg.exe load "HKLM\MICPE_VERIFY_$h" $file | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "reg.exe load MICPE_VERIFY_$h failed with $LASTEXITCODE" }
+        $loadedVerify += "MICPE_VERIFY_$h"
+    }
+    foreach ($c in $imeChecks) {
+        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$($c.Mount)\$($c.Path)")
+        if (-not $key) { throw "IME readback failed: $($c.HiveFile)\$($c.Path) missing" }
+        $value = $key.GetValue($c.Name)
+        $key.Dispose()
+        Log "IME readback: $($c.HiveFile)\$($c.Path) [$($c.Name)] = $value (expected $($c.Expected))"
+        if ("$value" -ne "$($c.Expected)") { throw "IME readback mismatch: $($c.HiveFile)\$($c.Path) [$($c.Name)] = $value, expected $($c.Expected)" }
+    }
+    Log 'IME registry readback passed (Default Mode=0, Pinyin TIP enabled in DEFAULT+SYSTEM)'
+} finally {
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    foreach ($mount in $loadedVerify) {
+        foreach ($attempt in 1..5) {
+            & reg.exe unload "HKLM\$mount" | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 2
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        }
+    }
+}
+
 # --- Hard-call aliases point at the single shell exe (it dispatches on argv0) ---
 $shellExe = Join-Path $components 'MICPE-Shell.exe'
 New-Item -ItemType HardLink -Path (Join-Path $overlay 'Windows\explorer.exe') -Target $shellExe | Out-Null
@@ -320,6 +396,29 @@ $required = @(
     '\Windows\System32\msctf.dll',
     '\Windows\System32\sc.exe',
     '\Windows\System32\tasklist.exe',
+    '\Windows\System32\wow64.dll',
+    '\Windows\System32\wow64win.dll',
+    '\Windows\System32\wow64cpu.dll',
+    '\Windows\SysWOW64\ntdll.dll',
+    '\Windows\SysWOW64\kernel32.dll',
+    '\Windows\SysWOW64\KernelBase.dll',
+    '\Windows\SysWOW64\user32.dll',
+    '\Windows\SysWOW64\gdi32.dll',
+    '\Windows\SysWOW64\gdi32full.dll',
+    '\Windows\SysWOW64\win32u.dll',
+    '\Windows\SysWOW64\advapi32.dll',
+    '\Windows\SysWOW64\ole32.dll',
+    '\Windows\SysWOW64\oleaut32.dll',
+    '\Windows\SysWOW64\combase.dll',
+    '\Windows\SysWOW64\shell32.dll',
+    '\Windows\SysWOW64\msvcrt.dll',
+    '\Windows\SysWOW64\ucrtbase.dll',
+    '\Windows\SysWOW64\comctl32.dll',
+    '\Windows\SysWOW64\msctf.dll',
+    '\Windows\SysWOW64\imm32.dll',
+    '\Windows\SysWOW64\vcruntime140.dll',
+    '\Windows\SysWOW64\msvcp140.dll',
+    '\Windows\SysWOW64\api-ms-win-crt-runtime-l1-1-0.dll',
     '\Windows\InputMethod\CHS\ChsPinyin.lex',
     '\Program Files\Office2016\Office16\WINWORD.EXE',
     '\Program Files\Office2016\Office16\EXCEL.EXE',

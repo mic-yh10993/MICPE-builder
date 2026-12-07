@@ -8,6 +8,7 @@ a summary.json are written to the output directory either way.
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -129,7 +130,7 @@ def log(msg):
 # case-insensitive, so this loses nothing).
 _TYPE_MAP = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot",
              '"': "shift-apostrophe", "/": "slash", "=": "equal",
-             ":": "shift-semicolon"}
+             ":": "shift-semicolon", "%": "shift-5", "|": "shift-backslash"}
 
 
 def type_text(qmp, text):
@@ -149,6 +150,70 @@ def desktop_candidate(m):
         and m["bottom_nonblack_pct"] >= 25
         and m["unique_colors"] >= 40
     )
+
+
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+# Notepad's text-editing area inside a 1280x800 frame (builder-26
+# qemu-ime-committed.png: window spans x 28-955, y 25-575; title bar and
+# status bar both contain Chinese chrome text, so the whole-frame OCR
+# would false-pass on "记事本"/"第 1 行"). Crop to the text area only.
+_IME_TEXT_CROP = (35, 78, 950, 535)
+
+
+def ocr_text(path, langs, crop=None):
+    """OCR a screenshot with tesseract.
+
+    Returns the recognised text, or None when tesseract is unavailable or
+    the OCR itself fails (gate treats that as unverified = failed).
+    """
+    if not path or not os.path.exists(path):
+        return None
+    if not shutil.which("tesseract"):
+        log("tesseract not installed; OCR gate cannot run (unverified)")
+        return None
+    target = str(path)
+    if crop is not None:
+        try:
+            from PIL import Image
+            img = Image.open(path)
+            img.crop(crop).save(str(path) + ".crop.png")
+            target = str(path) + ".crop.png"
+        except Exception as exc:  # noqa: BLE001
+            log(f"crop failed for {path}: {exc!r}")
+            return None
+    try:
+        out = subprocess.run(["tesseract", target, "stdout", "-l", langs, "--psm", "6"],
+                             capture_output=True, text=True, timeout=120)
+        return out.stdout or ""
+    except Exception as exc:  # noqa: BLE001
+        log(f"OCR failed on {path}: {exc!r}")
+        return None
+
+
+def content_gates(outdir):
+    """Content assertions for the three builder-27 fixes, OCRed from the
+    screenshots. Each gate must FAIL on the builder-26 bad screenshots:
+    IME committed text is Latin-only, Office shows the "cannot run on
+    this PC" error dialog, sndvol shows a cmd window. A gate that cannot
+    run (no tesseract / no screenshot) counts as failed, never as passed.
+    """
+    gates = {}
+    ime_text = ocr_text(outdir / "ime-committed.png", "chi_sim+eng", crop=_IME_TEXT_CROP)
+    gates["ime_chinese"] = bool(ime_text) and bool(_CJK_RE.search(ime_text))
+    gates["ime_ocr_text"] = (ime_text or "")[:300]
+    office_text = ocr_text(outdir / "office.png", "eng+chi_sim")
+    office_text_low = (office_text or "").lower()
+    gates["office_word"] = ("word" in office_text_low
+                            and "无法在你的电脑上运行" not in (office_text or ""))
+    gates["office_ocr_text"] = (office_text or "")[:300]
+    sndvol_text = ocr_text(outdir / "sndvol.png", "chi_sim+eng")
+    sndvol_low = (sndvol_text or "").lower()
+    gates["sndvol_window"] = any(w in (sndvol_text or "") or w in sndvol_low
+                                 for w in ("音量", "扬声器", "volume", "speaker"))
+    gates["sndvol_ocr_text"] = (sndvol_text or "")[:300]
+    log(f"content gates: ime_chinese={gates['ime_chinese']} "
+        f"office_word={gates['office_word']} sndvol_window={gates['sndvol_window']}")
+    return gates
 
 
 def find_ovmf():
@@ -371,7 +436,17 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # Phase 2 (diagnostic): select all, delete, press Shift once to flip
         # CN/EN mode, retype, capture again — this tells a stuck-English-mode
         # failure apart from a TIP that never loaded.
+        # ctfmon first: the IME TIP only loads once ctfmon.exe runs.
+        # Builder-26 typed into Notepad with no TIP loaded at all (the
+        # Shift flip changed nothing), so start it explicitly before typing.
         try:
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(3)
+            for ch in "ctfmon":
+                qmp.key_combo([ch])
+                time.sleep(0.4)
+            qmp.key_combo(["ret"])
+            time.sleep(4)
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
             for ch in "notepad":
@@ -443,10 +518,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             type_text(qmp, "cls")
             qmp.key_combo(["ret"])
             time.sleep(2)
-            type_text(qmp, "sc query audiosrv & sc query audioendpointbuilder & sc start audiosrv & sc query audiosrv")
+            # One command per line: builder-26 chained four sc calls on one
+            # line and got zero output lines back, so split them and capture
+            # the errorlevel of each step.
+            type_text(qmp, "sc query audiosrv")
             qmp.key_combo(["ret"])
-            time.sleep(10)
-            type_text(qmp, 'tasklist /fi "imagename eq ctfmon.exe"')
+            time.sleep(6)
+            type_text(qmp, "echo %errorlevel%")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            type_text(qmp, "where sc")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "tasklist | findstr ctfmon")
             qmp.key_combo(["ret"])
             time.sleep(5)
             audio_shot = qmp.screendump(attempt_dir / "audio.png")
@@ -456,12 +540,21 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 result["audio_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"netaudio attempt failed: {exc!r}")
+        # sndvol from cmd so the errorlevel is captured on screen;
+        # builder-26 launched it from Run and its screenshot was just a cmd
+        # window (the mixer never appeared).
         try:
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
-            for ch in "sndvol":
+            for ch in "cmd":
                 qmp.key_combo([ch])
                 time.sleep(0.4)
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            # call echo: %errorlevel% in a compound line expands at parse
+            # time (before sndvol runs), so plain echo would print the stale
+            # value; call re-parses it after sndvol exits.
+            type_text(qmp, "sndvol & call echo %errorlevel%")
             qmp.key_combo(["ret"])
             time.sleep(8)
             vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
@@ -471,6 +564,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 result["sndvol_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"sndvol attempt failed: {exc!r}")
+        # Content gates (builder-27): OCR the three outcome screenshots and
+        # record per-attempt pass/fail in the result. A gate that cannot run
+        # counts as failed; only all-three-True lets the run pass.
+        try:
+            result["content_gates"] = content_gates(outdir)
+        except Exception as exc:  # noqa: BLE001
+            log(f"content gates failed to run: {exc!r}")
+            result["content_gates"] = {"ime_chinese": False, "office_word": False,
+                                       "sndvol_window": False, "error": repr(exc)}
         return result
     except Exception as exc:  # noqa: BLE001 - evidence over elegance in CI
         result["error"] = repr(exc)
@@ -519,19 +621,27 @@ def main():
         summary["attempts"].append(result)
         (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
         if result["desktop_candidate"] and result["start_changed"] and result["explorer_changed"]:
-            summary["desktop_candidate"] = True
-            summary["start_changed"] = True
-            summary["explorer_changed"] = True
-            exit_code = 0
-            log("QEMU verification passed the desktop+start+explorer gate")
-            break
+            gates = result.get("content_gates", {})
+            summary["content_gates"] = gates
+            if gates.get("ime_chinese") and gates.get("office_word") and gates.get("sndvol_window"):
+                summary["desktop_candidate"] = True
+                summary["start_changed"] = True
+                summary["explorer_changed"] = True
+                exit_code = 0
+                log("QEMU verification passed the desktop+start+explorer+content gates")
+                break
+            log(f"attempt {name} passed desktop+start+explorer but content gates failed: "
+                f"ime_chinese={gates.get('ime_chinese')} office_word={gates.get('office_word')} "
+                f"sndvol_window={gates.get('sndvol_window')}")
         if result["desktop_candidate"]:
             summary["desktop_candidate"] = True
         if result["start_changed"]:
             summary["start_changed"] = True
-        log(f"attempt {name} did not pass the desktop+start+explorer gate")
+        log(f"attempt {name} did not pass the desktop+start+explorer+content gates")
     if exit_code != 0:
-        summary["error"] = "QEMU screenshots did not prove desktop+taskbar+start+explorer; see summary.json and attempt frames"
+        summary["error"] = ("QEMU screenshots did not prove desktop+taskbar+start+explorer "
+                            "and the three content gates (IME Chinese text, Word window, "
+                            "volume mixer); see summary.json and attempt frames")
     (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
     log(f"exit code {exit_code}")
     return exit_code
