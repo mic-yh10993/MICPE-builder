@@ -45,8 +45,50 @@ function Copy-KeyRecursive($src, [string]$destPath) {
     $dest.Dispose()
 }
 
-function Copy-InstallKey {
+# reg.exe contrast test / fallback for a .NET copy failure.
+# .NET CreateSubKey opens an existing key asking for write access; a few
+# install.wim keys (run 47810870672: DriverDatabase, CTF\Modern, an
+# AudioEngine APO key, MMDevices, a WOW6432Node CLSID, a WCN key) are denied
+# that way even though the same hive accepts every other copy. Before
+# concluding anything about ACLs, this tries the other tool that writes
+# registry keys: reg.exe export of the source subtree, rewrite of the root
+# key path, reg.exe import into the target hive. If reg.exe succeeds where
+# .NET failed, the copy is done and the run learns something; if it fails
+# too, the caller decides (throw for -Critical keys, skip otherwise).
+# Import over a partially-copied tree is idempotent: same values land on
+# the same keys again.
+function Copy-InstallKeyViaRegExe {
     param([string]$HiveName, [string]$SourceKey, [string]$DestMount, [string]$DestKey)
+    $srcHive = "MICPE_INSTALL_$HiveName"
+    $tmpReg = Join-Path $env:TEMP ("micpe-reg-{0}.reg" -f [Guid]::NewGuid().ToString('N'))
+    try {
+        & reg.exe export "HKLM\$srcHive\$SourceKey" $tmpReg /y | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Host "reg.exe export of $SourceKey failed ($LASTEXITCODE); cannot contrast-test"; return $false }
+        $destMountName = $DestMount -replace '^HKLM\\', ''
+        $srcRoot = "HKEY_LOCAL_MACHINE\$srcHive\$SourceKey"
+        $dstRoot = "HKEY_LOCAL_MACHINE\$destMountName\$DestKey"
+        # Rewrite key-header lines only, line by line: value data must never
+        # be touched (it could legitimately contain the source path text).
+        $outLines = foreach ($line in (Get-Content -LiteralPath $tmpReg -Encoding Unicode)) {
+            if ($line -eq "[$srcRoot]") { "[$dstRoot]" }
+            elseif ($line.StartsWith("[$srcRoot\")) { "[$dstRoot\" + $line.Substring($srcRoot.Length + 2) }
+            else { $line }
+        }
+        Set-Content -LiteralPath $tmpReg -Value $outLines -Encoding Unicode
+        & reg.exe import $tmpReg | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Host "reg.exe import of $SourceKey failed ($LASTEXITCODE)"; return $false }
+        if (-not (Test-Path -Path "Registry::HKLM\$destMountName\$DestKey")) { Write-Host "reg.exe import of $SourceKey exited 0 but $DestKey is still missing"; return $false }
+        return $true
+    } catch {
+        Write-Host "reg.exe fallback for $SourceKey threw: $($_.Exception.Message)"
+        return $false
+    } finally {
+        Remove-Item -LiteralPath $tmpReg -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Copy-InstallKey {
+    param([string]$HiveName, [string]$SourceKey, [string]$DestMount, [string]$DestKey, [switch]$Critical)
     if (-not $InstallHiveFolder) { return }
     $file = Join-Path $InstallHiveFolder $HiveName
     if (-not (Test-Path -LiteralPath $file)) { Write-Host "install hive $HiveName not found; skipping $SourceKey"; return }
@@ -62,7 +104,30 @@ function Copy-InstallKey {
             Copy-KeyRecursive $srcRoot "$destMountName\$DestKey"
             Write-Host "copied install key $SourceKey -> $DestKey"
         } catch {
-            Write-Host "install key $SourceKey copy failed: $($_.Exception.Message); skipping"
+            $err = $_.Exception.Message
+            Write-Host "install key $SourceKey .NET copy failed: $err"
+            # Diagnostic, run on the runner where the failure happens: does
+            # the denied target key already exist, and what is its ACL?
+            # (Do NOT claim "permission denied" as a proven cause until this
+            # prints; the ACL line below is the evidence either way.)
+            if ($err -match "'(HKEY_LOCAL_MACHINE\\[^']+)'") {
+                $denied = $Matches[1]
+                $exists = Test-Path -Path ("Registry::" + ($denied -replace '^HKEY_LOCAL_MACHINE\\', 'HKLM\'))
+                Write-Host "copy-failure diagnostic: target key exists=$exists path=$denied"
+                try {
+                    $acl = Get-Acl -Path ("Registry::" + ($denied -replace '^HKEY_LOCAL_MACHINE\\', 'HKLM\'))
+                    $rules = @($acl.Access | ForEach-Object { "$($_.IdentityReference):$($_.RegistryRights):$($_.AccessControlType)" }) -join '; '
+                    Write-Host "copy-failure diagnostic ACL: owner=$($acl.Owner) access=[$rules]"
+                } catch {
+                    Write-Host "copy-failure diagnostic ACL read failed: $($_.Exception.Message)"
+                }
+            }
+            if (Copy-InstallKeyViaRegExe $HiveName $SourceKey $DestMount $DestKey) {
+                Write-Host "copied install key $SourceKey -> $DestKey (reg.exe fallback)"
+                return
+            }
+            if ($Critical) { throw "critical install key $SourceKey copy failed (.NET + reg.exe): $err" }
+            Write-Host "install key $SourceKey copy failed: $err; skipping (non-critical)"
         } finally { $srcRoot.Dispose() }
     } finally {
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
@@ -176,7 +241,9 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
         Write-Host 'PATH set to Office16 dir (was empty)'
     }
     # PnP driver database so added DriverStore packages (HDA audio, e1000 NIC) bind.
-    Copy-InstallKey 'SYSTEM' 'DriverDatabase' $m 'DriverDatabase'
+    # Critical: run 47810870672 denied this whole tree (CreateSubKey on the
+    # root); a PE without it cannot bind the audio/NIC drivers.
+    Copy-InstallKey 'SYSTEM' 'DriverDatabase' $m 'DriverDatabase' -Critical
     # Audio + network services.
     foreach ($svc in @('Audiosrv', 'AudioEndpointBuilder', 'MMCSS', 'HDAudBus', 'Beep', 'camsvc')) {
         Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$svc" $m "$cs\Services\$svc"
@@ -249,7 +316,10 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     New-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -Value ([int](-not $EnableDwm)) -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $dwm -Name 'ForceEffectMode' -Value 2 -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $dwm -Name 'ColorPrevalence' -Value 1 -PropertyType DWord -Force | Out-Null
-    if ($MpcRegistryFile -and (Test-Path -LiteralPath $MpcRegistryFile)) {
+    # DWM off: do NOT write the MPCManager descriptor. The old code had no
+    # EnableDwm guard here, so a DWM-off build still wrote a DWM-only
+    # security descriptor into the SOFTWARE hive.
+    if ($EnableDwm -and $MpcRegistryFile -and (Test-Path -LiteralPath $MpcRegistryFile)) {
         $mpc = "Registry::$m\Microsoft\SecurityManager\TransientObjects\%5C%5C.%5CAlpcPort%5CMPCManager"
         if (-not (Test-Path -Path $mpc)) {
             $contents = Get-Content -LiteralPath $MpcRegistryFile -Encoding Unicode -Raw
@@ -266,7 +336,9 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     New-Item -Path $policy -Force | Out-Null
     New-ItemProperty -Path $policy -Name 'EnableCursorSuppression' -Value 0 -PropertyType DWord -Force | Out-Null
     # Microsoft Pinyin IME registration (WimBuilder2 IME component parity).
-    Copy-InstallKey 'SOFTWARE' 'Microsoft\CTF' $m 'Microsoft\CTF'
+    # Critical: run 47810870672 denied Microsoft\CTF\Modern mid-copy; a
+    # partial CTF tree means the TIP can never load.
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\CTF' $m 'Microsoft\CTF' -Critical
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IME' $m 'Microsoft\IME'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IMETC' $m 'Microsoft\IMETC'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\InputMethod' $m 'Microsoft\InputMethod'
@@ -283,9 +355,11 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     New-ItemProperty -Path $imePolicy -Name 'ConfigureImeVersion' -Value 1 -PropertyType DWord -Force | Out-Null
     Write-Host 'IME: ConfigureImeVersion=1 (previous-version Pinyin, classic candidate window)'
     # Audio endpoint registration (WimBuilder2 03-Audio parity).
-    Copy-InstallKey 'SOFTWARE' 'Classes\AudioEngine' $m 'Classes\AudioEngine'
+    # Critical: run 47810870672 denied an AudioEngine APO subtree and the
+    # whole MMDevices tree; without them there are no audio endpoints.
+    Copy-InstallKey 'SOFTWARE' 'Classes\AudioEngine' $m 'Classes\AudioEngine' -Critical
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\Audio' $m 'Microsoft\Windows\CurrentVersion\Audio'
-    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\MMDevices' $m 'Microsoft\Windows\CurrentVersion\MMDevices'
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\MMDevices' $m 'Microsoft\Windows\CurrentVersion\MMDevices' -Critical
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\drivers.desc' $m 'Microsoft\Windows NT\CurrentVersion\drivers.desc'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\Drivers32' $m 'Microsoft\Windows NT\CurrentVersion\Drivers32'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\MCI Extensions' $m 'Microsoft\Windows NT\CurrentVersion\MCI Extensions'
@@ -297,8 +371,10 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # WOW64 registry: 32-bit COM registration (Classes\WOW6432Node) and
     # 32-bit application settings (WOW6432Node), plus the SxS Winners keys
     # for the x86 common-controls assembly MSO.DLL's manifest depends on.
-    Copy-InstallKey 'SOFTWARE' 'Classes\WOW6432Node' $m 'Classes\WOW6432Node'
-    Copy-InstallKey 'SOFTWARE' 'WOW6432Node' $m 'WOW6432Node'
+    # Critical: run 47810870672 denied a WOW6432Node CLSID and a WCN key
+    # mid-copy; 32-bit Office COM registration must be complete, not partial.
+    Copy-InstallKey 'SOFTWARE' 'Classes\WOW6432Node' $m 'Classes\WOW6432Node' -Critical
+    Copy-InstallKey 'SOFTWARE' 'WOW6432Node' $m 'WOW6432Node' -Critical
     Copy-InstallWinnersX86CommonControls $m
 }
 

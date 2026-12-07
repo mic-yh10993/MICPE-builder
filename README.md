@@ -4,24 +4,24 @@ Builds the MICPE WinPE image: a Win11 23H2 base with the MICPE-Shell desktop she
 
 ## What it builds
 
-- `boot.wim` — WinPE boot image (index 1, bootable) with PECMD and MICPE-Shell integrated.
-- `MICPE.iso` — bootable ISO (legacy + UEFI El Torito, same layout as WimBuilder2's `_MakeBootISO.bat`).
+- `boot.wim` — WinPE boot image (index 1, bootable) with MICPE-Shell integrated, started by the native WinPE chain (`winpeshl.ini` + `startnet.cmd`, no PECMD).
+- `MICPE.iso` — bootable ISO (legacy + UEFI El Torito, `-bootdata` layout as in WimBuilder2's `_MakeBootISO.bat`, which the ISO layout itself was referenced from).
 - `SHA256SUMS.txt`, `build.log` — hashes and the full build log, including the exact MICPE-Shell release used.
 
 ## Inputs and sources
 
 - **Base**: Win11 23H2 (22631.2428, zh-CN Professional) from `mic-yh10993/Win11-23H2-Image` release `win11-23h2-22631.2428-zh-cn-professional-20261204-r3`. CI downloads `boot.wim`, the `install.wim` split volumes (merged, SHA256 `3d0723a1…`) and the ISO split volumes (merged, SHA256 `47e736bd…`, used only for boot media files).
 - **Shell**: MICPE-Shell from `mic-yh10993/MICPE-Shell`. CI resolves the **latest release** through the GitHub API, downloads `MICPE-Shell.zip`, verifies its SHA256, and records the tag and hash in `build.log` and the release notes. No shell version is pinned in this repository; a failed latest-release lookup fails the build instead of falling back to an old bundled build. Local builds may pass `-ShellTag <tag>` or `-ShellZipPath <file>`.
-- **Tools**: WimBuilder2 (slorelee/WimBuilder2, latest Full release) provides `wimlib-imagex`, `oscdimg`, PECMD and the DWM component reference (file list and MPCManager registry data). It is downloaded in CI and is not vendored here.
+- **Tools** (all pinned, none vendored, none from WimBuilder2 — CI no longer downloads WimBuilder2 at all; it is only a code/file-list reference for the DWM/IME/audio component lists and byte patches): `wimlib-imagex` + `libwim-15.dll` from the official wimlib.net 1.14.5 zip (SHA256-pinned in CI); `oscdimg.exe` from a Windows ADK 10.1.26100.9457 Deployment Tools install in CI (never a copied exe); `7z` from the runner, falling back to the official 7-Zip 26.06 installer (SHA256-pinned). Startup uses the native WinPE chain instead of PECMD (see below).
 
 ## How the shell is integrated
 
 - `MICPE-Shell.exe` + `MICPE-ShellHook.dll` go to `X:\Windows\System32\MICPE\MICPE-Shell\`.
-- `PECMD.ini` = `config/PECMD-prefix.ini` (log, logo, `wpeinit`) + **all** executable lines from the shell release's `PECMD.ini` (the `IFEX` hard-call links and the `SHEL` line). `winpeshl.ini` launches `PECMD.exe MAIN PECMD.ini` in the SYSTEM session.
+- Native startup chain (no PECMD): `config/winpeshl.ini` `[LaunchApps]` runs `wpeinit.exe`, then `cmd /c startnet.cmd`; `config/startnet.cmd` starts `ctfmon.exe` and launches `MICPE-Shell.exe` in the foreground, so the shell exiting ends `startnet.cmd` and WinPE restarts (PECMD `SHEL` semantics). Known gaps vs PECMD, to be checked against QEMU screenshots: no boot LOGO splash (console shows briefly), no `LINK` shortcut generation (none needed — the shell release's `PECMD.ini` had no `LINK` lines and the shell draws its own desktop icons; Office `.lnk` files are baked in at build time), and shell-exit/restart behaviour is unverified.
 - `explorer.exe` / `taskmgr.exe` hard links point at `MICPE-Shell.exe`, which dispatches on argv0.
 - Writable shell locations are created in the image: `ProgramData\MICPE-Shell`, `System32\MICPE\MICPE-Shell\config`, `Windows\Temp\MICPE-Local` (also set as `LOCALAPPDATA` in the SYSTEM hive).
 - Runtime files the shell may load are extracted from `install.wim` when missing from `boot.wim`: see `config/shell-deps.txt` (delay-loaded and dynamically loaded DLLs, icon resources, fonts) and `config/dwm-files.txt` (DWM component). Core shell startup needs only kernel32/user32/gdi32/advapi32; everything else degrades per the MICPE-Shell 说明文档.
-- DWM is off in push CI builds (manual dispatch can enable it; local builds use `-DisableDwm` to turn it off): when enabled, DWM files are added, `OneCoreNoBootDWM=0`, the CoreMessagingRegistrar service and DWM registry key are copied from `install.wim`, the MPCManager security descriptor is written from WimBuilder2's DWM component data, and the choice is logged. The shell loads `dwmapi.dll` dynamically and falls back to self-rendered corners when `dwm.exe` is not running.
+- DWM is off in push CI builds (manual dispatch can enable it; local builds use `-DisableDwm` to turn it off): when enabled, DWM files are added, `OneCoreNoBootDWM=0`, the CoreMessagingRegistrar service and DWM registry key are copied from `install.wim`, the MPCManager security descriptor is written from the MICPE-owned data file `config/mpc-manager.reg` (220-byte Windows security descriptor, SHA256 `9723c8fe…`, reference source noted in the file header), and only then — the DWM-off bug where the descriptor was written anyway is fixed. The shell loads `dwmapi.dll` dynamically and falls back to self-rendered corners when `dwm.exe` is not running.
 - Offline hive edits (`config/Edit-MICPEHives.ps1`, via `reg.exe load`): SYSTEM `LOCALAPPDATA` + CoreMessagingRegistrar allow-start, SOFTWARE DWM values + cursor suppression policy, DEFAULT DWM composition + wallpaper.
 
 ## Build
@@ -31,12 +31,12 @@ CI: run the **Build MICPE** workflow (push to `main` or manual dispatch). It pub
 Local (Windows, elevated for `reg load`):
 
 ```powershell
-.\Build-MICPE.ps1 -WimBuilder2Dir <WimBuilder2> -BaseBootWim <boot.wim> -InstallWim <install.wim> -MediaDir <ISO media tree> [-ShellTag latest] [-DisableDwm]
+.\Build-MICPE.ps1 -WimlibDir <wimlib-1.14.5-extracted> -OscdimgExe <oscdimg.exe> -BaseBootWim <boot.wim> -InstallWim <install.wim> -MediaDir <ISO media tree> [-ShellTag latest] [-DisableDwm]
 ```
 
 ## Verification
 
-CI runs `wimlib verify`, asserts the required files exist inside `boot.wim` (shell exe/dll, PECMD, `PECMD.ini`, `winpeshl.ini`, comctl32, dwmapi, hives, explorer/taskmgr aliases, `dwm.exe` when DWM is enabled) and checks the ISO tree. CI then boots `MICPE.iso` in QEMU in a separate Linux job (`scripts/qemu_verify.py`, QMP screendump): it polls frames until a desktop candidate appears, sends Win to open Start and Win+E to open a file window, and uploads PNG screenshots plus QEMU/QMP logs as the `qemu-verify-<run>` artifact (key screenshots also ship in the release as `qemu-desktop.png`, `qemu-start.png`, `qemu-explorer.png`). The release is published only when the QEMU gate passes; static file assertions alone do not prove shell startup. Real-hardware retest is still needed for PECMD launch details, `X:\Windows\Temp\MICPE-PECMD.log`, DWM fallback on real GPUs, ImDisk mounting and Ctrl+Alt+Del behaviour.
+CI runs `wimlib verify`, asserts the required files exist inside `boot.wim` (shell exe/dll, `winpeshl.ini`, `startnet.cmd`, comctl32, dwmapi, hives, explorer/taskmgr aliases, `dwm.exe` when DWM is enabled) and checks the ISO tree. CI then boots `MICPE.iso` in QEMU in a separate Linux job (`scripts/qemu_verify.py`, QMP screendump): it polls frames until a desktop candidate appears, sends Win to open Start and Win+E to open a file window, and uploads PNG screenshots plus QEMU/QMP logs as the `qemu-verify-<run>` artifact (key screenshots also ship in the release as `qemu-desktop.png`, `qemu-start.png`, `qemu-explorer.png`). The release is published only when the QEMU gate passes; static file assertions alone do not prove shell startup. Real-hardware retest is still needed for native-chain launch details, `X:\Windows\Temp\MICPE-startnet.log`, DWM fallback on real GPUs, ImDisk mounting and Ctrl+Alt+Del behaviour.
 
 ## Known gaps
 

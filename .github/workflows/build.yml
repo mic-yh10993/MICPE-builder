@@ -23,23 +23,56 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download WimBuilder2 (tools + code reference)
+      - name: Download wimlib (official upstream, pinned)
         shell: pwsh
         run: |
-          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/slorelee/WimBuilder2/releases/latest' -Headers @{ 'User-Agent' = 'MICPE-builder' }
-          $asset = $rel.assets | Where-Object { $_.name -like 'WimBuilder2-Full*.7z' } | Select-Object -First 1
-          Write-Host "WimBuilder2 $($rel.tag_name): $($asset.name)"
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile wb2.7z
-          7z x wb2.7z -owb2 -y | Out-Null
-          $root = (Resolve-Path wb2).Path
-          if (-not (Test-Path (Join-Path $root 'bin\x64\wimlib-imagex.exe'))) {
-            $found = Get-ChildItem wb2 -Recurse -Filter 'wimlib-imagex.exe' -File | Select-Object -First 1
-            if (-not $found) { throw 'wimlib-imagex.exe not found in WimBuilder2 archive' }
-            $root = Split-Path (Split-Path (Split-Path $found.FullName))
-          }
-          Write-Host "WimBuilder2 root: $root"
-          Get-ChildItem $root | Select-Object Name
-          "WB2=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
+          # wimlib 1.14.5 (2026-01-29) direct from the author: wimlib.net.
+          # Upstream publishes no hash for the zip, so the SHA256 below is
+          # the hash of the file wimlib.net served (verified 2026-12-07,
+          # size 778747 bytes); CI re-verifies it on every run. The zip
+          # contains wimlib-imagex.exe + libwim-15.dll (the exe needs the
+          # DLL next to it); no install step, just extract.
+          $zip = 'wimlib-1.14.5-windows-x86_64-bin.zip'
+          $sha = '2f446d6fa3866582175f1a22a7be198eeee0aec7aba5b4e04ad25c99eae2d265'
+          Invoke-WebRequest -Uri "https://wimlib.net/downloads/$zip" -OutFile $zip
+          $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $size = (Get-Item $zip).Length
+          Write-Host "wimlib zip sha256=$h size=$size"
+          if ($h -ne $sha) { throw "wimlib zip SHA256 mismatch: $h vs $sha" }
+          if ($size -ne 778747) { throw "wimlib zip size mismatch: $size vs 778747" }
+          New-Item -ItemType Directory -Force wimlib | Out-Null
+          Expand-Archive -LiteralPath $zip -DestinationPath wimlib -Force
+          $exe = Get-ChildItem wimlib -Recurse -Filter 'wimlib-imagex.exe' -File | Select-Object -First 1
+          if (-not $exe) { throw 'wimlib-imagex.exe not found in official wimlib zip' }
+          $dll = Join-Path $exe.DirectoryName 'libwim-15.dll'
+          if (-not (Test-Path $dll)) { throw 'libwim-15.dll not found next to wimlib-imagex.exe in official wimlib zip' }
+          Write-Host "wimlib 1.14.5: $($exe.FullName) + libwim-15.dll"
+          "WIMLIB_DIR=$($exe.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Install Windows ADK Deployment Tools (oscdimg)
+        shell: pwsh
+        run: |
+          # oscdimg.exe is a Microsoft ADK tool; it is never vendored or
+          # taken from a third-party bundle. ADK 10.1.26100.9457 (September
+          # 2026, covers Win11 23H2/24H2/25H2/26H2) via the download link on
+          # Microsoft Learn "Download and Install the Windows ADK"
+          # (go.microsoft.com/fwlink/?linkid=2289980). Only the Deployment
+          # Tools feature is installed (no WinPE add-on needed: we only
+          # need oscdimg for ISO generation). Install time is logged so a
+          # slow ADK download is visible, not silent.
+          $t0 = Get-Date
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/?linkid=2289980' -OutFile adksetup.exe
+          $proc = Start-Process -FilePath .\adksetup.exe -ArgumentList '/quiet', '/installpath', 'C:\ADK', '/features', 'OptionId.DeploymentTools' -Wait -PassThru
+          Write-Host "adksetup.exe exit code $($proc.ExitCode) after $([math]::Round(((Get-Date) - $t0).TotalMinutes, 1)) minutes"
+          if ($proc.ExitCode -notin @(0, 3010)) { throw "adksetup.exe failed with exit code $($proc.ExitCode)" }
+          $candidates = @(
+            'C:\ADK\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe',
+            'C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe'
+          )
+          $oscdimg = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $oscdimg) { throw "oscdimg.exe not found after ADK install (checked: $($candidates -join '; '))" }
+          Write-Host "oscdimg: $oscdimg"
+          "OSCDIMG_EXE=$oscdimg" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Download Win11 23H2 r3 base (boot.wim + install.wim + ISO media)
         shell: pwsh
@@ -76,9 +109,9 @@ jobs:
           # only an explicit workflow_dispatch with enable_dwm=true turns it
           # on. Push runs have no input and keep DWM off (builder-21 state).
           if ('${{ inputs.enable_dwm }}' -eq 'false' -or '${{ github.event_name }}' -eq 'push') {
-            .\Build-MICPE.ps1 -WimBuilder2Dir $env:WB2 -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out -DisableDwm
+            .\Build-MICPE.ps1 -WimlibDir $env:WIMLIB_DIR -OscdimgExe $env:OSCDIMG_EXE -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out -DisableDwm
           } else {
-            .\Build-MICPE.ps1 -WimBuilder2Dir $env:WB2 -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out
+            .\Build-MICPE.ps1 -WimlibDir $env:WIMLIB_DIR -OscdimgExe $env:OSCDIMG_EXE -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out
           }
 
       - name: Upload image for QEMU verification

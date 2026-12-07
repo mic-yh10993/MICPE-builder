@@ -1,6 +1,13 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$WimBuilder2Dir,
+    # Tools are NOT vendored and NOT taken from WimBuilder2 anymore (user
+    # decision 2026-12-07: reference WimBuilder2, write our own build code).
+    # wimlib-imagex comes from the official wimlib.net 1.14.5 zip (CI
+    # downloads + SHA256-pins it); oscdimg comes from a Windows ADK
+    # Deployment Tools install in CI. Both may also be passed as explicit
+    # paths, or via $env:WIMLIB_DIR / $env:OSCDIMG_EXE for local builds.
+    [string]$WimlibDir,
+    [string]$OscdimgExe,
     [Parameter(Mandatory)][string]$BaseBootWim,
     [Parameter(Mandatory)][string]$InstallWim,
     [Parameter(Mandatory)][string]$MediaDir,
@@ -28,23 +35,19 @@ function Invoke-BuildTool {
 }
 function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
 
-$wimlib = Join-Path $WimBuilder2Dir 'bin\x64\wimlib-imagex.exe'
-$oscdimg = Join-Path $WimBuilder2Dir 'bin\x64\oscdimg.exe'
-if (-not (Test-Path $wimlib)) {
-    $found = Get-ChildItem -Path $WimBuilder2Dir -Recurse -Filter 'wimlib-imagex.exe' -File | Select-Object -First 1
-    if ($found) { $wimlib = $found.FullName }
-}
-if (-not (Test-Path $oscdimg)) {
-    $found = Get-ChildItem -Path $WimBuilder2Dir -Recurse -Filter 'oscdimg.exe' -File | Select-Object -First 1
-    if ($found) { $oscdimg = $found.FullName }
-}
-$pecmdExe = Get-ChildItem -Path $WimBuilder2Dir -Recurse -Filter 'Pecmd_x64.exe' -File | Select-Object -First 1
-if (-not $pecmdExe) { $pecmdExe = Get-ChildItem -Path $WimBuilder2Dir -Recurse -Filter 'PECMD*.exe' -File | Select-Object -First 1 }
-if (-not (Test-Path $wimlib)) { throw "wimlib-imagex not found under $WimBuilder2Dir" }
-if (-not (Test-Path $oscdimg)) { throw "oscdimg not found under $WimBuilder2Dir" }
-if (-not $pecmdExe) { throw "PECMD executable not found under $WimBuilder2Dir" }
-Log "WimBuilder2: $WimBuilder2Dir"
-Log "PECMD: $($pecmdExe.FullName)"
+$wimlibDir = if ($WimlibDir) { $WimlibDir } elseif ($env:WIMLIB_DIR) { $env:WIMLIB_DIR } else { $null }
+$oscdimgPath = if ($OscdimgExe) { $OscdimgExe } elseif ($env:OSCDIMG_EXE) { $env:OSCDIMG_EXE } else { $null }
+if (-not $wimlibDir) { throw 'wimlib directory not given: pass -WimlibDir or set $env:WIMLIB_DIR (official wimlib.net 1.14.5 zip, extracted)' }
+if (-not $oscdimgPath) { throw 'oscdimg path not given: pass -OscdimgExe or set $env:OSCDIMG_EXE (Windows ADK Deployment Tools)' }
+$wimlib = Join-Path $wimlibDir 'wimlib-imagex.exe'
+$wimlibDll = Join-Path $wimlibDir 'libwim-15.dll'
+$oscdimg = $oscdimgPath
+if (-not (Test-Path $wimlib)) { throw "wimlib-imagex not found under $wimlibDir" }
+if (-not (Test-Path $wimlibDll)) { throw "libwim-15.dll not found next to $wimlib (wimlib-imagex.exe needs it; both come in the official wimlib zip)" }
+if (-not (Test-Path $oscdimg)) { throw "oscdimg not found at $oscdimg" }
+Log "wimlib: $wimlib (libwim-15.dll present)"
+Log "oscdimg: $oscdimg"
+Log 'Startup chain: native WinPE (winpeshl.ini + startnet.cmd), no PECMD'
 Log "EnableDwm: $EnableDwm"
 
 $work = Join-Path $out 'work'
@@ -86,7 +89,7 @@ if (-not (Test-Path (Join-Path $release 'MICPE-Shell.exe'))) {
     $nested = Get-ChildItem -Path $release -Recurse -Filter 'MICPE-Shell.exe' -File | Select-Object -First 1
     if ($nested) { $release = $nested.DirectoryName }
 }
-foreach ($f in @('MICPE-Shell.exe', 'MICPE-ShellHook.dll', 'PECMD.ini')) {
+foreach ($f in @('MICPE-Shell.exe', 'MICPE-ShellHook.dll')) {
     if (-not (Test-Path (Join-Path $release $f))) { throw "MICPE-Shell release is missing $f (single-exe + dll layout expected)" }
 }
 Copy-Item -LiteralPath (Join-Path $release 'MICPE-Shell.exe') -Destination $components
@@ -101,17 +104,19 @@ New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\MICPE
 New-Item -ItemType Directory -Force -Path (Join-Path $components 'config') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'Windows\Temp\MICPE-Local') | Out-Null
 
-# --- PECMD integration: prefix + the shell release's full executable lines (links + SHEL) ---
-Copy-Item -LiteralPath $pecmdExe.FullName -Destination (Join-Path $system32 'PECMD.exe')
+# --- Native WinPE startup chain: winpeshl.ini [LaunchApps] runs wpeinit,
+# then cmd /c startnet.cmd, which starts ctfmon and launches the shell in
+# the foreground. No PECMD anywhere in this build anymore. The shell
+# release's own PECMD.ini / startnet.cmd fragments are NOT used: the
+# release's PECMD.ini only carried IFEX hard-call links + SHEL (both
+# superseded: hard links are created below, SHEL is replaced by the
+# foreground launch in config/startnet.cmd). ---
 Copy-Item -LiteralPath (Join-Path $config 'winpeshl.ini') -Destination $system32
+Copy-Item -LiteralPath (Join-Path $config 'startnet.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'branding') -Destination (Join-Path $system32 'MICPE\Branding') -Recurse
-$pecmd = @(Get-Content -LiteralPath (Join-Path $config 'PECMD-prefix.ini'))
-$pecmd += ''
-$shellPecmd = Get-Content -Encoding UTF8 -LiteralPath (Join-Path $release 'PECMD.ini') |
-    Where-Object { $_ -and -not $_.TrimStart().StartsWith(';') }
-$pecmd += $shellPecmd
-Set-Content -LiteralPath (Join-Path $system32 'PECMD.ini') -Value $pecmd -Encoding ASCII
-Log "PECMD.ini lines: $($pecmd.Count) (prefix + shell release lines, SHEL included: $([bool]($pecmd -match '^SHEL ')))"
+$startnetText = Get-Content -LiteralPath (Join-Path $system32 'startnet.cmd') -Raw
+if ($startnetText -notmatch 'MICPE-Shell\.exe') { throw 'startnet.cmd assertion failed: MICPE-Shell.exe launch line missing' }
+Log 'Native startup chain staged: winpeshl.ini + startnet.cmd (shell launched in foreground)'
 
 # --- Base / install WIM inspection ---
 $basePaths = & $wimlib dir $BaseBootWim 1
@@ -324,8 +329,24 @@ try { foreach ($p in $officeParts) { $s = [IO.File]::OpenRead($p); try { $s.Copy
 $officeHash = Get-Sha256 $officeArchive
 Log "office2016-slim.7z merged SHA256: $officeHash ($((Get-Item $officeArchive).Length) bytes)"
 if ($officeHash -ne $officeSha) { throw "Office archive SHA256 mismatch: $officeHash vs $officeSha" }
+# Office extraction needs 7z. Primary: the runner's own 7z. Fallback (only
+# when the runner has none): download the official 7-Zip 26.06 x64 installer
+# (7-zip.org download page -> ip7z/7zip GitHub release, pinned SHA256),
+# verify it, silent-install it, and use the installed 7z.exe. No
+# WimBuilder2-bundled 7z.exe anymore.
 $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
-if (-not $sevenZip) { $sevenZip = (Get-ChildItem -Path $WimBuilder2Dir -Recurse -Filter '7z.exe' -File | Select-Object -First 1).FullName }
+if (-not $sevenZip) {
+    Log 'Runner has no 7z; downloading official 7-Zip 26.06 x64 installer as fallback'
+    $sevenZipInstaller = Join-Path $work '7z2606-x64.exe'
+    $sevenZipSha = '9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec'
+    Invoke-WebRequest -Uri 'https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe' -OutFile $sevenZipInstaller
+    $sevenZipHash = Get-Sha256 $sevenZipInstaller
+    if ($sevenZipHash -ne $sevenZipSha) { throw "7-Zip installer SHA256 mismatch: $sevenZipHash vs $sevenZipSha" }
+    $sevenZipProc = Start-Process -FilePath $sevenZipInstaller -ArgumentList '/S' -Wait -PassThru
+    if ($sevenZipProc.ExitCode -ne 0) { throw "7-Zip silent install failed with exit code $($sevenZipProc.ExitCode)" }
+    $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+    Log "7-Zip 26.06 installed from official installer (SHA256 verified): $sevenZip"
+}
 if (-not $sevenZip) { throw '7z not found for Office extraction' }
 $programFiles = Join-Path $overlay 'Program Files'
 New-Item -ItemType Directory -Force -Path $programFiles | Out-Null
@@ -360,7 +381,10 @@ $installHiveFolder = Join-Path $work 'install-hives'
 New-Item -ItemType Directory -Force -Path $installHiveFolder | Out-Null
 Invoke-BuildTool $wimlib @('extract', $InstallWim, "$installIndex", '/Windows/System32/config/SYSTEM',
     '/Windows/System32/config/SOFTWARE', "--dest-dir=$installHiveFolder", '--no-acls', '--quiet')
-$mpc = Join-Path $WimBuilder2Dir 'Projects\WIN10XPE\01-Components\DWM\TransientObjects_MPCManager.reg'
+# MPCManager security descriptor: MICPE-owned data file (see
+# config/mpc-manager.reg header for source + SHA256). Written only when
+# DWM is enabled; see the EnableDwm guard in Edit-MICPEHives.ps1.
+$mpc = Join-Path $config 'mpc-manager.reg'
 & (Join-Path $config 'Edit-MICPEHives.ps1') -HiveFolder $hiveFolder -InstallHiveFolder $installHiveFolder -MpcRegistryFile $mpc -EnableDwm:$EnableDwm
 
 # --- IME registry readback: the values Edit-MICPEHives.ps1 just wrote must
@@ -426,9 +450,8 @@ $finalPaths = & $wimlib dir $wim 1
 $required = @(
     '\Windows\System32\MICPE\MICPE-Shell\MICPE-Shell.exe',
     '\Windows\System32\MICPE\MICPE-Shell\MICPE-ShellHook.dll',
-    '\Windows\System32\PECMD.exe',
-    '\Windows\System32\PECMD.ini',
     '\Windows\System32\winpeshl.ini',
+    '\Windows\System32\startnet.cmd',
     '\Windows\System32\dwmapi.dll',
     '\Windows\System32\config\SYSTEM',
     '\Windows\System32\config\SOFTWARE',
@@ -462,7 +485,17 @@ $required = @(
     '\Windows\SysWOW64\imm32.dll',
     '\Windows\SysWOW64\vcruntime140.dll',
     '\Windows\SysWOW64\msvcp140.dll',
-    '\Windows\SysWOW64\api-ms-win-crt-runtime-l1-1-0.dll',
+    # NOTE: api-ms-win-crt-runtime-l1-1-0.dll is deliberately NOT asserted.
+    # It is an API-set forwarder: the loader resolves the api-ms-win-crt-*
+    # contract through the API-set schema to ucrtbase.dll (already asserted
+    # above), so the stub file itself is not required at runtime. And the
+    # stub is genuinely absent from this image's install.wim: run
+    # 47810870672 logged "Skipped (wildcard matched nothing in install.wim):
+    # /Windows/SysWOW64/api-ms-win-*.dll" while other wildcards matched, so
+    # the /Windows/SysWOW64/api-ms-win-*.dll entry in config/wow64-files.txt
+    # expands to nothing. Asserting the file here contradicted the :208
+    # comment and failed the build; removed, not papered over with a
+    # fabricated source. (Same for ext-ms-win-*.dll, never asserted.)
     '\Windows\InputMethod\CHS\ChsPinyin.lex',
     '\Program Files\Office2016\Office16\WINWORD.EXE',
     '\Program Files\Office2016\Office16\EXCEL.EXE',
@@ -472,9 +505,9 @@ if ($EnableDwm) { $required += '\Windows\System32\dwm.exe' }
 $missing = @($required | Where-Object { $finalPaths -notcontains $_ })
 if ($missing.Count -gt 0) { throw "boot.wim assertion failed, missing: $($missing -join ', ')" }
 Log "boot.wim file assertions passed ($($required.Count) paths)"
-$pecmdFinal = Get-Content -LiteralPath (Join-Path $system32 'PECMD.ini') -Raw
-if ($pecmdFinal -notmatch 'SHEL .*MICPE-Shell\.exe') { throw 'PECMD.ini assertion failed: SHEL MICPE-Shell.exe line missing' }
-Log 'PECMD.ini SHEL assertion passed'
+$winpeshlFinal = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
+if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + startnet.cmd LaunchApps entries' }
+Log 'winpeshl.ini assertion passed (wpeinit + startnet.cmd)'
 
 # --- ISO ---
 foreach ($file in @('boot', 'efi', 'bootmgr', 'bootmgr.efi')) {

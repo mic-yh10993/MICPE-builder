@@ -5,7 +5,6 @@
 out/
 work/
 sources/
-WimBuilder2/
 *.zip
 *.dll
 *.exe
