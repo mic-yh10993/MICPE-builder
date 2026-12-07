@@ -197,7 +197,7 @@ if ($sourcePaths.Count -gt 0) {
 # VCRUNTIME140.dll etc. These are inbox on Win11, but if install.wim lacks
 # any of them, fetch the official Microsoft redistributable instead of
 # shipping an Office that cannot start. Only runs when files are missing. ---
-$vcDlls = @('vcruntime140.dll', 'msvcp140.dll', 'concrt140.dll', 'mfc140u.dll')
+$vcDlls = @('vcruntime140.dll', 'msvcp140.dll')
 $syswow64 = Join-Path $overlay 'Windows\SysWOW64'
 $missingVc = @($vcDlls | Where-Object { -not (Test-Path (Join-Path $syswow64 $_)) })
 if ($missingVc.Count -gt 0) {
@@ -223,7 +223,7 @@ if ($missingVc.Count -gt 0) {
         Log "VC runtime fallback: $dll from vc_redist.x86.exe"
     }
 } else {
-    Log 'VC runtime x86 present from install.wim (vcruntime140/msvcp140/concrt140/mfc140u)'
+    Log 'VC runtime x86 present from install.wim (vcruntime140/msvcp140)'
 }
 
 # InputService refuses to run under MiniNT (WinPE); WimBuilder2's IME

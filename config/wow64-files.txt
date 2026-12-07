@@ -9,6 +9,19 @@
 # DLLs those system DLLs load (win32u, KernelBase, combase, ...). Entries
 # absent from install.wim are skipped with a log line by Build-MICPE.ps1;
 # do NOT add whole-directory copies here.
+# Trim (2026-12-07, user: control size, only what 32-bit Office startup
+# needs): pefile analysis of the startup closure (WINWORD/EXCEL/POWERPNT
+# + MSO/WWLIB/PPCORE/OART + their load-time Office closure) keeps the
+# 12 load-time system DLLs plus their delay-load/second-level deps.
+# Cut 28 entries used only by peripheral tools: Media Foundation
+# (MSOSREC screen recording only), d3d10/10_1 (OIMG only), old CRTs +
+# MFC/concrt140 (Access-era DLLs only), smartcard/IFilter/MAPI/.NET/
+# setupapi/newdev (peripheral components), the 32-bit audio stack
+# (Word needs no audio to show its window; the 64-bit audio stack is a
+# separate builder-27 item), mlang, FONTSUB (font embedding on save).
+# Known trade-off: PowerPoint media playback and Access-era add-ins will
+# fail to load the cut DLLs; Word/Excel/PowerPoint startup + window do
+# not need them.
 # 64-bit WOW64 core (lives in System32 on x64 Windows).
 /Windows/System32/wow64.dll
 /Windows/System32/wow64win.dll
@@ -63,9 +76,6 @@
 /Windows/SysWOW64/msimg32.dll
 /Windows/SysWOW64/powrprof.dll
 /Windows/SysWOW64/setupapi.dll
-/Windows/SysWOW64/cfgmgr32.dll
-/Windows/SysWOW64/devobj.dll
-/Windows/SysWOW64/newdev.dll
 /Windows/SysWOW64/wintrust.dll
 /Windows/SysWOW64/imagehlp.dll
 /Windows/SysWOW64/mpr.dll
@@ -86,37 +96,18 @@
 /Windows/SysWOW64/nsi.dll
 /Windows/SysWOW64/winnsi.dll
 /Windows/SysWOW64/wtsapi32.dll
-/Windows/SysWOW64/winscard.dll
 /Windows/SysWOW64/mapi32.dll
 /Windows/SysWOW64/winmm.dll
 /Windows/SysWOW64/winmmbase.dll
-/Windows/SysWOW64/msacm32.dll
-/Windows/SysWOW64/msacm32.drv
-/Windows/SysWOW64/midimap.dll
-/Windows/SysWOW64/wdmaud.drv
-/Windows/SysWOW64/dsound.dll
-/Windows/SysWOW64/ddraw.dll
-/Windows/SysWOW64/MMDevAPI.dll
-/Windows/SysWOW64/AudioSes.dll
-/Windows/SysWOW64/AudioEng.dll
-/Windows/SysWOW64/avrt.dll
-/Windows/SysWOW64/ksuser.dll
 /Windows/SysWOW64/gdiplus.dll
 /Windows/SysWOW64/mscms.dll
 /Windows/SysWOW64/d2d1.dll
-/Windows/SysWOW64/d3d10.dll
-/Windows/SysWOW64/d3d10_1.dll
 /Windows/SysWOW64/d3d11.dll
 /Windows/SysWOW64/dxgi.dll
 /Windows/SysWOW64/DXCore.dll
 /Windows/SysWOW64/DWrite.dll
-/Windows/SysWOW64/FONTSUB.dll
-/Windows/SysWOW64/MF.dll
-/Windows/SysWOW64/MFPlat.DLL
-/Windows/SysWOW64/MFReadWrite.dll
 /Windows/SysWOW64/mscoree.dll
 /Windows/SysWOW64/msxml6.dll
-/Windows/SysWOW64/mlang.dll
 /Windows/SysWOW64/usp10.dll
 /Windows/SysWOW64/oleacc.dll
 /Windows/SysWOW64/clbcatq.dll
@@ -132,12 +123,6 @@
 # vc_redist.x86.exe download.
 /Windows/SysWOW64/vcruntime140.dll
 /Windows/SysWOW64/msvcp140.dll
-/Windows/SysWOW64/concrt140.dll
-/Windows/SysWOW64/mfc140u.dll
-/Windows/SysWOW64/msvcp110.dll
-/Windows/SysWOW64/msvcr110.dll
-/Windows/SysWOW64/msvcr100.dll
-/Windows/SysWOW64/msvcr71.dll
 # API-set forwarders (tiny stubs resolving to ucrtbase/KernelBase).
 /Windows/SysWOW64/api-ms-win-*.dll
 /Windows/SysWOW64/ext-ms-win-*.dll
