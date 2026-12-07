@@ -503,7 +503,13 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # PnP driver database so added DriverStore packages (HDA audio, e1000 NIC) bind.
     # Critical: run 47810870672 denied this whole tree (CreateSubKey on the
     # root); a PE without it cannot bind the audio/NIC drivers.
-    Copy-InstallKey 'SYSTEM' 'DriverDatabase' $m 'DriverDatabase' -Critical
+    # DIAGNOSTIC run 40: skipped -- run 39 BSOD 0xC000021A on both UEFI and
+    # BIOS; builder-26 (which silently skipped these 6 keys) reached the
+    # desktop. Skipping them restores builder-26's effective hive content
+    # while keeping the native start chain + shell v0.3.3 + official
+    # wimlib. If this round reaches the desktop, one of these 6 keys is
+    # the BSOD cause; if it still BSODs, the hive copies are exonerated.
+    # Copy-InstallKey 'SYSTEM' 'DriverDatabase' $m 'DriverDatabase' -Critical
     # Audio + network services.
     foreach ($svc in @('Audiosrv', 'AudioEndpointBuilder', 'MMCSS', 'HDAudBus', 'Beep', 'camsvc')) {
         Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$svc" $m "$cs\Services\$svc"
@@ -598,7 +604,8 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # Microsoft Pinyin IME registration (WimBuilder2 IME component parity).
     # Critical: run 47810870672 denied Microsoft\CTF\Modern mid-copy; a
     # partial CTF tree means the TIP can never load.
-    Copy-InstallKey 'SOFTWARE' 'Microsoft\CTF' $m 'Microsoft\CTF' -Critical
+    # DIAGNOSTIC run 40: skipped (see DriverDatabase note above).
+    # Copy-InstallKey 'SOFTWARE' 'Microsoft\CTF' $m 'Microsoft\CTF' -Critical
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IME' $m 'Microsoft\IME'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IMETC' $m 'Microsoft\IMETC'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\InputMethod' $m 'Microsoft\InputMethod'
@@ -617,9 +624,11 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # Audio endpoint registration (WimBuilder2 03-Audio parity).
     # Critical: run 47810870672 denied an AudioEngine APO subtree and the
     # whole MMDevices tree; without them there are no audio endpoints.
-    Copy-InstallKey 'SOFTWARE' 'Classes\AudioEngine' $m 'Classes\AudioEngine' -Critical
+    # DIAGNOSTIC run 40: skipped (see DriverDatabase note above).
+    # Copy-InstallKey 'SOFTWARE' 'Classes\AudioEngine' $m 'Classes\AudioEngine' -Critical
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\Audio' $m 'Microsoft\Windows\CurrentVersion\Audio'
-    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\MMDevices' $m 'Microsoft\Windows\CurrentVersion\MMDevices' -Critical
+    # DIAGNOSTIC run 40: skipped (see DriverDatabase note above).
+    # Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\MMDevices' $m 'Microsoft\Windows\CurrentVersion\MMDevices' -Critical
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\drivers.desc' $m 'Microsoft\Windows NT\CurrentVersion\drivers.desc'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\Drivers32' $m 'Microsoft\Windows NT\CurrentVersion\Drivers32'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\MCI Extensions' $m 'Microsoft\Windows NT\CurrentVersion\MCI Extensions'
@@ -633,8 +642,9 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # for the x86 common-controls assembly MSO.DLL's manifest depends on.
     # Critical: run 47810870672 denied a WOW6432Node CLSID and a WCN key
     # mid-copy; 32-bit Office COM registration must be complete, not partial.
-    Copy-InstallKey 'SOFTWARE' 'Classes\WOW6432Node' $m 'Classes\WOW6432Node' -Critical
-    Copy-InstallKey 'SOFTWARE' 'WOW6432Node' $m 'WOW6432Node' -Critical
+    # DIAGNOSTIC run 40: skipped (see DriverDatabase note above).
+    # Copy-InstallKey 'SOFTWARE' 'Classes\WOW6432Node' $m 'Classes\WOW6432Node' -Critical
+    # Copy-InstallKey 'SOFTWARE' 'WOW6432Node' $m 'WOW6432Node' -Critical
     Copy-InstallWinnersX86CommonControls $m
 }
 
