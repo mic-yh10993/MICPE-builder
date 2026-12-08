@@ -486,8 +486,8 @@ function Assert-DriverDatabasePayload {
             try {
                 $sCount = @($srcPkgs.GetSubKeyNames()).Count
                 $dCount = @($dstPkgs.GetSubKeyNames()).Count
-                Write-Host "driverdb gate: DriverPackages source=$sCount target=$dCount"
-                if ($dCount -ne $sCount) { throw "driverdb gate: DriverPackages count mismatch (source=$sCount target=$dCount)" }
+                Write-Host "driverdb gate: DriverPackages source=$sCount target=$dCount (target extras are build-added driver packages, e.g. HDA audio / e1000 NIC)"
+                if ($dCount -lt $sCount) { throw "driverdb gate: DriverPackages lost in copy (source=$sCount target=$dCount)" }
             } finally { $srcPkgs.Dispose(); $dstPkgs.Dispose() }
             # Named spot-checks, logged by name so the build log shows
             # them (the full walk above already covers them; these exist
