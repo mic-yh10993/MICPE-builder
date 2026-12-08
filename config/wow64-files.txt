@@ -1,102 +1,15 @@
-# WOW64 support for 32-bit Office 2016 (builder-27). Office 2016 slim is
-# entirely 32-bit (WINWORD/EXCEL/POWERPNT/MSO.DLL all PE32, Machine 0x014c;
-# see ~/workspace/micpe-builder-27-office-check/CHECK-REPORT.md) and the
-# builder-26 QEMU run failed Word with "此应用无法在你的电脑上运行"
-# because the 64-bit PE had no WOW64 subsystem at all (no SysWOW64, no
-# wow64*.dll, no WOW6432Node registry). File list = the import closure of
-# every Office PE (objdump -p over the extracted archive, 88 DLL names)
-# minus Office's own DLLs, plus the WOW64 core and the transitive support
-# DLLs those system DLLs load (win32u, KernelBase, combase, ...). Entries
-# absent from install.wim are skipped with a log line by Build-MICPE.ps1;
-# do NOT add whole-directory copies here.
-# Trim (2026-12-07, user: control size, only what 32-bit Office startup
-# needs): pefile analysis of the startup closure (WINWORD/EXCEL/POWERPNT
-# + MSO/WWLIB/PPCORE/OART + their load-time Office closure) keeps the
-# 12 load-time system DLLs plus their delay-load/second-level deps.
-# Cut 28 entries used only by peripheral tools: Media Foundation
-# (MSOSREC screen recording only), d3d10/10_1 (OIMG only), old CRTs +
-# MFC/concrt140 (Access-era DLLs only), smartcard/IFilter/MAPI/.NET/
-# setupapi/newdev (peripheral components), the 32-bit audio stack
-# (Word needs no audio to show its window; the 64-bit audio stack is a
-# separate builder-27 item), mlang, FONTSUB (font embedding on save).
-# Known trade-off: PowerPoint media playback and Access-era add-ins will
-# fail to load the cut DLLs; Word/Excel/PowerPoint startup + window do
-# not need them.
-# 64-bit WOW64 core (lives in System32 on x64 Windows).
-/Windows/System32/wow64.dll
-/Windows/System32/wow64win.dll
-/Windows/System32/wow64cpu.dll
-/Windows/System32/wow64log.dll
-# 32-bit system DLLs (SysWOW64). Core loader chain first.
+# BISECT ARM (do NOT merge to main): only the groups below are kept.
+# ntdll+G6a (ntdll.dll + G6a msctf..dxgi)
+# Branch: bisect/q-s-ntdll-g6a
+# Base: main 4e0104e (publish guard) + R0 control (registry supplement kept).
+# Groups: ntdll, g6a; expect Extracting 160 (H2 split: ntdll + G6a/G6b/G4/G5).
 /Windows/SysWOW64/ntdll.dll
-/Windows/SysWOW64/kernel32.dll
-/Windows/SysWOW64/KernelBase.dll
-/Windows/SysWOW64/kernel.appcore.dll
-/Windows/SysWOW64/win32u.dll
-/Windows/SysWOW64/gdi32.dll
-/Windows/SysWOW64/gdi32full.dll
-/Windows/SysWOW64/user32.dll
-/Windows/SysWOW64/advapi32.dll
-/Windows/SysWOW64/sechost.dll
-/Windows/SysWOW64/msvcrt.dll
-/Windows/SysWOW64/ucrtbase.dll
-/Windows/SysWOW64/combase.dll
-/Windows/SysWOW64/ole32.dll
-/Windows/SysWOW64/oleaut32.dll
-/Windows/SysWOW64/rpcrt4.dll
-/Windows/SysWOW64/shell32.dll
-/Windows/SysWOW64/shlwapi.dll
-/Windows/SysWOW64/shcore.dll
-/Windows/SysWOW64/comdlg32.dll
-/Windows/SysWOW64/comctl32.dll
-/Windows/SysWOW64/sxs.dll
-/Windows/SysWOW64/propSys.dll
-/Windows/SysWOW64/version.dll
-/Windows/SysWOW64/wininet.dll
-/Windows/SysWOW64/winhttp.dll
-/Windows/SysWOW64/urlmon.dll
-/Windows/SysWOW64/iertutil.dll
-/Windows/SysWOW64/ws2_32.dll
-/Windows/SysWOW64/crypt32.dll
-/Windows/SysWOW64/bcrypt.dll
-/Windows/SysWOW64/ncrypt.dll
-/Windows/SysWOW64/msasn1.dll
-/Windows/SysWOW64/cryptbase.dll
-/Windows/SysWOW64/cryptsp.dll
-/Windows/SysWOW64/rsaenh.dll
-/Windows/SysWOW64/sspicli.dll
-/Windows/SysWOW64/secur32.dll
-/Windows/SysWOW64/kerberos.dll
-/Windows/SysWOW64/msv1_0.dll
-/Windows/SysWOW64/schannel.dll
 /Windows/SysWOW64/msctf.dll
 /Windows/SysWOW64/imm32.dll
 /Windows/SysWOW64/uxtheme.dll
 /Windows/SysWOW64/dwmapi.dll
 /Windows/SysWOW64/msimg32.dll
 /Windows/SysWOW64/powrprof.dll
-/Windows/SysWOW64/setupapi.dll
-/Windows/SysWOW64/wintrust.dll
-/Windows/SysWOW64/imagehlp.dll
-/Windows/SysWOW64/mpr.dll
-/Windows/SysWOW64/profapi.dll
-/Windows/SysWOW64/userenv.dll
-/Windows/SysWOW64/netapi32.dll
-/Windows/SysWOW64/netutils.dll
-/Windows/SysWOW64/srvcli.dll
-/Windows/SysWOW64/wkscli.dll
-/Windows/SysWOW64/logoncli.dll
-/Windows/SysWOW64/samcli.dll
-/Windows/SysWOW64/ntlanman.dll
-/Windows/SysWOW64/ntmarta.dll
-/Windows/SysWOW64/dnsapi.dll
-/Windows/SysWOW64/iphlpapi.dll
-/Windows/SysWOW64/dhcpcsvc.dll
-/Windows/SysWOW64/dhcpcsvc6.dll
-/Windows/SysWOW64/nsi.dll
-/Windows/SysWOW64/winnsi.dll
-/Windows/SysWOW64/wtsapi32.dll
-/Windows/SysWOW64/mapi32.dll
 /Windows/SysWOW64/winmm.dll
 /Windows/SysWOW64/winmmbase.dll
 /Windows/SysWOW64/gdiplus.dll
@@ -104,29 +17,3 @@
 /Windows/SysWOW64/d2d1.dll
 /Windows/SysWOW64/d3d11.dll
 /Windows/SysWOW64/dxgi.dll
-/Windows/SysWOW64/DXCore.dll
-/Windows/SysWOW64/DWrite.dll
-/Windows/SysWOW64/mscoree.dll
-/Windows/SysWOW64/msxml6.dll
-/Windows/SysWOW64/usp10.dll
-/Windows/SysWOW64/oleacc.dll
-/Windows/SysWOW64/clbcatq.dll
-/Windows/SysWOW64/winspool.drv
-/Windows/SysWOW64/spoolss.dll
-/Windows/SysWOW64/SLC.dll
-/Windows/SysWOW64/slcext.dll
-/Windows/SysWOW64/query.dll
-/Windows/SysWOW64/windows.storage.dll
-/Windows/SysWOW64/twinapi.appcore.dll
-# VC++ runtimes MSO.dll/WINWORD.EXE link against. Inbox on Win11; if
-# install.wim lacks any of them Build-MICPE.ps1 falls back to the official
-# vc_redist.x86.exe download.
-/Windows/SysWOW64/vcruntime140.dll
-/Windows/SysWOW64/msvcp140.dll
-# API-set forwarders (tiny stubs resolving to ucrtbase/KernelBase).
-/Windows/SysWOW64/api-ms-win-*.dll
-/Windows/SysWOW64/ext-ms-win-*.dll
-# 32-bit common-controls SxS assembly: 23 Office PEs carry a manifest
-# depending on Microsoft.Windows.Common-Controls 6.0.x, MSO.DLL included.
-/Windows/WinSxS/x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.*_none_*
-/Windows/WinSxS/x86_policy.6.0.microsoft.windows.common-controls_6595b64144ccf1df_6.0.*_none_*
