@@ -351,6 +351,48 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         if settled:
             shutil.copyfile(settled, desktop_final)
             desktop_png = desktop_final
+        # Input-probe screenshot channel (bisect/input-screen-probe,
+        # diagnostic only). QMP keyboard (input-send-event AND HMP sendkey)
+        # and mouse are dead in the guest below win32k (run 48052788507),
+        # and the prep console is not visible during boot (run 104 boot
+        # frames are pure black), so the probe log is paged on a detached
+        # console by input-probe-show.cmd (started from prep.cmd, 75s
+        # delay, 12 lines/page, 25s/page). Capture frames while it pages
+        # and OCR each; stop when the PROBE-END page is seen, then wait
+        # for the display console to close so the later interaction
+        # screenshots are clean.
+        probe_pages = []
+        try:
+            probe_deadline = time.time() + 10 * 60
+            pidx = 0
+            probe_end_seen = False
+            while time.time() < probe_deadline:
+                pidx += 1
+                pshot = qmp.screendump(attempt_dir / f"probe-page-{pidx:02d}.png")
+                if pshot:
+                    out_probe = outdir / f"probe-page-{pidx:02d}.png"
+                    shutil.copyfile(pshot, out_probe)
+                    summary["screenshots"].append(f"probe-page-{pidx:02d}.png")
+                    text = ocr_text(out_probe, "eng")
+                    if text and ("PROBE-PAGE" in text or "PROBE-END" in text
+                                 or "BEGIN input-probe" in text):
+                        probe_pages.append({"file": out_probe.name, "text": text[:2000]})
+                        if "PROBE-END" in text:
+                            probe_end_seen = True
+                            break
+                time.sleep(15)
+            if probe_pages:
+                (outdir / "probe-pages.txt").write_text(
+                    "\n\n".join(f"=== {p['file']} ===\n{p['text']}" for p in probe_pages))
+                log(f"probe pages OCRed: {len(probe_pages)} pages")
+            else:
+                log("probe pages: no PROBE-PAGE text OCRed from probe frames")
+            if probe_end_seen:
+                log("probe PROBE-END seen; waiting for the display console to close")
+                time.sleep(40)
+        except Exception as exc:  # noqa: BLE001
+            log(f"probe page capture failed: {exc!r}")
+        result["probe_pages"] = probe_pages
         # Start menu
         qmp.key_combo(["meta_l"])
         time.sleep(6)

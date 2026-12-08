@@ -13,6 +13,13 @@ rem bios/serial.log and uefi/serial.log. The COM1 baud is raised to 115200
 rem first so the dump drains fast; a short ping wait after the type lets
 rem the UART finish transmitting before prep.cmd exits and the shell starts.
 rem Total budget: under 30 seconds.
+rem
+rem Screen channel (bisect/input-screen-probe): COM1 came back empty in
+rem run 104, so the log is ALSO paged on a detached console by
+rem config/input-probe-show.cmd (started from prep.cmd, 75s delay, 12
+rem lines/page, 25s/page) and screenshotted + OCRed by qemu_verify.py.
+rem Section 4 keeps STATE lines only (screen pages are 12 lines); section 8
+rem is new (Serial runtime state + PNP0501, the COM1-vs-probe distinction).
 setlocal
 set "LOG=%WinDir%\Temp\input-probe.log"
 set "CS=HKLM\SYSTEM\CurrentControlSet"
@@ -37,14 +44,20 @@ reg query "%CS%\Enum\HID" /s >> "%LOG%" 2>&1
 reg query "%CS%\Enum\USB" /s >> "%LOG%" 2>&1
 reg query "%CS%\Enum\USB" /s 2>&1 | findstr /I "VID_0627" >> "%LOG%" 2>&1
 echo [END hid-usb-enum] >> "%LOG%"
-echo --- 4 input service states --- >> "%LOG%"
+echo --- 4 input service states (STATE lines only; screen pages are 12 lines) --- >> "%LOG%"
 echo [BEGIN service-states] >> "%LOG%"
-sc query i8042prt >> "%LOG%" 2>&1
-sc query kbdclass >> "%LOG%" 2>&1
-sc query mouclass >> "%LOG%" 2>&1
-sc query HidUsb >> "%LOG%" 2>&1
-sc query kbdhid >> "%LOG%" 2>&1
-sc query mouhid >> "%LOG%" 2>&1
+echo i8042prt: >> "%LOG%"
+sc query i8042prt 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+echo kbdclass: >> "%LOG%"
+sc query kbdclass 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+echo mouclass: >> "%LOG%"
+sc query mouclass 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+echo HidUsb: >> "%LOG%"
+sc query HidUsb 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+echo kbdhid: >> "%LOG%"
+sc query kbdhid 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+echo mouhid: >> "%LOG%"
+sc query mouhid 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
 echo [END service-states] >> "%LOG%"
 echo --- 5 service Enum subkeys, Count is started instances --- >> "%LOG%"
 echo [BEGIN service-enum-keys] >> "%LOG%"
@@ -78,8 +91,17 @@ if exist "%DEVLOG%" (
   if %SKIP%==0 (type "%DEVLOG%" >> "%LOG%" 2>&1) else (more +%SKIP% "%DEVLOG%" >> "%LOG%" 2>&1)
 )
 echo [END setupapi-log] >> "%LOG%"
+echo --- 8 Serial runtime state + PNP0501 (COM1 may be dead in WinPE) --- >> "%LOG%"
+echo [BEGIN serial-state] >> "%LOG%"
+mode COM1 >> "%LOG%" 2>&1
+echo Serial: >> "%LOG%"
+sc query Serial 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+reg query "%CS%\Services\Serial\Enum" >> "%LOG%" 2>&1
+reg query "%CS%\Enum\ACPI\PNP0501" /s >> "%LOG%" 2>&1
+echo [END serial-state] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 type "%LOG%" > COM1
+echo COM1 type errorlevel=%errorlevel% >> "%LOG%"
 ping -n 11 127.0.0.1 >nul 2>&1
 endlocal
 exit /b 0

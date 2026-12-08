@@ -31,6 +31,16 @@ rem Office Start-menu .lnk files are baked into the image at build time
 rem (Build-MICPE.ps1), so no shortcut generation is needed here.
 echo MICPE startnet: %DATE% %TIME% > "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
+rem Diagnostic only, bisect/input-screen-probe: delayed log display.
+rem QMP keyboard/mouse input is dead in the guest (run 48052788507) and the
+rem prep console is not visible during boot (run 104 pure-black frames),
+rem so the probe log is paged on a detached console by input-probe-show.cmd
+rem (75s delay, then 12 lines/page, 25s/page). The console closes itself
+rem after the last page; qemu_verify.py screenshots the pages and OCRs them.
+rem A detached DISPLAY console is not a detached shell (run 49 lesson does
+rem not apply: the shell is still the last LaunchApps item and holds the
+rem WinPE session open).
+if exist "%WinDir%\System32\input-probe-show.cmd" start "" "%WinDir%\System32\input-probe-show.cmd"
 rem Diagnostic only, bisect/input-runtime-probe: input runtime probe.
 rem Runs synchronously and must return; it types its log to COM1 for the
 rem qemu-verify artifact serial.log, then prep continues to the shell check.
