@@ -1,3 +1,8 @@
+# BISECT MINUS-ONE CONFIRM (do NOT merge to main): main 4e0104e list minus
+# gdiplus.dll + comdlg32.dll (the two files paired with ntdll.dll in the
+# AF/AH trigger pairs). All other entries kept verbatim. Registry
+# supplement kept, DWM off, scaffold S1/S2/S3 as in prior bisect arms.
+# Branch: bisect/minus-one-confirm
 # WOW64 support for 32-bit Office 2016 (builder-27). Office 2016 slim is
 # entirely 32-bit (WINWORD/EXCEL/POWERPNT/MSO.DLL all PE32, Machine 0x014c;
 # see ~/workspace/micpe-builder-27-office-check/CHECK-REPORT.md) and the
@@ -47,7 +52,6 @@
 /Windows/SysWOW64/shell32.dll
 /Windows/SysWOW64/shlwapi.dll
 /Windows/SysWOW64/shcore.dll
-/Windows/SysWOW64/comdlg32.dll
 /Windows/SysWOW64/comctl32.dll
 /Windows/SysWOW64/sxs.dll
 /Windows/SysWOW64/propSys.dll
@@ -99,7 +103,6 @@
 /Windows/SysWOW64/mapi32.dll
 /Windows/SysWOW64/winmm.dll
 /Windows/SysWOW64/winmmbase.dll
-/Windows/SysWOW64/gdiplus.dll
 /Windows/SysWOW64/mscms.dll
 /Windows/SysWOW64/d2d1.dll
 /Windows/SysWOW64/d3d11.dll
