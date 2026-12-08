@@ -180,6 +180,27 @@ function Open-TargetKey {
     }
 }
 
+# Open a TARGET (PE hive) key for read: normal open first, backup
+# semantics on denial. Needed by the DriverDatabase payload gate: the
+# base WinPE hive's DriverDatabase root denies even a plain read open
+# ("Requested registry access is not allowed"), so the gate must read
+# through the same backup-semantics path the copy uses. Returns $null
+# when the key genuinely does not exist.
+function Open-TargetKeyRead {
+    param([string]$RelativePath)
+    try {
+        $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($RelativePath)
+        if ($k) { return $k }
+        return $null
+    } catch {
+        if (-not (Enable-MicpePrivileges)) { throw }
+        $h = [MicpePriv]::OpenBackupRead($RelativePath)
+        if ($h -eq [IntPtr]::Zero) { throw "cannot open target key $RelativePath for read (normal + backup open failed, LastError=$([MicpePriv]::LastError))" }
+        $safe = New-Object Microsoft.Win32.SafeHandles.SafeRegistryHandle($h, $true)
+        return [Microsoft.Win32.RegistryKey]::FromHandle($safe, [Microsoft.Win32.RegistryView]::Default)
+    }
+}
+
 # Raw value copy (run-37 regression fix): copy one value with its raw type
 # DWORD and raw bytes via RegQueryValueEx/RegSetValueEx, bypassing .NET's
 # RegistryValueKind system entirely. .NET's GetValue returns $null for
@@ -410,7 +431,7 @@ function Assert-CopiedKey {
 # build. Raw reads go through RegQueryValueEx so non-standard types
 # (0x2000x/0x4000x, DEVPKEY 0x11/0x12/0x13/0x19) compare exactly.
 function Compare-DriverDbTree {
-    param($SrcKey, $DstKey, [string]$SrcRelPath, [string]$LogPath)
+    param($SrcKey, $DstKey, [string]$SrcRelPath, [string]$DstRelPath, [string]$LogPath)
     foreach ($name in $SrcKey.GetValueNames()) {
         $script:DriverDbChecked++
         $sH = $SrcKey.Handle.DangerousGetHandle()
@@ -425,13 +446,13 @@ function Compare-DriverDbTree {
         if (-not $same) { throw "driverdb gate: payload mismatch $LogPath [$name]: source type=$sType bytes=$($sData.Length), target type=$dType bytes=$($dData.Length)" }
     }
     foreach ($sub in $SrcKey.GetSubKeyNames()) {
-        $dstChild = $DstKey.OpenSubKey($sub)
+        $dstChild = Open-TargetKeyRead "$DstRelPath\$sub"
         if (-not $dstChild) { throw "driverdb gate: target subkey missing $LogPath\$sub" }
         $srcChild = $null
         try {
             try { $srcChild = $SrcKey.OpenSubKey($sub) } catch { $srcChild = $null }
             if (-not $srcChild) { $srcChild = Open-SourceKey "$SrcRelPath\$sub" }
-            Compare-DriverDbTree $srcChild $dstChild "$SrcRelPath\$sub" "$LogPath\$sub"
+            Compare-DriverDbTree $srcChild $dstChild "$SrcRelPath\$sub" "$DstRelPath\$sub" "$LogPath\$sub"
         } finally {
             if ($srcChild) { $srcChild.Dispose() }
             $dstChild.Dispose()
@@ -452,14 +473,14 @@ function Assert-DriverDatabasePayload {
     try {
         $srcRoot = Open-SourceKey 'MICPE_INSTALL_SYSTEM\DriverDatabase'
         if (-not $srcRoot) { throw "driverdb gate: DriverDatabase not found in install hive" }
-        $dstRoot = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$DestMountName\DriverDatabase")
+        $dstRoot = Open-TargetKeyRead "$DestMountName\DriverDatabase"
         if (-not $dstRoot) { throw "driverdb gate: DriverDatabase missing in target hive" }
         try {
             $script:DriverDbChecked = 0
-            Compare-DriverDbTree $srcRoot $dstRoot 'MICPE_INSTALL_SYSTEM\DriverDatabase' 'DriverDatabase'
+            Compare-DriverDbTree $srcRoot $dstRoot 'MICPE_INSTALL_SYSTEM\DriverDatabase' "$DestMountName\DriverDatabase" 'DriverDatabase'
             Write-Host "driverdb gate: payload identical for $($script:DriverDbChecked) source values (raw type + bytes)"
             $srcPkgs = Open-SourceKey 'MICPE_INSTALL_SYSTEM\DriverDatabase\DriverPackages'
-            $dstPkgs = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$DestMountName\DriverDatabase\DriverPackages")
+            $dstPkgs = Open-TargetKeyRead "$DestMountName\DriverDatabase\DriverPackages"
             if (-not $srcPkgs) { throw "driverdb gate: source DriverPackages key not found" }
             if (-not $dstPkgs) { throw "driverdb gate: target DriverPackages key missing" }
             try {
@@ -473,7 +494,7 @@ function Assert-DriverDatabasePayload {
             # so the three input-relevant values are visible by name).
             # Package hashes are install.wim-specific, so match by
             # wildcard; the machine.inf value is the (Default) value.
-            $pkgRoot = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$DestMountName\DriverDatabase\DriverPackages")
+            $pkgRoot = Open-TargetKeyRead "$DestMountName\DriverDatabase\DriverPackages"
             if (-not $pkgRoot) { throw "driverdb gate: target DriverPackages key missing (spot-check)" }
             try {
                 foreach ($spot in @(
@@ -483,7 +504,7 @@ function Assert-DriverDatabasePayload {
                 )) {
                     $pkgName = @($pkgRoot.GetSubKeyNames() | Where-Object { $_ -like $spot.Pkg })
                     if ($pkgName.Count -ne 1) { throw "driverdb gate: spot-check package $($spot.Pkg) matched $($pkgName.Count) keys, expected 1" }
-                    $key = $pkgRoot.OpenSubKey("$($pkgName[0])\$($spot.Path)")
+                    $key = Open-TargetKeyRead "$DestMountName\DriverDatabase\DriverPackages\$($pkgName[0])\$($spot.Path)"
                     if (-not $key) { throw "driverdb gate: spot-check key missing: $($pkgName[0])\$($spot.Path)" }
                     try {
                         $h = $key.Handle.DangerousGetHandle()
