@@ -146,9 +146,11 @@ if ($prepText -match 'start\s+""\s+.*MICPE-Shell\.exe') { throw 'prep.cmd assert
 if ($prepText -notmatch 'MICPE-Shell\.exe') { throw 'prep.cmd assertion failed: missing-shell fallback (MICPE-Shell.exe existence check) missing' }
 $winpeshlText = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
 if ($winpeshlText -match 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: startnet.cmd is gone; use prep.cmd' }
-if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'prep\.cmd' -or $winpeshlText -notmatch 'MICPE-Shell\.exe') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + prep.cmd + MICPE-Shell.exe LaunchApps entries' }
-if ($winpeshlText.IndexOf('MICPE-Shell.exe') -lt $winpeshlText.IndexOf('prep.cmd')) { throw 'winpeshl.ini assertion failed: MICPE-Shell.exe must be the last LaunchApps item, after prep.cmd' }
-Log 'Native startup chain staged: winpeshl.ini (wpeinit + prep.cmd + MICPE-Shell.exe last, foreground)'
+# PROBE ONLY (bisect/interaction-probe, never merge): cmd-only winpeshl for
+# the interaction probe -- the last LaunchApp is cmd.exe, not the shell,
+# so typing can be tested without any shell code in the path.
+if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'prep\.cmd' -or $winpeshlText -notmatch 'cmd\.exe') { throw 'winpeshl.ini assertion failed (probe): expected wpeinit.exe + prep.cmd + cmd.exe LaunchApps entries' }
+Log 'PROBE startup chain staged: winpeshl.ini (wpeinit + prep.cmd + cmd.exe last, foreground)'
 
 # --- Base / install WIM inspection ---
 $basePaths = & $wimlib dir $BaseBootWim 1

@@ -187,10 +187,10 @@ jobs:
           tesseract --list-langs
           ls -l /dev/kvm || echo "no /dev/kvm; TCG will be used"
 
-      - name: QEMU boot screenshot verification
+      - name: Interaction probe (diagnostic only, probe branch)
         timeout-minutes: 30
         run: |
-          python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 25
+          python3 scripts/interaction_probe.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 20
 
       - name: Upload QEMU verification evidence
         if: always()
