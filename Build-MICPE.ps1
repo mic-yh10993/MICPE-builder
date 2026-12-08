@@ -139,9 +139,14 @@ New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'Windows\Temp\MICP
 # session open and the guest resets as soon as prep.cmd ends (run 49). ---
 Copy-Item -LiteralPath (Join-Path $config 'winpeshl.ini') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'prep.cmd') -Destination $system32
+Copy-Item -LiteralPath (Join-Path $config 'input-probe.cmd') -Destination $system32
+Copy-Item -LiteralPath (Join-Path $config 'input-probe-show.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'branding') -Destination (Join-Path $system32 'MICPE\Branding') -Recurse
 $prepText = Get-Content -LiteralPath (Join-Path $system32 'prep.cmd') -Raw
 if ($prepText -notmatch 'ctfmon\.exe') { throw 'prep.cmd assertion failed: ctfmon.exe launch line missing' }
+if ($prepText -notmatch 'tasklist' -or $prepText -notmatch 'find /I "ctfmon') { throw 'prep.cmd assertion failed: ctfmon launch must be followed by a tasklist | find /I "ctfmon" liveness check (diag-ime.md §6 P0-3)' }
+if ($prepText -notmatch 'sc start AudioEndpointBuilder' -or $prepText -notmatch 'sc start Audiosrv') { throw 'prep.cmd assertion failed: audio services must be started explicitly (diag-audio-probe.md §1.8 R-A1)' }
+if ($prepText -notmatch 'input-probe\.cmd' -or $prepText -notmatch 'input-probe-show\.cmd') { throw 'prep.cmd assertion failed: input-probe hooks missing (diag-audio-probe.md §2.2)' }
 if ($prepText -match 'start\s+""\s+.*MICPE-Shell\.exe') { throw 'prep.cmd assertion failed: shell must NOT be launched detached (start "" ...) -- the shell itself is the last LaunchApps item' }
 if ($prepText -notmatch 'MICPE-Shell\.exe') { throw 'prep.cmd assertion failed: missing-shell fallback (MICPE-Shell.exe existence check) missing' }
 $winpeshlText = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
@@ -210,6 +215,21 @@ $sourcePaths = @($want | Select-Object -Unique | Where-Object { -not (Test-InBas
 # wimlib extract fails hard on a missing path; keep only paths present in install.wim.
 $installPaths = & $wimlib dir $InstallWim "$installIndex"
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the install WIM directory.' }
+# Step 0 (diag-word-sxs.md §4.0): log EVERY install.wim path matching
+# *common-controls* before any extraction, so the log itself answers
+# whether the x86 manifest and the x86 policy assembly exist in
+# install.wim at all. If they do not exist there, the Manifests globs in
+# config/wow64-files.txt match nothing and the hard manifest assertion
+# below fails explicitly -- that is the signal to take the §4.5 fallback
+# route, not to fabricate a path.
+$ccPaths = @($installPaths | Where-Object { $_ -match 'common-controls' })
+Log "install.wim *common-controls* paths ($($ccPaths.Count)):"
+foreach ($p in $ccPaths) { Log "  common-controls: $p" }
+# x86 comctl32 v6 comes from install.wim, not the base image, so this is
+# log-only, never a throw (diag-word-sxs.md §4.2 step 3): run 111 passed
+# the amd64 check above while the x86 assembly was half-missing.
+$comctlX86 = @($ccPaths | Where-Object { $_ -match 'x86_microsoft\.windows\.common-controls.*6\.0.*\\comctl32\.dll$' })
+if ($comctlX86.Count -gt 0) { Log "comctl32 v6 x86 in install.wim WinSxS: $($comctlX86[0])" } else { Log 'WARNING: comctl32 v6 x86 NOT found in install.wim WinSxS' }
 $installSet = @{}; foreach ($p in $installPaths) { $installSet[$p.ToLowerInvariant()] = $true }
 # Expand wildcard entries (e.g. Language*.dll) against the install listing;
 # directory entries match when any file under them exists.
@@ -231,6 +251,12 @@ foreach ($p in $sourcePaths) {
 }
 $sourcePaths = @($expanded | Select-Object -Unique)
 Log "Extracting $($sourcePaths.Count) files from install.wim"
+# WinSxS extraction evidence (diag-word-sxs.md §4.2 step 2): every
+# WinSxS entry in the extraction list, so any future build log shows at
+# a glance whether the x86 common-controls manifest made it in.
+$winsxsPaths = @($sourcePaths | Where-Object { $_ -match 'WinSxS' })
+Log "WinSxS entries in extraction list ($($winsxsPaths.Count)):"
+foreach ($p in $winsxsPaths) { Log "  WinSxS extract: $p" }
 if ($sourcePaths.Count -gt 0) {
     Invoke-BuildTool $wimlib (@('extract', $InstallWim, "$installIndex") + $sourcePaths +
         @("--dest-dir=$overlay", '--no-acls', '--preserve-dir-structure', '--quiet'))
@@ -456,6 +482,37 @@ try {
         Log "IME readback: $($c.HiveFile)\$($c.Path) [$($c.Name)] = $value (expected $($c.Expected))"
         if ("$value" -ne "$($c.Expected)") { throw "IME readback mismatch: $($c.HiveFile)\$($c.Path) [$($c.Name)] = $value, expected $($c.Expected)" }
     }
+    # Text Input Management Service readback (diag-ime.md §6 P0-2): run 111
+    # shipped InputService.dll with the MiniNT patch but no service key at
+    # all, so ctfmon could never start. At least one of the two historical
+    # service names must exist, with Start=2, an AllowStart entry, and a
+    # ServiceDll pointing at InputService.dll (when the Parameters key exists).
+    $imeSvcLanded = $null
+    foreach ($svc in @('TextInputManagementService', 'TabletInputService')) {
+        $svcKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_VERIFY_SYSTEM\ControlSet001\Services\$svc")
+        if ($svcKey) {
+            $start = $svcKey.GetValue('Start')
+            $svcKey.Dispose()
+            Log "IME service readback: SYSTEM\ControlSet001\Services\$svc present, Start=$start"
+            if ("$start" -ne '2') { throw "IME service readback mismatch: $svc Start=$start, expected 2" }
+            $allowKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_VERIFY_SYSTEM\Setup\AllowStart\$svc")
+            if (-not $allowKey) { throw "IME service readback failed: Setup\AllowStart\$svc missing" }
+            $allowKey.Dispose()
+            $paramsKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_VERIFY_SYSTEM\ControlSet001\Services\$svc\Parameters")
+            if ($paramsKey) {
+                $dll = $paramsKey.GetValue('ServiceDll')
+                $paramsKey.Dispose()
+                Log "IME service readback: $svc Parameters ServiceDll=$dll"
+                if ($dll -and "$dll" -notmatch 'InputService\.dll') { throw "IME service readback mismatch: $svc ServiceDll=$dll, expected InputService.dll" }
+            } else {
+                Log "IME service readback: $svc has no Parameters subkey (ServiceDll check skipped)"
+            }
+            $imeSvcLanded = $svc
+            break
+        }
+    }
+    if (-not $imeSvcLanded) { throw 'IME service readback failed: neither TextInputManagementService nor TabletInputService exists in the SYSTEM hive' }
+    Log "IME service readback passed ($imeSvcLanded landed, Start=2, AllowStart present)"
     Log 'IME registry readback passed (Default Mode=0, Pinyin TIP enabled in DEFAULT+SYSTEM)'
 } finally {
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
@@ -503,8 +560,18 @@ $required = @(
     '\Windows\System32\taskmgr.exe',
     '\Windows\System32\Ctfmon.exe',
     '\Windows\System32\msctf.dll',
+    '\Windows\System32\InputService.dll',
     '\Windows\System32\sc.exe',
     '\Windows\System32\tasklist.exe',
+    # Audio stack (diag-audio-probe.md §1.8 R-A3): run 108 verified all
+    # seven in the image; assert them so a regression fails the build.
+    '\Windows\System32\SndVol.exe',
+    '\Windows\System32\audiodg.exe',
+    '\Windows\System32\AudioEndpointBuilder.dll',
+    '\Windows\System32\audiosrv.dll',
+    '\Windows\System32\MMDevAPI.dll',
+    '\Windows\System32\drivers\HdAudio.sys',
+    '\Windows\System32\drivers\hdaudbus.sys',
     # NOTE: the WOW64 $required entries live in the conditional block below
     # (active now that the flag is $false); do not re-add them here.
     # NOTE: api-ms-win-crt-runtime-l1-1-0.dll is deliberately NOT asserted.
@@ -548,7 +615,14 @@ if (-not $script:DiagSkipWow64) {
         '\Windows\SysWOW64\msctf.dll',
         '\Windows\SysWOW64\imm32.dll',
         '\Windows\SysWOW64\vcruntime140.dll',
-        '\Windows\SysWOW64\msvcp140.dll'
+        '\Windows\SysWOW64\msvcp140.dll',
+        # x86 Common-Controls 6.0 assembly manifest (diag-word-sxs.md §4.2):
+        # exact version 6.0.22621.2361 as shipped in run 111's WinSxS
+        # directory. If a later install.wim bumps the version this fails
+        # explicitly with the new version in the log -- that is wanted.
+        # The x86 policy manifest is NOT asserted yet: step 0 must first
+        # prove install.wim actually contains it.
+        '\Windows\WinSxS\Manifests\x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.22621.2361_none_6ec005ac87ff2149.manifest'
     )
 }
 if ($EnableDwm) { $required += '\Windows\System32\dwm.exe' }

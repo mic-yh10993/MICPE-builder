@@ -31,6 +31,28 @@ rem Office Start-menu .lnk files are baked into the image at build time
 rem (Build-MICPE.ps1), so no shortcut generation is needed here.
 echo MICPE startnet: %DATE% %TIME% > "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
+rem ctfmon must be verified alive, not just started (diag-ime.md §6 P0-3):
+rem run 111 had no evidence ctfmon ever lived. Wait 5s for it to init,
+rem then log the tasklist match (find.exe exists in this PE; findstr.exe
+rem does not). Log-only: a dead ctfmon must not block the startup chain.
+ping -n 6 127.0.0.1 >nul 2>&1
+tasklist | find /I "ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem Audio: start the endpoint builder before the audio service (Audiosrv
+rem depends on AudioEndpointBuilder). No sc query here: sc.exe prints
+rem nothing in this PE (run 111 audio.png, run 108 probe-page-03 §4),
+rem so startup is fire-and-log only; verification is reg/tasklist/pnputil
+rem in qemu_verify.py, not sc. (diag-audio-probe.md §1.8 R-A1)
+if exist "%WinDir%\System32\sc.exe" sc start AudioEndpointBuilder >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\sc.exe" sc start Audiosrv >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem Input runtime probe (diag-audio-probe.md §2.2): the display pager must
+rem start DETACHED (it waits 75s then pages 20 lines/page, 25s/page, and
+rem must not block the startup chain); the probe itself runs synchronously
+rem via call so it finishes and writes its log before the shell starts.
+rem Order matters: show first (detached), probe second (sync). A detached
+rem DISPLAY console is not a detached shell (run 49 lesson does not apply:
+rem the shell is still the last LaunchApps item and holds the session open).
+if exist "%WinDir%\System32\input-probe-show.cmd" start "" "%WinDir%\System32\input-probe-show.cmd"
+if exist "%WinDir%\System32\input-probe.cmd" call "%WinDir%\System32\input-probe.cmd"
 if not exist "%WinDir%\System32\MICPE\MICPE-Shell\MICPE-Shell.exe" (
   echo MICPE-Shell.exe missing; dropping to cmd for diagnosis >> "%WinDir%\Temp\MICPE-startnet.log"
   echo MICPE-Shell.exe missing; dropping to cmd for diagnosis

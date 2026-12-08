@@ -167,7 +167,14 @@ jobs:
   qemu-verify:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Budget raised for the input-probe screenshot loop (diag-audio-probe.md
+    # §2.4): one full paging run is ~20 minutes (75s delay + 42 pages x 25s
+    # + 30s PROBE-END hold). UEFI attempt ~30 min (desktop + probe + the
+    # interaction steps), BIOS attempt ~10 min (probe runs once, on the first
+    # attempt that reaches the desktop). Script 45 / step 50 / job 60 leaves
+    # margin for a slow boot; the probe loop itself is still capped by the
+    # script deadline minus a reserve (see qemu_verify.py).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -188,9 +195,9 @@ jobs:
           ls -l /dev/kvm || echo "no /dev/kvm; TCG will be used"
 
       - name: QEMU boot screenshot verification
-        timeout-minutes: 30
+        timeout-minutes: 50
         run: |
-          python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 25
+          python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 45
 
       - name: Upload QEMU verification evidence
         if: always()
@@ -202,8 +209,9 @@ jobs:
 
   gate-proof:
     # Negative control for the OCR content gates in scripts/qemu_verify.py:
-    # proves the gates actually reject the known-bad builder-26 screenshots
-    # in tests/fixtures/builder26-bad/, instead of passing vacuously.
+    # proves the gates actually reject the known-bad screenshots in
+    # tests/fixtures/builder26-bad/ and tests/fixtures/run111-bad/,
+    # instead of passing vacuously.
     # Independent of the build job: no ~1 GB image download, runs on every
     # push / workflow_dispatch alongside the other jobs.
     runs-on: ubuntu-latest
@@ -217,9 +225,9 @@ jobs:
           sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim python3-pil
           tesseract --list-langs
 
-      - name: Prove content gates reject builder-26 bad screenshots
+      - name: Prove content gates reject known-bad screenshots
         run: |
-          python3 scripts/gate_proof.py --fixtures tests/fixtures/builder26-bad
+          python3 scripts/gate_proof.py
 
   publish:
     if: github.ref == 'refs/heads/main'

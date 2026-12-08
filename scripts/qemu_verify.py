@@ -13,6 +13,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -130,7 +131,12 @@ def log(msg):
 # case-insensitive, so this loses nothing).
 _TYPE_MAP = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot",
              '"': "shift-apostrophe", "/": "slash", "=": "equal",
-             ":": "shift-semicolon", "%": "shift-5", "|": "shift-backslash"}
+             ":": "shift-semicolon", "%": "shift-5", "|": "shift-backslash",
+             # Backslash (QMP qcode "backslash"): reg query paths and the
+             # sxstrace log path need it (diag-audio-probe.md §1.8 R-A2,
+             # diag-word-sxs.md §4.4). Without this entry the raw "\\" was
+             # sent as a qcode and QEMU rejected the key event.
+             "\\": "backslash"}
 
 
 def type_text(qmp, text):
@@ -184,11 +190,49 @@ def desktop_candidate(m):
 
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-# Notepad's text-editing area inside a 1280x800 frame (builder-26
+# Notepad chrome strings that must never count as typed Chinese: the menu
+# bar ("文件(F) 编辑(E) 格式(O) 查看(V) 帮助(H)") and the title bar
+# ("无标题 - 记事本") are Chinese UI chrome, not input. They are stripped
+# from OCR text before the CJK test (diag-ime.md §6 P1-2's menu-bar
+# false-pass). The committed text itself ("nihao" -> "你好") never contains
+# these words.
+_IME_CHROME_STRIPS = ("文件", "编辑", "格式", "查看", "帮助", "无标题", "记事本")
+
+
+def _strip_ime_chrome(text):
+    for word in _IME_CHROME_STRIPS:
+        text = text.replace(word, "")
+    return text
+
+
+# Notepad's text-editing area, calibrated on a 1280x800 frame (builder-26
 # qemu-ime-committed.png: window spans x 28-955, y 25-575; title bar and
 # status bar both contain Chinese chrome text, so the whole-frame OCR
 # would false-pass on "记事本"/"第 1 行"). Crop to the text area only.
-_IME_TEXT_CROP = (35, 78, 950, 535)
+# The crop is scaled to the actual screenshot size (diag-ime.md §6 P1-2):
+# the old fixed (35, 78, 950, 535) was calibrated for 1280x800, but run 111
+# frames are 1024x768, where the menu bar fell inside the crop and its
+# "帮助(H)" false-passed ime_chinese.
+# CORRECTION to the diagnostic's 14.5% y0, verified locally by viewing both
+# fixture frames and OCR-testing the crops: the menu bar bottom is ~y=78 at
+# 1280x800 (builder26) and ~y=100 at 1024x768 (run111), while the first
+# text line sits at y~78-95 / y~100-115 -- y0=14.5% would cut the typed
+# text itself off (builder26 OCR came back empty). So y0 stays at 10% (the
+# text line stays in) and the menu bar is handled by _strip_ime_chrome
+# instead. x1 is 74% (the Notepad window's right edge, ~x=955/1280 and
+# ~x=740/1024): wider crops read Chinese UI from the window behind and
+# false-pass on OCR noise. y1 is 66.9% (above the status bar, "第 1 行").
+def _ime_text_crop(img_w, img_h):
+    return (int(img_w * 0.027), int(img_h * 0.10),
+            int(img_w * 0.74), int(img_h * 0.669))
+
+
+# Candidate-window region: the area just below the first text line, where
+# the classic Pinyin candidate window appears (diag-ime.md §6 P1-3).
+# Same x-range as the text crop; y0 12.5% sits just below the first line.
+def _ime_candidate_crop(img_w, img_h):
+    return (int(img_w * 0.027), int(img_h * 0.125),
+            int(img_w * 0.74), int(img_h * 0.45))
 
 
 def ocr_text(path, langs, crop=None):
@@ -228,17 +272,70 @@ def content_gates(outdir):
     this PC" error dialog, sndvol shows a cmd window. A gate that cannot
     run (no tesseract / no screenshot) counts as failed, never as passed.
     Proof: the gate-proof job in .github/workflows/build.yml runs
-    scripts/gate_proof.py against tests/fixtures/builder26-bad/ (these
-    builder-26 screenshots) and requires all three gates to be False.
+    scripts/gate_proof.py against tests/fixtures/builder26-bad/ and
+    tests/fixtures/run111-bad/ (these builder-26 / run-111 screenshots)
+    and requires all gates to be False. The IME gates must also FAIL on
+    run 111, where the menu bar's "帮助(H)" false-passed ime_chinese
+    (diag-ime.md §6 P1-2) and the SxS dialog false-passed office_word
+    (diag-word-sxs.md §4.4). ime_candidate (candidate window) and
+    ime_chinese (committed Chinese text) must BOTH be True for IME to pass.
     """
     gates = {}
-    ime_text = ocr_text(outdir / "ime-committed.png", "chi_sim+eng", crop=_IME_TEXT_CROP)
-    gates["ime_chinese"] = bool(ime_text) and bool(_CJK_RE.search(ime_text))
+    committed = outdir / "ime-committed.png"
+    ime_crop = None
+    try:
+        from PIL import Image
+        with Image.open(committed) as img:
+            ime_crop = _ime_text_crop(img.width, img.height)
+    except Exception as exc:  # noqa: BLE001
+        log(f"ime crop: cannot read committed frame size: {exc!r}")
+    ime_text = ocr_text(committed, "chi_sim+eng", crop=ime_crop)
+    gates["ime_chinese"] = bool(ime_text) and bool(_CJK_RE.search(_strip_ime_chrome(ime_text)))
     gates["ime_ocr_text"] = (ime_text or "")[:300]
+    # Candidate-window gate (diag-ime.md §6 P1-3): the candidate frame must
+    # differ from the committed frame in the candidate region (the window
+    # is present before Space, gone after), AND the candidate-region OCR
+    # must contain Chinese candidates. Either half alone is not enough;
+    # on run 111 both are False (no window in either frame, Latin-only text).
+    gates["ime_candidate"] = False
+    gates["ime_candidate_ocr_text"] = ""
+    gates["ime_candidate_diff_pct"] = None
+    cand_path = outdir / "ime-candidate.png"
+    if cand_path.exists() and committed.exists():
+        try:
+            from PIL import Image
+            with Image.open(cand_path) as img:
+                cand_crop = _ime_candidate_crop(img.width, img.height)
+            cand_text = ocr_text(cand_path, "chi_sim+eng", crop=cand_crop)
+            gates["ime_candidate_ocr_text"] = (cand_text or "")[:300]
+            cand_has_cjk = bool(cand_text) and bool(_CJK_RE.search(_strip_ime_chrome(cand_text)))
+            diff_pct = None
+            try:
+                with Image.open(cand_path) as a, Image.open(committed) as b:
+                    tmpdir = Path(tempfile.mkdtemp(prefix="ime-cand-"))
+                    ca = tmpdir / "cand.png"
+                    cb = tmpdir / "committed.png"
+                    a.crop(cand_crop).save(ca)
+                    b.crop(cand_crop).save(cb)
+                    diff_pct = image_tools.compare(str(ca), str(cb))["diff_pct"]
+                    shutil.rmtree(tmpdir, ignore_errors=True)
+            except Exception as exc:  # noqa: BLE001
+                log(f"ime candidate diff failed: {exc!r}")
+            gates["ime_candidate_diff_pct"] = diff_pct
+            # Threshold: a real candidate window covers several percent of
+            # the region; on run 111 the two frames are near-identical
+            # (diff 0.0). 0.5 separates them with margin either way.
+            gates["ime_candidate"] = bool(cand_has_cjk) and diff_pct is not None and diff_pct >= 0.5
+        except Exception as exc:  # noqa: BLE001
+            log(f"ime candidate gate failed: {exc!r}")
     office_text = ocr_text(outdir / "office.png", "eng+chi_sim")
     office_text_low = (office_text or "").lower()
+    # The SxS failure dialog ("并行配置不正确", run 111) and any sxstrace
+    # mention must not count as Word opening (diag-word-sxs.md §4.4).
     gates["office_word"] = ("word" in office_text_low
-                            and "无法在你的电脑上运行" not in (office_text or ""))
+                            and "无法在你的电脑上运行" not in (office_text or "")
+                            and "并行配置不正确" not in (office_text or "")
+                            and "sxstrace" not in office_text_low)
     gates["office_ocr_text"] = (office_text or "")[:300]
     sndvol_text = ocr_text(outdir / "sndvol.png", "chi_sim+eng")
     sndvol_low = (sndvol_text or "").lower()
@@ -246,6 +343,7 @@ def content_gates(outdir):
                                  for w in ("音量", "扬声器", "volume", "speaker"))
     gates["sndvol_ocr_text"] = (sndvol_text or "")[:300]
     log(f"content gates: ime_chinese={gates['ime_chinese']} "
+        f"ime_candidate={gates['ime_candidate']} (diff_pct={gates['ime_candidate_diff_pct']}) "
         f"office_word={gates['office_word']} sndvol_window={gates['sndvol_window']}")
     return gates
 
@@ -351,6 +449,72 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         if settled:
             shutil.copyfile(settled, desktop_final)
             desktop_png = desktop_final
+        # Input-probe screenshot channel (diag-audio-probe.md §2.2, §2.4).
+        # QMP keyboard/mouse input is dead in the guest below win32k and the
+        # prep console is not visible during boot, so the probe log is paged
+        # on a detached console by input-probe-show.cmd (started from
+        # prep.cmd, 75s delay, 20 lines/page, 25s/page). Capture frames
+        # while it pages and OCR each; stop when the PROBE-END page is seen,
+        # then wait for the display console to close so the later
+        # interaction screenshots are clean.
+        # Budget guard (run 108 lesson): the full paging run is ~20 minutes
+        # and the script budget is 45 minutes for two attempts, so the loop
+        # runs only on the FIRST attempt that reaches the desktop -- the
+        # probe evidence (Enum tree, service states) is firmware-independent
+        # and one capture is enough. Its deadline is "PROBE-END or 25
+        # minutes" (§2.4), bounded by the overall deadline minus a reserve
+        # for the rest of this attempt, so a missing PROBE-END can never eat
+        # the second attempt (run 108's 10-minute cap timed out mid-paging
+        # and the probe console then covered the audio/sndvol screenshots).
+        probe_pages = []
+        if not summary.get("probe_pages_captured"):
+            try:
+                probe_deadline = min(time.time() + 25 * 60, deadline - 7 * 60)
+                pidx = 0
+                probe_end_seen = False
+                while time.time() < probe_deadline:
+                    pidx += 1
+                    pshot = qmp.screendump(attempt_dir / f"probe-page-{pidx:02d}.png")
+                    if pshot:
+                        out_probe = outdir / f"probe-page-{pidx:02d}.png"
+                        shutil.copyfile(pshot, out_probe)
+                        summary["screenshots"].append(f"probe-page-{pidx:02d}.png")
+                        text = ocr_text(out_probe, "eng")
+                        if text and ("PROBE-PAGE" in text or "PROBE-END" in text
+                                     or "BEGIN input-probe" in text):
+                            probe_pages.append({"file": out_probe.name, "text": text[:2000]})
+                            if "PROBE-END" in text:
+                                probe_end_seen = True
+                                break
+                    time.sleep(15)
+                if probe_pages:
+                    (outdir / "probe-pages.txt").write_text(
+                        "\n\n".join(f"=== {p['file']} ===\n{p['text']}" for p in probe_pages))
+                    log(f"probe pages OCRed: {len(probe_pages)} pages")
+                    summary["probe_pages_captured"] = True
+                else:
+                    log("probe pages: no PROBE-PAGE text OCRed from probe frames")
+                if probe_end_seen:
+                    log("probe PROBE-END seen; waiting 40s for the display console to close")
+                    time.sleep(40)
+                    # Two consecutive frames with no PROBE-PAGE/PROBE-END text
+                    # prove the pager console is gone (§2.4); cap the wait.
+                    clean_frames = 0
+                    clean_deadline = time.time() + 3 * 60
+                    while clean_frames < 2 and time.time() < clean_deadline:
+                        shot = qmp.screendump(attempt_dir / "probe-close-check.png")
+                        text = ocr_text(shot, "eng") if shot else ""
+                        if text and ("PROBE-PAGE" in text or "PROBE-END" in text):
+                            clean_frames = 0
+                            log("probe display console still paging; waiting")
+                        else:
+                            clean_frames += 1
+                        if clean_frames < 2:
+                            time.sleep(15)
+                    log(f"probe display console close check: {clean_frames}/2 clean frames")
+            except Exception as exc:  # noqa: BLE001
+                log(f"probe page capture failed: {exc!r}")
+        result["probe_pages"] = probe_pages
         # Start menu
         qmp.key_combo(["meta_l"])
         time.sleep(6)
@@ -446,6 +610,20 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # after the IME step) and its screenshot was pixel-identical to the
         # explorer frame, proving nothing.
         try:
+            # sxstrace evidence first (diag-word-sxs.md §4.4): start tracing
+            # before Word launches so the first unresolvable SxS reference is
+            # recorded. If sxstrace cannot run in WinPE, the commands fail on
+            # screen and that is recorded, never treated as a Word pass.
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(3)
+            for ch in "cmd":
+                qmp.key_combo([ch])
+                time.sleep(0.4)
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            type_text(qmp, "sxstrace trace -logfile=x:\\sxstrace.etl")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
             for ch in "winword":
@@ -462,6 +640,29 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             office_settled = qmp.screendump(attempt_dir / "office-settled.png")
             if office_settled:
                 shutil.copyfile(office_settled, outdir / "office.png")
+            # sxstrace stop + parse + show: which assembly reference (if any)
+            # failed to resolve. A fresh cmd via Run, so focus is certain.
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(3)
+            for ch in "cmd":
+                qmp.key_combo([ch])
+                time.sleep(0.4)
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            type_text(qmp, "sxstrace stop")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "sxstrace parse -logfile=x:\\sxstrace.etl -outfile=x:\\sxstrace.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "type x:\\sxstrace.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            sxs_shot = qmp.screendump(attempt_dir / "sxstrace.png")
+            if sxs_shot:
+                shutil.copyfile(sxs_shot, outdir / "sxstrace.png")
+                summary["screenshots"].append("sxstrace.png")
+                result["sxstrace_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"office launch attempt failed: {exc!r}")
         # IME shell evidence: open Notepad, type pinyin, capture the
@@ -529,10 +730,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         except Exception as exc:  # noqa: BLE001
             log(f"ime notepad attempt failed: {exc!r}")
         # Network + audio evidence. All lowercase (see type_text): the old
-        # inline typer dropped uppercase letters and sc.exe did not exist in
-        # the PE at all. Audio: sc query state, a start attempt, then the
-        # state again, plus a ctfmon process check — one screenshot of the
-        # tail of the output. SndVol is the audio-endpoint / volume proof.
+        # inline typer dropped uppercase letters. Audio: sc.exe prints
+        # nothing in this PE (run 111 audio.png: `sc query audiosrv` zero
+        # output + errorlevel 0; run 108 probe §4 the same), so sc query
+        # can neither prove nor disprove anything here -- evidence is reg
+        # query (service Start values, Enum tree) + tasklist + pnputil
+        # (diag-audio-probe.md §1.8 R-A2). `where` and `findstr` are also
+        # gone: where.exe / findstr.exe do not exist in the image.
         try:
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
@@ -552,21 +756,30 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             type_text(qmp, "cls")
             qmp.key_combo(["ret"])
             time.sleep(2)
-            # One command per line: builder-26 chained four sc calls on one
-            # line and got zero output lines back, so split them and capture
-            # the errorlevel of each step.
-            type_text(qmp, "sc query audiosrv")
-            qmp.key_combo(["ret"])
-            time.sleep(6)
-            type_text(qmp, "echo %errorlevel%")
-            qmp.key_combo(["ret"])
-            time.sleep(3)
-            type_text(qmp, "where sc")
+            # One command per line, one screenshot of the tail. No sc query,
+            # no where, no findstr, no errorlevel: none of them mean anything
+            # in this PE (see the comment above).
+            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\services\\audiosrv /v start")
             qmp.key_combo(["ret"])
             time.sleep(4)
-            type_text(qmp, "tasklist | findstr ctfmon")
+            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\services\\audioendpointbuilder /v start")
             qmp.key_combo(["ret"])
-            time.sleep(5)
+            time.sleep(4)
+            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\enum\\hdaudio /s")
+            qmp.key_combo(["ret"])
+            time.sleep(6)
+            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\enum\\pci")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "tasklist | find \"audiodg\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "tasklist | find /i \"ctfmon\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "pnputil /enum-devices /class media")
+            qmp.key_combo(["ret"])
+            time.sleep(6)
             audio_shot = qmp.screendump(attempt_dir / "audio.png")
             if audio_shot:
                 shutil.copyfile(audio_shot, outdir / "audio.png")
@@ -574,9 +787,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 result["audio_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"netaudio attempt failed: {exc!r}")
-        # sndvol from cmd so the errorlevel is captured on screen;
-        # builder-26 launched it from Run and its screenshot was just a cmd
-        # window (the mixer never appeared).
+        # sndvol from cmd. Do NOT trust the errorlevel: sndvol.exe is a GUI
+        # program, so cmd does not wait for it -- `sndvol & call echo
+        # %errorlevel%` printed 0 in run 111 while no window ever appeared
+        # (diag-audio-probe.md §1.1). Evidence is the window itself (8s
+        # screenshot) plus a tasklist check and a second screenshot.
         try:
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
@@ -585,10 +800,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
             time.sleep(5)
-            # call echo: %errorlevel% in a compound line expands at parse
-            # time (before sndvol runs), so plain echo would print the stale
-            # value; call re-parses it after sndvol exits.
-            type_text(qmp, "sndvol & call echo %errorlevel%")
+            type_text(qmp, "sndvol")
             qmp.key_combo(["ret"])
             time.sleep(8)
             vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
@@ -596,6 +808,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(vol_shot, outdir / "sndvol.png")
                 summary["screenshots"].append("sndvol.png")
                 result["sndvol_frame"] = True
+            type_text(qmp, "tasklist | find \"sndvol\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            vol_shot2 = qmp.screendump(attempt_dir / "sndvol-tasklist.png")
+            if vol_shot2:
+                shutil.copyfile(vol_shot2, outdir / "sndvol-tasklist.png")
+                summary["screenshots"].append("sndvol-tasklist.png")
+                result["sndvol_tasklist_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"sndvol attempt failed: {exc!r}")
         # Content gates (builder-27): OCR the three outcome screenshots and
@@ -605,7 +825,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             result["content_gates"] = content_gates(outdir)
         except Exception as exc:  # noqa: BLE001
             log(f"content gates failed to run: {exc!r}")
-            result["content_gates"] = {"ime_chinese": False, "office_word": False,
+            result["content_gates"] = {"ime_chinese": False, "ime_candidate": False,
+                                       "office_word": False,
                                        "sndvol_window": False, "error": repr(exc)}
         return result
     except Exception as exc:  # noqa: BLE001 - evidence over elegance in CI
@@ -657,7 +878,8 @@ def main():
         if result["desktop_candidate"] and result["start_changed"] and result["explorer_changed"]:
             gates = result.get("content_gates", {})
             summary["content_gates"] = gates
-            if gates.get("ime_chinese") and gates.get("office_word") and gates.get("sndvol_window"):
+            if (gates.get("ime_chinese") and gates.get("ime_candidate")
+                    and gates.get("office_word") and gates.get("sndvol_window")):
                 summary["desktop_candidate"] = True
                 summary["start_changed"] = True
                 summary["explorer_changed"] = True
@@ -665,8 +887,8 @@ def main():
                 log("QEMU verification passed the desktop+start+explorer+content gates")
                 break
             log(f"attempt {name} passed desktop+start+explorer but content gates failed: "
-                f"ime_chinese={gates.get('ime_chinese')} office_word={gates.get('office_word')} "
-                f"sndvol_window={gates.get('sndvol_window')}")
+                f"ime_chinese={gates.get('ime_chinese')} ime_candidate={gates.get('ime_candidate')} "
+                f"office_word={gates.get('office_word')} sndvol_window={gates.get('sndvol_window')}")
         if result["desktop_candidate"]:
             summary["desktop_candidate"] = True
         if result["start_changed"]:
@@ -674,8 +896,8 @@ def main():
         log(f"attempt {name} did not pass the desktop+start+explorer+content gates")
     if exit_code != 0:
         summary["error"] = ("QEMU screenshots did not prove desktop+taskbar+start+explorer "
-                            "and the three content gates (IME Chinese text, Word window, "
-                            "volume mixer); see summary.json and attempt frames")
+                            "and the content gates (IME Chinese text + candidate window, "
+                            "Word window, volume mixer); see summary.json and attempt frames")
     (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
     log(f"exit code {exit_code}")
     return exit_code

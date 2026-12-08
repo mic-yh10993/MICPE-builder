@@ -126,5 +126,12 @@
 /Windows/SysWOW64/ext-ms-win-*.dll
 # 32-bit common-controls SxS assembly: 23 Office PEs carry a manifest
 # depending on Microsoft.Windows.Common-Controls 6.0.x, MSO.DLL included.
+# The assembly DIRECTORY alone is not enough: SxS resolves a shared
+# assembly from its manifest in WinSxS\Manifests, so the Manifests lines
+# below must land together with the directory lines (diag-word-sxs.md
+# §4.1; run 111 shipped the x86 directory + comctl32.dll but no x86
+# manifest and no x86 policy assembly, and Word failed 14001).
 /Windows/WinSxS/x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.*_none_*
 /Windows/WinSxS/x86_policy.6.0.microsoft.windows.common-controls_6595b64144ccf1df_6.0.*_none_*
+/Windows/WinSxS/Manifests/x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.*_none_*.manifest
+/Windows/WinSxS/Manifests/x86_policy.6.0.microsoft.windows.common-controls_6595b64144ccf1df_6.0.*_none_*.manifest

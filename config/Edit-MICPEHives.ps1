@@ -684,16 +684,19 @@ function Copy-InstallWinnersX86CommonControls {
         $destMountName = $DestMount -replace '^HKLM\\', ''
         $winnersPath = 'MICPE_INSTALL_SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide\Winners'
         $copied = 0
+        # Log every matching subkey name BEFORE copying (diag-word-sxs.md
+        # §4.3): run 111 copied only 1 unversioned key, and the log must
+        # show whether install.wim's SOFTWARE even has versioned keys.
+        $matchedSubs = @($winners.GetSubKeyNames() | Where-Object { $_ -like 'x86_microsoft.windows.common-controls_*' })
+        Write-Host "SxS Winners x86 common-controls enumerated: $($matchedSubs -join ', ')"
         try {
-            foreach ($sub in $winners.GetSubKeyNames()) {
-                if ($sub -like 'x86_microsoft.windows.common-controls_*') {
-                    $child = Open-SourceKey "$winnersPath\$sub"
-                    if (-not $child) { throw "copy: SxS Winners source key $winnersPath\$sub enumerated but cannot be opened" }
-                    Copy-KeyRecursive $child "$winnersPath\$sub" "$destMountName\Microsoft\Windows\CurrentVersion\SideBySide\Winners\$sub"
-                    $child.Dispose()
-                    $copied++
-                    Write-Host "copied SxS Winners key $sub"
-                }
+            foreach ($sub in $matchedSubs) {
+                $child = Open-SourceKey "$winnersPath\$sub"
+                if (-not $child) { throw "copy: SxS Winners source key $winnersPath\$sub enumerated but cannot be opened" }
+                Copy-KeyRecursive $child "$winnersPath\$sub" "$destMountName\Microsoft\Windows\CurrentVersion\SideBySide\Winners\$sub"
+                $child.Dispose()
+                $copied++
+                Write-Host "copied SxS Winners key $sub"
             }
         } finally { $winners.Dispose() }
         Write-Host "SxS Winners x86 common-controls keys copied: $copied"
@@ -752,6 +755,24 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     $netprofmPath = "Registry::$m\$cs\Services\netprofm"
     if (Test-Path -Path $netprofmPath) { New-ItemProperty -Path $netprofmPath -Name 'Start' -Value 2 -PropertyType DWord -Force | Out-Null }
     New-Item -Path "Registry::$m\Setup\AllowStart\netprofm" -Force | Out-Null
+    # Text Input Management Service (service DLL: InputService.dll).
+    # Microsoft Learn (IME common issues): "If the Text Input Management
+    # Service is disabled, Ctfmon.exe can't start. If the service doesn't
+    # start, the IME framework doesn't initialize, and you can't switch
+    # input methods." Run 111 shipped InputService.dll with the MiniNT
+    # patch applied but no service key at all, so ctfmon could never
+    # start and the Pinyin TIP never loaded (Latin-only typing, no
+    # candidate window). Service name history: on 22621 it is
+    # TabletInputService ("Touch Keyboard and Handwriting Panel
+    # Service"); 25H2 renamed it TextInputManagementService. Copy
+    # whichever exists in install.wim; at least one must land (asserted
+    # in Build-MICPE.ps1, see the IME service readback). (diag-ime.md §6 P0-1)
+    foreach ($svc in @('TextInputManagementService', 'TabletInputService')) {
+        Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$svc" $m "$cs\Services\$svc"
+        New-Item -Path "Registry::$m\Setup\AllowStart\$svc" -Force | Out-Null
+        $svcPath = "Registry::$m\$cs\Services\$svc"
+        if (Test-Path -Path $svcPath) { New-ItemProperty -Path $svcPath -Name 'Start' -Value 2 -PropertyType DWord -Force | Out-Null }
+    }
     # WOW64: the kernel finds the 32-bit subsystem through the Session
     # Manager SubSystems "Wow" value; without it a 32-bit exe fails with
     # "the subsystem needed to support the image type is not present"
