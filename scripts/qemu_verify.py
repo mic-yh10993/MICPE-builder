@@ -290,12 +290,17 @@ def content_gates(outdir):
     except Exception as exc:  # noqa: BLE001
         log(f"ime crop: cannot read committed frame size: {exc!r}")
     ime_text = ocr_text(committed, "chi_sim+eng", crop=ime_crop)
-    # At least two CJK chars: the committed text is 你好. A single
-    # stray CJK glyph OCRed from a window behind Notepad false-passed run
-    # 114 (a lone glyph in the committed frame). One char is noise; two is
-    # typing.
-    ime_cjk = _CJK_RE.findall(_strip_ime_chrome(ime_text or ""))
-    gates["ime_chinese"] = len(ime_cjk) >= 2
+    # Literal "你好" only (content-gates-repair-3). The >=2-CJK-char rule
+    # false-passed FOUR times: run 115's background cmd-window fragments
+    # inside the crop OCRed as "疾病/国文/四" and other hallucinated
+    # glyphs. A count rule can be beaten by two stray glyphs; a hallucinated
+    # fragment cannot spell the exact committed text. Prefer a false
+    # negative (real typing OCRed with an error) over a false pass -- the
+    # coordinator re-reads the screenshot either way.
+    ime_text_stripped = _strip_ime_chrome(ime_text or "")
+    ime_cjk = _CJK_RE.findall(ime_text_stripped)
+    gates["ime_chinese"] = "你好" in ime_text_stripped
+    gates["ime_cjk_count"] = len(ime_cjk)
     gates["ime_ocr_text"] = (ime_text or "")[:300]
     # Candidate-window gate (diag-ime.md §6 P1-3): the candidate frame must
     # differ from the committed frame in the candidate region (the window
@@ -367,28 +372,62 @@ def find_ovmf():
 
 
 def _wait_probe_console_closed(qmp, attempt_dir, timeout_s=300):
-    """Wait until the input-probe display console is gone: two consecutive
-    frames with no PROBE-PAGE/PROBE-END/INPUT-PROBE text (diag-audio-probe.md
-    §2.4). Runs on EVERY attempt before the interaction steps -- the
-    probe loop above only runs on the first attempt, so without this the
-    second attempt interacts while the pager still covers the desktop
-    (run 114 BIOS: interactions ran at PROBE-PAGE 6/90). Returns the
-    clean-frame count (2 = clean)."""
-    clean_frames = 0
+    """Wait until the input-probe display console is gone.
+
+    Anti-false-clean mechanism (content-gates-repair-3): OCR absence of
+    PROBE text is NOT enough on its own. A long wrapped line can push the
+    PROBE-PAGE header off the top of the console, so OCR sees no PROBE
+    text while the pager is still running (run 115 BIOS: 2/2 false-clean
+    at PROBE-PAGE 21/36, interactions ran mid-paging). A frame only counts
+    as clean when it is BOTH free of PROBE text AND pixel-still against
+    the previous frame (diff_pct < 0.5): the pager advances a page every
+    8s, so a paging console never holds still for two consecutive frames
+    ~6s+OCR apart, while a closed console (static desktop) does. Two
+    consecutive clean-still frames are required. Sighting PROBE-END is
+    logged but is not itself a pass: the header may be off-screen even on
+    the END page, and the console still needs seconds to close after it.
+    Returns the clean-still frame count (2 = clean)."""
+    clean_still = 0
+    prev_shot = None
+    probe_end_seen = False
     clean_deadline = time.time() + timeout_s
-    while clean_frames < 2 and time.time() < clean_deadline:
+    while clean_still < 2 and time.time() < clean_deadline:
         shot = qmp.screendump(attempt_dir / "probe-close-check.png")
-        text = ocr_text(shot, "eng") if shot else ""
-        if text and ("PROBE-PAGE" in text or "PROBE-END" in text
-                     or "INPUT-PROBE" in text):
-            clean_frames = 0
-            log("probe display console still paging; waiting")
-        else:
-            clean_frames += 1
-        if clean_frames < 2:
+        if not shot:
             time.sleep(6)
-    log(f"probe display console close check: {clean_frames}/2 clean frames")
-    return clean_frames
+            continue
+        text = ocr_text(shot, "eng") or ""
+        if "PROBE-END" in text:
+            probe_end_seen = True
+            log("probe PROBE-END seen; console should close shortly")
+        has_probe = ("PROBE-PAGE" in text or "PROBE-END" in text
+                     or "INPUT-PROBE" in text)
+        still = False
+        if prev_shot is not None and prev_shot.exists():
+            try:
+                still = image_tools.compare(str(prev_shot), str(shot))["diff_pct"] < 0.5
+            except Exception as exc:  # noqa: BLE001
+                log(f"probe close stillness compare failed: {exc!r}")
+        # Keep a private copy: the next screendump overwrites the same path.
+        prev_copy = attempt_dir / "probe-close-prev.png"
+        shutil.copyfile(shot, prev_copy)
+        prev_shot = prev_copy
+        if has_probe:
+            clean_still = 0
+            log("probe display console still paging; waiting")
+        elif still:
+            clean_still += 1
+            log(f"probe display console clean+still frame {clean_still}/2")
+        else:
+            # No PROBE text but the picture moved: either the pager is on a
+            # page whose header scrolled off-screen, or the desktop is still
+            # settling. Either way this frame proves nothing; reset.
+            clean_still = 0
+            log("probe close check: no PROBE text but frame not still; waiting")
+        if clean_still < 2:
+            time.sleep(6)
+    log(f"probe display console close check: {clean_still}/2 clean-still frames (probe_end_seen={probe_end_seen})")
+    return clean_still
 
 
 def run_attempt(name, firmware, iso, outdir, deadline, summary):
@@ -620,11 +659,69 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             d_desktop, d_start, ok = explorer_score(cand)
             log(f"explorer after This PC double-click diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             eshot, ediff, accepted = cand, d_desktop, ok
+        if accepted and eshot:
+            # Run 115: the accepted frame was only a black explorer.exe
+            # console -- the window itself takes ~1 minute to draw, so the
+            # evidence frame was wrong even though the conclusion was
+            # right. Wait, re-shoot, and re-judge; the re-shot replaces the
+            # evidence frame only if it still scores as a file window,
+            # otherwise the original accepted frame is kept and the miss
+            # is logged.
+            log("explorer accepted; waiting 45s for the window to draw, then re-shooting")
+            time.sleep(45)
+            confirm = qmp.screendump(attempt_dir / "explorer-confirm.png")
+            if confirm:
+                cd, cs, cok = explorer_score(confirm)
+                log(f"explorer confirm re-shoot diff_desktop={cd} diff_start={cs} accepted={cok}")
+                if cok:
+                    eshot, ediff, accepted = confirm, cd, True
+                else:
+                    log("explorer confirm re-shoot did not score as a file window; keeping the original accepted frame")
         if eshot:
             shutil.copyfile(eshot, outdir / "explorer.png")
             summary["screenshots"].append("explorer.png")
         result["explorer_changed"] = accepted
         result["explorer_diff_pct"] = ediff
+        # Forced This PC double-click (content-gates-repair-3): v0.3.5's
+        # desk() spawn -> main() "::{ " branch has never actually run in
+        # PE -- both run-115 attempts accepted at Win+E and the fallback
+        # double-click above never fired. Always double-click the desktop
+        # icon once and keep the screenshot either way, so the end-to-end
+        # link is proven or its failure is on record. Close an open
+        # Explorer window first (Alt+F4, only if one was accepted) so the
+        # desktop icon is clickable instead of covered. Not a gate:
+        # recorded in the result only.
+        try:
+            qmp.key_combo(["esc"])
+            time.sleep(2)
+            # Only close a window that is actually open: if no Explorer
+            # window was accepted above, the desktop is already in front,
+            # and Alt+F4 on the desktop itself could close the shell (the
+            # shell is the last LaunchApps item -- if it exits, WinPE ends).
+            if accepted:
+                qmp.key_combo(["alt", "f4"])
+                time.sleep(3)
+            qmp.mouse_click(0.042, 0.045, double=True)
+            time.sleep(8)
+            dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced.png")
+            dd, ds, dok = explorer_score(dbl)
+            log(f"this-pc double-click diff_desktop={dd} diff_start={ds} accepted={dok}")
+            if not dok:
+                # Window draws slowly (see explorer confirm above); one
+                # re-shoot after a longer wait before calling it a miss.
+                time.sleep(30)
+                dbl2 = qmp.screendump(attempt_dir / "thispc-dblclick-forced-2.png")
+                dd2, ds2, dok2 = explorer_score(dbl2)
+                log(f"this-pc double-click re-shoot diff_desktop={dd2} diff_start={ds2} accepted={dok2}")
+                if dok2:
+                    dbl, dd, ds, dok = dbl2, dd2, ds2, dok2
+            if dbl:
+                shutil.copyfile(dbl, outdir / "thispc-dblclick.png")
+                summary["screenshots"].append("thispc-dblclick.png")
+            result["thispc_dblclick"] = {"accepted": bool(dok), "diff_desktop": dd, "diff_start": ds}
+        except Exception as exc:  # noqa: BLE001
+            log(f"this-pc double-click attempt failed: {exc!r}")
+            result["thispc_dblclick"] = {"accepted": False, "error": repr(exc)}
         # IME evidence: type pinyin into the Start search box and capture the
         # candidate window if the IME is alive. Recorded, not gated.
         try:
@@ -702,6 +799,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(sxs_shot, outdir / "sxstrace.png")
                 summary["screenshots"].append("sxstrace.png")
                 result["sxstrace_frame"] = True
+            # Content-gates-repair-3: the type above only shows the tail
+            # of sxstrace.txt (run 115: cmd.exe/conhost.exe amd64 entries
+            # only -- winword's failed reference never appeared). Filter
+            # for the two decisive lines and screenshot each result, so
+            # the exact failing reference is on record either way. find.exe
+            # exists in this PE; findstr.exe does not.
+            type_text(qmp, "find /i \"winword\" x:\\sxstrace.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            sxs_find = qmp.screendump(attempt_dir / "sxstrace-find-winword.png")
+            if sxs_find:
+                shutil.copyfile(sxs_find, outdir / "sxstrace-find-winword.png")
+                summary["screenshots"].append("sxstrace-find-winword.png")
+                result["sxstrace_find_winword_frame"] = True
+            type_text(qmp, "find /i \"common-controls\" x:\\sxstrace.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            sxs_find2 = qmp.screendump(attempt_dir / "sxstrace-find-cc.png")
+            if sxs_find2:
+                shutil.copyfile(sxs_find2, outdir / "sxstrace-find-cc.png")
+                summary["screenshots"].append("sxstrace-find-cc.png")
+                result["sxstrace_find_cc_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"office launch attempt failed: {exc!r}")
         # IME shell evidence: open Notepad, type pinyin, capture the
@@ -810,9 +929,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             type_text(qmp, "reg query hklm\\system\\currentcontrolset\\enum\\pci")
             qmp.key_combo(["ret"])
             time.sleep(4)
-            type_text(qmp, "tasklist | find \"audiodg\"")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
             type_text(qmp, "tasklist | find /i \"ctfmon\"")
             qmp.key_combo(["ret"])
             time.sleep(4)
@@ -827,6 +943,22 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             qmp.key_combo(["ret"])
             time.sleep(4)
             type_text(qmp, 'tasklist | find "services"')
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            # Service-to-process mapping (content-gates-repair-3): this is
+            # the check that prep.cmd's `sc start` lines actually took
+            # effect -- a service listed under a svchost PID is hosted and
+            # running; absent means the sc start silently failed. Read
+            # together with input-probe §5 (same mapping, probe channel).
+            type_text(qmp, "tasklist /svc | find /i \"audiosrv\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "tasklist /svc | find /i \"audioendpointbuilder\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            # audiodg check LAST, immediately before the screenshot (run
+            # 115: it scrolled off-screen and was never captured).
+            type_text(qmp, "tasklist | find \"audiodg\"")
             qmp.key_combo(["ret"])
             time.sleep(4)
             audio_shot = qmp.screendump(attempt_dir / "audio.png")

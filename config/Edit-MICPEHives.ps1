@@ -857,6 +857,17 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # partial CTF tree means the TIP can never load. Readback verifies
     # Modern landed (see Assert-CopiedKey).
     Copy-InstallKey 'SOFTWARE' 'Microsoft\CTF' $m 'Microsoft\CTF' -Critical -VerifySubkeys @('Modern')
+    # Pinyin TIP COM registration (content-gates-repair-3): the TIP CLSID
+    # {81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E} lives at
+    # SOFTWARE\Classes\CLSID\{...} -- NOT under Microsoft\CTF (copied
+    # above, whole tree) and NOT under Classes\WOW6432Node (32-bit view,
+    # copied below). No earlier copy covered Classes\CLSID at all, so the
+    # key was PRESENT in install.wim SOFTWARE (run 115 build-log probe)
+    # but never landed in the shipped PE SOFTWARE (run 114 offline check:
+    # absent) and COM could never instantiate the TIP. Copy just this one
+    # key, not the whole Classes\CLSID tree. -Critical readback verifies
+    # it landed with its InProcServer32 subkey (see Assert-CopiedKey).
+    Copy-InstallKey 'SOFTWARE' 'Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' $m 'Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' -Critical -VerifySubkeys @('InProcServer32')
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IME' $m 'Microsoft\IME'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IMETC' $m 'Microsoft\IMETC'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\InputMethod' $m 'Microsoft\InputMethod'

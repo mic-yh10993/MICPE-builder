@@ -27,6 +27,9 @@ rem Render endpoints + SCM/svchost liveness + the prep startnet log. The
 rem Enum /s appendix lives in a SEPARATE file (input-probe-appendix.log)
 rem for the serial channel only, so the screen pager stops at [END
 rem input-probe]. Existing sections 1-8 semantics unchanged.
+rem content-gates-repair-3: section 5 no longer queries Enum subkeys for
+rem Win32 services (they have none -- driver-only key); it uses
+rem tasklist /svc service-to-process mapping instead.
 rem Run 108 correction: section 0 first used `where`, but where.exe is
 rem absent from this WinPE (all three calls printed "'where' 不是内部或外部
 rem 命令"), so section 0 now uses `if exist` file checks instead; section 4
@@ -90,20 +93,28 @@ sc query mouhid 2>&1 | find /I "FAILED" >> "%LOG%" 2>&1
 echo --- raw sc query, unfiltered (run 108: STATE/FAILED filters came back blank) --- >> "%LOG%"
 sc query i8042prt >> "%LOG%" 2>&1
 echo [END service-states] >> "%LOG%"
-echo --- 5 service Enum subkeys, Count is started instances --- >> "%LOG%"
+echo --- 5 service-to-process mapping (tasklist /svc) + driver Enum subkeys --- >> "%LOG%"
 echo [BEGIN service-enum-keys] >> "%LOG%"
+rem content-gates-repair-3 correction: Win32 services have NO Enum subkey
+rem (that key is driver-only). The old reg queries for
+rem TextInputManagementService / Audiosrv / AudioEndpointBuilder / RpcSs
+rem always printed "not found" even for healthy running services -- RpcSs
+rem proves it: services.exe is alive, so RpcSs is running, yet its Enum
+rem still does not exist. Those 4 lines proved nothing. Evidence is now
+rem tasklist /svc: a service listed under a svchost PID is hosted and
+rem running; absent means the sc start in prep.cmd did not take effect
+rem (or the service never started). Do NOT read an absent mapping as
+rem success -- that is exactly what the old Enum lines did.
+tasklist /svc | find /I "TextInputManagementService" >> "%LOG%" 2>&1
+tasklist /svc | find /I "Audiosrv" >> "%LOG%" 2>&1
+tasklist /svc | find /I "AudioEndpointBuilder" >> "%LOG%" 2>&1
+tasklist /svc | find /I "RpcSs" >> "%LOG%" 2>&1
 reg query "%CS%\Services\i8042prt\Enum" >> "%LOG%" 2>&1
 reg query "%CS%\Services\kbdclass\Enum" >> "%LOG%" 2>&1
 reg query "%CS%\Services\mouclass\Enum" >> "%LOG%" 2>&1
 reg query "%CS%\Services\HidUsb\Enum" >> "%LOG%" 2>&1
 reg query "%CS%\Services\kbdhid\Enum" >> "%LOG%" 2>&1
 reg query "%CS%\Services\mouhid\Enum" >> "%LOG%" 2>&1
-rem content-gates-repair-2: the gates whose services must be proven RUNNING,
-rem not just configured -- Enum Count is started instances (IME + audio).
-reg query "%CS%\Services\TextInputManagementService\Enum" >> "%LOG%" 2>&1
-reg query "%CS%\Services\Audiosrv\Enum" >> "%LOG%" 2>&1
-reg query "%CS%\Services\AudioEndpointBuilder\Enum" >> "%LOG%" 2>&1
-reg query "%CS%\Services\RpcSs\Enum" >> "%LOG%" 2>&1
 echo [END service-enum-keys] >> "%LOG%"
 echo --- 6 keyboard and mouse class keys, UpperFilters LowerFilters --- >> "%LOG%"
 echo [BEGIN class-keys] >> "%LOG%"
@@ -155,6 +166,12 @@ echo --- 10 audio endpoints + startnet log (content-gates-repair-2) --- >> "%LOG
 echo [BEGIN audio-endpoints-startnet] >> "%LOG%"
 rem Render endpoints (SOFTWARE hive) + SCM/svchost liveness + the prep log
 rem that holds the ctfmon liveness check and the sc start audio lines.
+rem content-gates-repair-3: whether those sc start lines actually took
+rem effect is proven by the tasklist /svc mapping in section 5 above
+rem (Audiosrv / AudioEndpointBuilder listed under a svchost PID = hosted
+rem and running; absent = sc start silently failed). The raw sc output
+rem is in the startnet log typed below -- read it together with section 5,
+rem never alone: sc.exe prints nothing usable in this PE.
 reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render" >> "%LOG%" 2>&1
 tasklist | find "services" >> "%LOG%" 2>&1
 tasklist | find "svchost" >> "%LOG%" 2>&1
