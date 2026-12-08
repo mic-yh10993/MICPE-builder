@@ -866,8 +866,12 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # but never landed in the shipped PE SOFTWARE (run 114 offline check:
     # absent) and COM could never instantiate the TIP. Copy just this one
     # key, not the whole Classes\CLSID tree. -Critical readback verifies
-    # it landed with its InProcServer32 subkey (see Assert-CopiedKey).
-    Copy-InstallKey 'SOFTWARE' 'Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' $m 'Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' -Critical -VerifySubkeys @('InProcServer32')
+    # it landed with its LocalServer32 subkey (see Assert-CopiedKey).
+    # NOTE: the TIP has NO InProcServer32 in install.wim SOFTWARE
+    # (offline regipy check of the factory image): it is an out-of-proc
+    # local server, LocalServer32 = X:\Windows\System32\InputMethod\CHS\
+    # ChsIME.exe. Do NOT re-add an InProcServer32 expectation here.
+    Copy-InstallKey 'SOFTWARE' 'Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' $m 'Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' -Critical -VerifySubkeys @('LocalServer32')
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IME' $m 'Microsoft\IME'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IMETC' $m 'Microsoft\IMETC'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\InputMethod' $m 'Microsoft\InputMethod'

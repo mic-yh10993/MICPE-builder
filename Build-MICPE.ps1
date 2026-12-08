@@ -535,14 +535,19 @@ try {
     # offline check: the CLSID was absent from the shipped SOFTWARE hive;
     # whether the factory install image has it decides if a copy is even
     # possible. No throw: this round only records the fact.)
-    # Content-gates-repair-3: also read the CLSID's InProcServer32
-    # (Default) value -- the DLL COM must load for the TIP. The copy in
-    # Edit-MICPEHives.ps1 is -Critical, so a missing CLSID in install.wim
-    # already fails the build there; this probe only resolves which file
-    # the key points at, and the boot.wim assertion below checks that file
-    # is actually in the shipped image (a copied key pointing at a missing
-    # DLL would still leave the TIP unloadable).
-    $script:TipInProcPath = $null
+    # Content-gates-repair-3: also read the CLSID's LocalServer32
+    # (Default) value -- the out-of-proc server exe COM must launch for
+    # the TIP (Microsoft Pinyin is a local server, ChsIME.exe; there is
+    # NO InProcServer32 in install.wim SOFTWARE, verified offline via
+    # regipy). The copy in Edit-MICPEHives.ps1 is -Critical, so a missing
+    # CLSID in install.wim already fails the build there; this probe only
+    # resolves which file the key points at, and the boot.wim assertion
+    # below checks that file is actually in the shipped image (a copied
+    # key pointing at a missing exe would still leave the TIP unloadable).
+    # NOTE: only the build-time path resolution is mapped here; the
+    # LocalServer32 value itself is NOT rewritten -- its X: prefix is
+    # the PE system drive at runtime and is correct as-is.
+    $script:TipLocalServerPath = $null
     $installSoftware = Join-Path $installHiveFolder 'SOFTWARE'
     if (Test-Path -LiteralPath $installSoftware) {
         & reg.exe load "HKLM\MICPE_VERIFY_INSTALL_SOFTWARE" $installSoftware | Out-Null
@@ -552,19 +557,19 @@ try {
             if ($tipKey) {
                 $tipKey.Dispose()
                 Log 'TIP CLSID probe: install SOFTWARE Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E} PRESENT'
-                $inProcKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('MICPE_VERIFY_INSTALL_SOFTWARE\Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\InProcServer32')
-                if ($inProcKey) {
-                    $tipInProc = $inProcKey.GetValue('')
-                    $inProcKey.Dispose()
-                    if ($tipInProc) {
-                        Log "TIP CLSID InProcServer32: $tipInProc"
-                        $script:TipInProcPath = ("$tipInProc" -replace '(?i)^(%SystemRoot%|C:\\Windows)', '\Windows') -replace '/', '\'
-                        Log "TIP CLSID InProcServer32 resolved boot.wim path: $($script:TipInProcPath)"
+                $localServerKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('MICPE_VERIFY_INSTALL_SOFTWARE\Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LocalServer32')
+                if ($localServerKey) {
+                    $tipLocalServer = $localServerKey.GetValue('')
+                    $localServerKey.Dispose()
+                    if ($tipLocalServer) {
+                        Log "TIP CLSID LocalServer32: $tipLocalServer"
+                        $script:TipLocalServerPath = ("$tipLocalServer" -replace '(?i)^(%SystemRoot%|X:\\Windows|C:\\Windows)', '\Windows') -replace '/', '\'
+                        Log "TIP CLSID LocalServer32 resolved boot.wim path: $($script:TipLocalServerPath)"
                     } else {
-                        Log 'TIP CLSID InProcServer32: (Default) value empty in install SOFTWARE (log-only)'
+                        Log 'TIP CLSID LocalServer32: (Default) value empty in install SOFTWARE (log-only)'
                     }
                 } else {
-                    Log 'TIP CLSID InProcServer32: subkey missing in install SOFTWARE (log-only)'
+                    Log 'TIP CLSID LocalServer32: subkey missing in install SOFTWARE (log-only)'
                 }
             }
             else { Log 'TIP CLSID probe: install SOFTWARE Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E} ABSENT (log-only)' }
@@ -688,17 +693,17 @@ if (-not $script:DiagSkipWow64) {
     )
 }
 if ($EnableDwm) { $required += '\Windows\System32\dwm.exe' }
-# TIP CLSID server DLL (content-gates-repair-3): the InProcServer32 target
+# TIP CLSID server exe (content-gates-repair-3): the LocalServer32 target
 # resolved from install.wim in the probe above must be in the shipped
 # boot.wim, or the copied CLSID key points at a missing file and the TIP
-# still cannot load. Throws: a missing server DLL is a build failure, not
+# still cannot load. Throws: a missing server exe is a build failure, not
 # a log-only note. If the probe could not resolve a path at all (install
 # hive unreadable), the check is skipped and the probe lines say why.
-if ($script:TipInProcPath) {
-    if ($finalPaths -notcontains $script:TipInProcPath) { throw "boot.wim assertion failed, TIP CLSID InProcServer32 target missing: $($script:TipInProcPath)" }
-    Log "TIP CLSID InProcServer32 target present in boot.wim: $($script:TipInProcPath)"
+if ($script:TipLocalServerPath) {
+    if ($finalPaths -notcontains $script:TipLocalServerPath) { throw "boot.wim assertion failed, TIP CLSID LocalServer32 target missing: $($script:TipLocalServerPath)" }
+    Log "TIP CLSID LocalServer32 target present in boot.wim: $($script:TipLocalServerPath)"
 } else {
-    Log 'TIP CLSID InProcServer32 target not resolved from install.wim; boot.wim file check skipped (see probe lines above)'
+    Log 'TIP CLSID LocalServer32 target not resolved from install.wim; boot.wim file check skipped (see probe lines above)'
 }
 $missing = @($required | Where-Object { $finalPaths -notcontains $_ })
 if ($missing.Count -gt 0) { throw "boot.wim assertion failed, missing: $($missing -join ', ')" }
