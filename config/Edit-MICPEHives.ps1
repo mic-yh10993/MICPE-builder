@@ -28,6 +28,10 @@ public static class MicpePriv {
   static extern int RegOpenKeyEx(IntPtr hKey, string subKey, uint options, uint sam, out IntPtr phkResult);
   [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Auto)]
   static extern int RegCreateKeyEx(IntPtr hKey, string subKey, uint reserved, string cls, uint options, uint sam, IntPtr secAttr, out IntPtr phkResult, out uint disp);
+  [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Auto)]
+  static extern int RegQueryValueEx(IntPtr hKey, string lpValueName, IntPtr lpReserved, out uint lpType, byte[] lpData, ref uint lpcbData);
+  [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Auto)]
+  static extern int RegSetValueEx(IntPtr hKey, string lpValueName, uint reserved, uint dwType, byte[] lpData, uint cbData);
   [StructLayout(LayoutKind.Sequential, Pack = 4)]
   struct TokPriv { public uint Count; public long Luid; public uint Attr; }
   public static int LastError = 0;
@@ -53,6 +57,28 @@ public static class MicpePriv {
     int rc = RegCreateKeyEx(Hklm(), relPath, 0, null, 4, 0xF003F, IntPtr.Zero, out h, out d);
     LastError = rc;
     return rc == 0 ? h : IntPtr.Zero;
+  }
+  // Raw value round-trip (run-37 regression fix): RegQueryValueEx returns
+  // the raw type DWORD and raw bytes for ANY value type, including the
+  // ones .NET's RegistryKey cannot represent (INF AddReg 0x2000x/0x4000x
+  // flags, DEVPKEY 0x11/0x12/0x13/0x19), where GetValue returns null.
+  // Returns 0 on success; on failure LastError holds the Win32 code.
+  // A genuinely dataless value returns 0 with data = byte[0].
+  public static int QueryValueRaw(IntPtr hKey, string name, out uint type, out byte[] data) {
+    type = 0; data = null;
+    uint size = 0;
+    int rc = RegQueryValueEx(hKey, name, IntPtr.Zero, out type, null, ref size);
+    if (rc != 0 && rc != 234) { LastError = rc; return rc; } // 234 = ERROR_MORE_DATA
+    if (size == 0) { data = new byte[0]; return 0; }
+    data = new byte[size];
+    rc = RegQueryValueEx(hKey, name, IntPtr.Zero, out type, data, ref size);
+    if (rc != 0) { LastError = rc; return rc; }
+    if (size != data.Length) { Array.Resize(ref data, (int)size); }
+    return 0;
+  }
+  public static int SetValueRaw(IntPtr hKey, string name, uint type, byte[] data) {
+    int rc = RegSetValueEx(hKey, name, 0, type, data, (uint)(data == null ? 0 : data.Length));
+    LastError = rc; return rc;
   }
 }
 '@
@@ -84,6 +110,20 @@ function Edit-Hive {
     }
 }
 
+# Load the MicpePriv P/Invoke helper once (Add-Type). The raw value copy
+# and the payload gate need it even when no privilege enable was required.
+function Ensure-MicpePrivLoaded {
+    if ($script:MicpePrivLoaded) { return $true }
+    try {
+        Add-Type -TypeDefinition $script:MicpePrivCode -ErrorAction Stop
+        $script:MicpePrivLoaded = $true
+        return $true
+    } catch {
+        Write-Host "micpepriv: Add-Type failed: $($_.Exception.Message)"
+        return $false
+    }
+}
+
 # Enable the three privileges the hive copy needs, once per process (they
 # stay enabled in the token). TakeOwnership+Restore power the last-resort
 # ACL repair; Backup+Restore power the REG_OPTION_BACKUP_RESTORE opens
@@ -91,14 +131,9 @@ function Edit-Hive {
 $script:MicpePrivEnabled = $false
 function Enable-MicpePrivileges {
     if ($script:MicpePrivEnabled) { return $true }
-    if (-not $script:MicpePrivLoaded) {
-        try {
-            Add-Type -TypeDefinition $script:MicpePrivCode -ErrorAction Stop
-            $script:MicpePrivLoaded = $true
-        } catch {
-            Write-Host "privileges: Add-Type for helper failed: $($_.Exception.Message)"
-            return $false
-        }
+    if (-not (Ensure-MicpePrivLoaded)) {
+        Write-Host "privileges: Add-Type for helper failed"
+        return $false
     }
     $took = [MicpePriv]::Enable('SeTakeOwnershipPrivilege'); $tookErr = [MicpePriv]::LastError
     $restored = [MicpePriv]::Enable('SeRestorePrivilege'); $restoredErr = [MicpePriv]::LastError
@@ -145,6 +180,42 @@ function Open-TargetKey {
     }
 }
 
+# Raw value copy (run-37 regression fix): copy one value with its raw type
+# DWORD and raw bytes via RegQueryValueEx/RegSetValueEx, bypassing .NET's
+# RegistryValueKind system entirely. .NET's GetValue returns $null for
+# values whose type it cannot represent (INF AddReg 0x2000x/0x4000x flags,
+# DEVPKEY 0x11/0x12/0x13/0x19) -- the old code then wrote empty byte[0],
+# which landed as an empty REG_BINARY and cleared the DriverDatabase
+# payload (371 values). The ONLY case that writes empty data is a value
+# whose raw size really is 0 (QueryValueRaw returns byte[0] then); a
+# failed raw read returns $false and the caller must fail, never write
+# empty data on a guess. The handles come from the RegistryKey objects,
+# so the backup-semantics opens (Open-SourceKey/Open-TargetKey) still
+# apply. (Why not reg.exe export/import as the primary path: run 32
+# proved reg.exe import cannot write the base hive's denied keys -- it
+# does not open with REG_OPTION_BACKUP_RESTORE. The reg.exe fallback in
+# Copy-InstallKey stays for a .NET failure, not for the payload.)
+function Copy-ValueRaw {
+    param($SrcKey, $DestKey, [string]$Name, [string]$SrcPath)
+    if (-not (Ensure-MicpePrivLoaded)) { return $false }
+    $srcHandle = $SrcKey.Handle.DangerousGetHandle()
+    [uint32]$rawType = 0
+    [byte[]]$rawData = $null
+    $rc = [MicpePriv]::QueryValueRaw($srcHandle, $Name, [ref]$rawType, [ref]$rawData)
+    if ($rc -ne 0) {
+        Write-Host "copy: raw read failed ($rc, LastError=$([MicpePriv]::LastError)) for $SrcPath [$Name]; refusing to write empty data"
+        return $false
+    }
+    $destHandle = $DestKey.Handle.DangerousGetHandle()
+    $rc = [MicpePriv]::SetValueRaw($destHandle, $Name, $rawType, $rawData)
+    if ($rc -ne 0) {
+        Write-Host "copy: raw write failed ($rc, LastError=$([MicpePriv]::LastError)) for $SrcPath [$Name] type=$rawType bytes=$($rawData.Length)"
+        return $false
+    }
+    Write-Host "copy: raw value copied: $SrcPath [$Name] type=$rawType bytes=$($rawData.Length)"
+    return $true
+}
+
 function Copy-KeyRecursive($src, [string]$srcPath, [string]$destPath) {
     $dest = $null
     try {
@@ -166,25 +237,18 @@ function Copy-KeyRecursive($src, [string]$srcPath, [string]$destPath) {
     foreach ($name in $src.GetValueNames()) {
         $kind = $src.GetValueKind($name)
         $value = $src.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        if ($null -eq $value) {
-            # .NET returns null for a value entry it cannot represent
-            # (run 37: an install-hive DriverDatabase property value under
-            # DriverPackages\...\Properties\{guid}\000D -- kind Unknown,
-            # i.e. REG_NONE, default value with no data). Preserve the
-            # value's existence and kind with empty data instead of
-            # failing the whole tree copy; log it so the run shows how
-            # many there were and of which kind.
-            # NOTE: do NOT build the placeholder via a switch expression
-            # -- PowerShell enumerates an empty array out of existence,
-            # so `switch { default { [byte[]]@() } }` yields $null and
-            # SetValue throws 'Value cannot be null' again (run 38).
-            # Plain if/elseif assignment keeps byte[0] non-null.
-            Write-Host "copy: null value data, writing empty ($kind): $srcPath [$name]"
-            if ($kind -eq 'String' -or $kind -eq 'ExpandString') { $value = '' }
-            elseif ($kind -eq 'MultiString') { $value = [string[]]::new(0) }
-            elseif ($kind -eq 'DWord') { $value = 0 }
-            elseif ($kind -eq 'QWord') { $value = [long]0 }
-            else { $value = [byte[]]::new(0) }
+        if ($null -eq $value -or $kind -eq 'Unknown') {
+            # .NET cannot represent this value (run 37: GetValue returns
+            # null for non-standard types -- INF AddReg 0x2000x/0x4000x
+            # flags, DEVPKEY 0x11/0x12/0x13/0x19 -- and GetValueKind
+            # reports Unknown). The old code wrote empty byte[0] here,
+            # which landed as an empty REG_BINARY and cleared 371
+            # DriverDatabase payload values. Copy the raw type + raw
+            # bytes instead; only a genuinely dataless value (raw size
+            # 0) writes empty data. A failed raw copy throws: never
+            # ship a silently emptied value again.
+            if (-not (Copy-ValueRaw $src $dest $name $srcPath)) { throw "copy: raw value copy failed, refusing to ship an emptied value: $srcPath [$name]" }
+            continue
         }
         $dest.SetValue($name, $value, $kind)
     }
@@ -336,6 +400,114 @@ function Assert-CopiedKey {
     } finally { $root.Dispose() }
 }
 
+# DriverDatabase payload readback gate (run-37 regression): after the
+# copy, EVERY value in the install hive's DriverDatabase must exist in
+# the target hive with the identical raw type DWORD and identical raw
+# bytes. An existence-only check cannot catch the regression -- cleared
+# values "exist" as empty REG_BINARY. The walk is source-driven (extra
+# target keys, e.g. base-WinPE leftovers, are allowed); a missing key, a
+# missing value, a type change, or a single differing byte fails the
+# build. Raw reads go through RegQueryValueEx so non-standard types
+# (0x2000x/0x4000x, DEVPKEY 0x11/0x12/0x13/0x19) compare exactly.
+function Compare-DriverDbTree {
+    param($SrcKey, $DstKey, [string]$SrcRelPath, [string]$LogPath)
+    foreach ($name in $SrcKey.GetValueNames()) {
+        $script:DriverDbChecked++
+        $sH = $SrcKey.Handle.DangerousGetHandle()
+        [uint32]$sType = 0; [byte[]]$sData = $null
+        $rc = [MicpePriv]::QueryValueRaw($sH, $name, [ref]$sType, [ref]$sData)
+        if ($rc -ne 0) { throw "driverdb gate: cannot read source value $LogPath [$name] (rc=$rc)" }
+        $dH = $DstKey.Handle.DangerousGetHandle()
+        [uint32]$dType = 0; [byte[]]$dData = $null
+        $rc = [MicpePriv]::QueryValueRaw($dH, $name, [ref]$dType, [ref]$dData)
+        if ($rc -ne 0) { throw "driverdb gate: target value missing/unreadable $LogPath [$name] (rc=$rc)" }
+        $same = ($sType -eq $dType) -and ($sData.Length -eq $dData.Length) -and ([System.BitConverter]::ToString($sData) -eq [System.BitConverter]::ToString($dData))
+        if (-not $same) { throw "driverdb gate: payload mismatch $LogPath [$name]: source type=$sType bytes=$($sData.Length), target type=$dType bytes=$($dData.Length)" }
+    }
+    foreach ($sub in $SrcKey.GetSubKeyNames()) {
+        $dstChild = $DstKey.OpenSubKey($sub)
+        if (-not $dstChild) { throw "driverdb gate: target subkey missing $LogPath\$sub" }
+        $srcChild = $null
+        try {
+            try { $srcChild = $SrcKey.OpenSubKey($sub) } catch { $srcChild = $null }
+            if (-not $srcChild) { $srcChild = Open-SourceKey "$SrcRelPath\$sub" }
+            Compare-DriverDbTree $srcChild $dstChild "$SrcRelPath\$sub" "$LogPath\$sub"
+        } finally {
+            if ($srcChild) { $srcChild.Dispose() }
+            $dstChild.Dispose()
+        }
+    }
+}
+
+function Assert-DriverDatabasePayload {
+    param([string]$DestMountName)
+    if (-not (Ensure-MicpePrivLoaded)) { throw "driverdb gate: cannot load MicpePriv helper" }
+    if (-not $InstallHiveFolder) { throw "driverdb gate: no install hive folder given" }
+    $file = Join-Path $InstallHiveFolder 'SYSTEM'
+    if (-not (Test-Path -LiteralPath $file)) { throw "driverdb gate: install hive SYSTEM not found in $InstallHiveFolder" }
+    $item = Get-Item -LiteralPath $file
+    if ($item.IsReadOnly) { $item.IsReadOnly = $false }
+    $mount = 'HKLM\MICPE_INSTALL_SYSTEM'
+    Invoke-Reg @('load', $mount, $file)
+    try {
+        $srcRoot = Open-SourceKey 'MICPE_INSTALL_SYSTEM\DriverDatabase'
+        if (-not $srcRoot) { throw "driverdb gate: DriverDatabase not found in install hive" }
+        $dstRoot = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$DestMountName\DriverDatabase")
+        if (-not $dstRoot) { throw "driverdb gate: DriverDatabase missing in target hive" }
+        try {
+            $script:DriverDbChecked = 0
+            Compare-DriverDbTree $srcRoot $dstRoot 'MICPE_INSTALL_SYSTEM\DriverDatabase' 'DriverDatabase'
+            Write-Host "driverdb gate: payload identical for $($script:DriverDbChecked) source values (raw type + bytes)"
+            $srcPkgs = Open-SourceKey 'MICPE_INSTALL_SYSTEM\DriverDatabase\DriverPackages'
+            $dstPkgs = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$DestMountName\DriverDatabase\DriverPackages")
+            if (-not $srcPkgs) { throw "driverdb gate: source DriverPackages key not found" }
+            if (-not $dstPkgs) { throw "driverdb gate: target DriverPackages key missing" }
+            try {
+                $sCount = @($srcPkgs.GetSubKeyNames()).Count
+                $dCount = @($dstPkgs.GetSubKeyNames()).Count
+                Write-Host "driverdb gate: DriverPackages source=$sCount target=$dCount"
+                if ($dCount -ne $sCount) { throw "driverdb gate: DriverPackages count mismatch (source=$sCount target=$dCount)" }
+            } finally { $srcPkgs.Dispose(); $dstPkgs.Dispose() }
+            # Named spot-checks, logged by name so the build log shows
+            # them (the full walk above already covers them; these exist
+            # so the three input-relevant values are visible by name).
+            # Package hashes are install.wim-specific, so match by
+            # wildcard; the machine.inf value is the (Default) value.
+            $pkgRoot = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$DestMountName\DriverDatabase\DriverPackages")
+            if (-not $pkgRoot) { throw "driverdb gate: target DriverPackages key missing (spot-check)" }
+            try {
+                foreach ($spot in @(
+                    @{ Pkg = 'keyboard.inf_amd64_*'; Path = 'Configurations\101B_TYPE_Inst\Device'; Name = 'KeyboardDataQueueSize' },
+                    @{ Pkg = 'msmouse.inf_amd64_*'; Path = 'Configurations\PS2_Inst\Device'; Name = 'EnableWheelDetection' },
+                    @{ Pkg = 'machine.inf_amd64_*'; Path = 'Configurations\NO_DRV_HPET\Properties\{a8b865dd-2e3d-4094-ad97-e593a70c75d6}\000C'; Name = '' }
+                )) {
+                    $pkgName = @($pkgRoot.GetSubKeyNames() | Where-Object { $_ -like $spot.Pkg })
+                    if ($pkgName.Count -ne 1) { throw "driverdb gate: spot-check package $($spot.Pkg) matched $($pkgName.Count) keys, expected 1" }
+                    $key = $pkgRoot.OpenSubKey("$($pkgName[0])\$($spot.Path)")
+                    if (-not $key) { throw "driverdb gate: spot-check key missing: $($pkgName[0])\$($spot.Path)" }
+                    try {
+                        $h = $key.Handle.DangerousGetHandle()
+                        [uint32]$t = 0; [byte[]]$d = $null
+                        $rc = [MicpePriv]::QueryValueRaw($h, $spot.Name, [ref]$t, [ref]$d)
+                        if ($rc -ne 0) { throw "driverdb gate: spot-check value unreadable: $($pkgName[0])\$($spot.Path) [$($spot.Name)] (rc=$rc)" }
+                        $dispName = if ($spot.Name -eq '') { '(Default)' } else { $spot.Name }
+                        Write-Host "driverdb gate: spot-check $($pkgName[0])\$($spot.Path) [$dispName]: type=$t bytes=$($d.Length)"
+                        if ($d.Length -eq 0) { throw "driverdb gate: spot-check value is empty (payload cleared?): $($pkgName[0])\$($spot.Path) [$dispName]" }
+                    } finally { $key.Dispose() }
+                }
+            } finally { $pkgRoot.Dispose() }
+        } finally { $srcRoot.Dispose(); $dstRoot.Dispose() }
+    } finally {
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        foreach ($attempt in 1..5) {
+            & reg.exe unload $mount | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 2
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        }
+    }
+}
+
 function Copy-InstallKey {
     param([string]$HiveName, [string]$SourceKey, [string]$DestMount, [string]$DestKey, [switch]$Critical, [string[]]$VerifySubkeys)
     if (-not $InstallHiveFolder) {
@@ -447,25 +619,19 @@ function Copy-InstallValue {
             if ($srcKey.GetValueNames() -notcontains $ValueName) { Write-Host "WARNING: install value $SourceKey\$ValueName not found in install hive $HiveName; skipping (run 47810870672: the SubSystems Wow value is absent from install.wim -- do NOT fabricate a value here; the QEMU Word gate decides whether 32-bit launch needs it)"; return }
             $kind = $srcKey.GetValueKind($ValueName)
             $value = $srcKey.GetValue($ValueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-            if ($null -eq $value) {
-                # Same null-data case as Copy-KeyRecursive (run 37): keep
-                # the value's existence and kind with empty data. (Plain
-                # if/elseif, not a switch expression -- see the run 38
-                # note there: an empty array enumerated out of a switch
-                # yields $null again.)
-                Write-Host "copy: null value data, writing empty ($kind): $SourceKey [$ValueName]"
-                if ($kind -eq 'String' -or $kind -eq 'ExpandString') { $value = '' }
-                elseif ($kind -eq 'MultiString') { $value = [string[]]::new(0) }
-                elseif ($kind -eq 'DWord') { $value = 0 }
-                elseif ($kind -eq 'QWord') { $value = [long]0 }
-                else { $value = [byte[]]::new(0) }
-            }
             $destMountName = $DestMount -replace '^HKLM\\', ''
             # Same denial class as the key copies (base WinPE hive DACL):
             # use the backup-semantics open, not a plain CreateSubKey.
             $dest = Open-TargetKey "$destMountName\$DestKey"
-            $dest.SetValue($ValueName, $value, $kind)
-            $dest.Dispose()
+            try {
+                if ($null -eq $value -or $kind -eq 'Unknown') {
+                    # Same unrepresentable-type case as Copy-KeyRecursive
+                    # (run 37): copy raw type + raw bytes, never empty.
+                    if (-not (Copy-ValueRaw $srcKey $dest $ValueName $SourceKey)) { throw "copy: raw value copy failed: $SourceKey [$ValueName]" }
+                } else {
+                    $dest.SetValue($ValueName, $value, $kind)
+                }
+            } finally { $dest.Dispose() }
             Write-Host "copied install value $SourceKey\$ValueName -> $DestKey"
         } finally { $srcKey.Dispose() }
     } finally {
@@ -550,6 +716,9 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # root); a PE without it cannot bind the audio/NIC drivers. Readback
     # verifies the root landed non-empty (see Assert-CopiedKey).
     Copy-InstallKey 'SYSTEM' 'DriverDatabase' $m 'DriverDatabase' -Critical
+    # Payload gate (run-37 regression): the copy must preserve every
+    # value's raw type + raw bytes, not just its existence.
+    Assert-DriverDatabasePayload -DestMountName ($m -replace '^HKLM\\', '')
     # Audio + network services.
     foreach ($svc in @('Audiosrv', 'AudioEndpointBuilder', 'MMCSS', 'HDAudBus', 'Beep', 'camsvc')) {
         Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$svc" $m "$cs\Services\$svc"
