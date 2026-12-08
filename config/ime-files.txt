@@ -11,6 +11,11 @@
 /Windows/System32/inputLocaleManager.dll
 /Windows/System32/inputHost.dll
 /Windows/System32/inputService.dll
+# TabSvc.dll is the service host DLL for TextInputManagementService /
+# TabletInputService on 22621 (Parameters\ServiceDll in install.wim).
+# Run 112 proved the factory value is TabSvc.dll, not InputService.dll;
+# the service key is now copied, so its host DLL must be in the image.
+/Windows/System32/TabSvc.dll
 /Windows/System32/msctfime.ime
 /Windows/System32/Msctfp.dll
 /Windows/System32/MSWB7.dll

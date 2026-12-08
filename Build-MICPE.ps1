@@ -485,8 +485,14 @@ try {
     # Text Input Management Service readback (diag-ime.md §6 P0-2): run 111
     # shipped InputService.dll with the MiniNT patch but no service key at
     # all, so ctfmon could never start. At least one of the two historical
-    # service names must exist, with Start=2, an AllowStart entry, and a
-    # ServiceDll pointing at InputService.dll (when the Parameters key exists).
+    # service names must exist, with Start=2 and an AllowStart entry.
+    # CORRECTION (run 112, build 48115445215): the diagnostic's claim that
+    # Parameters\ServiceDll must point at InputService.dll is wrong -- the
+    # factory value in install.wim is C:\Windows\System32\TabSvc.dll (the
+    # service host; InputService.dll is the TextInputServer implementation
+    # it loads, not the service DLL). The readback therefore LOGS the
+    # ServiceDll value but does not assert its content; the host DLL itself
+    # is guaranteed by config/ime-files.txt + the $required assertion.
     $imeSvcLanded = $null
     foreach ($svc in @('TextInputManagementService', 'TabletInputService')) {
         $svcKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_VERIFY_SYSTEM\ControlSet001\Services\$svc")
@@ -502,8 +508,10 @@ try {
             if ($paramsKey) {
                 $dll = $paramsKey.GetValue('ServiceDll')
                 $paramsKey.Dispose()
+                # Log-only: the factory value is TabSvc.dll, not
+                # InputService.dll (see the correction note above); asserting
+                # the content here failed run 112 on a correct image.
                 Log "IME service readback: $svc Parameters ServiceDll=$dll"
-                if ($dll -and "$dll" -notmatch 'InputService\.dll') { throw "IME service readback mismatch: $svc ServiceDll=$dll, expected InputService.dll" }
             } else {
                 Log "IME service readback: $svc has no Parameters subkey (ServiceDll check skipped)"
             }
@@ -561,6 +569,7 @@ $required = @(
     '\Windows\System32\Ctfmon.exe',
     '\Windows\System32\msctf.dll',
     '\Windows\System32\InputService.dll',
+    '\Windows\System32\TabSvc.dll',
     '\Windows\System32\sc.exe',
     '\Windows\System32\tasklist.exe',
     # Audio stack (diag-audio-probe.md §1.8 R-A3): run 108 verified all
