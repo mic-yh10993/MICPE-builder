@@ -290,7 +290,12 @@ def content_gates(outdir):
     except Exception as exc:  # noqa: BLE001
         log(f"ime crop: cannot read committed frame size: {exc!r}")
     ime_text = ocr_text(committed, "chi_sim+eng", crop=ime_crop)
-    gates["ime_chinese"] = bool(ime_text) and bool(_CJK_RE.search(_strip_ime_chrome(ime_text)))
+    # At least two CJK chars: the committed text is 你好. A single
+    # stray CJK glyph OCRed from a window behind Notepad false-passed run
+    # 114 (a lone glyph in the committed frame). One char is noise; two is
+    # typing.
+    ime_cjk = _CJK_RE.findall(_strip_ime_chrome(ime_text or ""))
+    gates["ime_chinese"] = len(ime_cjk) >= 2
     gates["ime_ocr_text"] = (ime_text or "")[:300]
     # Candidate-window gate (diag-ime.md §6 P1-3): the candidate frame must
     # differ from the committed frame in the candidate region (the window
@@ -308,7 +313,7 @@ def content_gates(outdir):
                 cand_crop = _ime_candidate_crop(img.width, img.height)
             cand_text = ocr_text(cand_path, "chi_sim+eng", crop=cand_crop)
             gates["ime_candidate_ocr_text"] = (cand_text or "")[:300]
-            cand_has_cjk = bool(cand_text) and bool(_CJK_RE.search(_strip_ime_chrome(cand_text)))
+            cand_has_cjk = len(_CJK_RE.findall(_strip_ime_chrome(cand_text or ""))) >= 2
             diff_pct = None
             try:
                 with Image.open(cand_path) as a, Image.open(committed) as b:
@@ -359,6 +364,31 @@ def find_ovmf():
         if os.path.exists(code) and os.path.exists(vars_):
             return code, vars_
     return None
+
+
+def _wait_probe_console_closed(qmp, attempt_dir, timeout_s=300):
+    """Wait until the input-probe display console is gone: two consecutive
+    frames with no PROBE-PAGE/PROBE-END/INPUT-PROBE text (diag-audio-probe.md
+    §2.4). Runs on EVERY attempt before the interaction steps -- the
+    probe loop above only runs on the first attempt, so without this the
+    second attempt interacts while the pager still covers the desktop
+    (run 114 BIOS: interactions ran at PROBE-PAGE 6/90). Returns the
+    clean-frame count (2 = clean)."""
+    clean_frames = 0
+    clean_deadline = time.time() + timeout_s
+    while clean_frames < 2 and time.time() < clean_deadline:
+        shot = qmp.screendump(attempt_dir / "probe-close-check.png")
+        text = ocr_text(shot, "eng") if shot else ""
+        if text and ("PROBE-PAGE" in text or "PROBE-END" in text
+                     or "INPUT-PROBE" in text):
+            clean_frames = 0
+            log("probe display console still paging; waiting")
+        else:
+            clean_frames += 1
+        if clean_frames < 2:
+            time.sleep(6)
+    log(f"probe display console close check: {clean_frames}/2 clean frames")
+    return clean_frames
 
 
 def run_attempt(name, firmware, iso, outdir, deadline, summary):
@@ -453,11 +483,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # QMP keyboard/mouse input is dead in the guest below win32k and the
         # prep console is not visible during boot, so the probe log is paged
         # on a detached console by input-probe-show.cmd (started from
-        # prep.cmd, 75s delay, 20 lines/page, 25s/page). Capture frames
+        # prep.cmd, 75s delay, 20 lines/page, 8s/page; only sections 0-10 --
+        # the Enum appendix lives in a separate file for the serial channel
+        # only, so paging no longer takes ~40 minutes). Capture frames
         # while it pages and OCR each; stop when the PROBE-END page is seen,
         # then wait for the display console to close so the later
         # interaction screenshots are clean.
-        # Budget guard (run 108 lesson): the full paging run is ~20 minutes
+        # Budget guard (run 108 lesson): the full paging run is ~3 minutes (8s/page, sections 0-10 only)
         # and the script budget is 45 minutes for two attempts, so the loop
         # runs only on the FIRST attempt that reaches the desktop -- the
         # probe evidence (Enum tree, service states) is firmware-independent
@@ -486,7 +518,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                             if "PROBE-END" in text:
                                 probe_end_seen = True
                                 break
-                    time.sleep(15)
+                    time.sleep(6)
                 if probe_pages:
                     (outdir / "probe-pages.txt").write_text(
                         "\n\n".join(f"=== {p['file']} ===\n{p['text']}" for p in probe_pages))
@@ -495,27 +527,22 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 else:
                     log("probe pages: no PROBE-PAGE text OCRed from probe frames")
                 if probe_end_seen:
-                    log("probe PROBE-END seen; waiting 40s for the display console to close")
-                    time.sleep(40)
-                    # Two consecutive frames with no PROBE-PAGE/PROBE-END text
-                    # prove the pager console is gone (§2.4); cap the wait.
-                    clean_frames = 0
-                    clean_deadline = time.time() + 3 * 60
-                    while clean_frames < 2 and time.time() < clean_deadline:
-                        shot = qmp.screendump(attempt_dir / "probe-close-check.png")
-                        text = ocr_text(shot, "eng") if shot else ""
-                        if text and ("PROBE-PAGE" in text or "PROBE-END" in text):
-                            clean_frames = 0
-                            log("probe display console still paging; waiting")
-                        else:
-                            clean_frames += 1
-                        if clean_frames < 2:
-                            time.sleep(15)
-                    log(f"probe display console close check: {clean_frames}/2 clean frames")
+                    log("probe PROBE-END seen; waiting 15s for the display console to close")
+                    time.sleep(15)
+                    _wait_probe_console_closed(qmp, attempt_dir)
             except Exception as exc:  # noqa: BLE001
                 log(f"probe page capture failed: {exc!r}")
         result["probe_pages"] = probe_pages
-        # Start menu
+        # Every attempt waits for a clean desktop before interacting: the
+        # probe loop above only runs on the first attempt, so the second
+        # attempt would otherwise interact while the pager still covers
+        # the desktop (run 114 BIOS). Cheap when already clean (2 frames).
+        _wait_probe_console_closed(qmp, attempt_dir)
+        # Start menu. Escape first: the Win key TOGGLES the menu, so if a
+        # previous step left it open, Win would close it and the click step
+        # below would land on the desktop (run 114 UEFI: Start click 0.86).
+        qmp.key_combo(["esc"])
+        time.sleep(2)
         qmp.key_combo(["meta_l"])
         time.sleep(6)
         shot = qmp.screendump(attempt_dir / "start-win.png")
@@ -562,9 +589,21 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             eshot, ediff = cand, d_desktop
             accepted = ok
         if not accepted:
-            # Open File Explorer from the Start menu's pinned row.
+            # Open File Explorer from the Start menu's pinned row. Escape
+            # first and confirm the menu actually opened before clicking:
+            # meta_l TOGGLES the menu, so a stale open menu would be closed
+            # by it and the click would land on the desktop (run 114 UEFI:
+            # Start click 0.86, menu closed at click time).
+            qmp.key_combo(["esc"])
+            time.sleep(2)
             qmp.key_combo(["meta_l"])
             time.sleep(4)
+            menu_shot = qmp.screendump(attempt_dir / "explorer-start-menu.png")
+            menu_diff = image_tools.compare(str(desktop_png), str(menu_shot))["diff_pct"] if menu_shot else 0
+            log(f"explorer Start menu check diff_desktop={menu_diff}")
+            if menu_diff < 2:
+                qmp.key_combo(["ctrl", "esc"])
+                time.sleep(4)
             qmp.mouse_click(0.27, 0.39)
             time.sleep(8)
             cand = qmp.screendump(attempt_dir / "explorer-start-click.png")
@@ -621,7 +660,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
             time.sleep(5)
-            type_text(qmp, "sxstrace trace -logfile=x:\\sxstrace.etl")
+            type_text(qmp, "sxstrace trace -logfile:x:\\sxstrace.etl")
             qmp.key_combo(["ret"])
             time.sleep(4)
             qmp.key_combo(["meta_l", "r"])
@@ -649,10 +688,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
             time.sleep(5)
-            type_text(qmp, "sxstrace stop")
+            type_text(qmp, "sxstrace stoptrace")
             qmp.key_combo(["ret"])
             time.sleep(4)
-            type_text(qmp, "sxstrace parse -logfile=x:\\sxstrace.etl -outfile=x:\\sxstrace.txt")
+            type_text(qmp, "sxstrace parse -logfile:x:\\sxstrace.etl -outfile:x:\\sxstrace.txt")
             qmp.key_combo(["ret"])
             time.sleep(4)
             type_text(qmp, "type x:\\sxstrace.txt")
@@ -780,6 +819,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             type_text(qmp, "pnputil /enum-devices /class media")
             qmp.key_combo(["ret"])
             time.sleep(6)
+            # SCM / svchost liveness: sc query prints nothing in this PE,
+            # so the evidence is the process list itself -- services.exe
+            # plus one svchost line per hosted group (TextInputManagement
+            # Service and Audiosrv both run under svchost groups).
+            type_text(qmp, 'tasklist | find "svchost"')
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, 'tasklist | find "services"')
+            qmp.key_combo(["ret"])
+            time.sleep(4)
             audio_shot = qmp.screendump(attempt_dir / "audio.png")
             if audio_shot:
                 shutil.copyfile(audio_shot, outdir / "audio.png")

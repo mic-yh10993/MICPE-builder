@@ -16,14 +16,17 @@ rem Total budget: under 30 seconds.
 rem
 rem Screen channel (bisect/input-screen-probe): COM1 came back empty in
 rem run 104, so the log is ALSO paged on a detached console by
-rem config/input-probe-show.cmd (started from prep.cmd, 75s delay, 12
-rem lines/page, 25s/page) and screenshotted + OCRed by qemu_verify.py.
+rem config/input-probe-show.cmd (started from prep.cmd, 75s delay, 20
+rem lines/page, 8s/page) and screenshotted + OCRed by qemu_verify.py.
 rem Section 4 keeps STATE lines only (screen pages are 20 lines); section 8
 rem is new (Serial runtime state + PNP0501, the COM1-vs-probe distinction).
 rem bisect/input-control-probe adds section 0 (tool presence) and section 9
 rem (HKLM\SYSTEM\Select + Services\ACPI / Services\pci Start + Enum
-rem top-level list, no /s), plus an Enum /s appendix after [END input-probe]
-rem for the serial channel. Existing sections 1-8 semantics unchanged.
+rem top-level list, no /s). Section 10 (content-gates-repair-2) adds audio
+rem Render endpoints + SCM/svchost liveness + the prep startnet log. The
+rem Enum /s appendix lives in a SEPARATE file (input-probe-appendix.log)
+rem for the serial channel only, so the screen pager stops at [END
+rem input-probe]. Existing sections 1-8 semantics unchanged.
 rem Run 108 correction: section 0 first used `where`, but where.exe is
 rem absent from this WinPE (all three calls printed "'where' 不是内部或外部
 rem 命令"), so section 0 now uses `if exist` file checks instead; section 4
@@ -95,6 +98,12 @@ reg query "%CS%\Services\mouclass\Enum" >> "%LOG%" 2>&1
 reg query "%CS%\Services\HidUsb\Enum" >> "%LOG%" 2>&1
 reg query "%CS%\Services\kbdhid\Enum" >> "%LOG%" 2>&1
 reg query "%CS%\Services\mouhid\Enum" >> "%LOG%" 2>&1
+rem content-gates-repair-2: the gates whose services must be proven RUNNING,
+rem not just configured -- Enum Count is started instances (IME + audio).
+reg query "%CS%\Services\TextInputManagementService\Enum" >> "%LOG%" 2>&1
+reg query "%CS%\Services\Audiosrv\Enum" >> "%LOG%" 2>&1
+reg query "%CS%\Services\AudioEndpointBuilder\Enum" >> "%LOG%" 2>&1
+reg query "%CS%\Services\RpcSs\Enum" >> "%LOG%" 2>&1
 echo [END service-enum-keys] >> "%LOG%"
 echo --- 6 keyboard and mouse class keys, UpperFilters LowerFilters --- >> "%LOG%"
 echo [BEGIN class-keys] >> "%LOG%"
@@ -142,19 +151,31 @@ reg query "%CS%\Services\ACPI" /v Start >> "%LOG%" 2>&1
 reg query "%CS%\Services\pci" /v Start >> "%LOG%" 2>&1
 reg query "%CS%\Enum" >> "%LOG%" 2>&1
 echo [END select-services-enumtop] >> "%LOG%"
+echo --- 10 audio endpoints + startnet log (content-gates-repair-2) --- >> "%LOG%"
+echo [BEGIN audio-endpoints-startnet] >> "%LOG%"
+rem Render endpoints (SOFTWARE hive) + SCM/svchost liveness + the prep log
+rem that holds the ctfmon liveness check and the sc start audio lines.
+reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render" >> "%LOG%" 2>&1
+tasklist | find "services" >> "%LOG%" 2>&1
+tasklist | find "svchost" >> "%LOG%" 2>&1
+type "%WinDir%\Temp\MICPE-startnet.log" >> "%LOG%" 2>&1
+echo [END audio-endpoints-startnet] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
-rem Appendix: full Enum tree goes to the SERIAL channel only in spirit --
-rem it is appended AFTER [END input-probe] so the screen pager shows the
-rem 10 diagnostic sections first; the pager still pages the appendix, but
-rem on a dead-Enum image it is only error lines, and on a live-Enum image
-rem the key sections are already on screen before the appendix pages.
-rem The whole file (sections + appendix) is typed to COM1 below.
-echo --- Appendix full Enum tree (serial channel; screen pager tails it) --- >> "%LOG%"
-echo [BEGIN enum-full-tree] >> "%LOG%"
-reg query "%CS%\Enum" /s >> "%LOG%" 2>&1
-echo [END enum-full-tree] >> "%LOG%"
+rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
+rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main
+rem log: the screen pager pages only input-probe.log, so it stops at
+rem [END input-probe] instead of paging ~2000 appendix lines for ~40
+rem minutes and covering every interaction screenshot (run 114). Both
+rem files are typed to COM1 below.
+set "APPENDIX=%WinDir%\Temp\input-probe-appendix.log"
+echo --- Appendix full Enum tree (serial channel only) --- > "%APPENDIX%"
+echo [BEGIN enum-full-tree] >> "%APPENDIX%"
+reg query "%CS%\Enum" /s >> "%APPENDIX%" 2>&1
+echo [END enum-full-tree] >> "%APPENDIX%"
 type "%LOG%" > COM1
 echo COM1 type errorlevel=%errorlevel% >> "%LOG%"
+ping -n 11 127.0.0.1 >nul 2>&1
+type "%APPENDIX%" > COM1
 ping -n 11 127.0.0.1 >nul 2>&1
 endlocal
 exit /b 0

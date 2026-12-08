@@ -872,6 +872,23 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     New-Item -Path $imePolicy -Force | Out-Null
     New-ItemProperty -Path $imePolicy -Name 'ConfigureImeVersion' -Value 1 -PropertyType DWord -Force | Out-Null
     Write-Host 'IME: ConfigureImeVersion=1 (previous-version Pinyin, classic candidate window)'
+    # Svchost group membership for the Text Input Management Service
+    # (run 114 root cause, content-gates-repair-2): the service key +
+    # Start=2 + AllowStart all landed, but LocalSystemNetworkRestricted did
+    # not list TextInputManagementService, so SCM never loads TabSvc.dll
+    # for it under svchost -k LocalSystemNetworkRestricted -- ctfmon never
+    # starts and the Pinyin TIP never loads (Latin-only typing, no
+    # candidate window). Append the name if absent; readback asserts it in
+    # Build-MICPE.ps1. Never clobber the group: if the value is missing
+    # entirely, log and skip instead of writing a one-entry group.
+    $svchostPath = "Registry::$m\Microsoft\Windows NT\CurrentVersion\Svchost"
+    $lsnr = (Get-ItemProperty -Path $svchostPath -Name 'LocalSystemNetworkRestricted' -ErrorAction SilentlyContinue).LocalSystemNetworkRestricted
+    if ($null -eq $lsnr) {
+        Write-Host 'WARNING: Svchost LocalSystemNetworkRestricted value missing; TextInputManagementService NOT added'
+    } elseif ($lsnr -notcontains 'TextInputManagementService') {
+        New-ItemProperty -Path $svchostPath -Name 'LocalSystemNetworkRestricted' -Value (@($lsnr) + 'TextInputManagementService') -PropertyType MultiString -Force | Out-Null
+        Write-Host 'Svchost LocalSystemNetworkRestricted: added TextInputManagementService'
+    }
     # Audio endpoint registration (WimBuilder2 03-Audio parity).
     # Critical: run 47810870672 denied an AudioEngine APO subtree and the
     # whole MMDevices tree; without them there are no audio endpoints.

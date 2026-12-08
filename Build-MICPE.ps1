@@ -468,7 +468,7 @@ $imeChecks = @(
 )
 $loadedVerify = @()
 try {
-    foreach ($h in @('DEFAULT', 'SYSTEM')) {
+    foreach ($h in @('DEFAULT', 'SYSTEM', 'SOFTWARE')) {
         $file = Join-Path $hiveFolder $h
         & reg.exe load "HKLM\MICPE_VERIFY_$h" $file | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "reg.exe load MICPE_VERIFY_$h failed with $LASTEXITCODE" }
@@ -521,6 +521,34 @@ try {
     }
     if (-not $imeSvcLanded) { throw 'IME service readback failed: neither TextInputManagementService nor TabletInputService exists in the SYSTEM hive' }
     Log "IME service readback passed ($imeSvcLanded landed, Start=2, AllowStart present)"
+    # Svchost group readback (run 114 root cause): the Text Input
+    # Management Service key + Start=2 + AllowStart all landed, but
+    # LocalSystemNetworkRestricted did not list the service, so SCM never
+    # hosted it and ctfmon never started. The group value must contain it.
+    $svchostKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('MICPE_VERIFY_SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost')
+    if (-not $svchostKey) { throw 'Svchost readback failed: SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost missing' }
+    $lsnr = $svchostKey.GetValue('LocalSystemNetworkRestricted')
+    $svchostKey.Dispose()
+    Log "Svchost readback: LocalSystemNetworkRestricted = $($lsnr -join ',')"
+    if (-not $lsnr -or $lsnr -notcontains 'TextInputManagementService') { throw 'Svchost readback failed: LocalSystemNetworkRestricted does not list TextInputManagementService' }
+    # TIP CLSID existence in install.wim SOFTWARE, LOG-ONLY (run 114
+    # offline check: the CLSID was absent from the shipped SOFTWARE hive;
+    # whether the factory install image has it decides if a copy is even
+    # possible. No throw: this round only records the fact.)
+    $installSoftware = Join-Path $installHiveFolder 'SOFTWARE'
+    if (Test-Path -LiteralPath $installSoftware) {
+        & reg.exe load "HKLM\MICPE_VERIFY_INSTALL_SOFTWARE" $installSoftware | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            $loadedVerify += 'MICPE_VERIFY_INSTALL_SOFTWARE'
+            $tipKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('MICPE_VERIFY_INSTALL_SOFTWARE\Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}')
+            if ($tipKey) { $tipKey.Dispose(); Log 'TIP CLSID probe: install SOFTWARE Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E} PRESENT' }
+            else { Log 'TIP CLSID probe: install SOFTWARE Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E} ABSENT (log-only)' }
+        } else {
+            Log "TIP CLSID probe skipped: reg.exe load MICPE_VERIFY_INSTALL_SOFTWARE failed with $LASTEXITCODE"
+        }
+    } else {
+        Log 'TIP CLSID probe skipped: install SOFTWARE hive not found'
+    }
     Log 'IME registry readback passed (Default Mode=0, Pinyin TIP enabled in DEFAULT+SYSTEM)'
 } finally {
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()

@@ -11,10 +11,13 @@ rem itself is not visible during boot either (run 104 BIOS frames 006-007
 rem are pure black while prep runs). This script is therefore started
 rem DETACHED from prep.cmd (start "" ...) so its own console window survives
 rem the shell starting and stays visible on the desktop; it waits 75s for
-rem the desktop to settle, then pages the log 20 lines at a time, 25s per
-rem page (the qemu_verify probe loop screenshots every ~19s, so a 25s page
+rem the desktop to settle, then pages the log 20 lines at a time, 8s per
+rem page (the qemu_verify probe loop screenshots every ~6s, so an 8s page
 rem is guaranteed at least one frame), and closes itself after the last
-rem page plus a 30s hold on the PROBE-END page.
+rem page plus a 15s hold on the PROBE-END page. Only sections 0-10 are
+rem paged: the Enum appendix lives in input-probe-appendix.log (serial
+rem channel only, run 114 lesson -- paging it took ~40 minutes and covered
+rem every interaction screenshot).
 rem
 rem Tooling rule: this PE has NO findstr.exe (run 105 probe-page-03
 rem photographed "'findstr' 不是内部或外部命令"; the final image file
@@ -49,7 +52,7 @@ for /f "delims=" %%L in ('type "%LOG%"') do (
   call :maybe_break
 )
 echo === PROBE-END ===
-ping -n 31 127.0.0.1 >nul 2>&1
+ping -n 16 127.0.0.1 >nul 2>&1
 endlocal
 exit
 
@@ -59,7 +62,7 @@ if %R%==0 if %COUNT% LSS %LINES% call :nextpage
 exit /b 0
 
 :nextpage
-ping -n 26 127.0.0.1 >nul 2>&1
+ping -n 9 127.0.0.1 >nul 2>&1
 cls
 set /a PAGE+=1
 echo === PROBE-PAGE %PAGE%/%PAGES% ===
