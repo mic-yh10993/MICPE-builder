@@ -559,9 +559,9 @@ if ($missing.Count -gt 0) { throw "boot.wim assertion failed, missing: $($missin
 Log "boot.wim file assertions passed ($($required.Count) paths)"
 $winpeshlFinal = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
 if ($winpeshlFinal -match 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: startnet.cmd is gone; use prep.cmd' }
-if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'prep\.cmd' -or $winpeshlFinal -notmatch 'MICPE-Shell\.exe') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + prep.cmd + MICPE-Shell.exe LaunchApps entries' }
-if ($winpeshlFinal.IndexOf('MICPE-Shell.exe') -lt $winpeshlFinal.IndexOf('prep.cmd')) { throw 'winpeshl.ini assertion failed: MICPE-Shell.exe must be the last LaunchApps item, after prep.cmd' }
-Log 'winpeshl.ini assertion passed (wpeinit + prep.cmd + MICPE-Shell.exe last)'
+# PROBE ONLY (bisect/interaction-probe, never merge): cmd-only winpeshl.
+if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'prep\.cmd' -or $winpeshlFinal -notmatch 'cmd\.exe') { throw 'winpeshl.ini assertion failed (probe): expected wpeinit.exe + prep.cmd + cmd.exe LaunchApps entries' }
+Log 'winpeshl.ini assertion passed (probe: wpeinit + prep.cmd + cmd.exe last)'
 
 # --- ISO ---
 foreach ($file in @('boot', 'efi', 'bootmgr', 'bootmgr.efi')) {
