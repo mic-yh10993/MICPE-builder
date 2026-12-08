@@ -222,6 +222,7 @@ jobs:
           python3 scripts/gate_proof.py --fixtures tests/fixtures/builder26-bad
 
   publish:
+    if: github.ref == 'refs/heads/main'
     needs: [build, qemu-verify]
     runs-on: ubuntu-latest
     timeout-minutes: 30
