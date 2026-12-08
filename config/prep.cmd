@@ -31,6 +31,10 @@ rem Office Start-menu .lnk files are baked into the image at build time
 rem (Build-MICPE.ps1), so no shortcut generation is needed here.
 echo MICPE startnet: %DATE% %TIME% > "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
+rem Diagnostic only, bisect/input-runtime-probe: input runtime probe.
+rem Runs synchronously and must return; it types its log to COM1 for the
+rem qemu-verify artifact serial.log, then prep continues to the shell check.
+if exist "%WinDir%\System32\input-probe.cmd" call "%WinDir%\System32\input-probe.cmd"
 if not exist "%WinDir%\System32\MICPE\MICPE-Shell\MICPE-Shell.exe" (
   echo MICPE-Shell.exe missing; dropping to cmd for diagnosis >> "%WinDir%\Temp\MICPE-startnet.log"
   echo MICPE-Shell.exe missing; dropping to cmd for diagnosis
