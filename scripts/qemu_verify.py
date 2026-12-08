@@ -606,7 +606,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             type_text(qmp, "where sc")
             qmp.key_combo(["ret"])
             time.sleep(4)
-            type_text(qmp, "tasklist | findstr ctfmon")
+            type_text(qmp, "tasklist | find \"ctfmon\"")
             qmp.key_combo(["ret"])
             time.sleep(5)
             audio_shot = qmp.screendump(attempt_dir / "audio.png")
