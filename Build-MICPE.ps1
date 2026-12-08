@@ -424,6 +424,54 @@ foreach ($exe in @('WINWORD.EXE', 'EXCEL.EXE', 'POWERPNT.EXE')) {
 }
 if (Test-Path (Join-Path $programFiles 'Office2016\Office16\MSACCESS.EXE')) { throw 'Office slim assertion failed: MSACCESS.EXE present' }
 Log 'Office 2016 integrated to Program Files\Office2016 (WINWORD/EXCEL/POWERPNT present, Access absent)'
+# content-gates-repair-4 Word EXPERIMENT (third option, NOT a policy
+# route): winword.exe.config next to WINWORD.EXE, redirecting the
+# Common-Controls 6.0.1.0 reference Word's embedded manifest asks for
+# (23 optional references across the Office chain, word-sxs-forensic
+# §1.1) to the 6.0.22621.2361 assembly already in WinSxS, with
+# publisherPolicy apply="no" so no publisher policy lookup is needed.
+# Microsoft "Application Configuration Files" mechanism: an app config
+# file only binds for this one application. It does NOT touch WinSxS,
+# does NOT add or write any policy, does NOT modify any embedded
+# manifest or signed binary. The <windows> section is the native SxS
+# schema (configuration > windows > assemblyBinding > dependentAssembly);
+# the <runtime> section is the same redirect in .NET app-config form,
+# so whichever loader reads the file sees the redirect. Whether the
+# native loader actually honours an app config for a Win32 SxS
+# activation context is UNVERIFIED -- that is exactly what this
+# experiment tests in CI (Word gate + SideBySide event export). If the
+# Word gate still fails with 14001, delete this block and the file;
+# do NOT "fix" it by switching to a policy route (no policy from
+# elsewhere, no self-written policy, no embedded-manifest edit).
+$winwordConfig = @'
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MICPE EXPERIMENT (content-gates-repair-4): binding redirect for Word only. -->
+<!-- See Build-MICPE.ps1 comment above; delete with it if the CI test fails. -->
+<configuration>
+  <windows>
+    <assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">
+      <dependentAssembly>
+        <assemblyIdentity name="Microsoft.Windows.Common-Controls" publicKeyToken="6595b64144ccf1df" culture="neutral" />
+        <bindingRedirect oldVersion="6.0.1.0" newVersion="6.0.22621.2361" />
+        <publisherPolicy apply="no" />
+      </dependentAssembly>
+    </assemblyBinding>
+  </windows>
+  <runtime>
+    <assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">
+      <dependentAssembly>
+        <assemblyIdentity name="Microsoft.Windows.Common-Controls" publicKeyToken="6595b64144ccf1df" culture="neutral" />
+        <bindingRedirect oldVersion="6.0.1.0" newVersion="6.0.22621.2361" />
+        <publisherPolicy apply="no" />
+      </dependentAssembly>
+    </assemblyBinding>
+  </runtime>
+</configuration>
+'@
+$winwordConfigPath = Join-Path $programFiles 'Office2016\Office16\winword.exe.config'
+[IO.File]::WriteAllText($winwordConfigPath, $winwordConfig, (New-Object Text.UTF8Encoding($false)))
+if (-not (Test-Path -LiteralPath $winwordConfigPath)) { throw 'Word experiment failed: winword.exe.config was not written' }
+Log 'Word experiment: winword.exe.config written next to WINWORD.EXE (Common-Controls 6.0.1.0 -> 6.0.22621.2361, publisherPolicy apply=no)'
 # Start-menu entries so Office is reachable from the shell.
 $startMenu = Join-Path $overlay 'ProgramData\Microsoft\Windows\Start Menu\Programs'
 New-Item -ItemType Directory -Force -Path $startMenu | Out-Null
@@ -462,9 +510,12 @@ $mpc = Join-Path $config 'mpc-manager.reg'
 $imeChecks = @(
     @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Software\Microsoft\InputMethod\Settings\CHS'; Name = 'Default Mode'; Expected = 0 },
     @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Software\Microsoft\CTF\Assemblies\0x00000804\{34745C63-B2F0-4784-8B67-5E12C8701A31}'; Name = 'Default'; Expected = '{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' },
-    @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Software\Microsoft\CTF\TIP\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LanguageProfile\0x00000804\{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'; Name = 'Enable'; Expected = 1 },
-    @{ HiveFile = 'SYSTEM'; Mount = 'MICPE_VERIFY_SYSTEM'; Path = 'Software\Microsoft\CTF\Assemblies\0x00000804\{34745C63-B2F0-4784-8B67-5E12C8701A31}'; Name = 'Default'; Expected = '{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' },
-    @{ HiveFile = 'SYSTEM'; Mount = 'MICPE_VERIFY_SYSTEM'; Path = 'Software\Microsoft\CTF\TIP\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LanguageProfile\0x00000804\{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'; Name = 'Enable'; Expected = 1 }
+    @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Software\Microsoft\CTF\TIP\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LanguageProfile\0x00000804\{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'; Name = 'Enable'; Expected = 1 }
+    # content-gates-repair-4 FIX-IME-3: the two SYSTEM\Software\Microsoft\
+    # CTF entries that used to follow here are DELETED with the dead keys
+    # themselves (Edit-MICPEHives.ps1 SYSTEM block). HKLM\SYSTEM has no
+    # Software subtree; nothing reads those keys. The DEFAULT entries
+    # above are the live copy.
 )
 $loadedVerify = @()
 try {
@@ -481,6 +532,27 @@ try {
         $key.Dispose()
         Log "IME readback: $($c.HiveFile)\$($c.Path) [$($c.Name)] = $value (expected $($c.Expected))"
         if ("$value" -ne "$($c.Expected)") { throw "IME readback mismatch: $($c.HiveFile)\$($c.Path) [$($c.Name)] = $value, expected $($c.Expected)" }
+    }
+    # content-gates-repair-4 FIX-IME-1A readback: the 3 COM CLSIDs ctfmon
+    # needs (MsCtfMonitor task handler + ClassicLangBar + Language bar).
+    # The -Critical copy in Edit-MICPEHives.ps1 already fails the build
+    # if a key is missing in install.wim; this proves the keys landed in
+    # the shipped SOFTWARE hive with an InProcServer32 pointing at the
+    # right DLL. (Default) values are matched by DLL name, not by exact
+    # string: the factory value is %SystemRoot%\system32\<dll> (verified
+    # offline via regipy), and the match must survive that expansion form.
+    $ctfmonClsids = @(
+        @{ Clsid = '{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}'; Dll = 'MsCtfMonitor.dll' },
+        @{ Clsid = '{3318360C-1AFC-4D09-A86B-9F9CB6DCEB9C}'; Dll = 'msutb.dll' },
+        @{ Clsid = '{540D8A8B-1C3F-4E32-8132-530F6A502090}'; Dll = 'msutb.dll' }
+    )
+    foreach ($entry in $ctfmonClsids) {
+        $inproc = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_VERIFY_SOFTWARE\Classes\CLSID\$($entry.Clsid)\InProcServer32")
+        if (-not $inproc) { throw "IME readback failed: SOFTWARE\Classes\CLSID\$($entry.Clsid)\InProcServer32 missing" }
+        $server = $inproc.GetValue('')
+        $inproc.Dispose()
+        Log "IME readback: SOFTWARE\Classes\CLSID\$($entry.Clsid)\InProcServer32 = $server (expected $($entry.Dll))"
+        if (-not $server -or "$server" -notmatch [regex]::Escape($entry.Dll)) { throw "IME readback mismatch: SOFTWARE\Classes\CLSID\$($entry.Clsid)\InProcServer32 = $server, expected $($entry.Dll)" }
     }
     # Text Input Management Service readback (diag-ime.md §6 P0-2): run 111
     # shipped InputService.dll with the MiniNT patch but no service key at
@@ -579,7 +651,7 @@ try {
     } else {
         Log 'TIP CLSID probe skipped: install SOFTWARE hive not found'
     }
-    Log 'IME registry readback passed (Default Mode=0, Pinyin TIP enabled in DEFAULT+SYSTEM)'
+    Log 'IME registry readback passed (Default Mode=0, Pinyin TIP enabled in DEFAULT, ctfmon CLSIDs present in SOFTWARE)'
 } finally {
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
     foreach ($mount in $loadedVerify) {
@@ -626,6 +698,11 @@ $required = @(
     '\Windows\System32\taskmgr.exe',
     '\Windows\System32\Ctfmon.exe',
     '\Windows\System32\msctf.dll',
+    # content-gates-repair-4 FIX-IME-4: msutb.dll + MsCtfMonitor.dll are
+    # ctfmon's direct chain (MsCtfMonitor statically imports msutb; both
+    # are in config/ime-files.txt) but were never asserted.
+    '\Windows\System32\msutb.dll',
+    '\Windows\System32\MsCtfMonitor.dll',
     '\Windows\System32\InputService.dll',
     '\Windows\System32\TabSvc.dll',
     '\Windows\System32\sc.exe',
@@ -639,6 +716,14 @@ $required = @(
     '\Windows\System32\MMDevAPI.dll',
     '\Windows\System32\drivers\HdAudio.sys',
     '\Windows\System32\drivers\hdaudbus.sys',
+    # content-gates-repair-4 FIX-AUD-3: HdAudio.sys runtime dependencies.
+    # Verified present in install.wim (wimlib dir, 22631.2428) AND in the
+    # extraction list config/audio-files.txt (same list HdAudio.sys /
+    # hdaudbus.sys already ship from, both asserted above and green in
+    # run 118), so they land in the image the same way.
+    '\Windows\System32\drivers\portcls.sys',
+    '\Windows\System32\drivers\drmk.sys',
+    '\Windows\System32\drivers\ks.sys',
     # NOTE: the WOW64 $required entries live in the conditional block below
     # (active now that the flag is $false); do not re-add them here.
     # NOTE: api-ms-win-crt-runtime-l1-1-0.dll is deliberately NOT asserted.
@@ -654,6 +739,11 @@ $required = @(
     # fabricated source. (Same for ext-ms-win-*.dll, never asserted.)
     '\Windows\InputMethod\CHS\ChsPinyin.lex',
     '\Program Files\Office2016\Office16\WINWORD.EXE',
+    # content-gates-repair-4 Word experiment (see the winword.exe.config
+    # write after the Office extraction below): the redirect file must
+    # actually ship next to WINWORD.EXE, or the experiment silently tests
+    # nothing. Asserted like the Office exes.
+    '\Program Files\Office2016\Office16\winword.exe.config',
     '\Program Files\Office2016\Office16\EXCEL.EXE',
     '\Program Files\Office2016\Office16\POWERPNT.EXE'
 )

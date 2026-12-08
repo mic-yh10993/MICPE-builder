@@ -128,10 +128,18 @@ def log(msg):
 # QMP qcodes are lowercase; the old inline typer silently dropped uppercase
 # letters (run 25 typed "udionpointuilder" for AudioEndpointBuilder). All
 # command text passed here must be lowercase (cmd/service names are
-# case-insensitive, so this loses nothing).
+# case-insensitive, so this loses nothing) -- EXCEPT where a value is
+# case-sensitive and cannot be lowered: type_text now shifts uppercase
+# letters instead of dropping them (content-gates-repair-4: the wevtutil
+# SideBySide XPath needs the literal provider name
+# Microsoft-Windows-SideBySide). The extra _TYPE_MAP entries below are
+# the same shift-digit mechanism already used for &, ", :, %, |.
 _TYPE_MAP = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot",
              '"': "shift-apostrophe", "/": "slash", "=": "equal",
              ":": "shift-semicolon", "%": "shift-5", "|": "shift-backslash",
+             "*": "shift-8", "(": "shift-9", ")": "shift-0",
+             "@": "shift-2", "'": "apostrophe",
+             "[": "bracket_left", "]": "bracket_right",
              # Backslash (QMP qcode "backslash"): reg query paths and the
              # sxstrace log path need it (diag-audio-probe.md §1.8 R-A2,
              # diag-word-sxs.md §4.4). Without this entry the raw "\\" was
@@ -142,6 +150,8 @@ _TYPE_MAP = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot",
 def type_text(qmp, text):
     for ch in text:
         code = _TYPE_MAP.get(ch, ch)
+        if ch.isupper():
+            code = "shift-" + ch.lower()
         if code.startswith("shift-"):
             qmp.key_combo(["shift", code.split("-", 1)[1]])
         else:
@@ -430,6 +440,66 @@ def _wait_probe_console_closed(qmp, attempt_dir, timeout_s=300):
     return clean_still
 
 
+def explorer_score(desktop_png, start_png, path):
+    """Score a candidate frame as a file window.
+
+    A shot only counts as an explorer window when it differs from the
+    desktop AND from the open Start menu (an open Start menu alone must
+    not masquerade as a file window). Module-level (was a closure in
+    run_attempt) so the run118 false-accept can be unit-tested directly
+    against the fixture frames in tests/test_qemu_verify.py.
+    """
+    if not path:
+        return 0.0, 0.0, False
+    d_desktop = image_tools.compare(str(desktop_png), str(path))["diff_pct"]
+    d_start = image_tools.compare(str(start_png), str(path))["diff_pct"] if start_png else 100.0
+    return d_desktop, d_start, (d_desktop >= 2 and d_start >= 5)
+
+
+def dblclick_confirmed(initial_accepted, reshoot_accepted):
+    """The 30s re-shoot verdict is final for a This PC double-click.
+
+    Run 118: the first frame false-accepted on both firmwares (a clean
+    desktop scored 49-63% against a probe-console-covered reference), and
+    the old code only re-shot when the first score FAILED, so a false
+    accept never got its re-shoot. A re-shoot that shows no file window
+    overturns an initial accept; a re-shoot that shows one confirms an
+    initial miss (slow drawing). Either way the re-shoot decides.
+    """
+    return bool(reshoot_accepted)
+
+
+def refresh_clean_desktop_reference(qmp, attempt_dir, outdir, desktop_png):
+    """Re-shoot the desktop reference after the probe console has closed.
+
+    Run 118 root cause: desktop-settled.png (and outdir/desktop.png) was
+    shot BEFORE the input-probe console paged/closed, so the reference
+    itself shows the probe console covering the desktop. A clean desktop
+    then differs from that reference by 49-63% and any later diff-based
+    check false-accepts -- the forced This PC double-click accepted on
+    both firmwares with no window open. The reference must therefore be
+    re-shot AFTER _wait_probe_console_closed() returns, and that clean
+    frame replaces desktop.png for every later comparison (Start menu,
+    explorer, double-click). Returns the path to use as the reference
+    from here on; on screendump failure it keeps the old reference and
+    logs the risk instead of failing the attempt outright.
+    """
+    clean_shot = qmp.screendump(attempt_dir / "desktop-clean.png")
+    if not clean_shot:
+        log("clean desktop re-shoot failed; keeping pre-probe desktop reference (may still show the probe console)")
+        return desktop_png
+    try:
+        old_diff = image_tools.compare(str(desktop_png), str(clean_shot))["diff_pct"]
+        log(f"clean desktop reference re-shot after probe console closed; diff vs pre-probe reference={old_diff}")
+        if old_diff >= 2:
+            log("pre-probe desktop reference was contaminated (probe console open when shot); clean reference replaces it")
+    except Exception as exc:  # noqa: BLE001
+        log(f"clean desktop reference compare failed: {exc!r}")
+    desktop_final = outdir / "desktop.png"
+    shutil.copyfile(clean_shot, desktop_final)
+    return desktop_final
+
+
 def run_attempt(name, firmware, iso, outdir, deadline, summary):
     attempt_dir = outdir / name
     attempt_dir.mkdir(parents=True, exist_ok=True)
@@ -577,6 +647,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # attempt would otherwise interact while the pager still covers
         # the desktop (run 114 BIOS). Cheap when already clean (2 frames).
         _wait_probe_console_closed(qmp, attempt_dir)
+        # Content-gates-repair-4: the desktop reference above is stale --
+        # desktop-settled.png was shot before the probe console closed, so
+        # it shows the console, not the desktop. Re-shoot it now, while
+        # the console is confirmed closed, and use the clean frame for
+        # every comparison below. Without this, a clean desktop scores
+        # 49-63% against the reference and every diff-based check
+        # false-accepts (run 118 This PC double-click, both firmwares).
+        desktop_png = refresh_clean_desktop_reference(qmp, attempt_dir, outdir, desktop_png)
         # Start menu. Escape first: the Win key TOGGLES the menu, so if a
         # previous step left it open, Win would close it and the click step
         # below would land on the desktop (run 114 UEFI: Start click 0.86).
@@ -605,13 +683,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # alone must not masquerade as a file window).
         start_png = shot
 
-        def explorer_score(path):
-            if not path:
-                return 0.0, 0.0, False
-            d_desktop = image_tools.compare(str(desktop_png), str(path))["diff_pct"]
-            d_start = image_tools.compare(str(start_png), str(path))["diff_pct"] if start_png else 100.0
-            return d_desktop, d_start, (d_desktop >= 2 and d_start >= 5)
-
         eshot = None
         ediff = 0.0
         accepted = False
@@ -623,7 +694,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             qmp.key_combo(["meta_l", "e"])
             time.sleep(8)
             cand = qmp.screendump(attempt_dir / fname)
-            d_desktop, d_start, ok = explorer_score(cand)
+            d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand)
             log(f"explorer after {label} diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             eshot, ediff = cand, d_desktop
             accepted = ok
@@ -646,7 +717,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             qmp.mouse_click(0.27, 0.39)
             time.sleep(8)
             cand = qmp.screendump(attempt_dir / "explorer-start-click.png")
-            d_desktop, d_start, ok = explorer_score(cand)
+            d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand)
             log(f"explorer after Start click diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             eshot, ediff, accepted = cand, d_desktop, ok
         if not accepted:
@@ -656,7 +727,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             qmp.mouse_click(0.042, 0.045, double=True)
             time.sleep(8)
             cand = qmp.screendump(attempt_dir / "explorer-thispc-dblclick.png")
-            d_desktop, d_start, ok = explorer_score(cand)
+            d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand)
             log(f"explorer after This PC double-click diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             eshot, ediff, accepted = cand, d_desktop, ok
         if accepted and eshot:
@@ -671,7 +742,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(45)
             confirm = qmp.screendump(attempt_dir / "explorer-confirm.png")
             if confirm:
-                cd, cs, cok = explorer_score(confirm)
+                cd, cs, cok = explorer_score(desktop_png, start_png, confirm)
                 log(f"explorer confirm re-shoot diff_desktop={cd} diff_start={cs} accepted={cok}")
                 if cok:
                     eshot, ediff, accepted = confirm, cd, True
@@ -682,15 +753,17 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             summary["screenshots"].append("explorer.png")
         result["explorer_changed"] = accepted
         result["explorer_diff_pct"] = ediff
-        # Forced This PC double-click (content-gates-repair-3): v0.3.5's
-        # desk() spawn -> main() "::{ " branch has never actually run in
-        # PE -- both run-115 attempts accepted at Win+E and the fallback
-        # double-click above never fired. Always double-click the desktop
-        # icon once and keep the screenshot either way, so the end-to-end
-        # link is proven or its failure is on record. Close an open
-        # Explorer window first (Alt+F4, only if one was accepted) so the
-        # desktop icon is clickable instead of covered. Not a gate:
-        # recorded in the result only.
+        # Forced This PC double-click (content-gates-repair-3, hardened in
+        # repair-4): v0.3.5's desk() spawn -> main() "::{ " branch has
+        # never actually run in PE -- both run-115 attempts accepted at
+        # Win+E and the fallback double-click above never fired. Always
+        # double-click the desktop icon once and keep the screenshot
+        # either way, so the end-to-end link is proven or its failure is
+        # on record. Close an open Explorer window first (Alt+F4, only
+        # if one was accepted) so the desktop icon is clickable instead
+        # of covered. This IS a gate since repair-4 (see main()): the
+        # 30s re-shoot below is decisive, and a failed confirmation
+        # blocks the run from passing.
         try:
             qmp.key_combo(["esc"])
             time.sleep(2)
@@ -704,24 +777,40 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             qmp.mouse_click(0.042, 0.045, double=True)
             time.sleep(8)
             dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced.png")
-            dd, ds, dok = explorer_score(dbl)
+            dd, ds, dok = explorer_score(desktop_png, start_png, dbl)
             log(f"this-pc double-click diff_desktop={dd} diff_start={ds} accepted={dok}")
-            if not dok:
-                # Window draws slowly (see explorer confirm above); one
-                # re-shoot after a longer wait before calling it a miss.
-                time.sleep(30)
-                dbl2 = qmp.screendump(attempt_dir / "thispc-dblclick-forced-2.png")
-                dd2, ds2, dok2 = explorer_score(dbl2)
-                log(f"this-pc double-click re-shoot diff_desktop={dd2} diff_start={ds2} accepted={dok2}")
-                if dok2:
-                    dbl, dd, ds, dok = dbl2, dd2, ds2, dok2
+            # Repair-4: the 30s re-shoot is UNCONDITIONAL and decisive.
+            # Run 118 false-accepted here on both firmwares (clean
+            # desktop vs console-covered reference: 49.2% UEFI, 63.0%
+            # BIOS), and the old code only re-shot when the first score
+            # FAILED -- so a false accept never got its re-shoot. Now a
+            # first-frame accept must still survive the re-shoot, and a
+            # first-frame miss can still turn into a pass if the window
+            # draws slowly. The re-shot frame is the evidence either way:
+            # if it shows no file window, the double-click did not open
+            # one, whatever the first frame scored.
+            initial_accepted = bool(dok)
+            time.sleep(30)
+            dbl2 = qmp.screendump(attempt_dir / "thispc-dblclick-forced-2.png")
+            dd2, ds2, dok2 = explorer_score(desktop_png, start_png, dbl2)
+            log(f"this-pc double-click 30s re-shoot diff_desktop={dd2} diff_start={ds2} accepted={dok2} (initial accepted={initial_accepted})")
+            dok = dblclick_confirmed(dok, dok2)
+            if dbl2:
+                # The re-shot frame is the verdict's evidence, pass or fail.
+                dbl, dd, ds = dbl2, dd2, ds2
+            if not dok and initial_accepted:
+                log("this-pc double-click initial accept OVERTURNED by 30s re-shoot; marking as failed")
             if dbl:
                 shutil.copyfile(dbl, outdir / "thispc-dblclick.png")
                 summary["screenshots"].append("thispc-dblclick.png")
-            result["thispc_dblclick"] = {"accepted": bool(dok), "diff_desktop": dd, "diff_start": ds}
+            result["thispc_dblclick"] = {"accepted": bool(dok), "diff_desktop": dd, "diff_start": ds,
+                                         "initial_accepted": initial_accepted,
+                                         "reshoot_accepted": bool(dok2),
+                                         "reshoot_diff_desktop": dd2, "reshoot_diff_start": ds2}
         except Exception as exc:  # noqa: BLE001
             log(f"this-pc double-click attempt failed: {exc!r}")
-            result["thispc_dblclick"] = {"accepted": False, "error": repr(exc)}
+            result["thispc_dblclick"] = {"accepted": False, "initial_accepted": False,
+                                         "reshoot_accepted": False, "error": repr(exc)}
         # IME evidence: type pinyin into the Start search box and capture the
         # candidate window if the IME is alive. Recorded, not gated.
         try:
@@ -821,6 +910,26 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(sxs_find2, outdir / "sxstrace-find-cc.png")
                 summary["screenshots"].append("sxstrace-find-cc.png")
                 result["sxstrace_find_cc_frame"] = True
+            # SideBySide event log (word-sxs-forensic §5 choice 2): the
+            # 14001 dialog points at the Application log, and sxstrace
+            # never recorded winword (32-bit processes are invisible to
+            # it). SideBySide events ID 33/59 name the exact missing
+            # assembly -- the one fact that decides whether the
+            # winword.exe.config redirect experiment or a policy route is
+            # even relevant. input-probe §11 exports the same filter at
+            # boot, but that runs BEFORE Word launches, so this post-Word
+            # export is the decisive one. wevtutil.exe is NOT confirmed
+            # present in this PE (in install.wim, in no file list, 0 hits
+            # in build-118.log): if it is absent the "not recognized"
+            # line is itself the evidence and shows on the screenshot.
+            type_text(qmp, "wevtutil qe Application /c:10 /f:text /q:\"*[System[Provider[@Name='Microsoft-Windows-SideBySide'] and (EventID=33 or EventID=59)]]\"")
+            qmp.key_combo(["ret"])
+            time.sleep(6)
+            sxs_evt = qmp.screendump(attempt_dir / "sidebyside-events.png")
+            if sxs_evt:
+                shutil.copyfile(sxs_evt, outdir / "sidebyside-events.png")
+                summary["screenshots"].append("sidebyside-events.png")
+                result["sidebyside_events_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"office launch attempt failed: {exc!r}")
         # IME shell evidence: open Notepad, type pinyin, capture the
@@ -926,15 +1035,38 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             type_text(qmp, "reg query hklm\\system\\currentcontrolset\\enum\\hdaudio /s")
             qmp.key_combo(["ret"])
             time.sleep(6)
+            # content-gates-repair-4 FIX-AUD-1: this output scrolled off
+            # before audio.png in run 118 (Enum\HDAUDIO device state /
+            # problem code never seen). Screenshot immediately.
+            hdaudio_shot = qmp.screendump(attempt_dir / "audio-hdaudio.png")
+            if hdaudio_shot:
+                shutil.copyfile(hdaudio_shot, outdir / "audio-hdaudio.png")
+                summary["screenshots"].append("audio-hdaudio.png")
+                result["audio_hdaudio_frame"] = True
             type_text(qmp, "reg query hklm\\system\\currentcontrolset\\enum\\pci")
             qmp.key_combo(["ret"])
             time.sleep(4)
             type_text(qmp, "tasklist | find /i \"ctfmon\"")
             qmp.key_combo(["ret"])
             time.sleep(4)
+            # content-gates-repair-4 FIX-IME-2: screenshot immediately --
+            # run 118 proved this line scrolled off-screen before audio.png,
+            # so ctfmon liveness was never actually on record.
+            ctfmon_shot = qmp.screendump(attempt_dir / "audio-ctfmon.png")
+            if ctfmon_shot:
+                shutil.copyfile(ctfmon_shot, outdir / "audio-ctfmon.png")
+                summary["screenshots"].append("audio-ctfmon.png")
+                result["audio_ctfmon_frame"] = True
             type_text(qmp, "pnputil /enum-devices /class media")
             qmp.key_combo(["ret"])
             time.sleep(6)
+            # content-gates-repair-4 FIX-AUD-1: same scroll-off loss as the
+            # HDAUDIO query above (run 118: pnputil media list never seen).
+            pnputil_shot = qmp.screendump(attempt_dir / "audio-pnputil.png")
+            if pnputil_shot:
+                shutil.copyfile(pnputil_shot, outdir / "audio-pnputil.png")
+                summary["screenshots"].append("audio-pnputil.png")
+                result["audio_pnputil_frame"] = True
             # SCM / svchost liveness: sc query prints nothing in this PE,
             # so the evidence is the process list itself -- services.exe
             # plus one svchost line per hosted group (TextInputManagement
@@ -1059,24 +1191,34 @@ def main():
         if result["desktop_candidate"] and result["start_changed"] and result["explorer_changed"]:
             gates = result.get("content_gates", {})
             summary["content_gates"] = gates
-            if (gates.get("ime_chinese") and gates.get("ime_candidate")
+            # Repair-4: the forced This PC double-click is a real gate.
+            # A run that cannot prove the v0.3.5 desk() end-to-end link
+            # (double-click -> file window, confirmed by the 30s
+            # re-shoot) must not pass even if every other gate is green.
+            dblclick_ok = result.get("thispc_dblclick", {}).get("accepted") is True
+            if (dblclick_ok and gates.get("ime_chinese") and gates.get("ime_candidate")
                     and gates.get("office_word") and gates.get("sndvol_window")):
                 summary["desktop_candidate"] = True
                 summary["start_changed"] = True
                 summary["explorer_changed"] = True
                 exit_code = 0
-                log("QEMU verification passed the desktop+start+explorer+content gates")
+                log("QEMU verification passed the desktop+start+explorer+thispc-double-click+content gates")
                 break
-            log(f"attempt {name} passed desktop+start+explorer but content gates failed: "
-                f"ime_chinese={gates.get('ime_chinese')} ime_candidate={gates.get('ime_candidate')} "
-                f"office_word={gates.get('office_word')} sndvol_window={gates.get('sndvol_window')}")
+            if not dblclick_ok:
+                log(f"attempt {name} passed desktop+start+explorer but This PC double-click was not confirmed by the 30s re-shoot: "
+                    f"{result.get('thispc_dblclick')}")
+            else:
+                log(f"attempt {name} passed desktop+start+explorer but content gates failed: "
+                    f"ime_chinese={gates.get('ime_chinese')} ime_candidate={gates.get('ime_candidate')} "
+                    f"office_word={gates.get('office_word')} sndvol_window={gates.get('sndvol_window')}")
         if result["desktop_candidate"]:
             summary["desktop_candidate"] = True
         if result["start_changed"]:
             summary["start_changed"] = True
-        log(f"attempt {name} did not pass the desktop+start+explorer+content gates")
+        log(f"attempt {name} did not pass the desktop+start+explorer+thispc-double-click+content gates")
     if exit_code != 0:
         summary["error"] = ("QEMU screenshots did not prove desktop+taskbar+start+explorer "
+                            "plus the This PC double-click confirmation "
                             "and the content gates (IME Chinese text + candidate window, "
                             "Word window, volume mixer); see summary.json and attempt frames")
     (outdir / "summary.json").write_text(json.dumps(summary, indent=2))

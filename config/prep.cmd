@@ -30,6 +30,19 @@ rem hard-call links + SHEL), and the shell draws its own desktop icons;
 rem Office Start-menu .lnk files are baked into the image at build time
 rem (Build-MICPE.ps1), so no shortcut generation is needed here.
 echo MICPE startnet: %DATE% %TIME% > "%WinDir%\Temp\MICPE-startnet.log"
+rem content-gates-repair-4 FIX-IME-1B: self-register the two COM DLLs
+rem ctfmon needs (MsCtfMonitor task handler + language-bar classes).
+rem WimBuilder2 does exactly this at PE startup; MICPE never did, so the
+rem 3 CLSIDs were absent from the image and ctfmon exited within 5s
+rem (run 118). Guarded both ways: regsvr32.exe itself is NOT confirmed
+rem present in this PE (not in any file list), so a missing regsvr32 or
+rem DLL must be visible in the startnet log, never silent. Log-only:
+rem a failed registration must not block the startup chain.
+if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\Msutb.dll" "%WinDir%\System32\regsvr32.exe" /S "%WinDir%\System32\Msutb.dll" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\MsCtfMonitor.dll" "%WinDir%\System32\regsvr32.exe" /S "%WinDir%\System32\MsCtfMonitor.dll" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if not exist "%WinDir%\System32\regsvr32.exe" echo regsvr32.exe: ABSENT -- Msutb/MsCtfMonitor COM self-registration SKIPPED >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\Msutb.dll" echo Msutb.dll: ABSENT -- regsvr32 Msutb.dll SKIPPED >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\MsCtfMonitor.dll" echo MsCtfMonitor.dll: ABSENT -- regsvr32 MsCtfMonitor.dll SKIPPED >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
 rem ctfmon must be verified alive, not just started (diag-ime.md §6 P0-3):
 rem run 111 had no evidence ctfmon ever lived. Wait 5s for it to init,

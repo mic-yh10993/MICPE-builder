@@ -779,42 +779,13 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # (the builder-26 Word error). Copy the value verbatim from install.wim.
     Copy-InstallValue 'SYSTEM' 'ControlSet001\Control\Session Manager\SubSystems' 'Wow' $m "$cs\Control\Session Manager\SubSystems"
     Copy-InstallKey 'SYSTEM' 'ControlSet001\Control\WOW' $m "$cs\Control\WOW"
-    # Microsoft Pinyin: mirror WimBuilder2's SYSTEM-hive IME keys (Ime_zh-CN.bat
-    # :UDPATE_IME_REGISTY Tmp_System). The PE runs as SYSTEM; the DEFAULT-hive
-    # copy alone did not activate the TIP in the run-25 QEMU test (typing
-    # stayed Latin, no candidate window).
-    $pinyinClsidSys = '{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}'
-    $pinyinProfileSys = '{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'
-    $assemblySys = '{34745C63-B2F0-4784-8B67-5E12C8701A31}'
-    $preloadSys = "Registry::$m\Keyboard Layout\Preload"
-    New-Item -Path $preloadSys -Force | Out-Null
-    New-ItemProperty -Path $preloadSys -Name '1' -Value '00000804' -PropertyType String -Force | Out-Null
-    New-ItemProperty -Path $preloadSys -Name '2' -Value '00000409' -PropertyType String -Force | Out-Null
-    $asm804Sys = "Registry::$m\Software\Microsoft\CTF\Assemblies\0x00000804\$assemblySys"
-    New-Item -Path $asm804Sys -Force | Out-Null
-    New-ItemProperty -Path $asm804Sys -Name 'Default' -Value $pinyinClsidSys -PropertyType String -Force | Out-Null
-    New-ItemProperty -Path $asm804Sys -Name 'Profile' -Value $pinyinProfileSys -PropertyType String -Force | Out-Null
-    New-ItemProperty -Path $asm804Sys -Name 'KeyboardLayout' -Value 0x8040804 -PropertyType DWord -Force | Out-Null
-    $asm409Sys = "Registry::$m\Software\Microsoft\CTF\Assemblies\0x00000409\$assemblySys"
-    New-Item -Path $asm409Sys -Force | Out-Null
-    New-ItemProperty -Path $asm409Sys -Name 'Default' -Value '{00000000-0000-0000-0000-000000000000}' -PropertyType String -Force | Out-Null
-    New-ItemProperty -Path $asm409Sys -Name 'Profile' -Value '{00000000-0000-0000-0000-000000000000}' -PropertyType String -Force | Out-Null
-    New-ItemProperty -Path $asm409Sys -Name 'KeyboardLayout' -Value 0x4090409 -PropertyType DWord -Force | Out-Null
-    $sort804Sys = "Registry::$m\Software\Microsoft\CTF\SortOrder\AssemblyItem\0x00000804\$assemblySys\00000000"
-    New-Item -Path $sort804Sys -Force | Out-Null
-    New-ItemProperty -Path $sort804Sys -Name 'CLSID' -Value $pinyinClsidSys -PropertyType String -Force | Out-Null
-    New-ItemProperty -Path $sort804Sys -Name 'Profile' -Value $pinyinProfileSys -PropertyType String -Force | Out-Null
-    New-ItemProperty -Path $sort804Sys -Name 'KeyboardLayout' -Value 0 -PropertyType DWord -Force | Out-Null
-    $langSys = "Registry::$m\Software\Microsoft\CTF\SortOrder\Language"
-    New-Item -Path $langSys -Force | Out-Null
-    New-ItemProperty -Path $langSys -Name '00000000' -Value '00000804' -PropertyType String -Force | Out-Null
-    $hiddenSys = "Registry::$m\Software\Microsoft\CTF\HiddenDummyLayouts"
-    New-Item -Path $hiddenSys -Force | Out-Null
-    New-ItemProperty -Path $hiddenSys -Name '00000804' -Value '00000804' -PropertyType String -Force | Out-Null
-    $tipSys = "Registry::$m\Software\Microsoft\CTF\TIP\$pinyinClsidSys\LanguageProfile\0x00000804\$pinyinProfileSys"
-    New-Item -Path $tipSys -Force | Out-Null
-    New-ItemProperty -Path $tipSys -Name 'Enable' -Value 1 -PropertyType DWord -Force | Out-Null
-    Write-Host 'IME SYSTEM-hive CTF keys mirrored (WimBuilder2 parity)'
+    # content-gates-repair-4 FIX-IME-3: the SYSTEM-hive CTF/Preload writes
+    # that used to live here are DELETED, not moved. HKLM\SYSTEM has no
+    # Software or Keyboard Layout subtrees and nothing reads
+    # HKLM\SYSTEM\Software\Microsoft\CTF -- CTF only reads HKCU (= DEFAULT
+    # hive) and HKLM\SOFTWARE\Microsoft\CTF. The DEFAULT-hive copy below
+    # (same values) is the live one; the SYSTEM copy was dead keys that
+    # only misled the readback into "passing". Do not re-add them.
 }
 
 Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
@@ -872,6 +843,17 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # local server, LocalServer32 = X:\Windows\System32\InputMethod\CHS\
     # ChsIME.exe. Do NOT re-add an InProcServer32 expectation here.
     Copy-InstallKey 'SOFTWARE' 'Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' $m 'Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' -Critical -VerifySubkeys @('LocalServer32')
+    # content-gates-repair-4 FIX-IME-1A: the 3 COM registrations ctfmon
+    # needs (MsCtfMonitor task handler + ClassicLangBar + Language bar).
+    # Factory SOFTWARE has all 3 (InProcServer32 -> MsCtfMonitor.dll /
+    # msutb.dll, verified offline via regipy); the shipped image only had
+    # the TIP CLSID above, so DoMsCtfMonitor's CoCreateInstance failed
+    # with REGDB_E_CLASSNOTREG and ctfmon exited within 5s of starting
+    # (run 118). Unlike the TIP (out-of-proc, LocalServer32 only) these
+    # are in-proc servers, hence -VerifySubkeys InProcServer32.
+    Copy-InstallKey 'SOFTWARE' 'Classes\CLSID\{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}' $m 'Classes\CLSID\{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}' -Critical -VerifySubkeys @('InProcServer32')
+    Copy-InstallKey 'SOFTWARE' 'Classes\CLSID\{3318360C-1AFC-4D09-A86B-9F9CB6DCEB9C}' $m 'Classes\CLSID\{3318360C-1AFC-4D09-A86B-9F9CB6DCEB9C}' -Critical -VerifySubkeys @('InProcServer32')
+    Copy-InstallKey 'SOFTWARE' 'Classes\CLSID\{540D8A8B-1C3F-4E32-8132-530F6A502090}' $m 'Classes\CLSID\{540D8A8B-1C3F-4E32-8132-530F6A502090}' -Critical -VerifySubkeys @('InProcServer32')
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IME' $m 'Microsoft\IME'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IMETC' $m 'Microsoft\IMETC'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\InputMethod' $m 'Microsoft\InputMethod'

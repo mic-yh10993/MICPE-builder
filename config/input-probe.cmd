@@ -53,6 +53,7 @@ if exist "%WinDir%\System32\where.exe" (echo where.exe: PRESENT) else (echo wher
 if exist "%WinDir%\System32\mode.com" (echo mode.com: PRESENT) else (echo mode.com: ABSENT) >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\more.com" (echo more.com: PRESENT) else (echo more.com: ABSENT) >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\ctfmon.exe" (echo ctfmon.exe: PRESENT) else (echo ctfmon.exe: ABSENT) >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wevtutil.exe" (echo wevtutil.exe: PRESENT) else (echo wevtutil.exe: ABSENT) >> "%LOG%" 2>&1
 echo [END tools] >> "%LOG%"
 echo --- 1 ACPI Enum top level --- >> "%LOG%"
 echo [BEGIN acpi-enum] >> "%LOG%"
@@ -131,7 +132,7 @@ set /a SKIP=DEVCOUNT-40
 if %SKIP% lss 0 set SKIP=0
 if exist "%DEVLOG%" (
   echo setupapi.dev.log lines: %DEVCOUNT% >> "%LOG%"
-  echo --- setupapi.dev.log filtered i8042 kbdclass mouclass hidusb hidclass PNP0303 PNP0F03 VID_0627 --- >> "%LOG%"
+  echo --- setupapi.dev.log filtered i8042 kbdclass mouclass hidusb hidclass PNP0303 PNP0F03 VID_0627 hdaudio wdmaudio wave AudioEndpoint --- >> "%LOG%"
   find /I "i8042" "%DEVLOG%" >> "%LOG%" 2>&1
   find /I "kbdclass" "%DEVLOG%" >> "%LOG%" 2>&1
   find /I "mouclass" "%DEVLOG%" >> "%LOG%" 2>&1
@@ -140,6 +141,14 @@ if exist "%DEVLOG%" (
   find /I "PNP0303" "%DEVLOG%" >> "%LOG%" 2>&1
   find /I "PNP0F03" "%DEVLOG%" >> "%LOG%" 2>&1
   find /I "VID_0627" "%DEVLOG%" >> "%LOG%" 2>&1
+  rem content-gates-repair-4 FIX-AUD-1: audio install lines were never
+  rem filtered, so the tail-40 section only showed the NIC install.
+  rem These four filters + the !!! error lines below are the evidence
+  rem for whether the HDAudio functional driver actually started.
+  find /I "hdaudio" "%DEVLOG%" >> "%LOG%" 2>&1
+  find /I "wdmaudio" "%DEVLOG%" >> "%LOG%" 2>&1
+  find /I "wave" "%DEVLOG%" >> "%LOG%" 2>&1
+  find /I "AudioEndpoint" "%DEVLOG%" >> "%LOG%" 2>&1
   echo --- setupapi.dev.log error marker lines --- >> "%LOG%"
   find "!!!" "%DEVLOG%" >> "%LOG%" 2>&1
   echo --- setupapi.dev.log tail 40 lines --- >> "%LOG%"
@@ -172,11 +181,36 @@ rem (Audiosrv / AudioEndpointBuilder listed under a svchost PID = hosted
 rem and running; absent = sc start silently failed). The raw sc output
 rem is in the startnet log typed below -- read it together with section 5,
 rem never alone: sc.exe prints nothing usable in this PE.
-reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render" >> "%LOG%" 2>&1
+reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render" /s >> "%LOG%" 2>&1
+rem content-gates-repair-4 FIX-IME-2: ctfmon/ChsIME liveness belongs in
+rem the probe log, not only in the startnet log -- run 118 proved the
+rem "log has 1 line" signal was only found by a human reading a
+rem screenshot. FIX-AUD-1: the Render query above is now /s so
+rem DeviceState and the Properties subkeys are on record (run 118 only
+rem showed the bare endpoint key header: an empty shell key).
+tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
+tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
 tasklist | find "services" >> "%LOG%" 2>&1
 tasklist | find "svchost" >> "%LOG%" 2>&1
 type "%WinDir%\Temp\MICPE-startnet.log" >> "%LOG%" 2>&1
 echo [END audio-endpoints-startnet] >> "%LOG%"
+echo --- 11 SideBySide events, Application log (content-gates-repair-4 Word diagnosis) --- >> "%LOG%"
+echo [BEGIN sidebyside-events] >> "%LOG%"
+rem The 14001 dialog names the Application event log, but no probe ever
+rem dumped it (run 118: SideBySide/14001/wevtutil 0 hits in 36 probe
+rem pages; sxstrace recorded only 64-bit processes). SideBySide events
+rem ID 33/59 name the exact missing assembly (name, version, arch,
+rem publicKeyToken) -- the one fact that decides whether the 6.0.1.0
+rem redirect experiment or a policy route is even relevant.
+rem LIMIT: this probe runs at startup, BEFORE Word is launched, so this
+rem export can only hold boot-time SideBySide events. The decisive
+rem post-Word export is in scripts/qemu_verify.py (Word gate, right
+rem after the sxstrace find steps). Both use the same filter.
+rem wevtutil.exe is NOT confirmed present in this PE (in install.wim,
+rem in no file list, 0 hits in build-118.log): guarded, and an ABSENT
+rem line makes a missing tool visible instead of silent.
+if exist "%WinDir%\System32\wevtutil.exe" (wevtutil qe Application /c:20 /f:text /q:"*[System[Provider[@Name='Microsoft-Windows-SideBySide'] and (EventID=33 or EventID=59)]]" >> "%LOG%" 2>&1) else (echo wevtutil.exe: ABSENT -- SideBySide event export skipped >> "%LOG%")
+echo [END sidebyside-events] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
 rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main
