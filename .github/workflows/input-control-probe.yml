@@ -8,6 +8,12 @@ name: Input control probe (stock WinPE)
 # probe never ships a Release.
 on:
   workflow_dispatch:
+  # workflow_dispatch via API/CLI only resolves workflow files that exist
+  # on the default branch; this file is branch-only by design (never merged
+  # to main), so a push to this branch is the dispatch mechanism. The push
+  # trigger is scoped to this exact branch and nothing else.
+  push:
+    branches: [bisect/input-control-probe]
 
 permissions:
   contents: read
