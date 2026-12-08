@@ -42,22 +42,28 @@ echo --- 3 HID and USB Enum --- >> "%LOG%"
 echo [BEGIN hid-usb-enum] >> "%LOG%"
 reg query "%CS%\Enum\HID" /s >> "%LOG%" 2>&1
 reg query "%CS%\Enum\USB" /s >> "%LOG%" 2>&1
-reg query "%CS%\Enum\USB" /s 2>&1 | findstr /I "VID_0627" >> "%LOG%" 2>&1
+reg query "%CS%\Enum\USB" /s 2>&1 | find /I "VID_0627" >> "%LOG%" 2>&1
 echo [END hid-usb-enum] >> "%LOG%"
 echo --- 4 input service states (STATE lines only; screen pages are 12 lines) --- >> "%LOG%"
 echo [BEGIN service-states] >> "%LOG%"
 echo i8042prt: >> "%LOG%"
-sc query i8042prt 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+sc query i8042prt 2>&1 | find /I "STATE" >> "%LOG%" 2>&1
+sc query i8042prt 2>&1 | find /I "FAILED" >> "%LOG%" 2>&1
 echo kbdclass: >> "%LOG%"
-sc query kbdclass 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+sc query kbdclass 2>&1 | find /I "STATE" >> "%LOG%" 2>&1
+sc query kbdclass 2>&1 | find /I "FAILED" >> "%LOG%" 2>&1
 echo mouclass: >> "%LOG%"
-sc query mouclass 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+sc query mouclass 2>&1 | find /I "STATE" >> "%LOG%" 2>&1
+sc query mouclass 2>&1 | find /I "FAILED" >> "%LOG%" 2>&1
 echo HidUsb: >> "%LOG%"
-sc query HidUsb 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+sc query HidUsb 2>&1 | find /I "STATE" >> "%LOG%" 2>&1
+sc query HidUsb 2>&1 | find /I "FAILED" >> "%LOG%" 2>&1
 echo kbdhid: >> "%LOG%"
-sc query kbdhid 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+sc query kbdhid 2>&1 | find /I "STATE" >> "%LOG%" 2>&1
+sc query kbdhid 2>&1 | find /I "FAILED" >> "%LOG%" 2>&1
 echo mouhid: >> "%LOG%"
-sc query mouhid 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+sc query mouhid 2>&1 | find /I "STATE" >> "%LOG%" 2>&1
+sc query mouhid 2>&1 | find /I "FAILED" >> "%LOG%" 2>&1
 echo [END service-states] >> "%LOG%"
 echo --- 5 service Enum subkeys, Count is started instances --- >> "%LOG%"
 echo [BEGIN service-enum-keys] >> "%LOG%"
@@ -84,9 +90,16 @@ if %SKIP% lss 0 set SKIP=0
 if exist "%DEVLOG%" (
   echo setupapi.dev.log lines: %DEVCOUNT% >> "%LOG%"
   echo --- setupapi.dev.log filtered i8042 kbdclass mouclass hidusb hidclass PNP0303 PNP0F03 VID_0627 --- >> "%LOG%"
-  findstr /I "i8042 kbdclass mouclass hidusb hidclass PNP0303 PNP0F03 VID_0627" "%DEVLOG%" >> "%LOG%" 2>&1
+  find /I "i8042" "%DEVLOG%" >> "%LOG%" 2>&1
+  find /I "kbdclass" "%DEVLOG%" >> "%LOG%" 2>&1
+  find /I "mouclass" "%DEVLOG%" >> "%LOG%" 2>&1
+  find /I "hidusb" "%DEVLOG%" >> "%LOG%" 2>&1
+  find /I "hidclass" "%DEVLOG%" >> "%LOG%" 2>&1
+  find /I "PNP0303" "%DEVLOG%" >> "%LOG%" 2>&1
+  find /I "PNP0F03" "%DEVLOG%" >> "%LOG%" 2>&1
+  find /I "VID_0627" "%DEVLOG%" >> "%LOG%" 2>&1
   echo --- setupapi.dev.log error marker lines --- >> "%LOG%"
-  findstr /C:"!!!" "%DEVLOG%" >> "%LOG%" 2>&1
+  find "!!!" "%DEVLOG%" >> "%LOG%" 2>&1
   echo --- setupapi.dev.log tail 40 lines --- >> "%LOG%"
   if %SKIP%==0 (type "%DEVLOG%" >> "%LOG%" 2>&1) else (more +%SKIP% "%DEVLOG%" >> "%LOG%" 2>&1)
 )
@@ -95,7 +108,8 @@ echo --- 8 Serial runtime state + PNP0501 (COM1 may be dead in WinPE) --- >> "%L
 echo [BEGIN serial-state] >> "%LOG%"
 mode COM1 >> "%LOG%" 2>&1
 echo Serial: >> "%LOG%"
-sc query Serial 2>&1 | findstr /I "STATE FAILED" >> "%LOG%" 2>&1
+sc query Serial 2>&1 | find /I "STATE" >> "%LOG%" 2>&1
+sc query Serial 2>&1 | find /I "FAILED" >> "%LOG%" 2>&1
 reg query "%CS%\Services\Serial\Enum" >> "%LOG%" 2>&1
 reg query "%CS%\Enum\ACPI\PNP0501" /s >> "%LOG%" 2>&1
 echo [END serial-state] >> "%LOG%"
