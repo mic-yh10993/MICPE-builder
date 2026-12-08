@@ -38,7 +38,7 @@ $EnableDwm = -not $DisableDwm
 # AudioEngine APO, MMDevices, WOW6432Node CLSID/WCN) are now -Critical
 # with post-copy readback in config/Edit-MICPEHives.ps1 and still land in
 # this round (Edit-MICPEHives.ps1 has no reference to this flag).
-$script:DiagSkipWow64 = $true
+$script:DiagSkipWow64 = $false
 $root = $PSScriptRoot
 $config = Join-Path $root 'config'
 $out = if ($OutDir) { $OutDir } else { Join-Path $root 'out' }
