@@ -20,11 +20,16 @@ rem config/input-probe-show.cmd (started from prep.cmd, 75s delay, 12
 rem lines/page, 25s/page) and screenshotted + OCRed by qemu_verify.py.
 rem Section 4 keeps STATE lines only (screen pages are 12 lines); section 8
 rem is new (Serial runtime state + PNP0501, the COM1-vs-probe distinction).
-rem bisect/input-control-probe adds section 0 (where sc/reg/find tool
-rem presence -- run 107 left "sc returns nothing" ambiguous) and section 9
+rem bisect/input-control-probe adds section 0 (tool presence) and section 9
 rem (HKLM\SYSTEM\Select + Services\ACPI / Services\pci Start + Enum
 rem top-level list, no /s), plus an Enum /s appendix after [END input-probe]
 rem for the serial channel. Existing sections 1-8 semantics unchanged.
+rem Run 108 correction: section 0 first used `where`, but where.exe is
+rem absent from this WinPE (all three calls printed "'where' 不是内部或外部
+rem 命令"), so section 0 now uses `if exist` file checks instead; section 4
+rem gains one UNFILTERED `sc query i8042prt` because the STATE/FAILED
+rem filters came back blank in run 108 and the raw output is needed to tell
+rem "sc.exe absent" from "SCM has no such service".
 setlocal
 set "LOG=%WinDir%\Temp\input-probe.log"
 set "CS=HKLM\SYSTEM\CurrentControlSet"
@@ -33,11 +38,15 @@ echo PROBE-MARKER > COM1
 mode COM1: BAUD=115200 PARITY=n DATA=8 STOP=1 >nul 2>&1
 echo [BEGIN input-probe] %DATE% %TIME% > "%LOG%"
 echo WinDir=%WinDir% >> "%LOG%"
-echo --- 0 tool presence (where sc/reg/find; NO findstr, this PE has none) --- >> "%LOG%"
+echo --- 0 tool presence (if exist; where.exe is absent in this PE, run 108) --- >> "%LOG%"
 echo [BEGIN tools] >> "%LOG%"
-where sc >> "%LOG%" 2>&1
-where reg >> "%LOG%" 2>&1
-where find >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\sc.exe" (echo sc.exe: PRESENT) else (echo sc.exe: ABSENT) >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\reg.exe" (echo reg.exe: PRESENT) else (echo reg.exe: ABSENT) >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\find.exe" (echo find.exe: PRESENT) else (echo find.exe: ABSENT) >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\where.exe" (echo where.exe: PRESENT) else (echo where.exe: ABSENT) >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\mode.com" (echo mode.com: PRESENT) else (echo mode.com: ABSENT) >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\more.com" (echo more.com: PRESENT) else (echo more.com: ABSENT) >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ctfmon.exe" (echo ctfmon.exe: PRESENT) else (echo ctfmon.exe: ABSENT) >> "%LOG%" 2>&1
 echo [END tools] >> "%LOG%"
 echo --- 1 ACPI Enum top level --- >> "%LOG%"
 echo [BEGIN acpi-enum] >> "%LOG%"
@@ -75,6 +84,8 @@ sc query kbdhid 2>&1 | find /I "FAILED" >> "%LOG%" 2>&1
 echo mouhid: >> "%LOG%"
 sc query mouhid 2>&1 | find /I "STATE" >> "%LOG%" 2>&1
 sc query mouhid 2>&1 | find /I "FAILED" >> "%LOG%" 2>&1
+echo --- raw sc query, unfiltered (run 108: STATE/FAILED filters came back blank) --- >> "%LOG%"
+sc query i8042prt >> "%LOG%" 2>&1
 echo [END service-states] >> "%LOG%"
 echo --- 5 service Enum subkeys, Count is started instances --- >> "%LOG%"
 echo [BEGIN service-enum-keys] >> "%LOG%"
