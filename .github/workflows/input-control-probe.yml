@@ -171,7 +171,7 @@ jobs:
               $script:log += "--- stock $f ---"
               $script:log += (Get-Content -LiteralPath "control\stock-check\$f" -Raw)
             } else {
-              Log "stock $f: NOT PRESENT in stock boot.wim (nothing to overwrite)"
+              Log "stock ${f}: NOT PRESENT in stock boot.wim (nothing to overwrite)"
             }
           }
           # 2. Export stock index 1 (WinPE) untouched, same flags as Build-MICPE.ps1.
