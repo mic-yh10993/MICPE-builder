@@ -18,22 +18,27 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $EnableDwm = -not $DisableDwm
-# WOW64 files are RE-ENABLED (user decision 2026-12-08 06:43 CST:
-# "补 WOW64 注册表再试" -- file side + registry side together, not one
-# side only). This supersedes the run-47 exclusion below: run 47 (head
-# 0324ed4) proved by single-variable bisect against run 44 that skipping
-# the WOW64 file list (SysWOW64 32-bit DLLs + wow64.dll/wow64cpu.dll/
-# wow64win.dll in System32 + WinSxS x86 comctl32) made the 0xC000021A
-# BSOD that killed runs 39-44 disappear on both UEFI and BIOS. The precise
-# in-kernel mechanism (which WOW64 file, or which missing registry key it
-# trips over) was never proven. The user's decision is to complement the
-# missing half instead: the registry copies that run 47810870672 lost to
-# CreateSubKey denials (DriverDatabase, CTF\Modern, AudioEngine APO,
-# MMDevices, WOW6432Node CLSID/WCN) are now -Critical with post-copy
-# readback in config/Edit-MICPEHives.ps1, so files and registry land
-# together. If this still BSODs 0xC000021A, report it as-is -- do NOT
-# silently re-exclude the WOW64 files again.
-$script:DiagSkipWow64 = $false
+# BISECT CONTROL ROUND (follow-up to run 51, head 21abdf5): WOW64 files
+# are EXCLUDED again, registry supplement RETAINED. Run 51 changed two
+# things at once vs run 50 -- re-enabled WOW64 files (this flag) + hard-fail
+# registry readback for 6 critical trees (config/Edit-MICPEHives.ps1,
+# -Critical) -- and BSODed 0xC000021A on BIOS frame 5. This round isolates
+# "files vs registry": with the files skipped and the 6 -Critical registry
+# trees still landing, a repeat 0xC000021A blames the registry supplement
+# (or another run-51 change), while a clean boot to desktop blames the
+# WOW64 files and file-by-file bisect can start. This does NOT revoke the
+# user decision 2026-12-08 06:43 CST ("补 WOW64 注册表再试"); it is a
+# diagnostic round only -- do NOT treat the exclusion as permanent, and
+# report the verdict as-is. Background: run 47 (head 0324ed4) proved by
+# single-variable bisect against run 44 that skipping the WOW64 file list
+# (SysWOW64 32-bit DLLs + wow64.dll/wow64cpu.dll/wow64win.dll in System32
+# + WinSxS x86 comctl32) made the 0xC000021A BSOD that killed runs 39-44
+# disappear on both UEFI and BIOS. The registry copies that run
+# 47810870672 lost to CreateSubKey denials (DriverDatabase, CTF\Modern,
+# AudioEngine APO, MMDevices, WOW6432Node CLSID/WCN) are now -Critical
+# with post-copy readback in config/Edit-MICPEHives.ps1 and still land in
+# this round (Edit-MICPEHives.ps1 has no reference to this flag).
+$script:DiagSkipWow64 = $true
 $root = $PSScriptRoot
 $config = Join-Path $root 'config'
 $out = if ($OutDir) { $OutDir } else { Join-Path $root 'out' }
