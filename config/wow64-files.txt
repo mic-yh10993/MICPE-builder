@@ -47,7 +47,6 @@
 /Windows/SysWOW64/shell32.dll
 /Windows/SysWOW64/shlwapi.dll
 /Windows/SysWOW64/shcore.dll
-/Windows/SysWOW64/comdlg32.dll
 /Windows/SysWOW64/comctl32.dll
 /Windows/SysWOW64/sxs.dll
 /Windows/SysWOW64/propSys.dll
@@ -99,7 +98,6 @@
 /Windows/SysWOW64/mapi32.dll
 /Windows/SysWOW64/winmm.dll
 /Windows/SysWOW64/winmmbase.dll
-/Windows/SysWOW64/gdiplus.dll
 /Windows/SysWOW64/mscms.dll
 /Windows/SysWOW64/d2d1.dll
 /Windows/SysWOW64/d3d11.dll
