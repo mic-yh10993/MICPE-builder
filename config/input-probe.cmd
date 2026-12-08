@@ -20,6 +20,11 @@ rem config/input-probe-show.cmd (started from prep.cmd, 75s delay, 12
 rem lines/page, 25s/page) and screenshotted + OCRed by qemu_verify.py.
 rem Section 4 keeps STATE lines only (screen pages are 12 lines); section 8
 rem is new (Serial runtime state + PNP0501, the COM1-vs-probe distinction).
+rem bisect/input-control-probe adds section 0 (where sc/reg/find tool
+rem presence -- run 107 left "sc returns nothing" ambiguous) and section 9
+rem (HKLM\SYSTEM\Select + Services\ACPI / Services\pci Start + Enum
+rem top-level list, no /s), plus an Enum /s appendix after [END input-probe]
+rem for the serial channel. Existing sections 1-8 semantics unchanged.
 setlocal
 set "LOG=%WinDir%\Temp\input-probe.log"
 set "CS=HKLM\SYSTEM\CurrentControlSet"
@@ -28,6 +33,12 @@ echo PROBE-MARKER > COM1
 mode COM1: BAUD=115200 PARITY=n DATA=8 STOP=1 >nul 2>&1
 echo [BEGIN input-probe] %DATE% %TIME% > "%LOG%"
 echo WinDir=%WinDir% >> "%LOG%"
+echo --- 0 tool presence (where sc/reg/find; NO findstr, this PE has none) --- >> "%LOG%"
+echo [BEGIN tools] >> "%LOG%"
+where sc >> "%LOG%" 2>&1
+where reg >> "%LOG%" 2>&1
+where find >> "%LOG%" 2>&1
+echo [END tools] >> "%LOG%"
 echo --- 1 ACPI Enum top level --- >> "%LOG%"
 echo [BEGIN acpi-enum] >> "%LOG%"
 reg query "%CS%\Enum\ACPI" >> "%LOG%" 2>&1
@@ -113,7 +124,24 @@ sc query Serial 2>&1 | find /I "FAILED" >> "%LOG%" 2>&1
 reg query "%CS%\Services\Serial\Enum" >> "%LOG%" 2>&1
 reg query "%CS%\Enum\ACPI\PNP0501" /s >> "%LOG%" 2>&1
 echo [END serial-state] >> "%LOG%"
+echo --- 9 Select + ACPI/pci Start + Enum top-level list --- >> "%LOG%"
+echo [BEGIN select-services-enumtop] >> "%LOG%"
+reg query HKLM\SYSTEM\Select >> "%LOG%" 2>&1
+reg query "%CS%\Services\ACPI" /v Start >> "%LOG%" 2>&1
+reg query "%CS%\Services\pci" /v Start >> "%LOG%" 2>&1
+reg query "%CS%\Enum" >> "%LOG%" 2>&1
+echo [END select-services-enumtop] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
+rem Appendix: full Enum tree goes to the SERIAL channel only in spirit --
+rem it is appended AFTER [END input-probe] so the screen pager shows the
+rem 10 diagnostic sections first; the pager still pages the appendix, but
+rem on a dead-Enum image it is only error lines, and on a live-Enum image
+rem the key sections are already on screen before the appendix pages.
+rem The whole file (sections + appendix) is typed to COM1 below.
+echo --- Appendix full Enum tree (serial channel; screen pager tails it) --- >> "%LOG%"
+echo [BEGIN enum-full-tree] >> "%LOG%"
+reg query "%CS%\Enum" /s >> "%LOG%" 2>&1
+echo [END enum-full-tree] >> "%LOG%"
 type "%LOG%" > COM1
 echo COM1 type errorlevel=%errorlevel% >> "%LOG%"
 ping -n 11 127.0.0.1 >nul 2>&1

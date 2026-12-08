@@ -1,0 +1,276 @@
+name: Input control probe (stock WinPE)
+
+# DIAGNOSTIC ONLY, bisect/input-control-probe. Stock WinPE control arm for
+# the input-enumeration question: the same extended input probe that runs
+# on MICPE, injected into the untouched stock boot.wim (only 4 files
+# added: winpeshl.ini, prep.cmd, input-probe.cmd, input-probe-show.cmd).
+# No drivers, no hive edits, no MICPE-Shell. No publish job: a control
+# probe never ships a Release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-control:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download wimlib (official upstream, pinned)
+        shell: pwsh
+        run: |
+          # wimlib 1.14.5 (2026-01-29) direct from the author: wimlib.net.
+          # Upstream publishes no hash for the zip, so the SHA256 below is
+          # the hash of the file wimlib.net served (verified 2026-12-07,
+          # size 778747 bytes); CI re-verifies it on every run. The zip
+          # contains wimlib-imagex.exe + libwim-15.dll (the exe needs the
+          # DLL next to it); no install step, just extract.
+          $zip = 'wimlib-1.14.5-windows-x86_64-bin.zip'
+          $sha = '2f446d6fa3866582175f1a22a7be198eeee0aec7aba5b4e04ad25c99eae2d265'
+          Invoke-WebRequest -Uri "https://wimlib.net/downloads/$zip" -OutFile $zip
+          $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $size = (Get-Item $zip).Length
+          Write-Host "wimlib zip sha256=$h size=$size"
+          if ($h -ne $sha) { throw "wimlib zip SHA256 mismatch: $h vs $sha" }
+          if ($size -ne 778747) { throw "wimlib zip size mismatch: $size vs 778747" }
+          New-Item -ItemType Directory -Force wimlib | Out-Null
+          Expand-Archive -LiteralPath $zip -DestinationPath wimlib -Force
+          $exe = Get-ChildItem wimlib -Recurse -Filter 'wimlib-imagex.exe' -File | Select-Object -First 1
+          if (-not $exe) { throw 'wimlib-imagex.exe not found in official wimlib zip' }
+          $dll = Join-Path $exe.DirectoryName 'libwim-15.dll'
+          if (-not (Test-Path $dll)) { throw 'libwim-15.dll not found next to wimlib-imagex.exe in official wimlib zip' }
+          Write-Host "wimlib 1.14.5: $($exe.FullName) + libwim-15.dll"
+          "WIMLIB_DIR=$($exe.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Install Windows ADK Deployment Tools (oscdimg)
+        shell: pwsh
+        run: |
+          # oscdimg.exe is a Microsoft ADK tool; it is never vendored or
+          # taken from a third-party bundle. ADK 10.1.26100.9457 (September
+          # 2026) via the download link on Microsoft Learn "Download and
+          # Install the Windows ADK" (go.microsoft.com/fwlink/?linkid=2289980).
+          # Only the Deployment Tools feature is installed (no WinPE add-on
+          # needed: we only need oscdimg for ISO generation).
+          # Run 30/31 lesson: adksetup.exe exits 1001 in ~4 seconds. Two
+          # leads, both checked in this step: (a) another CI project found
+          # the runner image already ships ADK 10.1.26100 Deployment Tools
+          # and adksetup refuses beside it (exit 1001); (b) the ADKSetup
+          # command-line doc says installing to a path that does not match
+          # a previous ADK install path errors out. So: search the whole
+          # runner for oscdimg + previous-ADK registry evidence FIRST, and
+          # install to the DEFAULT path (no /installpath) if nothing is found.
+          $found = $null
+          $cmd = (Get-Command oscdimg -ErrorAction SilentlyContinue).Source
+          if ($cmd) { $found = $cmd }
+          if (-not $found) {
+            foreach ($root in @('C:\Program Files (x86)\Windows Kits', 'C:\Program Files\Windows Kits')) {
+              if (Test-Path $root) {
+                $hit = Get-ChildItem -Path $root -Recurse -Filter 'oscdimg.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($hit) { $found = $hit.FullName; break }
+              }
+            }
+          }
+          if ($found) {
+            Write-Host "oscdimg already on runner, install skipped: $found"
+            "OSCDIMG_EXE=$found" | Out-File -FilePath $env:GITHUB_ENV -Append
+            return
+          }
+          Write-Host 'No oscdimg anywhere on runner; checking for a previous ADK install (registry)'
+          foreach ($key in @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots', 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots')) {
+            if (Test-Path $key) { Get-ItemProperty $key -ErrorAction SilentlyContinue | Format-List | Out-String | Write-Host }
+          }
+          Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+            ForEach-Object { $n = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName; if ($n -match 'Assessment|Deployment Tools') { Write-Host "Uninstall entry: $n" } }
+          Get-ChildItem 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+            ForEach-Object { $n = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DisplayName; if ($n -match 'Assessment|Deployment Tools') { Write-Host "Uninstall entry (WOW): $n" } }
+          Write-Host 'Installing ADK Deployment Tools to the DEFAULT path (no /installpath)'
+          $t0 = Get-Date
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/?linkid=2289980' -OutFile adksetup.exe
+          $stubSize = (Get-Item adksetup.exe).Length
+          Write-Host "adksetup.exe downloaded: $stubSize bytes"
+          if ($stubSize -lt 100000) { throw "adksetup.exe download looks wrong ($stubSize bytes, expected the ~2 MB stub)" }
+          $proc = Start-Process -FilePath .\adksetup.exe -ArgumentList '/quiet', '/features', 'OptionId.DeploymentTools' -Wait -PassThru
+          Write-Host "adksetup.exe exit code $($proc.ExitCode) after $([math]::Round(((Get-Date) - $t0).TotalMinutes, 1)) minutes"
+          if ($proc.ExitCode -notin @(0, 3010)) {
+            Write-Host '--- ADK failure diagnostics ---'
+            if (Test-Path "$env:TEMP\adk") { Get-ChildItem "$env:TEMP\adk" -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEMP\adk: $($_.FullName)" } }
+            Get-ChildItem $env:TEMP -Filter '*.log' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $t0 } | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object { Write-Host "=== $($_.FullName) ==="; Get-Content -LiteralPath $_.FullName -Tail 40 -ErrorAction SilentlyContinue }
+            throw "adksetup.exe failed with exit code $($proc.ExitCode)"
+          }
+          $candidates = @(
+            'C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe',
+            'C:\ADK\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe'
+          )
+          $oscdimg = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $oscdimg) { throw "oscdimg.exe not found after ADK install (checked: $($candidates -join '; '))" }
+          Write-Host "oscdimg: $oscdimg"
+          "OSCDIMG_EXE=$oscdimg" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Download Win11 23H2 r3 base (boot.wim + install.wim + ISO media)
+        shell: pwsh
+        run: |
+          $tag = 'win11-23h2-22631.2428-zh-cn-professional-20261204-r3'
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/mic-yh10993/Win11-23H2-Image/releases/tags/$tag" -Headers @{ 'User-Agent' = 'MICPE-builder' }
+          New-Item -ItemType Directory -Force base | Out-Null
+          $names = @('boot.wim','install.wim.001','install.wim.002','install.wim.003','win11-23h2-22631.2428-zh-cn-professional.iso.001','win11-23h2-22631.2428-zh-cn-professional.iso.002','win11-23h2-22631.2428-zh-cn-professional.iso.003','win11-23h2-22631.2428-zh-cn-professional.iso.004','checksums.sha256')
+          $jobs = foreach ($name in $names) {
+            $a = $rel.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
+            Start-Job -ScriptBlock { param($url, $out) Invoke-WebRequest -Uri $url -OutFile $out } -ArgumentList $a.browser_download_url, "base/$name"
+          }
+          $jobs | Wait-Job | Out-Null
+          foreach ($j in $jobs) { if ($j.State -ne 'Completed') { throw "base download job failed: $($j.State)" } }
+          foreach ($name in $names) { if (-not (Test-Path "base/$name")) { throw "base asset missing after download: $name" } }
+          cmd /c copy /b base\install.wim.001+base\install.wim.002+base\install.wim.003 base\install.wim | Out-Null
+          cmd /c copy /b base\win11-23h2-22631.2428-zh-cn-professional.iso.001+base\win11-23h2-22631.2428-zh-cn-professional.iso.002+base\win11-23h2-22631.2428-zh-cn-professional.iso.003+base\win11-23h2-22631.2428-zh-cn-professional.iso.004 base\win11.iso | Out-Null
+          $ih = (Get-FileHash base\install.wim -Algorithm SHA256).Hash.ToLowerInvariant()
+          $xh = (Get-FileHash base\win11.iso -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "install.wim sha256=$ih"
+          Write-Host "win11.iso sha256=$xh"
+          if ($ih -ne '3d0723a105066b91c4a5a1c2efda979a220659794b888a47d64a5ce1a9304972') { throw 'install.wim merged hash mismatch' }
+          if ($xh -ne '47e736bdefe9fbe8fa28f985d790ecadc57dee6a0776c85f23ef67677ecce4d6') { throw 'win11.iso merged hash mismatch' }
+          New-Item -ItemType Directory -Force media | Out-Null
+          7z x base\win11.iso -omedia boot efi bootmgr bootmgr.efi -y | Out-Null
+
+      - name: Build control image (stock boot.wim + 4 probe files only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $wimlib = Join-Path $env:WIMLIB_DIR 'wimlib-imagex.exe'
+          New-Item -ItemType Directory -Force control, control\stock-check | Out-Null
+          $log = @()
+          function Log($s) { $s | Write-Host; $script:log += $s }
+          Log '=== control probe build ==='
+          Log "base boot.wim: $((Get-Item base\boot.wim).Length) bytes sha256=$((Get-FileHash base\boot.wim -Algorithm SHA256).Hash.ToLowerInvariant())"
+          # 1. Inspect the stock boot.wim BEFORE touching it: what startup
+          # files does it ship (winpeshl.ini / startnet.cmd), and are the
+          # probe's tools present (ctfmon/sc/reg/find/mode/more)?
+          $dirOut = & $wimlib dir base\boot.wim 1
+          $dirOut | Set-Content -LiteralPath control\stock-dir.txt -Encoding ASCII
+          foreach ($probe in @('\Windows\System32\winpeshl.ini', '\Windows\System32\startnet.cmd', '\Windows\System32\prep.cmd', '\Windows\System32\input-probe.cmd', '\Windows\System32\ctfmon.exe', '\Windows\System32\sc.exe', '\Windows\System32\reg.exe', '\Windows\System32\find.exe', '\Windows\System32\mode.com', '\Windows\System32\more.com', '\Windows\System32\wpeinit.exe', '\Windows\System32\cmd.exe')) {
+            $hit = $dirOut | Select-String -SimpleMatch $probe
+            if ($hit) { Log "stock boot.wim HAS $probe" } else { Log "stock boot.wim LACKS $probe" }
+          }
+          # Extract and print the stock startup files verbatim, so the
+          # receipt can state what was overwritten.
+          foreach ($f in @('winpeshl.ini', 'startnet.cmd')) {
+            $wimPath = "\Windows\System32\$f"
+            $present = $dirOut | Select-String -SimpleMatch $wimPath
+            if ($present) {
+              & $wimlib extract base\boot.wim 1 --dest-dir=control\stock-check --no-acls $wimPath
+              Log "--- stock $f (verbatim) ---"
+              Get-Content -LiteralPath "control\stock-check\$f" -Raw | Write-Host
+              $script:log += "--- stock $f ---"
+              $script:log += (Get-Content -LiteralPath "control\stock-check\$f" -Raw)
+            } else {
+              Log "stock $f: NOT PRESENT in stock boot.wim (nothing to overwrite)"
+            }
+          }
+          # 2. Export stock index 1 (WinPE) untouched, same flags as Build-MICPE.ps1.
+          & $wimlib export base\boot.wim 1 control\boot.wim 'control' 'stock WinPE + input probe (control)' --boot --compress=LZX --check --quiet
+          if ($LASTEXITCODE -ne 0) { throw "wimlib export failed with exit code $LASTEXITCODE" }
+          Log 'wimlib export done'
+          # 3. Inject exactly 4 files. Delete first where the stock image
+          # already has the path, so add never collides.
+          $cmds = @()
+          $pairs = @(
+            @('config\control-winpeshl.ini', '\Windows\System32\winpeshl.ini'),
+            @('config\control-prep.cmd', '\Windows\System32\prep.cmd'),
+            @('config\input-probe.cmd', '\Windows\System32\input-probe.cmd'),
+            @('config\input-probe-show.cmd', '\Windows\System32\input-probe-show.cmd')
+          )
+          foreach ($pair in $pairs) {
+            $dst = $pair[1]
+            if ($dirOut | Select-String -SimpleMatch $dst) { $cmds += "delete --force $dst" }
+            $cmds += ('add --no-acls "{0}" {1}' -f $pair[0], $dst)
+            Log "inject: $($pair[0]) -> $dst"
+          }
+          $cmds | & $wimlib update control\boot.wim 1 --rebuild --check --quiet
+          if ($LASTEXITCODE -ne 0) { throw "wimlib update failed with exit code $LASTEXITCODE" }
+          & $wimlib verify control\boot.wim --quiet
+          if ($LASTEXITCODE -ne 0) { throw "wimlib verify failed with exit code $LASTEXITCODE" }
+          $final = & $wimlib dir control\boot.wim 1
+          foreach ($pair in $pairs) {
+            if (-not ($final | Select-String -SimpleMatch $pair[1])) { throw "control boot.wim assertion failed, missing: $($pair[1])" }
+          }
+          Log 'control boot.wim file assertions passed (4 injected files present)'
+          # 4. ISO with the SAME oscdimg parameters as Build-MICPE.ps1
+          # (incl. the -lMICPE volume label), so the boot chain is not a variable.
+          $isoTree = 'control-iso-tree'
+          New-Item -ItemType Directory -Force $isoTree | Out-Null
+          foreach ($file in @('boot', 'efi', 'bootmgr', 'bootmgr.efi')) {
+            Copy-Item -LiteralPath (Join-Path media $file) -Destination $isoTree -Recurse
+          }
+          New-Item -ItemType Directory -Force "$isoTree\sources" | Out-Null
+          Copy-Item -LiteralPath control\boot.wim -Destination "$isoTree\sources\boot.wim" -Force
+          $legacy = Join-Path $isoTree 'boot\etfsboot.com'
+          $uefi = Join-Path $isoTree 'efi\microsoft\boot\efisys_noprompt.bin'
+          & $env:OSCDIMG_EXE "-bootdata:2#p0,e,b$legacy#pEF,e,b$uefi" '-h' '-lMICPE' '-m' '-u2' '-udfver102' $isoTree control\control.iso
+          if ($LASTEXITCODE -ne 0) { throw "oscdimg failed with exit code $LASTEXITCODE" }
+          foreach ($f in @('boot\etfsboot.com', 'efi\microsoft\boot\efisys_noprompt.bin', 'sources\boot.wim', 'bootmgr', 'bootmgr.efi')) {
+            if (-not (Test-Path (Join-Path $isoTree $f))) { throw "ISO tree assertion failed, missing: $f" }
+          }
+          Log 'ISO tree assertions passed'
+          $sums = @()
+          foreach ($f in @('control\control.iso', 'control\boot.wim')) {
+            $sums += '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path -Leaf $f)
+          }
+          $sums | Set-Content -LiteralPath control\SHA256SUMS.txt -Encoding ASCII
+          Log "control boot.wim: $((Get-Item control\boot.wim).Length) bytes"
+          Log "control.iso: $((Get-Item control\control.iso).Length) bytes"
+          $log | Set-Content -LiteralPath control\control-build.log -Encoding UTF8
+
+      - name: Upload control image
+        uses: actions/upload-artifact@v4
+        with:
+          name: control-image-${{ github.run_number }}
+          path: |
+            control/control.iso
+            control/boot.wim
+            control/control-build.log
+            control/SHA256SUMS.txt
+            control/stock-dir.txt
+            control/stock-check/**
+          if-no-files-found: error
+
+  qemu-verify:
+    needs: build-control
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download control image
+        uses: actions/download-artifact@v4
+        with:
+          name: control-image-${{ github.run_number }}
+          path: image
+
+      - name: Install QEMU and OVMF
+        run: |
+          sudo apt-get update
+          # tesseract + chi_sim data + Pillow: the content gates in
+          # scripts/qemu_verify.py OCR the IME/Office/sndvol screenshots.
+          sudo apt-get install -y qemu-system-x86 ovmf python3 tesseract-ocr tesseract-ocr-chi-sim python3-pil
+          qemu-system-x86_64 --version
+          tesseract --list-langs
+          ls -l /dev/kvm || echo "no /dev/kvm; TCG will be used"
+
+      - name: QEMU boot screenshot verification
+        timeout-minutes: 40
+        run: |
+          # Expected to FAIL (exit 1): stock WinPE has no shell desktop,
+          # so qemu_verify.py hits the 12-minute per-attempt timeout on
+          # both arms. The evidence is the frame-*.png series (the
+          # probe-show pager console) plus serial.log, not the exit code.
+          python3 scripts/qemu_verify.py --iso image/control.iso --outdir qemu-verify --timeout-minutes 25
+
+      - name: Upload QEMU verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-verify-${{ github.run_number }}
+          path: qemu-verify/**
+          if-no-files-found: warn

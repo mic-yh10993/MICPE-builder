@@ -51,7 +51,7 @@ for /f "delims=" %%L in ('type "%LOG%"') do (
 echo === PROBE-END ===
 ping -n 31 127.0.0.1 >nul 2>&1
 endlocal
-exit /b 0
+exit
 
 :maybe_break
 set /a R=COUNT %% 20
