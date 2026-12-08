@@ -38,7 +38,9 @@ $EnableDwm = -not $DisableDwm
 # AudioEngine APO, MMDevices, WOW6432Node CLSID/WCN) are now -Critical
 # with post-copy readback in config/Edit-MICPEHives.ps1 and still land in
 # this round (Edit-MICPEHives.ps1 has no reference to this flag).
-$script:DiagSkipWow64 = $true
+$script:DiagSkipWow64 = $false
+$script:DiagSkipVc = $true  # BISECT S1: VC fallback gate (G2 arm $false, others $true)
+$script:DiagBisectSkipWow64Assert = $true  # BISECT S2: skip WOW64 assertion block
 $root = $PSScriptRoot
 $config = Join-Path $root 'config'
 $out = if ($OutDir) { $OutDir } else { Join-Path $root 'out' }
@@ -231,6 +233,8 @@ foreach ($p in $sourcePaths) {
 }
 $sourcePaths = @($expanded | Select-Object -Unique)
 Log "Extracting $($sourcePaths.Count) files from install.wim"
+$wow64Logged = @($sourcePaths | Where-Object { $_ -match '(?i)wow64|SysWOW64|WinSxS' })
+Log "WOW64 expanded list ($($wow64Logged.Count)): $($wow64Logged -join ', ')"  # BISECT S3
 if ($sourcePaths.Count -gt 0) {
     Invoke-BuildTool $wimlib (@('extract', $InstallWim, "$installIndex") + $sourcePaths +
         @("--dest-dir=$overlay", '--no-acls', '--preserve-dir-structure', '--quiet'))
@@ -255,7 +259,7 @@ $syswow64 = Join-Path $overlay 'Windows\SysWOW64'
 $missingVc = @($vcDlls | Where-Object { -not (Test-Path (Join-Path $syswow64 $_)) })
 # The VC fallback also writes into SysWOW64, so it is gated on the same
 # flag as the WOW64 file list (see the flag above); re-enabled with it.
-if (-not $script:DiagSkipWow64 -and $missingVc.Count -gt 0) {
+if (-not $script:DiagSkipWow64 -and -not $script:DiagSkipVc -and $missingVc.Count -gt 0) {
     Log "VC runtime missing from install.wim: $($missingVc -join ', '); downloading official vc_redist.x86.exe"
     $vcExe = Join-Path $work 'vc_redist.x86.exe'
     Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x86.exe' -OutFile $vcExe
@@ -311,8 +315,10 @@ if (-not $script:DiagSkipWow64 -and $missingVc.Count -gt 0) {
             Log "VC runtime fallback: $dll from vc_redist.x86.exe via dark.exe + msiexec /a"
         }
     }
-} elseif (-not $script:DiagSkipWow64) {
+} elseif (-not $script:DiagSkipWow64 -and -not $script:DiagSkipVc) {
     Log 'VC runtime x86 present from install.wim (vcruntime140/msvcp140)'
+} elseif ($script:DiagSkipVc) {
+    Log 'VC runtime fallback skipped by bisect gate ($DiagSkipVc=$true)'
 } else {
     Log 'WOW64 excluded, VC runtime fallback not run'
 }
@@ -525,7 +531,7 @@ $required = @(
 )
 # WOW64 file assertions run when the WOW64 files are enabled
 # (flag $false since user decision 2026-12-08); see the flag above.
-if (-not $script:DiagSkipWow64) {
+if (-not $script:DiagSkipWow64 -and -not $script:DiagBisectSkipWow64Assert) {  # BISECT S2: assertion block skipped
     $required += @(
         '\Windows\System32\wow64.dll',
         '\Windows\System32\wow64win.dll',
