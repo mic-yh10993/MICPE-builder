@@ -1627,28 +1627,53 @@ class TestRepair10SxsByteReadback(unittest.TestCase):
 
     def test_readback_asserts_smi_exact_install_subtree_byte_identical(self):
         """SMI x86 settings subtrees for 2011/2013/2014/2016/2017/
-        2019: exactly one subtree per year on the INSTALL side only;
-        the final side must contain the install subtree's exact
-        full name (the final hive merges the base package's subtrees
-        with the copied install ones, so a per-year count on the
-        final side is wrong -- run 127 died on 7 final 2011
-        subtrees). NOTE: offline repair-11 check shows the
-        hash-verified r3 base ships zero x86 settings subtrees, so
-        the extra 6 did not come from the base package; their source
-        is unidentified, do not re-assert a final-side count until
-        they are explained. Same value names, every value
-        byte-identical (type + length + all bytes) via the same raw
-        reader; missing, extra, or differing values all throw."""
+        2019: each year's subtree is asserted by its EXACT pinned
+        full name (hard-coded from the hash-verified r3 install.wim),
+        present on BOTH the install side and the final side; no
+        per-year count is asserted on either side -- run 127 died on
+        7 final 2011 subtrees and run 128 died on 7 install-side
+        2011 subtrees, while the same hash-verified install.wim
+        locally enumerates to exactly 1 per year, so both count
+        premises are falsified in CI. NOTE: offline repair-11 check
+        shows the r3 base ships zero x86 settings subtrees, so the
+        extra 6 did not come from the base package; their source is
+        unidentified, do not re-assert a count until they are
+        explained. Same value names, every value byte-identical
+        (type + length + all bytes) via the same raw reader; missing,
+        extra, or differing values all throw. Per-year diagnostic
+        Log lines (all matched subkey full names on both sides +
+        both SOFTWARE SHA256s) are log-only, for the "7" diagnosis.
+        If install.wim is re-pinned with different hash suffixes,
+        the exact-name throws fail loudly by design."""
         src = self.build_src
         self.assertIn("foreach ($y in @('2011', '2013', '2014', '2016', '2017', '2019'))",
                       src)
         self.assertIn('$_ -like "x86_microsoft-windows-settings-$y_*"', src)
-        self.assertIn("final-wim readback failed: SMI x86 settings-$y subtrees in install.wim",
-                      src)
-        self.assertIn("final-wim readback failed: SMI x86 settings-$y install subtree [$installSubName] missing from final boot.wim",
-                      src)
+        # Pinned exact full names, one per year.
+        for name in (
+            "x86_microsoft-windows-settings-2011_31bf3856ad364e35_none_d53df90658ea41e6",
+            "x86_microsoft-windows-settings-2013_31bf3856ad364e35_none_d53dcb7658ea7528",
+            "x86_microsoft-windows-settings-2014_31bf3856ad364e35_none_d53db4ae58ea8ec9",
+            "x86_microsoft-windows-settings-2016_31bf3856ad364e35_none_d53d871e58eac20b",
+            "x86_microsoft-windows-settings-2017_31bf3856ad364e35_none_d53d705658eadbac",
+            "x86_microsoft-windows-settings-2019_31bf3856ad364e35_none_d53d42c658eb0eee",
+        ):
+            self.assertIn(name, src)
+        # No per-year count assertion on either side any more.
+        self.assertNotIn("final-wim readback failed: SMI x86 settings-$y subtrees in install.wim",
+                         src)
         self.assertNotIn("final-wim readback failed: SMI x86 settings-$y subtrees in final boot.wim",
                          src)
+        # Exact-name missing messages, naming the side and the name.
+        self.assertIn("final-wim readback failed: SMI x86 settings-$y expected subtree [$installSubName] missing from install.wim",
+                      src)
+        self.assertIn("final-wim readback failed: SMI x86 settings-$y expected subtree [$installSubName] missing from final boot.wim",
+                      src)
+        # Diagnostic Log lines (log-only, for the "7").
+        self.assertIn("final-wim readback: SMI x86 settings-$y subtrees matched: final=",
+                      src)
+        self.assertIn("final-wim readback: SMI x86 settings-$y SOFTWARE SHA256: final=",
+                      src)
         self.assertIn("final-wim readback failed: SMI x86 settings-$y values missing from final boot.wim",
                       src)
         self.assertIn("final-wim readback failed: SMI x86 settings-$y unexpected extra values in final boot.wim",

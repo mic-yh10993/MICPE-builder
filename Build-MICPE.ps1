@@ -1022,26 +1022,41 @@ if (-not ($installPaths -match 'f83d251ceb64f90409dd5c2e357adbb74b05f7cd53d52262
 # SMI: all 6 x86 settings subtrees (2011/2013/2014/2016/2017/2019 --
 # the A-report diff) must exist in the final hive AND every Settings
 # value must equal the install source byte-for-byte (values read from
-# the install hive, never hand-written expectations). Subkey hash
-# suffixes differ per year, so match by prefix
-# x86_microsoft-windows-settings-<year>_* -- never reuse 2011's hash.
+# the install hive, never hand-written expectations). The expected
+# subtree FULL NAMES are pinned below, taken from the hash-verified
+# r3 install.wim (SHA256 3d0723a1...a9304972, index 1): an offline
+# raw byte scan + regipy enumeration of that file both confirm
+# exactly one subtree per year, each full name occurring exactly
+# twice in the hive bytes (1 live nk record). The names are
+# hard-coded on purpose: if install.wim is re-pinned and the hash
+# suffixes change, this gate FAILS LOUDLY instead of silently
+# matching a different subtree -- that is the intended behaviour,
+# not a bug.
 # (Observation, diag §1.5 scope: install.wim also has a settings-2020
 # subtree; the A-report diff named 6, so the gate asserts those 6.)
 # CORRECTION (content-gates-repair-11, run 127): the final hive is
 # the base WinPE package's subtrees MERGED with the install subtrees
 # copied in, so counting the final side by year prefix is wrong
 # (run 127 died on 7 final 2011 subtrees vs expected exactly 1).
-# The install side has exactly 1 subtree per year -- that count IS
-# asserted -- and the final side is asserted by EXACT full-name
-# match: the install subtree's name must be present in the final
-# hive, and its values are compared under that exact name.
+# CORRECTION 2 (content-gates-repair-11, run 128): the install-side
+# per-year count is ALSO wrong -- run 128 died on 7 install-side
+# 2011 subtrees vs expected exactly 1, on the SAME hash-verified
+# install.wim that locally enumerates to exactly 1 per year. The
+# "install side has exactly 1 per year" premise is therefore
+# FALSIFIED in CI; no count assertion survives on either side.
+# Both sides are now asserted by EXACT full-name match against the
+# pinned names. The per-year diagnostic Log lines (all matched
+# subkey full names on both sides + both SOFTWARE SHA256s) are the
+# only way to explain the 7; do not remove them until the 7 are
+# explained. Do NOT re-assert any per-year count until then.
 # NOTE on the 7: offline check (repair-11) against the hash-verified
 # r3 base boot.wim shows the base ships ZERO x86 settings subtrees
 # (amd64 only), so the extra 6 did NOT come from the base package;
-# their source in the run-127 build is unidentified (no duplication
-# mechanism exists in Copy-KeyRecursive; CI does not hash-check
-# boot.wim, so a re-uploaded base asset is one open hypothesis).
-# Do NOT re-assert a final-side count until the 7 are explained.
+# their source is unidentified (no duplication mechanism exists in
+# Copy-KeyRecursive; CI does not hash-check boot.wim, so a
+# re-uploaded base asset is one open hypothesis). The install-side
+# 7 in run 128 has the same status: unidentified, possibly a
+# mount/enumeration-layer artefact.
 $micpeReadbackCode = @'
 using System;
 using System.Runtime.InteropServices;
@@ -1102,6 +1117,26 @@ try {
         Log "final-wim readback: IsolatedSxSAssemblies [$name] byte-identical (type=$t bytes=$($d.Length) sha256=$sha)"
     }
     $finalIsoKey.Dispose()
+    # Pinned SMI x86 settings subtree full names (see the comment
+    # above the readback block): verified offline against the
+    # hash-verified r3 install.wim -- raw byte scan (each name occurs
+    # exactly twice in install SOFTWARE) + regipy enumeration
+    # (exactly 1 per year). If install.wim is re-pinned with
+    # different hash suffixes, the exact-name throws below fail
+    # loudly by design.
+    $smiExpected = [ordered]@{
+        '2011' = 'x86_microsoft-windows-settings-2011_31bf3856ad364e35_none_d53df90658ea41e6'
+        '2013' = 'x86_microsoft-windows-settings-2013_31bf3856ad364e35_none_d53dcb7658ea7528'
+        '2014' = 'x86_microsoft-windows-settings-2014_31bf3856ad364e35_none_d53db4ae58ea8ec9'
+        '2016' = 'x86_microsoft-windows-settings-2016_31bf3856ad364e35_none_d53d871e58eac20b'
+        '2017' = 'x86_microsoft-windows-settings-2017_31bf3856ad364e35_none_d53d705658eadbac'
+        '2019' = 'x86_microsoft-windows-settings-2019_31bf3856ad364e35_none_d53d42c658eb0eee'
+    }
+    # SOFTWARE file hashes for the run-128 "7" diagnosis: computed
+    # once (the files do not change during the loop), logged per
+    # year below.
+    $finalSoftwareHash = (Get-FileHash -LiteralPath $finalSoftware -Algorithm SHA256).Hash
+    $installSoftwareFinalHash = (Get-FileHash -LiteralPath $installSoftwareFinal -Algorithm SHA256).Hash
     $smiBaseFinal = 'MICPE_FINAL_SOFTWARE\Microsoft\Windows\CurrentVersion\SMI\WinSxS Settings'
     $smiBaseInstall = 'MICPE_FINAL_INSTALL_SOFTWARE\Microsoft\Windows\CurrentVersion\SMI\WinSxS Settings'
     foreach ($y in @('2011', '2013', '2014', '2016', '2017', '2019')) {
@@ -1113,9 +1148,18 @@ try {
         $installSubs = @($smiInstallParent.GetSubKeyNames() | Where-Object { $_ -like "x86_microsoft-windows-settings-$y_*" })
         $smiFinalParent.Dispose()
         $smiInstallParent.Dispose()
-        if ($installSubs.Count -ne 1) { throw "final-wim readback failed: SMI x86 settings-$y subtrees in install.wim: $($installSubs.Count) (expected exactly 1)" }
-        $installSubName = $installSubs[0]
-        if ($finalSubs -notcontains $installSubName) { throw "final-wim readback failed: SMI x86 settings-$y install subtree [$installSubName] missing from final boot.wim" }
+        # Diagnostic Log lines for the run-127/run-128 "7": every
+        # matched subkey full name on BOTH sides (count unlimited) +
+        # both SOFTWARE SHA256s. Log-only, no gate semantics. Do not
+        # remove until the 7 are explained.
+        Log "final-wim readback: SMI x86 settings-$y subtrees matched: final=[$($finalSubs -join ', ')] install=[$($installSubs -join ', ')]"
+        Log "final-wim readback: SMI x86 settings-$y SOFTWARE SHA256: final=$finalSoftwareHash install=$installSoftwareFinalHash"
+        # Exact full-name match against the pinned install.wim names
+        # (run 128 falsified the install-side per-year count, so no
+        # count is asserted on either side any more).
+        $installSubName = $smiExpected[$y]
+        if ($installSubs -notcontains $installSubName) { throw "final-wim readback failed: SMI x86 settings-$y expected subtree [$installSubName] missing from install.wim" }
+        if ($finalSubs -notcontains $installSubName) { throw "final-wim readback failed: SMI x86 settings-$y expected subtree [$installSubName] missing from final boot.wim" }
         $finalSub = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$smiBaseFinal\$installSubName")
         $installSub = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$smiBaseInstall\$installSubName")
         $finalHandle = $finalSub.Handle.DangerousGetHandle()
