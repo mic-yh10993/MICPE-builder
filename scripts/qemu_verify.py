@@ -2126,6 +2126,41 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             ime_tip_vbs = qmp.screendump(attempt_dir / "ime-tip-vbs.png")
             if ime_tip_vbs:
                 _save_frame(ime_tip_vbs, "ime-tip-vbs.png", name, summary, result, "ime_tip_vbs_frame")
+            # Content-gates-repair-13 E: msctf.dll boolean reshoot
+            # read-back. Run 131 lost the msctf.dll boolean at all
+            # four §10 snapshots on the pager channel (its three
+            # sibling lines reached probe pages 64/73; the msctf
+            # line is on neither adjacent page -- a page-boundary
+            # loss, not an OCR misread: the pixels show no such
+            # line). The probe now re-prints the msctf check once
+            # per snapshot under a CTFMON-RESHOOT-msctf.dll-* tag;
+            # read it back here with find on the (by now complete)
+            # probe log -- the interaction-phase re-type is the
+            # channel that provably works (ime-com-activation.png
+            # is fully legible) while the pager loses boundary
+            # lines and COM1 came back empty (runs 104/131). The
+            # echo after find files its exit code (0 = reshoot
+            # lines found, 1 = absent), the CTFMON-EXIT pattern:
+            # a bare find prints nothing when there is no match,
+            # so the code is the negative evidence. Diagnostic
+            # only; the IME gates still come from ime_chinese +
+            # ime_candidate OCR.
+            type_text(qmp, "find \"CTFMON-RESHOOT-msctf\" %WinDir%\\Temp\\input-probe.log")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            type_text(qmp, "echo MSCTF-RESHOOT-FIND=%errorlevel%")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            msctf_reshoot = qmp.screendump(attempt_dir / "ime-msctf-reshoot.png")
+            if msctf_reshoot:
+                _save_frame(msctf_reshoot, "ime-msctf-reshoot.png", name, summary, result, "ime_msctf_reshoot_frame")
+            msctf_text = ocr_text(attempt_dir / "ime-msctf-reshoot.png", "eng") or ""
+            if "CTFMON-RESHOOT-msctf" in msctf_text:
+                log("msctf reshoot frame: reshoot lines visible")
+            elif "MSCTF-RESHOOT-FIND" in msctf_text:
+                log("msctf reshoot frame: FIND echo visible but no reshoot lines OCRed")
+            else:
+                log("msctf reshoot frame: MSCTF-RESHOOT-FIND echo missing -- find output may have scrolled or the console is blocked")
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)

@@ -3056,5 +3056,221 @@ class TestRepair13RunStructure(unittest.TestCase):
         self.assertNotIn("cp qemu-verify/summary.json release/qemu-summary.json",
                          self.wf)
 
+
+class TestRepair13ImeMsctfReshoot(unittest.TestCase):
+    """Content-gates-repair-13 (IME worker-E): msctf.dll boolean
+    reshoot + ctfmon post-start trace.
+
+    Run-131 finding (verified from the run-131 pixels, not from
+    OCR alone): the msctf.dll boolean is missing at ALL FOUR §10
+    snapshots -- 0 occurrences of "msctf" in 74 probe pages, while
+    its three sibling lines (msutb / MsCtfMonitor / InputService)
+    reached probe pages 64/73. The run-131 screenshots themselves
+    show probe-page 64 starting with the msutb line and probe-page
+    63 ending with the ChsIME wmic output, so the msctf line is on
+    NEITHER adjacent page: a page-boundary loss, not an OCR
+    misread. (The +20s group is lost to a second, separate cause:
+    the pager snapshotted a partial log -- PROBE-END printed
+    mid-+20s-table on page 74/74 -- because show.cmd's 75s delay
+    fires while the probe is still running; prep.cmd starts both
+    at the same time. That race is NOT fixed here -- it is out of
+    this lane's file range -- which is why the reshoot is read
+    back through the interaction-phase find frame instead of
+    relying on the pager.)
+
+    Probe: per snapshot, existence booleans (ctfmon ALIVE/DEAD,
+    ChsIME SEEN/ABSENT -- the bare find lines print nothing when
+    the process is dead, run 119 lesson), a second msctf check
+    under its own CTFMON-RESHOOT-msctf.dll-* tag (four lines later,
+    different page position), and a loader census (how many
+    processes at all loaded msctf.dll -- distinguishes "msctf
+    unloadable in this PE" from "ctfmon specifically never got
+    it"). Verifier: find the RESHOOT lines back out of the
+    (by then complete) probe log for their own frame
+    ime-msctf-reshoot.png, with the find exit code filed the
+    CTFMON-EXIT way. No COM probe touched (B lane), no verdict
+    parser touched (D lane), no /FI anywhere."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    @classmethod
+    def _snapshot_section(cls):
+        start = cls.probe.index("[CTFMON-SNAPSHOT +0s]")
+        end = cls.probe.index("[END ctfmon-snapshots]", start)
+        return cls.probe[start:end]
+
+    def test_msctf_reshoot_lines_present_per_snapshot(self):
+        """One reshoot line per snapshot (4 total), each carrying
+        both branches (LOADED / NOTLOADED) and its own SNAP tag,
+        so the find frame is self-identifying even outside the
+        log. The reshoot re-runs tasklist /m msctf.dll -- the same
+        proven form as the original boolean -- four lines after
+        it, under a tag that cannot be confused with the original
+        (D's per-DLL counts must stay 4/4)."""
+        sec = self._snapshot_section()
+        self.assertEqual(sec.count("CTFMON-RESHOOT-msctf.dll-LOADED-SNAP-"), 4)
+        self.assertEqual(sec.count("CTFMON-RESHOOT-msctf.dll-NOTLOADED-SNAP-"), 4)
+        for mark in ("+0s", "+5s", "+10s", "+20s"):
+            self.assertIn(f"CTFMON-RESHOOT-msctf.dll-LOADED-SNAP-{mark}", sec)
+            self.assertIn(f"CTFMON-RESHOOT-msctf.dll-NOTLOADED-SNAP-{mark}", sec)
+        reshoot = [ln for ln in sec.splitlines() if "CTFMON-RESHOOT-msctf.dll-" in ln]
+        self.assertEqual(len(reshoot), 4)
+        for ln in reshoot:
+            self.assertTrue(ln.strip().startswith("tasklist /m msctf.dll 2>&1 | find /I \"ctfmon.exe\" >nul"),
+                            f"reshoot is not the proven boolean form: {ln!r}")
+        # The reshoot must not disturb D's original booleans.
+        self.assertEqual(sec.count("&& echo CTFMON-LOADED-"), 16)
+        self.assertEqual(sec.count("|| echo CTFMON-NOTLOADED-"), 16)
+        for dll in ("msctf.dll", "msutb.dll", "MsCtfMonitor.dll", "InputService.dll"):
+            self.assertEqual(sec.count(f"CTFMON-LOADED-{dll}"), 4)
+            self.assertEqual(sec.count(f"CTFMON-NOTLOADED-{dll}"), 4)
+
+    def test_existence_booleans_per_snapshot(self):
+        """ctfmon ALIVE/DEAD and ChsIME SEEN/ABSENT, one line each
+        per snapshot, right after the bare find lines they make
+        visible. Together they pin WHERE ctfmon died in time
+        (ALIVE at +0s, DEAD at +5s = died between them) without
+        hunting through the full tables."""
+        sec = self._snapshot_section()
+        self.assertEqual(sec.count("CTFMON-ALIVE-SNAP-"), 4)
+        self.assertEqual(sec.count("CTFMON-DEAD-SNAP-"), 4)
+        self.assertEqual(sec.count("CHSIME-SEEN-SNAP-"), 4)
+        self.assertEqual(sec.count("CHSIME-ABSENT-SNAP-"), 4)
+        for mark in ("+0s", "+5s", "+10s", "+20s"):
+            self.assertIn(f"echo CTFMON-ALIVE-SNAP-{mark}", sec)
+            self.assertIn(f"echo CTFMON-DEAD-SNAP-{mark}", sec)
+            self.assertIn(f"echo CHSIME-SEEN-SNAP-{mark}", sec)
+            self.assertIn(f"echo CHSIME-ABSENT-SNAP-{mark}", sec)
+        self.assertEqual(sec.count('tasklist | find /I "ctfmon.exe" >nul'), 4)
+        self.assertEqual(sec.count('tasklist | find /I "ChsIME.exe" >nul'), 4)
+        # The bare find lines they shadow are still there (4 each),
+        # and the new lines do not inflate their counts: the old
+        # tests count the quoted form ("ctfmon" with closing quote),
+        # the new lines carry "ctfmon.exe" / "ChsIME.exe".
+        self.assertEqual(sec.count('tasklist | find /I "ctfmon"'), 4)
+        self.assertEqual(sec.count('tasklist | find /I "ChsIME"'), 4)
+
+    def test_msctf_loader_census_per_snapshot(self):
+        """One loader-count label + one find /C count per snapshot:
+        how many processes at all loaded msctf.dll. Count > 0 with
+        ctfmon NOTLOADED = ctfmon specifically never got it;
+        count 0 = either nobody loaded it or /m itself is broken
+        (the SNAP-0 unfiltered /m tables are the /m-works control
+        for that case -- still exactly one per DLL)."""
+        sec = self._snapshot_section()
+        self.assertEqual(sec.count("MSCTF-LOADERS-SNAP-"), 4)
+        self.assertEqual(sec.count('find /C ".exe"'), 4)
+        for mark in ("+0s", "+5s", "+10s", "+20s"):
+            self.assertIn(f"echo MSCTF-LOADERS-SNAP-{mark}:", sec)
+        for dll in ("msctf.dll", "msutb.dll", "MsCtfMonitor.dll", "InputService.dll"):
+            self.assertEqual(sec.count(f'tasklist /m {dll} >> "%LOG%" 2>&1'), 1)
+
+    def test_snapshot_trace_has_no_fi_and_waits_unchanged(self):
+        """No /FI on any snapshot tasklist line (FIX-IME-6B), and
+        the snapshot waits are still ping -n 6 x2 + ping -n 11 x1
+        -- this lane added no waits."""
+        sec = self._snapshot_section()
+        cmd_lines = [ln.strip() for ln in sec.splitlines()
+                     if ln.strip().startswith("tasklist")]
+        self.assertFalse(any(" /FI" in ln for ln in cmd_lines),
+                         f"stale /FI in ctfmon snapshots: {cmd_lines}")
+        self.assertEqual(sec.count("ping -n 6 127.0.0.1 >nul 2>&1"), 2)
+        self.assertIn("ping -n 11 127.0.0.1 >nul 2>&1", sec)
+
+    def test_new_lines_have_no_digit_before_redirect(self):
+        """Same digit-redirect trap as D's VBS17 test: a digit
+        directly before >> is eaten as a stream-handle number.
+        Every new echo line ends its tag with a letter (SNAP-+Xs)
+        or a colon (LOADERS label), never a digit."""
+        import re
+        sec = self._snapshot_section()
+        for ln in sec.splitlines():
+            s = ln.strip()
+            if any(tag in s for tag in ("CTFMON-RESHOOT-", "CTFMON-ALIVE-",
+                                        "CTFMON-DEAD-", "CHSIME-SEEN-",
+                                        "CHSIME-ABSENT-", "MSCTF-LOADERS-")):
+                self.assertIsNone(re.search(r"\d\s*>> \"%LOG%\"$", s),
+                                  f"digit before redirect: {s!r}")
+
+    def test_verifier_msctf_reshoot_frame_after_tip_vbs(self):
+        """run_attempt finds the RESHOOT lines back out of the
+        probe log for their own frame, after the §17 frame and
+        before the notepad IME typing: the find text, the
+        MSCTF-RESHOOT-FIND=%errorlevel% filing (CTFMON-EXIT
+        pattern -- a bare find prints nothing on no match), the
+        screendump + _save_frame, and the OCR read-back of the
+        frame."""
+        src = self.src
+        self.assertIn('type_text(qmp, "find \\"CTFMON-RESHOOT-msctf\\" %WinDir%\\\\Temp\\\\input-probe.log")', src)
+        self.assertIn('type_text(qmp, "echo MSCTF-RESHOOT-FIND=%errorlevel%")', src)
+        self.assertIn('screendump(attempt_dir / "ime-msctf-reshoot.png")', src)
+        self.assertIn('_save_frame(msctf_reshoot, "ime-msctf-reshoot.png", name, summary, result, "ime_msctf_reshoot_frame")', src)
+        self.assertIn('ocr_text(attempt_dir / "ime-msctf-reshoot.png", "eng")', src)
+        self.assertIn('"CTFMON-RESHOOT-msctf" in msctf_text', src)
+        vbs = src.index('screendump(attempt_dir / "ime-tip-vbs.png")')
+        reshoot = src.index('screendump(attempt_dir / "ime-msctf-reshoot.png")')
+        self.assertLess(vbs, reshoot)
+        self.assertLess(reshoot, src.index('for ch in "notepad"', reshoot))
+
+    def test_no_com_probe_or_verdict_parser_change(self):
+        """This lane touches neither the COM probe (B lane) nor
+        the verdict parser (D lane): the ActiveXObject surface in
+        the probe is unchanged (11), the §16/§17 markers and TIP
+        CLSID are still there, and probe_ime_verdicts is still
+        wired exactly twice."""
+        self.assertEqual(self.probe.count("ActiveXObject"), 11)
+        self.assertIn("[BEGIN ime-com-activation]", self.probe)
+        self.assertIn("[END ime-com-activation]", self.probe)
+        self.assertIn("{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}", self.probe)
+        self.assertIn("[BEGIN ime-tip-vbs]", self.probe)
+        self.assertIn("def probe_ime_verdicts(attempt_dir):", self.src)
+        self.assertEqual(self.src.count('result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)'), 2)
+        new_lines = [ln for ln in self.probe.splitlines()
+                     if any(tag in ln for tag in ("CTFMON-RESHOOT-", "CTFMON-ALIVE-",
+                                                  "CTFMON-DEAD-", "CHSIME-SEEN-",
+                                                  "CHSIME-ABSENT-", "MSCTF-LOADERS-"))]
+        # 4 tagged lines per snapshot (ctfmon existence, ChsIME
+        # existence, msctf reshoot, loader label) x 4 snapshots.
+        # The loader-count line itself carries no tag.
+        self.assertEqual(len(new_lines), 16)
+        for ln in new_lines:
+            self.assertNotIn("ActiveXObject", ln)
+            self.assertNotIn("CreateObject", ln)
+            self.assertNotIn("cscript", ln)
+
+class TestRepair13ProbePagerWaitsForEnd(unittest.TestCase):
+    """Content-gates-repair-13 coordinator fix (75s race, round-13 E
+    §5): prep.cmd starts the pager and the probe at the same time,
+    and the probe alone spans more than 75s (run 131: section 10
+    alone spans 44s), so paging a still-growing log loses
+    page-boundary lines -- the msctf.dll boolean row never reached
+    any page. The pager now polls for the [END input-probe] marker
+    instead of a fixed 75s wait, capped at 300s so a hung probe
+    still pages a partial log instead of blocking the attempt."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.show = (REPO / "config" / "input-probe-show.cmd").read_text()
+
+    def test_pager_polls_for_probe_end_marker(self):
+        """The fixed 75s wait is gone; the pager polls for the
+        literal [END input-probe] marker (find.exe, which is present
+        in the image -- findstr.exe is not)."""
+        self.assertNotIn("ping -n 76", self.show)
+        self.assertIn('find "[END input-probe]"', self.show)
+
+    def test_pager_wait_is_capped(self):
+        """A hung probe cannot block the attempt forever: the poll
+        loop gives up at 300s and pages whatever log exists."""
+        self.assertIn("GEQ 300", self.show)
+
+    def test_pager_dwell_still_five_seconds(self):
+        """The page dwell itself is untouched by the wait fix."""
+        self.assertIn("ping -n 6 127.0.0.1 >nul 2>&1", self.show)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -255,6 +255,15 @@ rem for this probe either way.
 echo [CTFMON-SNAPSHOT +0s] %DATE% %TIME% >> "%LOG%" 2>&1
 tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
 tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
+rem content-gates-repair-13 E: existence booleans. The bare find lines
+rem above print nothing when the process is dead, so a dead ctfmon /
+rem ChsIME was invisible (run 119 lesson); the full table below is the
+rem record, but these two lines make alive/dead visible in one line
+rem per snapshot, so the coordinator can see WHERE ctfmon died in
+rem time (ALIVE at +0s, DEAD at +5s = died between them). Full
+rem tables only, never /FI (FIX-IME-6B).
+tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-ALIVE-SNAP-+0s >> "%LOG%" || echo CTFMON-DEAD-SNAP-+0s >> "%LOG%"
+tasklist | find /I "ChsIME.exe" >nul && echo CHSIME-SEEN-SNAP-+0s >> "%LOG%" || echo CHSIME-ABSENT-SNAP-+0s >> "%LOG%"
 tasklist >> "%LOG%" 2>&1
 rem content-gates-repair-12 D: post-start trace, per snapshot. The
 rem table + find lines above only prove LISTING; these lines prove
@@ -289,10 +298,29 @@ tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msc
 tasklist /m msutb.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msutb.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msutb.dll >> "%LOG%"
 tasklist /m MsCtfMonitor.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-MsCtfMonitor.dll >> "%LOG%" || echo CTFMON-NOTLOADED-MsCtfMonitor.dll >> "%LOG%"
 tasklist /m InputService.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-InputService.dll >> "%LOG%" || echo CTFMON-NOTLOADED-InputService.dll >> "%LOG%"
+rem content-gates-repair-13 E: msctf.dll reshoot + loader census. Run 131
+rem lost the msctf.dll boolean at all four snapshots on the pager
+rem channel (its three sibling lines reached probe pages 64/73, the
+rem msctf line is on neither adjacent page -- a page-boundary loss,
+rem not an OCR misread: the pixels show no such line). This second
+rem msctf check, four lines later under its own RESHOOT tag, lands
+rem on a different page position, and the verifier reads it back
+rem with find for its own frame (ime-msctf-reshoot.png). The loader
+rem count below answers the next question: did ANY process load
+rem msctf.dll (count > 0, ctfmon just never got it) or none at all.
+rem find /C counts ".exe" rows of the /m table; 0 also reads when
+rem /m itself is broken -- the SNAP-0 unfiltered tables above are
+rem the /m-works control for that case.
+tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-RESHOOT-msctf.dll-LOADED-SNAP-+0s >> "%LOG%" || echo CTFMON-RESHOOT-msctf.dll-NOTLOADED-SNAP-+0s >> "%LOG%"
+echo MSCTF-LOADERS-SNAP-+0s: >> "%LOG%" 2>&1
+tasklist /m msctf.dll 2>&1 | find /C ".exe" >> "%LOG%" 2>&1
 ping -n 6 127.0.0.1 >nul 2>&1
 echo [CTFMON-SNAPSHOT +5s] %DATE% %TIME% >> "%LOG%" 2>&1
 tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
 tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
+rem content-gates-repair-13 E: existence booleans, same as SNAP-0.
+tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-ALIVE-SNAP-+5s >> "%LOG%" || echo CTFMON-DEAD-SNAP-+5s >> "%LOG%"
+tasklist | find /I "ChsIME.exe" >nul && echo CHSIME-SEEN-SNAP-+5s >> "%LOG%" || echo CHSIME-ABSENT-SNAP-+5s >> "%LOG%"
 tasklist >> "%LOG%" 2>&1
 rem content-gates-repair-12 D: post-start trace, same block as SNAP-0
 rem (unfiltered tasklist /m tables only at SNAP-0; booleans + wmic
@@ -307,10 +335,19 @@ tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msc
 tasklist /m msutb.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msutb.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msutb.dll >> "%LOG%"
 tasklist /m MsCtfMonitor.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-MsCtfMonitor.dll >> "%LOG%" || echo CTFMON-NOTLOADED-MsCtfMonitor.dll >> "%LOG%"
 tasklist /m InputService.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-InputService.dll >> "%LOG%" || echo CTFMON-NOTLOADED-InputService.dll >> "%LOG%"
+rem content-gates-repair-13 E: msctf.dll reshoot + loader census, same
+rem as SNAP-0 (own RESHOOT tag, different page position; loader
+rem count tells whether ANY process loaded msctf.dll).
+tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-RESHOOT-msctf.dll-LOADED-SNAP-+5s >> "%LOG%" || echo CTFMON-RESHOOT-msctf.dll-NOTLOADED-SNAP-+5s >> "%LOG%"
+echo MSCTF-LOADERS-SNAP-+5s: >> "%LOG%" 2>&1
+tasklist /m msctf.dll 2>&1 | find /C ".exe" >> "%LOG%" 2>&1
 ping -n 6 127.0.0.1 >nul 2>&1
 echo [CTFMON-SNAPSHOT +10s] %DATE% %TIME% >> "%LOG%" 2>&1
 tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
 tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
+rem content-gates-repair-13 E: existence booleans, same as SNAP-0.
+tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-ALIVE-SNAP-+10s >> "%LOG%" || echo CTFMON-DEAD-SNAP-+10s >> "%LOG%"
+tasklist | find /I "ChsIME.exe" >nul && echo CHSIME-SEEN-SNAP-+10s >> "%LOG%" || echo CHSIME-ABSENT-SNAP-+10s >> "%LOG%"
 tasklist >> "%LOG%" 2>&1
 rem content-gates-repair-12 D: post-start trace, same block as SNAP-0
 rem (unfiltered tasklist /m tables only at SNAP-0; booleans + wmic
@@ -325,10 +362,19 @@ tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msc
 tasklist /m msutb.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msutb.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msutb.dll >> "%LOG%"
 tasklist /m MsCtfMonitor.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-MsCtfMonitor.dll >> "%LOG%" || echo CTFMON-NOTLOADED-MsCtfMonitor.dll >> "%LOG%"
 tasklist /m InputService.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-InputService.dll >> "%LOG%" || echo CTFMON-NOTLOADED-InputService.dll >> "%LOG%"
+rem content-gates-repair-13 E: msctf.dll reshoot + loader census, same
+rem as SNAP-0 (own RESHOOT tag, different page position; loader
+rem count tells whether ANY process loaded msctf.dll).
+tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-RESHOOT-msctf.dll-LOADED-SNAP-+10s >> "%LOG%" || echo CTFMON-RESHOOT-msctf.dll-NOTLOADED-SNAP-+10s >> "%LOG%"
+echo MSCTF-LOADERS-SNAP-+10s: >> "%LOG%" 2>&1
+tasklist /m msctf.dll 2>&1 | find /C ".exe" >> "%LOG%" 2>&1
 ping -n 11 127.0.0.1 >nul 2>&1
 echo [CTFMON-SNAPSHOT +20s] %DATE% %TIME% >> "%LOG%" 2>&1
 tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
 tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
+rem content-gates-repair-13 E: existence booleans, same as SNAP-0.
+tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-ALIVE-SNAP-+20s >> "%LOG%" || echo CTFMON-DEAD-SNAP-+20s >> "%LOG%"
+tasklist | find /I "ChsIME.exe" >nul && echo CHSIME-SEEN-SNAP-+20s >> "%LOG%" || echo CHSIME-ABSENT-SNAP-+20s >> "%LOG%"
 tasklist >> "%LOG%" 2>&1
 rem content-gates-repair-12 D: post-start trace, same block as SNAP-0
 rem (unfiltered tasklist /m tables only at SNAP-0; booleans + wmic
@@ -343,6 +389,12 @@ tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msc
 tasklist /m msutb.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msutb.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msutb.dll >> "%LOG%"
 tasklist /m MsCtfMonitor.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-MsCtfMonitor.dll >> "%LOG%" || echo CTFMON-NOTLOADED-MsCtfMonitor.dll >> "%LOG%"
 tasklist /m InputService.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-InputService.dll >> "%LOG%" || echo CTFMON-NOTLOADED-InputService.dll >> "%LOG%"
+rem content-gates-repair-13 E: msctf.dll reshoot + loader census, same
+rem as SNAP-0 (own RESHOOT tag, different page position; loader
+rem count tells whether ANY process loaded msctf.dll).
+tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-RESHOOT-msctf.dll-LOADED-SNAP-+20s >> "%LOG%" || echo CTFMON-RESHOOT-msctf.dll-NOTLOADED-SNAP-+20s >> "%LOG%"
+echo MSCTF-LOADERS-SNAP-+20s: >> "%LOG%" 2>&1
+tasklist /m msctf.dll 2>&1 | find /C ".exe" >> "%LOG%" 2>&1
 echo [END ctfmon-snapshots] >> "%LOG%" 2>&1
 rem Content-gates-repair-12 C: the startnet-log dump is deleted -- it
 rem typed the same file the verifier re-types as startnet-log-2.png

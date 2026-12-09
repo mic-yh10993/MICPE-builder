@@ -10,8 +10,9 @@ rem so qemu_verify.py cannot open a cmd and type the log. The prep console
 rem itself is not visible during boot either (run 104 BIOS frames 006-007
 rem are pure black while prep runs). This script is therefore started
 rem DETACHED from prep.cmd (start "" ...) so its own console window survives
-rem the shell starting and stays visible on the desktop; it waits 75s for
-rem the desktop to settle, then pages the log 20 lines at a time, 5s per
+rem the shell starting and stays visible on the desktop; it waits for the
+rem probe to finish writing the log (polls for [END input-probe], capped
+rem at 300s), then pages the log 20 lines at a time, 5s per
 rem page (content-gates-repair-12 C: run 130 paged 117 pages at 8s =
 rem 15m17s of the 40-min attempt budget and the content gates never ran;
 rem the qemu_verify probe loop screenshots every ~3s now -- sleep(2) plus
@@ -33,10 +34,28 @@ rem ACPI\PNP0303\4&... is not re-parsed as a separator). No delayed
 rem expansion anywhere (so '!' in setupapi "!!!" lines survives).
 setlocal
 set "LOG=%WinDir%\Temp\input-probe.log"
-ping -n 76 127.0.0.1 >nul 2>&1
+rem Wait for the probe to finish writing the log instead of a fixed 75s:
+rem prep.cmd starts this pager and the probe at the same time, and the
+rem probe alone spans more than 75s (run 131: section 10 alone spans
+rem 44s), so paging a still-growing log loses page-boundary lines
+rem (round-13 E: the msctf.dll boolean row never reached any page).
+rem Poll every ~10s for the [END input-probe] marker, cap 300s so a hung
+rem probe still pages a partial log instead of blocking the attempt.
+rem find.exe is present in the image (findstr.exe is not); the marker is
+rem the literal line input-probe.cmd echoes at its end.
+set WAITED=0
+:wait_probe_end
+if not exist "%LOG%" goto :wait_tick
+find "[END input-probe]" "%LOG%" >nul 2>&1
+if %errorlevel%==0 goto :probe_done
+:wait_tick
+ping -n 11 127.0.0.1 >nul 2>&1
+set /a WAITED+=10
+if %WAITED% GEQ 300 goto :probe_done
+goto :wait_probe_end
+:probe_done
 if not exist "%LOG%" (
   echo INPUT-PROBE.LOG MISSING
-  ping -n 61 127.0.0.1 >nul 2>&1
   endlocal
   exit /b 0
 )
