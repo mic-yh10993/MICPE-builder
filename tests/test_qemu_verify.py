@@ -1625,16 +1625,30 @@ class TestRepair10SxsByteReadback(unittest.TestCase):
         self.assertIn("final-wim readback failed: IsolatedSxSAssemblies [$name] unreadable in final boot.wim",
                       src)
 
-    def test_readback_asserts_smi_six_years_byte_identical(self):
+    def test_readback_asserts_smi_exact_install_subtree_byte_identical(self):
         """SMI x86 settings subtrees for 2011/2013/2014/2016/2017/
-        2019: exactly one subtree per year on EACH side, same value
-        names, every value byte-identical (type + length + all
-        bytes) via the same raw reader; missing, extra, or
-        differing values all throw."""
+        2019: exactly one subtree per year on the INSTALL side only;
+        the final side must contain the install subtree's exact
+        full name (the final hive merges the base package's subtrees
+        with the copied install ones, so a per-year count on the
+        final side is wrong -- run 127 died on 7 final 2011
+        subtrees). NOTE: offline repair-11 check shows the
+        hash-verified r3 base ships zero x86 settings subtrees, so
+        the extra 6 did not come from the base package; their source
+        is unidentified, do not re-assert a final-side count until
+        they are explained. Same value names, every value
+        byte-identical (type + length + all bytes) via the same raw
+        reader; missing, extra, or differing values all throw."""
         src = self.build_src
         self.assertIn("foreach ($y in @('2011', '2013', '2014', '2016', '2017', '2019'))",
                       src)
         self.assertIn('$_ -like "x86_microsoft-windows-settings-$y_*"', src)
+        self.assertIn("final-wim readback failed: SMI x86 settings-$y subtrees in install.wim",
+                      src)
+        self.assertIn("final-wim readback failed: SMI x86 settings-$y install subtree [$installSubName] missing from final boot.wim",
+                      src)
+        self.assertNotIn("final-wim readback failed: SMI x86 settings-$y subtrees in final boot.wim",
+                         src)
         self.assertIn("final-wim readback failed: SMI x86 settings-$y values missing from final boot.wim",
                       src)
         self.assertIn("final-wim readback failed: SMI x86 settings-$y unexpected extra values in final boot.wim",

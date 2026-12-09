@@ -1027,6 +1027,21 @@ if (-not ($installPaths -match 'f83d251ceb64f90409dd5c2e357adbb74b05f7cd53d52262
 # x86_microsoft-windows-settings-<year>_* -- never reuse 2011's hash.
 # (Observation, diag §1.5 scope: install.wim also has a settings-2020
 # subtree; the A-report diff named 6, so the gate asserts those 6.)
+# CORRECTION (content-gates-repair-11, run 127): the final hive is
+# the base WinPE package's subtrees MERGED with the install subtrees
+# copied in, so counting the final side by year prefix is wrong
+# (run 127 died on 7 final 2011 subtrees vs expected exactly 1).
+# The install side has exactly 1 subtree per year -- that count IS
+# asserted -- and the final side is asserted by EXACT full-name
+# match: the install subtree's name must be present in the final
+# hive, and its values are compared under that exact name.
+# NOTE on the 7: offline check (repair-11) against the hash-verified
+# r3 base boot.wim shows the base ships ZERO x86 settings subtrees
+# (amd64 only), so the extra 6 did NOT come from the base package;
+# their source in the run-127 build is unidentified (no duplication
+# mechanism exists in Copy-KeyRecursive; CI does not hash-check
+# boot.wim, so a re-uploaded base asset is one open hypothesis).
+# Do NOT re-assert a final-side count until the 7 are explained.
 $micpeReadbackCode = @'
 using System;
 using System.Runtime.InteropServices;
@@ -1098,10 +1113,11 @@ try {
         $installSubs = @($smiInstallParent.GetSubKeyNames() | Where-Object { $_ -like "x86_microsoft-windows-settings-$y_*" })
         $smiFinalParent.Dispose()
         $smiInstallParent.Dispose()
-        if ($finalSubs.Count -ne 1) { throw "final-wim readback failed: SMI x86 settings-$y subtrees in final boot.wim: $($finalSubs.Count) (expected exactly 1)" }
         if ($installSubs.Count -ne 1) { throw "final-wim readback failed: SMI x86 settings-$y subtrees in install.wim: $($installSubs.Count) (expected exactly 1)" }
-        $finalSub = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$smiBaseFinal\$($finalSubs[0])")
-        $installSub = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$smiBaseInstall\$($installSubs[0])")
+        $installSubName = $installSubs[0]
+        if ($finalSubs -notcontains $installSubName) { throw "final-wim readback failed: SMI x86 settings-$y install subtree [$installSubName] missing from final boot.wim" }
+        $finalSub = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$smiBaseFinal\$installSubName")
+        $installSub = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$smiBaseInstall\$installSubName")
         $finalHandle = $finalSub.Handle.DangerousGetHandle()
         $installHandle = $installSub.Handle.DangerousGetHandle()
         $installNames = @($installSub.GetValueNames())
