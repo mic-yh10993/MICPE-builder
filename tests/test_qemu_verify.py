@@ -3487,6 +3487,192 @@ class TestRepair14CtfmonEarly(unittest.TestCase):
         self.assertLess(watch, exit_call)
 
 
+class TestRepair17BIMEWatch(unittest.TestCase):
+    """Content-gates-repair-17 (worker-B): what ctfmon does AFTER
+    loading the framework and BEFORE exiting.
+
+    Run-136 finding (briefed, verified): the §19 replay ran clean
+    -- CREATEPROCESS-OK pid=2056, msctf.dll FIRST-SEEN +79ms,
+    ole32/InputService +172ms, dwmapi.dll NEVER, CTFWATCH-EXIT 255
+    LIFETIME 4204ms. The framework LOADS, so round-13's "died
+    before loading msctf" is dead and the death is AFTER load,
+    ~4.2s in. This round extends the watch with the 0-4.2s
+    exit-path forensics, all from outside the process (no
+    injection, no debugger): thread timeline (100ms snapshots +
+    main-thread liveness per tick), window establishment
+    (EnumThreadWindows per thread -- message-only windows
+    included), TIP spawn (any child of the replayed ctfmon plus
+    ChsIME.exe under any parent, ppid printed), in-proc TIP DLLs
+    (MODULE-EXTRA), the last module list before death
+    (FINAL-MODULES), and the exit line carrying MAIN-THREAD-CODE
+    / THREADS-FINAL / WINDOWS / CHILDREN. The verifier parses the
+    new lines into ime_ctfmon_watch_* verdicts (diagnostic
+    evidence, never a pass/fail gate). No DWM switch, no
+    wow64base/wow64con, no SysWOW64 gdiplus/comdlg32 touched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.watch = (REPO / "tools" / "ctfmon-watch" / "ctfmon-watch.c").read_text()
+
+    def test_watch_source_exit_path_forensics(self):
+        """The watch snapshots threads (TH32CS_SNAPTHREAD +
+        Thread32First/Next, count changes as CTFWATCH-THREADS),
+        checks the main thread every tick (CTFWATCH-THREAD-EXIT
+        MAIN when it signals while the process still lives, and
+        GetExitCodeThread for MAIN-THREAD-CODE), scans windows per
+        thread (EnumThreadWindows + GetClassNameA + IsWindowVisible
+        as CTFWATCH-WINDOW, user32.lib via #pragma), scans children
+        (CTFWATCH-CHILD, ChsIME.exe named, ppid printed), reports
+        off-list modules (CTFWATCH-MODULE-EXTRA) and the last
+        module list (CTFWATCH-FINAL-MODULES), and the exit line
+        carries MAIN-THREAD-CODE / THREADS-FINAL / WINDOWS /
+        CHILDREN. Repair-13 C2051 lesson still holds: no switch
+        on computed values, no HRESULT_FROM_WIN32 anywhere in the
+        code after the header comment."""
+        for token in ("TH32CS_SNAPTHREAD", "Thread32First",
+                      "Thread32Next", "GetExitCodeThread",
+                      "EnumThreadWindows", "GetClassNameA",
+                      "IsWindowVisible", "CTFWATCH-THREADS",
+                      "CTFWATCH-THREAD-EXIT", "CTFWATCH-WINDOW",
+                      "CTFWATCH-CHILD", "CTFWATCH-MODULE-EXTRA",
+                      "CTFWATCH-FINAL-MODULES", "MAIN-THREAD-CODE",
+                      "THREADS-FINAL", "WINDOWS=", "CHILDREN=",
+                      "user32.lib", '"ChsIME.exe"'):
+            self.assertIn(token, self.watch)
+        self.assertIn("CTFWATCH-EXIT STILL-ALIVE LIFETIME %llums MAIN-THREAD-CODE=%s",
+                      self.watch)
+        self.assertIn("CTFWATCH-EXIT %lu LIFETIME %llums MAIN-THREAD-CODE=%s",
+                      self.watch)
+        code = self.watch[self.watch.index("*/") + 2:]
+        self.assertNotIn("switch", code)
+        self.assertNotIn("HRESULT_FROM_WIN32", code)
+
+    def test_probe_section_19_documents_exit_path_forensics(self):
+        """§19's comment names the repair-17 B lines and the run
+        136 numbers that made them necessary, and states the limit
+        honestly: the record is a module/window/thread timeline,
+        not a call trace, and an unseeable step is unlocated, never
+        guessed. Wiring is unchanged (same exe, same type-back)."""
+        start = self.probe.index("[END com-probe]")
+        end = self.probe.index("[END input-probe]", start)
+        sec = self.probe[start:end]
+        for token in ("Repair-17 B", "CTFWATCH-THREADS",
+                      "CTFWATCH-THREAD-EXIT MAIN", "CTFWATCH-WINDOW",
+                      "CTFWATCH-CHILD", "CTFWATCH-MODULE-EXTRA",
+                      "CTFWATCH-FINAL-MODULES", "MAIN-THREAD-CODE",
+                      "THREADS-FINAL", "4204ms"):
+            self.assertIn(token, sec)
+        self.assertIn("not a call trace", sec)
+
+    def _synthetic_watch_serial(self):
+        """A run-136-shaped watch block (dead ctfmon, exit 255 at
+        4204ms, framework loaded) plus one of each new line: a
+        second thread that comes and goes, one hidden window
+        (class name synthetic -- the real class is unknown), a
+        ChsIME child of the replayed ctfmon, one off-list module,
+        and a main thread that signalled while the process still
+        lived."""
+        return (
+            "[BEGIN input-probe] 2026-12-10 07:00:00\n"
+            "[BEGIN ctfmon-watch]\n"
+            "CTFWATCH-CREATEPROCESS-OK pid=2056\n"
+            "CTFWATCH-MODULE KERNEL32.dll FIRST-SEEN +12ms\n"
+            "CTFWATCH-MODULE MsCtfMonitor.dll FIRST-SEEN +15ms\n"
+            "CTFWATCH-MODULE msutb.dll FIRST-SEEN +18ms\n"
+            "CTFWATCH-MODULE USER32.dll FIRST-SEEN +61ms\n"
+            "CTFWATCH-MODULE msctf.dll FIRST-SEEN +79ms\n"
+            "CTFWATCH-MODULE imm32.dll FIRST-SEEN +95ms\n"
+            "CTFWATCH-MODULE ole32.dll FIRST-SEEN +172ms\n"
+            "CTFWATCH-MODULE InputService.dll FIRST-SEEN +172ms\n"
+            "CTFWATCH-MODULE dwmapi.dll NEVER\n"
+            "CTFWATCH-MODULE-EXTRA SynthTip.dll FIRST-SEEN +300ms\n"
+            "CTFWATCH-THREADS 1 FIRST-SEEN +50ms\n"
+            "CTFWATCH-THREADS 2 +400ms (was 1)\n"
+            "CTFWATCH-THREADS 1 +3800ms (was 2)\n"
+            "CTFWATCH-WINDOW SynthWndClass hwnd=0x0000000000012345 FIRST-SEEN +900ms HIDDEN\n"
+            "CTFWATCH-CHILD ChsIME.exe pid=3100 ppid=2056 FIRST-SEEN +1200ms\n"
+            "CTFWATCH-THREAD-EXIT MAIN +4100ms -- main thread signalled while process still alive\n"
+            "CTFWATCH-ORDER KERNEL32.dll,MsCtfMonitor.dll,msutb.dll,USER32.dll,msctf.dll,imm32.dll,ole32.dll,InputService.dll\n"
+            "CTFWATCH-EXIT 255 LIFETIME 4204ms MAIN-THREAD-CODE=255 THREADS-FINAL=1 WINDOWS=1 CHILDREN=1\n"
+            "CTFWATCH-FINAL-MODULES KERNEL32.dll,MsCtfMonitor.dll,msutb.dll,USER32.dll,msctf.dll,imm32.dll,ole32.dll,InputService.dll,SynthTip.dll\n"
+            "[END ctfmon-watch]\n"
+            "[END input-probe] 2026-12-10 07:01:00\n"
+        )
+
+    def test_verifier_parses_ctfmon_watch_block(self):
+        """probe_ime_verdicts parses the §19 block: exit code 255
+        + lifetime 4204ms + main-thread code 255 + main-exited-first
+        + threads-final 1 (the EXIT line wins over the THREADS
+        timeline) + the window class + the ChsIME child + the
+        off-list module + the final module list. A watch block does
+        NOT set ime_probe_verdicts_present -- that stays a §16/§17
+        statement."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(self._synthetic_watch_serial())
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertTrue(v["ime_ctfmon_watch_present"])
+        self.assertFalse(v["ime_probe_verdicts_present"])
+        self.assertEqual(v["ime_ctfmon_watch_exit_code"], "255")
+        self.assertEqual(v["ime_ctfmon_watch_lifetime_ms"], 4204)
+        self.assertEqual(v["ime_ctfmon_watch_main_thread_code"], "255")
+        self.assertTrue(v["ime_ctfmon_watch_main_thread_exited_first"])
+        self.assertEqual(v["ime_ctfmon_watch_threads_final"], 1)
+        self.assertEqual(v["ime_ctfmon_watch_windows"], ["SynthWndClass"])
+        self.assertEqual(v["ime_ctfmon_watch_children"], ["ChsIME.exe"])
+        self.assertEqual(v["ime_ctfmon_watch_extra_modules"], ["SynthTip.dll"])
+        self.assertIn("msctf.dll", v["ime_ctfmon_watch_final_modules"])
+        self.assertIn("SynthTip.dll", v["ime_ctfmon_watch_final_modules"])
+
+    def test_verifier_watch_fields_default_without_block(self):
+        """No watch block: present=False and every watch field at
+        its default -- never a pass, never a failure, and
+        probe_ime_verdicts never raises."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(
+                "[BEGIN input-probe]\n[END input-probe]\n")
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertFalse(v["ime_ctfmon_watch_present"])
+        self.assertIsNone(v["ime_ctfmon_watch_exit_code"])
+        self.assertIsNone(v["ime_ctfmon_watch_lifetime_ms"])
+        self.assertIsNone(v["ime_ctfmon_watch_main_thread_code"])
+        self.assertFalse(v["ime_ctfmon_watch_main_thread_exited_first"])
+        self.assertIsNone(v["ime_ctfmon_watch_threads_final"])
+        self.assertEqual(v["ime_ctfmon_watch_windows"], [])
+        self.assertEqual(v["ime_ctfmon_watch_children"], [])
+        self.assertEqual(v["ime_ctfmon_watch_extra_modules"], [])
+        self.assertEqual(v["ime_ctfmon_watch_final_modules"], [])
+
+    def test_verifier_watch_still_alive_reads_none_exit(self):
+        """STILL-ALIVE exit line: exit code reads None (not the
+        string STILL-ALIVE), lifetime and threads-final still
+        parse, main-thread code reads STILL-ACTIVE."""
+        serial = self._synthetic_watch_serial().replace(
+            "CTFWATCH-EXIT 255 LIFETIME 4204ms MAIN-THREAD-CODE=255 THREADS-FINAL=1 WINDOWS=1 CHILDREN=1",
+            "CTFWATCH-EXIT STILL-ALIVE LIFETIME 30000ms MAIN-THREAD-CODE=STILL-ACTIVE THREADS-FINAL=2 WINDOWS=1 CHILDREN=1")
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(serial)
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertTrue(v["ime_ctfmon_watch_present"])
+        self.assertIsNone(v["ime_ctfmon_watch_exit_code"])
+        self.assertEqual(v["ime_ctfmon_watch_lifetime_ms"], 30000)
+        self.assertEqual(v["ime_ctfmon_watch_main_thread_code"], "STILL-ACTIVE")
+        self.assertEqual(v["ime_ctfmon_watch_threads_final"], 2)
+
+    def test_verifier_watch_frame_ocr_notes_window_child(self):
+        """The verifier's watch-frame OCR has a branch for the
+        exit-path lines: module lines OCR-missed but window/child
+        lines visible is logged as its own case, not as
+        unreadable."""
+        self.assertIn('"CTFWATCH-WINDOW" in watch_text', self.src)
+        self.assertIn('"CTFWATCH-CHILD" in watch_text', self.src)
+        self.assertIn("exit-path lines (window/child) visible", self.src)
+
+
 class TestRepair14WordH1GdiplusShim(unittest.TestCase):
     """Content-gates-repair-14 (worker-a, H1): oart.dll gdiplus.dll
     forwarder shim for the Word/Excel 0xc0000135. Run 134 falsified

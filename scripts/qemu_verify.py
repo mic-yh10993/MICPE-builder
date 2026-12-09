@@ -569,6 +569,16 @@ def probe_ime_verdicts(attempt_dir):
         "ime_chsime_cmdline": None,
         "ime_ctfmon_parent_pid": None,
         "ime_ctfmon_cmdline": None,
+        "ime_ctfmon_watch_present": False,
+        "ime_ctfmon_watch_exit_code": None,
+        "ime_ctfmon_watch_lifetime_ms": None,
+        "ime_ctfmon_watch_main_thread_code": None,
+        "ime_ctfmon_watch_main_thread_exited_first": False,
+        "ime_ctfmon_watch_threads_final": None,
+        "ime_ctfmon_watch_windows": [],
+        "ime_ctfmon_watch_children": [],
+        "ime_ctfmon_watch_extra_modules": [],
+        "ime_ctfmon_watch_final_modules": [],
         "ime_probe_verdicts_present": False,
         "ime_probe_verdicts_source": "missing",
         "ime_probe_verdicts_reason": None,
@@ -658,10 +668,71 @@ def probe_ime_verdicts(attempt_dir):
         verdicts["ime_ctfmon_loaded_union"] = sorted(
             {dll for snap in verdicts["ime_ctfmon_loaded_modules"].values()
              for dll, loaded in snap.items() if loaded})
+        # Repair-17 B: §19 ctfmon-watch exit-path forensics. The
+        # block is [BEGIN ctfmon-watch]...[END ctfmon-watch] in the
+        # serial log (stdout + verdict-file type-back, same channel
+        # as §16/§17). Lines are parsed only when the block is
+        # present; absence reads as present=False with the fields
+        # at their defaults, never as a pass or a failure -- and a
+        # watch block does NOT set ime_probe_verdicts_present,
+        # which stays a §16/§17 statement. The EXIT line's
+        # THREADS-FINAL wins over the CTFWATCH-THREADS fallback
+        # (the exit line is emitted after the timeline lines).
+        block19 = _verdict_block(lines, "[BEGIN ctfmon-watch]",
+                                 "[END ctfmon-watch]")
+        if block19 is not None:
+            verdicts["ime_ctfmon_watch_present"] = True
+            for ln in block19:
+                s = ln.strip()
+                parts = s.split()
+                if s.startswith("CTFWATCH-WINDOW ") and len(parts) >= 2:
+                    clsname = parts[1]
+                    if clsname not in verdicts["ime_ctfmon_watch_windows"]:
+                        verdicts["ime_ctfmon_watch_windows"].append(clsname)
+                elif s.startswith("CTFWATCH-CHILD ") and len(parts) >= 2:
+                    exe = parts[1]
+                    if exe not in verdicts["ime_ctfmon_watch_children"]:
+                        verdicts["ime_ctfmon_watch_children"].append(exe)
+                elif s.startswith("CTFWATCH-MODULE-EXTRA ") and len(parts) >= 2:
+                    dll = parts[1]
+                    if dll not in verdicts["ime_ctfmon_watch_extra_modules"]:
+                        verdicts["ime_ctfmon_watch_extra_modules"].append(dll)
+                elif s.startswith("CTFWATCH-THREAD-EXIT MAIN"):
+                    verdicts["ime_ctfmon_watch_main_thread_exited_first"] = True
+                elif s.startswith("CTFWATCH-FINAL-MODULES ") and len(parts) >= 2:
+                    rest = s.split(None, 1)[1].strip()
+                    if rest != "(none)":
+                        verdicts["ime_ctfmon_watch_final_modules"] = [
+                            m for m in rest.split(",") if m]
+                elif s.startswith("CTFWATCH-EXIT"):
+                    m = re.search(r"CTFWATCH-EXIT (\S+) LIFETIME (\d+)ms", s)
+                    if m:
+                        verdicts["ime_ctfmon_watch_exit_code"] = (
+                            None if m.group(1) == "STILL-ALIVE" else m.group(1))
+                        verdicts["ime_ctfmon_watch_lifetime_ms"] = int(m.group(2))
+                    m = re.search(r"MAIN-THREAD-CODE=(\S+)", s)
+                    if m:
+                        verdicts["ime_ctfmon_watch_main_thread_code"] = m.group(1)
+                    m = re.search(r"THREADS-FINAL=(-?\d+)", s)
+                    if m:
+                        verdicts["ime_ctfmon_watch_threads_final"] = int(m.group(1))
+                elif s.startswith("CTFWATCH-THREADS "):
+                    m = re.search(r"CTFWATCH-THREADS (-?\d+)", s)
+                    if m and verdicts["ime_ctfmon_watch_threads_final"] is None:
+                        verdicts["ime_ctfmon_watch_threads_final"] = int(m.group(1))
         log(f"ime probe verdicts: tip={verdicts['ime_tip_activation']} "
             f"tip_vbs={verdicts['ime_tip_vbs']} "
             f"loaded_union={verdicts['ime_ctfmon_loaded_union']} "
             f"chsime_parent={verdicts['ime_chsime_parent_pid']}")
+        log(f"ctfmon watch verdicts: present={verdicts['ime_ctfmon_watch_present']} "
+            f"exit={verdicts['ime_ctfmon_watch_exit_code']} "
+            f"lifetime_ms={verdicts['ime_ctfmon_watch_lifetime_ms']} "
+            f"main_thread_code={verdicts['ime_ctfmon_watch_main_thread_code']} "
+            f"main_exited_first={verdicts['ime_ctfmon_watch_main_thread_exited_first']} "
+            f"threads_final={verdicts['ime_ctfmon_watch_threads_final']} "
+            f"windows={verdicts['ime_ctfmon_watch_windows']} "
+            f"children={verdicts['ime_ctfmon_watch_children']} "
+            f"extra_modules={verdicts['ime_ctfmon_watch_extra_modules']}")
     except Exception as exc:  # noqa: BLE001
         log(f"ime probe verdicts failed to parse: {exc!r}")
     # Repair-13 D: say WHERE the verdicts came from -- or why the
@@ -2447,6 +2518,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             watch_text = ocr_text(attempt_dir / "ime-ctfmon-watch.png", "eng") or ""
             if "CTFWATCH-MODULE" in watch_text:
                 log("ctfmon watch frame: CTFWATCH module lines visible")
+            elif "CTFWATCH-WINDOW" in watch_text or "CTFWATCH-CHILD" in watch_text:
+                # Repair-17 B: module lines OCR-missed but the
+                # exit-path lines survived -- window establishment
+                # / TIP spawn is the forensics this round is after.
+                log("ctfmon watch frame: exit-path lines (window/child) visible")
             elif "CTFWATCH-SKIPPED-ALREADY-ALIVE" in watch_text:
                 log("ctfmon watch frame: replay skipped, prep ctfmon still alive")
             elif "CTFWATCH" in watch_text:
