@@ -166,9 +166,9 @@ int main(void)
     {
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snap != INVALID_HANDLE_VALUE) {
-            PROCESSENTRY32A pe;
+            PROCESSENTRY32 pe;
             pe.dwSize = sizeof(pe);
-            if (Process32FirstA(snap, &pe)) {
+            if (Process32First(snap, &pe)) {
                 do {
                     if (_stricmp(pe.szExeFile, "ctfmon.exe") == 0) {
                         Emit("CTFWATCH-SKIPPED-ALREADY-ALIVE pid=%lu -- prep ctfmon still listed, replay would be ambiguous",
@@ -176,7 +176,7 @@ int main(void)
                         CloseHandle(snap);
                         goto done;
                     }
-                } while (Process32NextA(snap, &pe));
+                } while (Process32Next(snap, &pe));
             }
             CloseHandle(snap);
         } else {
@@ -226,7 +226,7 @@ int main(void)
         ULONGLONG now = GetTickCount64();
         ULONGLONG elapsed = now - t0;
         HANDLE modSnap;
-        MODULEENTRY32A me;
+        MODULEENTRY32 me;
 
         if (elapsed >= kCapMs) {
             stillAlive = 1;
@@ -246,7 +246,7 @@ int main(void)
             ++snapshotErrs;
         } else {
             me.dwSize = sizeof(me);
-            if (Module32FirstA(modSnap, &me)) {
+            if (Module32First(modSnap, &me)) {
                 do {
                     for (i = 0; i < kWatchCount; ++i) {
                         if (!seen[i] &&
@@ -255,7 +255,7 @@ int main(void)
                             firstMs[i] = GetTickCount64() - t0;
                         }
                     }
-                } while (Module32NextA(modSnap, &me));
+                } while (Module32Next(modSnap, &me));
             }
             CloseHandle(modSnap);
         }
