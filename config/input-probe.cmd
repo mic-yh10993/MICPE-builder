@@ -189,6 +189,13 @@ rem screenshot. FIX-AUD-1: the Render query above is now /s so
 rem DeviceState and the Properties subkeys are on record (run 118 only
 rem showed the bare endpoint key header: an empty shell key).
 tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
+rem content-gates-repair-5 FIX-IME-5C: the find line above prints nothing
+rem when ctfmon is dead, so absence was invisible in the probe log. The
+rem /FI form prints its INFO line when absent -- the absence itself is
+rem evidence, and the same holds for audiodg below (run 119: audiodg
+rem never spawned, but the probe log never said so in words).
+tasklist /FI "IMAGENAME eq ctfmon.exe" >> "%LOG%" 2>&1
+tasklist /FI "IMAGENAME eq audiodg.exe" >> "%LOG%" 2>&1
 tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
 tasklist | find "services" >> "%LOG%" 2>&1
 tasklist | find "svchost" >> "%LOG%" 2>&1

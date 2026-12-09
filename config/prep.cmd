@@ -44,12 +44,28 @@ if not exist "%WinDir%\System32\regsvr32.exe" echo regsvr32.exe: ABSENT -- Msutb
 if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\Msutb.dll" echo Msutb.dll: ABSENT -- regsvr32 Msutb.dll SKIPPED >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\MsCtfMonitor.dll" echo MsCtfMonitor.dll: ABSENT -- regsvr32 MsCtfMonitor.dll SKIPPED >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
+rem content-gates-repair-5 FIX-IME-5A: visible ctfmon survival evidence.
+rem Run 119 proved "tasklist | find" prints NOTHING when ctfmon is dead,
+rem so absence was invisible until a human read a screenshot. The /FI
+rem form prints "INFO: No tasks are running which match the specified
+rem criteria." when absent -- absence itself becomes a log line. Two
+rem checkpoints: +5s (same wait as before) and ~+35s after input-probe
+rem returns, so the death window is bracketed instead of a single point.
+rem Dependency presence is logged first: if a direct-chain DLL is missing
+rem the loader popup (or its absence) is on record, not guessed offline.
+if exist "%WinDir%\System32\MsCtfMonitor.dll" (echo ctfmon-dep MsCtfMonitor.dll: PRESENT >> "%WinDir%\Temp\MICPE-startnet.log") else (echo ctfmon-dep MsCtfMonitor.dll: ABSENT >> "%WinDir%\Temp\MICPE-startnet.log")
+if exist "%WinDir%\System32\msutb.dll" (echo ctfmon-dep msutb.dll: PRESENT >> "%WinDir%\Temp\MICPE-startnet.log") else (echo ctfmon-dep msutb.dll: ABSENT >> "%WinDir%\Temp\MICPE-startnet.log")
+if exist "%WinDir%\System32\msctf.dll" (echo ctfmon-dep msctf.dll: PRESENT >> "%WinDir%\Temp\MICPE-startnet.log") else (echo ctfmon-dep msctf.dll: ABSENT >> "%WinDir%\Temp\MICPE-startnet.log")
+if exist "%WinDir%\System32\InputService.dll" (echo ctfmon-dep InputService.dll: PRESENT >> "%WinDir%\Temp\MICPE-startnet.log") else (echo ctfmon-dep InputService.dll: ABSENT >> "%WinDir%\Temp\MICPE-startnet.log")
+if exist "%WinDir%\System32\TabSvc.dll" (echo ctfmon-dep TabSvc.dll: PRESENT >> "%WinDir%\Temp\MICPE-startnet.log") else (echo ctfmon-dep TabSvc.dll: ABSENT >> "%WinDir%\Temp\MICPE-startnet.log")
 rem ctfmon must be verified alive, not just started (diag-ime.md §6 P0-3):
 rem run 111 had no evidence ctfmon ever lived. Wait 5s for it to init,
 rem then log the tasklist match (find.exe exists in this PE; findstr.exe
 rem does not). Log-only: a dead ctfmon must not block the startup chain.
 ping -n 6 127.0.0.1 >nul 2>&1
 tasklist | find /I "ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo ctfmon +5s check done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+tasklist /FI "IMAGENAME eq ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 rem Audio: start the endpoint builder before the audio service (Audiosrv
 rem depends on AudioEndpointBuilder). No sc query here: sc.exe prints
 rem nothing in this PE (run 111 audio.png, run 108 probe-page-03 §4),
@@ -57,6 +73,14 @@ rem so startup is fire-and-log only; verification is reg/tasklist/pnputil
 rem in qemu_verify.py, not sc. (diag-audio-probe.md §1.8 R-A1)
 if exist "%WinDir%\System32\sc.exe" sc start AudioEndpointBuilder >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start Audiosrv >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem content-gates-repair-5 FIX-WORD-1: start the event log service before
+rem input-probe runs, so its §11 SideBySide export (and the verifier's
+rem post-Word export) can actually open the Application log. Run 119
+rem proved wevtutil itself runs but cannot open the log ("system cannot
+rem find the file") because the service never started / no log file
+rem exists yet. Fire-and-log only: sc.exe prints nothing usable here,
+rem the wevtutil output itself is the proof.
+if exist "%WinDir%\System32\sc.exe" sc start EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 rem Input runtime probe (diag-audio-probe.md §2.2): the display pager must
 rem start DETACHED (it waits 75s then pages 20 lines/page, 25s/page, and
 rem must not block the startup chain); the probe itself runs synchronously
@@ -66,6 +90,13 @@ rem DISPLAY console is not a detached shell (run 49 lesson does not apply:
 rem the shell is still the last LaunchApps item and holds the session open).
 if exist "%WinDir%\System32\input-probe-show.cmd" start "" "%WinDir%\System32\input-probe-show.cmd"
 if exist "%WinDir%\System32\input-probe.cmd" call "%WinDir%\System32\input-probe.cmd"
+rem content-gates-repair-5 FIX-IME-5B: second ctfmon survival checkpoint
+rem (~+35s, after input-probe returns). Together with the +5s check above
+rem this brackets the death window: alive at +5s but dead here means it
+rem died in between; dead at both means it never survived startup.
+echo ctfmon +35s check done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+tasklist /FI "IMAGENAME eq ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+tasklist | find /I "ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if not exist "%WinDir%\System32\MICPE\MICPE-Shell\MICPE-Shell.exe" (
   echo MICPE-Shell.exe missing; dropping to cmd for diagnosis >> "%WinDir%\Temp\MICPE-startnet.log"
   echo MICPE-Shell.exe missing; dropping to cmd for diagnosis

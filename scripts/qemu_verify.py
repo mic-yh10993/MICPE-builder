@@ -469,6 +469,24 @@ def dblclick_confirmed(initial_accepted, reshoot_accepted):
     return bool(reshoot_accepted)
 
 
+def merge_attempt_flags(summary, result):
+    """Mirror one attempt's top-level flags into the run summary.
+
+    Content-gates-repair-5: the old main() only wrote explorer_changed
+    inside the all-gates-pass branch, so a run where the explorer gate
+    passed but a content gate failed (run 119: desktop/Start/explorer
+    all passed, qemu-verify still failed) reported top-level
+    explorer_changed=false -- the summary lied about what the attempt
+    actually proved. All three flags must mirror the attempt, win or
+    lose; the pass branch may still set them, but it must not be the
+    only writer.
+    """
+    for flag in ("desktop_candidate", "start_changed", "explorer_changed"):
+        if result.get(flag):
+            summary[flag] = True
+    return summary
+
+
 def refresh_clean_desktop_reference(qmp, attempt_dir, outdir, desktop_png):
     """Re-shoot the desktop reference after the probe console has closed.
 
@@ -922,6 +940,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # present in this PE (in install.wim, in no file list, 0 hits
             # in build-118.log): if it is absent the "not recognized"
             # line is itself the evidence and shows on the screenshot.
+            # Content-gates-repair-5 FIX-WORD-1: run 119 proved wevtutil
+            # itself runs but cannot open the Application log ("system
+            # cannot find the file") because the EventLog service never
+            # started. Start it here (prep.cmd also starts it at boot;
+            # this re-issues it right before the decisive export), list
+            # the logs as proof the store exists, then export.
+            type_text(qmp, "sc start eventlog")
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            type_text(qmp, "wevtutil el")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            sxs_logs = qmp.screendump(attempt_dir / "sidebyside-logs.png")
+            if sxs_logs:
+                shutil.copyfile(sxs_logs, outdir / "sidebyside-logs.png")
+                summary["screenshots"].append("sidebyside-logs.png")
+                result["sidebyside_logs_frame"] = True
             type_text(qmp, "wevtutil qe Application /c:10 /f:text /q:\"*[System[Provider[@Name='Microsoft-Windows-SideBySide'] and (EventID=33 or EventID=59)]]\"")
             qmp.key_combo(["ret"])
             time.sleep(6)
@@ -942,13 +977,40 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # Builder-26 typed into Notepad with no TIP loaded at all (the
         # Shift flip changed nothing), so start it explicitly before typing.
         try:
+            # Content-gates-repair-5 FIX-IME-5D: run ctfmon directly from
+            # a cmd instead of Win+R, so a loader popup (missing DLL)
+            # would be on screen, and check survival IMMEDIATELY with
+            # the /FI form (visible INFO line when dead). Run 119 only
+            # ever checked minutes later, after it was already gone.
+            # ctfmon.exe is a GUI-subsystem program, so cmd does not wait
+            # for it: the prompt returns at once either way, and the
+            # tasklist right after is the survival verdict.
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
-            for ch in "ctfmon":
+            for ch in "cmd":
                 qmp.key_combo([ch])
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
+            time.sleep(5)
+            type_text(qmp, "ctfmon.exe")
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            ctfmon_run = qmp.screendump(attempt_dir / "ime-ctfmon-run.png")
+            if ctfmon_run:
+                shutil.copyfile(ctfmon_run, outdir / "ime-ctfmon-run.png")
+                summary["screenshots"].append("ime-ctfmon-run.png")
+                result["ime_ctfmon_run_frame"] = True
+            type_text(qmp, "tasklist /FI \"IMAGENAME eq ctfmon.exe\"")
+            qmp.key_combo(["ret"])
             time.sleep(4)
+            ctfmon_alive = qmp.screendump(attempt_dir / "ime-ctfmon-alive.png")
+            if ctfmon_alive:
+                shutil.copyfile(ctfmon_alive, outdir / "ime-ctfmon-alive.png")
+                summary["screenshots"].append("ime-ctfmon-alive.png")
+                result["ime_ctfmon_alive_frame"] = True
+            type_text(qmp, "exit")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
             for ch in "notepad":
@@ -1046,12 +1108,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             type_text(qmp, "reg query hklm\\system\\currentcontrolset\\enum\\pci")
             qmp.key_combo(["ret"])
             time.sleep(4)
-            type_text(qmp, "tasklist | find /i \"ctfmon\"")
+            type_text(qmp, "tasklist /FI \"IMAGENAME eq ctfmon.exe\"")
             qmp.key_combo(["ret"])
             time.sleep(4)
-            # content-gates-repair-4 FIX-IME-2: screenshot immediately --
-            # run 118 proved this line scrolled off-screen before audio.png,
-            # so ctfmon liveness was never actually on record.
+            # content-gates-repair-5 FIX-IME-5E: /FI form, not find --
+            # run 118/119 proved find prints nothing when ctfmon is
+            # dead, so the screenshot could not tell "checked and dead"
+            # from "never checked". The INFO line does.
             ctfmon_shot = qmp.screendump(attempt_dir / "audio-ctfmon.png")
             if ctfmon_shot:
                 shutil.copyfile(ctfmon_shot, outdir / "audio-ctfmon.png")
@@ -1088,9 +1151,48 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             type_text(qmp, "tasklist /svc | find /i \"audioendpointbuilder\"")
             qmp.key_combo(["ret"])
             time.sleep(4)
+            # Content-gates-repair-5 FIX-AUD-5A: AudioSrv launch path on
+            # record -- the full service key (ImagePath, ServiceDll,
+            # DependOnService) tells whether audiodg even has a valid
+            # host to be spawned from. Screenshot immediately: this
+            # output scrolls off before audio.png.
+            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\services\\audiosrv")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            audiosrv_shot = qmp.screendump(attempt_dir / "audio-audiosrv.png")
+            if audiosrv_shot:
+                shutil.copyfile(audiosrv_shot, outdir / "audio-audiosrv.png")
+                summary["screenshots"].append("audio-audiosrv.png")
+                result["audio_audiosrv_frame"] = True
+            # Content-gates-repair-5 FIX-AUD-5B: run audiodg.exe directly.
+            # Run 119 proved the endpoint is now active (DeviceState=0x1,
+            # FxProperties complete) yet audiodg never spawns -- the
+            # breakpoint moved to the spawn itself. A direct run shows a
+            # loader popup if a dependency is missing; the +5s frame is
+            # decisive (prompt back = it exited; still waiting = alive),
+            # the /FI check after is secondary (it may queue behind a
+            # resident audiodg in the same console -- harmless).
+            type_text(qmp, "audiodg.exe")
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            audiodg_run = qmp.screendump(attempt_dir / "audio-audiodg-run.png")
+            if audiodg_run:
+                shutil.copyfile(audiodg_run, outdir / "audio-audiodg-run.png")
+                summary["screenshots"].append("audio-audiodg-run.png")
+                result["audio_audiodg_run_frame"] = True
+            type_text(qmp, "tasklist /FI \"IMAGENAME eq audiodg.exe\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            audiodg_alive = qmp.screendump(attempt_dir / "audio-audiodg-tasklist.png")
+            if audiodg_alive:
+                shutil.copyfile(audiodg_alive, outdir / "audio-audiodg-tasklist.png")
+                summary["screenshots"].append("audio-audiodg-tasklist.png")
+                result["audio_audiodg_tasklist_frame"] = True
             # audiodg check LAST, immediately before the screenshot (run
             # 115: it scrolled off-screen and was never captured).
-            type_text(qmp, "tasklist | find \"audiodg\"")
+            # Repair-5: /FI form -- find prints nothing when dead, the
+            # INFO line makes the absence visible.
+            type_text(qmp, "tasklist /FI \"IMAGENAME eq audiodg.exe\"")
             qmp.key_combo(["ret"])
             time.sleep(4)
             audio_shot = qmp.screendump(attempt_dir / "audio.png")
@@ -1211,10 +1313,10 @@ def main():
                 log(f"attempt {name} passed desktop+start+explorer but content gates failed: "
                     f"ime_chinese={gates.get('ime_chinese')} ime_candidate={gates.get('ime_candidate')} "
                     f"office_word={gates.get('office_word')} sndvol_window={gates.get('sndvol_window')}")
-        if result["desktop_candidate"]:
-            summary["desktop_candidate"] = True
-        if result["start_changed"]:
-            summary["start_changed"] = True
+        # Repair-5: mirror the attempt's flags win or lose (see
+        # merge_attempt_flags); the pass branch above is not the only
+        # writer anymore.
+        merge_attempt_flags(summary, result)
         log(f"attempt {name} did not pass the desktop+start+explorer+thispc-double-click+content gates")
     if exit_code != 0:
         summary["error"] = ("QEMU screenshots did not prove desktop+taskbar+start+explorer "

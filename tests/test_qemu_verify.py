@@ -122,5 +122,42 @@ class TestRefreshCleanDesktopReference(unittest.TestCase):
                              (FIX / "desktop-settled.png").read_bytes())
 
 
+class TestMergeAttemptFlags(unittest.TestCase):
+    """Repair-5: top-level explorer_changed must mirror the attempt,
+    win or lose. Run 119 proved the old write: desktop/Start/explorer
+    all passed, but the summary said explorer_changed=false because
+    the only writer was the all-gates-pass branch."""
+
+    def test_failed_attempt_still_reports_explorer_passed(self):
+        summary = {"desktop_candidate": False, "start_changed": False,
+                   "explorer_changed": False}
+        result = {"desktop_candidate": True, "start_changed": True,
+                  "explorer_changed": True}
+        qemu_verify.merge_attempt_flags(summary, result)
+        self.assertTrue(summary["desktop_candidate"])
+        self.assertTrue(summary["start_changed"])
+        self.assertTrue(summary["explorer_changed"])
+
+    def test_failed_attempt_keeps_failed_flags_false(self):
+        summary = {"desktop_candidate": False, "start_changed": False,
+                   "explorer_changed": False}
+        result = {"desktop_candidate": True, "start_changed": False,
+                  "explorer_changed": False}
+        qemu_verify.merge_attempt_flags(summary, result)
+        self.assertTrue(summary["desktop_candidate"])
+        self.assertFalse(summary["start_changed"])
+        self.assertFalse(summary["explorer_changed"])
+
+    def test_merge_never_clears_a_true_flag(self):
+        summary = {"desktop_candidate": True, "start_changed": True,
+                   "explorer_changed": True}
+        result = {"desktop_candidate": False, "start_changed": False,
+                  "explorer_changed": False}
+        qemu_verify.merge_attempt_flags(summary, result)
+        self.assertTrue(summary["desktop_candidate"])
+        self.assertTrue(summary["start_changed"])
+        self.assertTrue(summary["explorer_changed"])
+
+
 if __name__ == "__main__":
     unittest.main()
