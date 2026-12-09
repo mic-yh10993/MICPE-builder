@@ -166,7 +166,13 @@ _TYPE_MAP = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot",
              # sxstrace log path need it (diag-audio-probe.md §1.8 R-A2,
              # diag-word-sxs.md §4.4). Without this entry the raw "\\" was
              # sent as a qcode and QEMU rejected the key event.
-             "\\": "backslash"}
+             "\\": "backslash",
+             # Greater-than (QMP qcodes "shift" + "dot"): content-gates-
+             # repair-9 R9-IME-2 files the ChsIME exit code with a typed
+             # `>>` redirect (prep-verdict pattern). Same shift mechanism
+             # as ( ) " % | above; the read-back `type` below proves on
+             # the frame itself whether the guest produced a ">".
+             ">": "shift-dot"}
 
 
 def type_text(qmp, text):
@@ -427,7 +433,10 @@ def _wait_probe_console_closed(qmp, attempt_dir, timeout_s=300, deadline=None):
     interaction suite, so the job died at the 50-min CI timeout with
     the verifier still running (orphan python3 + qemu killed at
     cleanup). When the deadline is already passed the wait logs a
-    WARNING and returns 0 immediately instead of sleeping at all."""
+    WARNING and returns 0 immediately instead of sleeping at all.
+    Repair-9: callers now pass the per-attempt deadline (min of the
+    run deadline and start+40min), which is <= the run deadline, so
+    this cap only ever tightens."""
     clean_still = 0
     prev_shot = None
     probe_end_seen = False
@@ -534,6 +543,85 @@ def merge_attempt_flags(summary, result):
     return summary
 
 
+# Content-gates-repair-9 (worker-d): per-attempt hard cap.
+# Run 125 BIOS proved the repair-8 cap incomplete: it only bounded the
+# probe-console wait and the single check after it. The BIOS attempt
+# reached the desktop candidate at 06:22:54 with the run deadline still
+# ahead, so that one check passed -- and then the whole interaction
+# suite (start / explorer / IME / Office / netaudio / sndvol, ~15-25
+# minutes of sleeps, slow typing and OCR) ran with NO further deadline
+# check, until the CI step killed it at 06:37:02 on the 50-minute step
+# timeout, with no result at all. The cap below bounds the WHOLE
+# attempt, and every stage entry checks it.
+# Numbers (build.yml: step timeout 50 min, script --timeout-minutes 45,
+# job timeout 60): the attempt cap is 40 minutes from attempt start --
+# under the 50-minute step timeout with 10 minutes left for summary
+# write + QEMU teardown + the step's own exit, and under the 45-minute
+# run deadline, so a first attempt that hits its cap still leaves the
+# run deadline to let the second attempt boot-poll and fail fast
+# instead of hanging. The cap is the min() of the run deadline and
+# start+40min, so it can only ever tighten the run deadline, never
+# extend it.
+ATTEMPT_BUDGET_SECONDS = 40 * 60
+
+
+class _AttemptTimeout(Exception):
+    """Raised at a stage entry when the per-attempt hard cap is hit.
+
+    Carries the stage that was about to start, so the handler can
+    record exactly where the attempt stopped. Raised ONLY at stage
+    entries (outside the per-section try blocks, which would swallow
+    it as a section failure); the run_attempt-level handler turns it
+    into a clean end, never an uncaught exception."""
+
+    def __init__(self, stage):
+        super().__init__(stage)
+        self.stage = stage
+
+
+def _check_attempt_cap(attempt_deadline, stage, reserve_s=300):
+    """Stage-entry gate for the per-attempt hard cap.
+
+    A stage may only start when at least `reserve_s` seconds remain
+    before the cap -- the reserve is the stage's own worst-case cost
+    (its sleeps + slow typing + screenshots), so a stage that starts
+    still finishes at about the cap instead of overshooting it by a
+    whole stage. When the reserve is not there, raise _AttemptTimeout:
+    the attempt ends cleanly at this stage instead of burning the CI
+    step timeout. `reserve_s` is per-stage: long stages (netaudio
+    ~6 min of reg queries + tasklists, IME/Office ~5 min) need a big
+    reserve; the final content-gates verdict runs with reserve 0
+    (it is the last step, and teardown after it is seconds)."""
+    remaining = attempt_deadline - time.time()
+    if remaining < reserve_s:
+        log(f"WARNING: attempt hard cap reached before {stage} "
+            f"({remaining:.0f}s left, need {reserve_s}s reserve); "
+            f"ending attempt cleanly")
+        raise _AttemptTimeout(stage)
+
+
+def _unverified_content_gates(stage, outdir):
+    """Content-gate verdicts for an attempt ended on the hard cap.
+
+    The gates were never OCRed, so they are None (unverified) -- NOT
+    False. False would claim "ran and failed"; nothing ran. Which
+    evidence frames already exist is recorded so the coordinator can
+    still read them by hand from the artifacts. main() treats None
+    as falsy, so an unverified run still fails the pass branch, as
+    it must: unverified is never a pass."""
+    frames = {
+        "ime_committed": (outdir / "ime-committed.png").exists(),
+        "ime_candidate": (outdir / "ime-candidate.png").exists(),
+        "office": (outdir / "office.png").exists(),
+        "sndvol": (outdir / "sndvol.png").exists(),
+    }
+    return {"ime_chinese": None, "ime_candidate": None,
+            "office_word": None, "sndvol_window": None,
+            "unverified": True,
+            "reason": f"attempt hard cap reached before {stage}",
+            "frames_present": frames}
+
+
 def refresh_clean_desktop_reference(qmp, attempt_dir, outdir, desktop_png):
     """Re-shoot the desktop reference after the probe console has closed.
 
@@ -563,6 +651,64 @@ def refresh_clean_desktop_reference(qmp, attempt_dir, outdir, desktop_png):
     desktop_final = outdir / "desktop.png"
     shutil.copyfile(clean_shot, desktop_final)
     return desktop_final
+
+
+def prepare_desktop_for_double_click(qmp, attempt_dir, desktop_png, deadline=None):
+    """Clean-desktop precondition for the forced This PC double-click.
+
+    Run 125 (UEFI): thispc-dblclick.png is a pure desktop, the icon
+    selected but no window ever opened; initial and reshoot both
+    False, diff_desktop 0.12. Runs 121/124 passed the same step, run
+    120 (BIOS) missed once the same way -- flaky, not deterministic.
+    One suspect is focus/occlusion: a console left open over the
+    desktop (the probe pager, or the startnet-log-2 cmd if its `exit`
+    never landed) eats the double-click, and the click only selects
+    the icon. So before the click, re-verify the desktop is clean:
+    the same 2-clean-still-frames wait as before interactions. If
+    the wait cannot confirm clean, look at a fresh frame: when it
+    still matches the clean reference (diff < 2) the desktop IS clean
+    and the wait only failed on stillness (tray/clock movement) --
+    proceed, and never Alt+F4 there (on a bare desktop Alt+F4 could
+    close the shell). Only when a foreign window visibly covers the
+    desktop (diff >= 2) close the foreground window once with Alt+F4
+    -- the foreground window IS the covering window, so this cannot
+    hit the bare desktop -- and re-verify once. If it is still not
+    clean, return dirty and let the caller click anyway: the 30s
+    re-shoot still decides the verdict, and a dirty desktop must
+    never manufacture a pass or a skip, only a logged warning.
+    Returns (clean, console_closed). Never raises _AttemptTimeout:
+    its waits are bounded by `deadline`, so a spent cap just makes
+    the waits return 0 at once.
+    """
+    closed = _wait_probe_console_closed(qmp, attempt_dir, timeout_s=60, deadline=deadline)
+    if closed >= 2:
+        log("desktop clean before double-click (probe console closed, 2/2 clean-still frames)")
+        return True, False
+    log(f"desktop NOT confirmed clean before double-click (probe close wait {closed}/2); "
+        f"checking whether a window covers the desktop")
+    shot = qmp.screendump(attempt_dir / "thispc-dblclick-precheck.png")
+    if shot is None:
+        log("double-click precheck screendump failed; proceeding (30s re-shoot still decides)")
+        return False, False
+    try:
+        diff = image_tools.compare(str(desktop_png), str(shot))["diff_pct"]
+    except Exception as exc:  # noqa: BLE001
+        log(f"double-click precheck compare failed: {exc!r}; proceeding (30s re-shoot still decides)")
+        return False, False
+    log(f"double-click precheck diff vs clean desktop={diff}")
+    if diff < 2:
+        log("double-click precheck: desktop visually clean (diff < 2); no console to close")
+        return True, False
+    log("double-click precheck: a window covers the desktop; closing it with Alt+F4 before the double-click")
+    qmp.key_combo(["alt", "f4"])
+    time.sleep(3)
+    closed2 = _wait_probe_console_closed(qmp, attempt_dir, timeout_s=60, deadline=deadline)
+    if closed2 >= 2:
+        log("desktop clean after closing the covering window")
+        return True, True
+    log(f"desktop still not confirmed clean after closing one window ({closed2}/2); "
+        f"proceeding anyway -- the 30s re-shoot still decides")
+    return False, True
 
 
 def run_attempt(name, firmware, iso, outdir, deadline, summary):
@@ -601,6 +747,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
     log(f"attempt {name} kvm={use_kvm}: {' '.join(args)}")
     stdout = open(attempt_dir / "qemu.stdout.log", "wb")
     stderr = open(attempt_dir / "qemu.stderr.log", "wb")
+    # Repair-9: the per-attempt hard cap starts when QEMU spawns, not
+    # when the first stage runs. attempt_deadline is the min of the run
+    # deadline and start+40min (see ATTEMPT_BUDGET_SECONDS): it can
+    # only tighten the run deadline, never extend it.
+    attempt_start = time.time()
+    attempt_deadline = min(deadline, attempt_start + ATTEMPT_BUDGET_SECONDS)
     proc = subprocess.Popen(args, stdout=stdout, stderr=stderr)
     qmp = None
     try:
@@ -614,11 +766,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             result["error"] = "QMP connect failed"
             return result
         log("QMP connected")
-        attempt_deadline = min(deadline, time.time() + 12 * 60)
+        log(f"attempt {name} hard cap: {ATTEMPT_BUDGET_SECONDS // 60} min from attempt start "
+            f"(attempt deadline {time.strftime('%H:%M:%S', time.localtime(attempt_deadline))}, "
+            f"run deadline {time.strftime('%H:%M:%S', time.localtime(deadline))})")
         frame = 0
         candidate_count = 0
         desktop_png = None
-        while time.time() < attempt_deadline:
+        boot_deadline = min(attempt_deadline, time.time() + 12 * 60)
+        while time.time() < boot_deadline:
             if proc.poll() is not None:
                 result["error"] = f"QEMU exited during boot with code {proc.returncode}"
                 break
@@ -648,6 +803,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         shutil.copyfile(desktop_png, desktop_final)
         summary["screenshots"].append("desktop.png")
         log("desktop candidate reached; settling")
+        # Repair-9 stage check: settling is the first stage after the
+        # boot loop, and run 125 burned its time exactly here (desktop
+        # candidate 06:22:54, step timeout 06:37:02). 60s reserve: the
+        # 15s sleep plus one screendump.
+        _check_attempt_cap(attempt_deadline, "settling", reserve_s=60)
         time.sleep(15)
         settled = qmp.screendump(attempt_dir / "desktop-settled.png")
         if settled:
@@ -673,9 +833,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # the second attempt (run 108's 10-minute cap timed out mid-paging
         # and the probe console then covered the audio/sndvol screenshots).
         probe_pages = []
+        # Repair-9 stage check: the probe loop is bounded by its own
+        # deadline below, but that deadline must also respect the
+        # attempt cap (was: run deadline minus 7 min -- the attempt
+        # cap is <= the run deadline, so it is the tighter bound).
+        _check_attempt_cap(attempt_deadline, "probe-pages", reserve_s=60)
         if not summary.get("probe_pages_captured"):
             try:
-                probe_deadline = min(time.time() + 25 * 60, deadline - 7 * 60)
+                probe_deadline = min(time.time() + 25 * 60, attempt_deadline - 7 * 60)
                 pidx = 0
                 probe_end_seen = False
                 while time.time() < probe_deadline:
@@ -703,7 +868,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 if probe_end_seen:
                     log("probe PROBE-END seen; waiting 15s for the display console to close")
                     time.sleep(15)
-                    closed = _wait_probe_console_closed(qmp, attempt_dir, deadline=deadline)
+                    closed = _wait_probe_console_closed(qmp, attempt_dir, deadline=attempt_deadline)
                     log(f"probe console close wait after PROBE-END returned {closed}/2")
             except Exception as exc:  # noqa: BLE001
                 log(f"probe page capture failed: {exc!r}")
@@ -715,20 +880,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # Content-gates-repair-7: the return value used to be ignored --
         # a 0/2 timeout passed silently and the steps below ran with the
         # pager still open (run 121 startnet-log-2.png). Log it.
-        closed = _wait_probe_console_closed(qmp, attempt_dir, deadline=deadline)
+        closed = _wait_probe_console_closed(qmp, attempt_dir, deadline=attempt_deadline)
         log(f"probe console close wait before interactions returned {closed}/2")
-        # Content-gates-repair-8 hard cap (see _wait_probe_console_closed):
-        # run 122 BIOS waited out its full 300s, returned 0/2, and then
-        # ran the whole interaction suite with the 45-min deadline
-        # already gone, so the 50-min CI job timeout killed the run
-        # mid-attempt. If the deadline is reached here there is no time
-        # left for interactions; end the attempt now (the finally block
-        # still quits QMP and terminates QEMU) instead of burning the
-        # job timeout.
-        if time.time() >= deadline:
-            log("WARNING: overall deadline reached after probe close wait; ending attempt before interactions")
-            result["error"] = "overall deadline reached after probe console wait; interactions skipped"
-            return result
+        # Content-gates-repair-9: the repair-8 single check below used
+        # to be the ONLY deadline check in the whole interaction suite
+        # -- run 125 BIOS passed it (the run deadline was still ahead
+        # at 06:22:54) and then burned the suite unbounded to the
+        # 50-minute step timeout. It is now one stage check among
+        # many: every stage entry below checks the same attempt cap,
+        # so the suite can no longer outrun it. The 5-minute reserve
+        # is the whole interaction suite's worst-case stage cost
+        # (netaudio ~6 min is the longest single stage, and it gets
+        # its own entry check with a 360s reserve).
+        _check_attempt_cap(attempt_deadline, "interactions", reserve_s=300)
         # Content-gates-repair-4: the desktop reference above is stale --
         # desktop-settled.png was shot before the probe console closed, so
         # it shows the console, not the desktop. Re-shoot it now, while
@@ -746,6 +910,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # tail of the log (nothing writes to it after prep.cmd ends),
         # so the tail frame is the one that matters. Exit the console
         # afterwards so the desktop is clean for the steps below.
+        # Repair-9 stage check (120s reserve: Win+R + typing + 2 shots).
+        _check_attempt_cap(attempt_deadline, "startnet-retype", reserve_s=120)
         qmp.key_combo(["meta_l", "r"])
         time.sleep(3)
         for ch in "cmd":
@@ -767,6 +933,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # Start menu. Escape first: the Win key TOGGLES the menu, so if a
         # previous step left it open, Win would close it and the click step
         # below would land on the desktop (run 114 UEFI: Start click 0.86).
+        # Repair-9 stage check (120s reserve: open + fallback + 2 shots).
+        _check_attempt_cap(attempt_deadline, "start-menu", reserve_s=120)
         qmp.key_combo(["esc"])
         time.sleep(2)
         qmp.key_combo(["meta_l"])
@@ -795,6 +963,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         eshot = None
         ediff = 0.0
         accepted = False
+        # Repair-9 stage check (180s reserve: two Win+E attempts +
+        # the Start-click fallback + the 45s confirm re-shoot).
+        _check_attempt_cap(attempt_deadline, "explorer", reserve_s=180)
         qmp.key_combo(["esc"])
         time.sleep(2)
         for label, fname in [("Win+E", "explorer-win-e.png"), ("second Win+E", "explorer-win-e2.png")]:
@@ -848,15 +1019,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # otherwise the original accepted frame is kept and the miss
             # is logged.
             log("explorer accepted; waiting 45s for the window to draw, then re-shooting")
-            time.sleep(45)
-            confirm = qmp.screendump(attempt_dir / "explorer-confirm.png")
-            if confirm:
-                cd, cs, cok = explorer_score(desktop_png, start_png, confirm)
-                log(f"explorer confirm re-shoot diff_desktop={cd} diff_start={cs} accepted={cok}")
-                if cok:
-                    eshot, ediff, accepted = confirm, cd, True
-                else:
-                    log("explorer confirm re-shoot did not score as a file window; keeping the original accepted frame")
+            # Repair-9: the 45s confirm is optional evidence, not a
+            # gate -- if less than 60s remain before the attempt cap,
+            # skip it and keep the original accepted frame instead of
+            # sleeping past the cap for a nicer screenshot.
+            if time.time() + 60 > attempt_deadline:
+                log("explorer accepted but <60s remain before the attempt hard cap; "
+                    "skipping the 45s confirm re-shoot and keeping the original accepted frame")
+            else:
+                time.sleep(45)
+                confirm = qmp.screendump(attempt_dir / "explorer-confirm.png")
+                if confirm:
+                    cd, cs, cok = explorer_score(desktop_png, start_png, confirm)
+                    log(f"explorer confirm re-shoot diff_desktop={cd} diff_start={cs} accepted={cok}")
+                    if cok:
+                        eshot, ediff, accepted = confirm, cd, True
+                    else:
+                        log("explorer confirm re-shoot did not score as a file window; keeping the original accepted frame")
         if eshot:
             shutil.copyfile(eshot, outdir / "explorer.png")
             summary["screenshots"].append("explorer.png")
@@ -873,6 +1052,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # of covered. This IS a gate since repair-4 (see main()): the
         # 30s re-shoot below is decisive, and a failed confirmation
         # blocks the run from passing.
+        # Repair-9 stage check (240s reserve: the clean-desktop
+        # precheck with up to two 60s waits + click + 8s frame + one
+        # retry + the decisive 30s re-shoot).
+        _check_attempt_cap(attempt_deadline, "thispc-double-click", reserve_s=240)
+        desktop_clean_before = False
+        console_closed_before = False
+        dblclick_retry_used = False
         try:
             qmp.key_combo(["esc"])
             time.sleep(2)
@@ -883,11 +1069,34 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             if accepted:
                 qmp.key_combo(["alt", "f4"])
                 time.sleep(3)
+            # Repair-9: verify the desktop is clean before the click
+            # (run 125: pure desktop, icon selected, no window -- the
+            # click likely landed on a covering console, or the shell
+            # link is flaky). The helper closes ONE covering window
+            # first if there is one; it never Alt+F4s a clean desktop.
+            desktop_clean_before, console_closed_before = prepare_desktop_for_double_click(
+                qmp, attempt_dir, desktop_png, deadline=attempt_deadline)
             qmp.mouse_click(0.042, 0.045, double=True)
             time.sleep(8)
             dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced.png")
             dd, ds, dok = explorer_score(desktop_png, start_png, dbl)
             log(f"this-pc double-click diff_desktop={dd} diff_start={ds} accepted={dok}")
+            initial_accepted = bool(dok)
+            if not dok:
+                # Repair-9: ONE retry. Run 125's miss shows the icon
+                # selected but no window -- a single re-aimed
+                # double-click distinguishes a dropped click from a
+                # genuinely dead shell link. The 30s re-shoot below
+                # still decides the verdict, so a retry can never
+                # manufacture a pass; thresholds are unchanged.
+                log("this-pc double-click initial frame shows no window; retrying the double-click once")
+                dblclick_retry_used = True
+                qmp.mouse_click(0.042, 0.045, double=True)
+                time.sleep(8)
+                dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced-retry.png")
+                dd, ds, dok = explorer_score(desktop_png, start_png, dbl)
+                log(f"this-pc double-click retry diff_desktop={dd} diff_start={ds} accepted={dok}")
+                initial_accepted = bool(dok)
             # Repair-4: the 30s re-shoot is UNCONDITIONAL and decisive.
             # Run 118 false-accepted here on both firmwares (clean
             # desktop vs console-covered reference: 49.2% UEFI, 63.0%
@@ -898,7 +1107,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # draws slowly. The re-shot frame is the evidence either way:
             # if it shows no file window, the double-click did not open
             # one, whatever the first frame scored.
-            initial_accepted = bool(dok)
             time.sleep(30)
             dbl2 = qmp.screendump(attempt_dir / "thispc-dblclick-forced-2.png")
             dd2, ds2, dok2 = explorer_score(desktop_png, start_png, dbl2)
@@ -915,13 +1123,22 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             result["thispc_dblclick"] = {"accepted": bool(dok), "diff_desktop": dd, "diff_start": ds,
                                          "initial_accepted": initial_accepted,
                                          "reshoot_accepted": bool(dok2),
+                                         "desktop_clean_before": desktop_clean_before,
+                                         "console_closed_before": console_closed_before,
+                                         "retry_used": dblclick_retry_used,
                                          "reshoot_diff_desktop": dd2, "reshoot_diff_start": ds2}
         except Exception as exc:  # noqa: BLE001
             log(f"this-pc double-click attempt failed: {exc!r}")
             result["thispc_dblclick"] = {"accepted": False, "initial_accepted": False,
-                                         "reshoot_accepted": False, "error": repr(exc)}
+                                         "reshoot_accepted": False,
+                                         "desktop_clean_before": desktop_clean_before,
+                                         "console_closed_before": console_closed_before,
+                                         "retry_used": dblclick_retry_used,
+                                         "error": repr(exc)}
         # IME evidence: type pinyin into the Start search box and capture the
         # candidate window if the IME is alive. Recorded, not gated.
+        # Repair-9 stage check (60s reserve: type + 1 shot).
+        _check_attempt_cap(attempt_deadline, "ime-search-frame", reserve_s=60)
         try:
             qmp.key_combo(["meta_l"])
             time.sleep(4)
@@ -943,6 +1160,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # The old Start-search step never opened Start (toggle-state race
         # after the IME step) and its screenshot was pixel-identical to the
         # explorer frame, proving nothing.
+        # Repair-9 stage check (300s reserve: charmap + sxstrace +
+        # winword 25s + 15s settle + wevtutil + excel).
+        _check_attempt_cap(attempt_deadline, "office", reserve_s=300)
         try:
             # sxstrace evidence first (diag-word-sxs.md §4.4): start tracing
             # before Word launches so the first unresolvable SxS reference is
@@ -1155,6 +1375,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # ctfmon first: the IME TIP only loads once ctfmon.exe runs.
         # Builder-26 typed into Notepad with no TIP loaded at all (the
         # Shift flip changed nothing), so start it explicitly before typing.
+        # Repair-9 stage check (300s reserve: ctfmon + ChsIME exit-code
+        # probes with their 14s waits + watchdog fallbacks + notepad).
+        _check_attempt_cap(attempt_deadline, "ime-notepad", reserve_s=300)
         try:
             # Content-gates-repair-5 FIX-IME-5D: run ctfmon directly from
             # a cmd instead of Win+R, so a loader popup (missing DLL)
@@ -1188,7 +1411,24 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # timeout anywhere (neither binary is in this image); the
             # watchdog kills via wmic process ... call terminate. WQL
             # quotes -- double quotes would close the outer cmd /c "...".
-            # No comma, no ">" in any probe line (both untypeable).
+            # No comma in any probe line (untypable); ">" is typable
+            # since repair-9 (shift-dot, R9-IME-2) but unused here.
+            # Content-gates-repair-9 R9-IME-1: the watchdog calls wmic
+            # by FULL PATH (%windir%\System32\wbem\wmic.exe), never
+            # bare. Run 125 proved bare `wmic` never resolved in this
+            # PE: the fallback's second cmd answered "'wmic' 不是内部
+            # 或外部命令" (the run-125 UEFI -3 frame), and the
+            # image's system Path points its Wbem entry at
+            # C:\Windows\System32\Wbem while the PE runs from X: --
+            # so every wmic watchdog/fallback since R4/R7 was a silent
+            # no-op, and ctfmon's 255 in runs 122/125 is its OWN
+            # self-exit code, not a watchdog kill. The wmic BINARY is
+            # fine (in the image, build-asserted; Winmgmt is up --
+            # WmiPrvSE.exe is in every run-125 tasklist dump), so the
+            # full path is the fix: no new binary, no image change.
+            # ping -n 11 stays: the short `start /wait ctfmon.exe`
+            # line types in ~4s, so ctfmon launches ~6s after the
+            # watchdog starts and the kill lands ~4s later.
             # Precheck first: a ctfmon already running would hand the
             # new instance's work over and exit 0 at once, voiding the
             # reading (single-instance trap, worker-a §3.2).
@@ -1200,7 +1440,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(ctfmon_pre, outdir / "ime-ctfmon-precheck.png")
                 summary["screenshots"].append("ime-ctfmon-precheck.png")
                 result["ime_ctfmon_precheck_frame"] = True
-            type_text(qmp, "start /min cmd /c \"ping -n 11 127.0.0.1 & wmic process where name='ctfmon.exe' call terminate\"")
+            type_text(qmp, "start /min cmd /c \"ping -n 11 127.0.0.1 & %windir%\\System32\\wbem\\wmic.exe process where name='ctfmon.exe' call terminate\"")
             qmp.key_combo(["ret"])
             type_text(qmp, "echo %TIME%")
             qmp.key_combo(["ret"])
@@ -1233,10 +1473,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # the two echo lines above went into the void. Detect it by
             # OCR: no CTFMON-EXIT text on the frame means the cmd is
             # still blocked in start /wait. Open a second cmd, kill
-            # ctfmon with the same wmic line, wait, switch back with
-            # Alt+Tab, and re-type the echo lines. OCR miss on a
-            # returned prompt only re-runs a harmless no-op kill plus
-            # a second printing of the same exit code.
+            # ctfmon with the same wmic line (full path, R9-IME-1 --
+            # bare wmic does not resolve in this PE), wait, switch
+            # back with Alt+Tab, and re-type the echo lines. OCR miss
+            # on a returned prompt only re-runs a harmless no-op kill
+            # plus a second printing of the same exit code.
             exit2_text = ocr_text(outdir / "ime-ctfmon-exitcode-2.png", "eng") or ""
             if "CTFMON-EXIT" not in exit2_text:
                 log("ctfmon exit-code probe: watchdog fallback used")
@@ -1247,7 +1488,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                     time.sleep(0.4)
                 qmp.key_combo(["ret"])
                 time.sleep(5)
-                type_text(qmp, "wmic process where name='ctfmon.exe' call terminate")
+                type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='ctfmon.exe' call terminate")
                 qmp.key_combo(["ret"])
                 time.sleep(5)
                 qmp.key_combo(["alt", "tab"])
@@ -1299,9 +1540,27 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # when healthy (a local server with no client), so it proves
             # nothing about the COM server side. -Embedding is the exact
             # argument COM passes when activating the TIP local server:
-            # ~10s return (watchdog kill) = it can stay resident as a
+            # ~30s return (watchdog kill) = it can stay resident as a
             # server; <2s return 0 = it refuses service itself.
-            type_text(qmp, "start /min cmd /c \"ping -n 11 127.0.0.1 & wmic process where name='ChsIME.exe' call terminate\"")
+            # Content-gates-repair-9 R9-IME-1: TWO independent bugs
+            # made every ChsIME watchdog a no-op in runs 124/125.
+            # (1) PATH: bare `wmic` never resolves in this PE (the
+            # system Path's Wbem entry points at C:\Windows while
+            # the PE runs from X:; run 125's fallback cmd shows
+            # "'wmic' 不是内部或外部命令"). The watchdog calls the
+            # full path %windir%\System32\wbem\wmic.exe instead.
+            # (2) TIMING: ping -n 11 fires the kill ~10s after the
+            # watchdog starts, but the long `start /wait ...\chsime.exe
+            # -Embedding` line takes ~12s to type (0.15s/char +
+            # QMP round-trip), so ChsIME launched AFTER the kill had
+            # already run and found nothing -- while ctfmon's short
+            # 22-char line launched in ~4s, inside the window. The
+            # delay is ping -n 31 (~30s): ChsIME launches ~14s after
+            # the watchdog starts, the kill lands ~16s into its run,
+            # and the -2/-3 frames (~35s/~42s) are both after it.
+            # Even at 2x typing slowness the launch (~28s) still
+            # precedes the kill (30s).
+            type_text(qmp, "start /min cmd /c \"ping -n 31 127.0.0.1 & %windir%\\System32\\wbem\\wmic.exe process where name='ChsIME.exe' call terminate\"")
             qmp.key_combo(["ret"])
             type_text(qmp, "echo %TIME%")
             qmp.key_combo(["ret"])
@@ -1346,12 +1605,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 result["ime_chsime_exitcode3_frame"] = True
             # Watchdog fallback, mirroring the ctfmon probe above:
             # if the -3 frame has no CHSIME-EXIT text, the prompt
-            # never came back (the wmic watchdog failed to kill a
-            # live ChsIME). Open a second cmd, kill ChsIME with
-            # the same wmic line, wait, switch back with Alt+Tab,
-            # and re-type the echo. An OCR miss on a returned
-            # prompt only re-runs a harmless no-op kill plus a
-            # second printing of the same exit code.
+            # never came back (the watchdog failed to kill a live
+            # ChsIME). Open a second cmd, kill ChsIME with the same
+            # wmic line (full path, R9-IME-1 -- the run-125 fallback
+            # typed bare wmic and the guest answered "'wmic' 不是内部
+            # 或外部命令"), wait, switch back with Alt+Tab, and
+            # re-type the echo. An OCR miss on a returned prompt only
+            # re-runs a harmless no-op kill plus a second printing of
+            # the same exit code.
             chsime_exit3_text = ocr_text(outdir / "ime-chsime-exitcode-3.png", "eng") or ""
             if "CHSIME-EXIT" not in chsime_exit3_text:
                 log("chsime exit-code probe: watchdog fallback used")
@@ -1362,7 +1623,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                     time.sleep(0.4)
                 qmp.key_combo(["ret"])
                 time.sleep(5)
-                type_text(qmp, "wmic process where name='ChsIME.exe' call terminate")
+                type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='ChsIME.exe' call terminate")
                 qmp.key_combo(["ret"])
                 time.sleep(5)
                 qmp.key_combo(["alt", "tab"])
@@ -1375,6 +1636,36 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 chsime_exit3b = qmp.screendump(attempt_dir / "ime-chsime-exitcode-3.png")
                 if chsime_exit3b:
                     shutil.copyfile(chsime_exit3b, outdir / "ime-chsime-exitcode-3.png")
+            # Content-gates-repair-9 R9-IME-2: file the exit code, not
+            # just a screenshot of it. The -3 echo above is a screen
+            # line; one scrolled frame and the number is gone (run 122
+            # lost it exactly that way). Append the same echo to
+            # %WinDir%\Temp\ime-verdict.txt -- the prep-verdict pattern
+            # (R8-IME-1), but written by the probe console itself: the
+            # code is only known here, at interaction time, long after
+            # input-probe.cmd ran at boot, so no boot-time probe can
+            # read it back. The typed `type` right after is the
+            # read-back, and ime-chsime-verdict.png is its dedicated
+            # frame: if the ">" mapping (shift-dot, new this round)
+            # does not produce a redirect in the guest, the file is
+            # never written and the type answers "系统找不到指定的文件"
+            # on this frame instead of silently pretending success.
+            # Runs after the fallback block on purpose, so the value
+            # lands in the file whichever path produced it; if both
+            # kills failed, start /wait is still blocked and these
+            # lines sit in the input buffer unexecuted -- the verdict
+            # frame then shows the blocked console, same as -3.
+            type_text(qmp, "echo CHSIME-EXIT=%errorlevel% >> %WinDir%\\Temp\\ime-verdict.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            type_text(qmp, "type %WinDir%\\Temp\\ime-verdict.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            chsime_verdict = qmp.screendump(attempt_dir / "ime-chsime-verdict.png")
+            if chsime_verdict:
+                shutil.copyfile(chsime_verdict, outdir / "ime-chsime-verdict.png")
+                summary["screenshots"].append("ime-chsime-verdict.png")
+                result["ime_chsime_verdict_frame"] = True
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)
@@ -1433,6 +1724,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # query (service Start values, Enum tree) + tasklist + pnputil
         # (diag-audio-probe.md §1.8 R-A2). `where` and `findstr` are also
         # gone: where.exe / findstr.exe do not exist in the image.
+        # Repair-9 stage check (360s reserve: the longest single stage
+        # -- a dozen reg queries + tasklists + pnputil + COM probes,
+        # each with its own 4-6s wait and screenshot).
+        _check_attempt_cap(attempt_deadline, "netaudio", reserve_s=360)
         try:
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
@@ -1660,6 +1955,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # %errorlevel%` printed 0 in run 111 while no window ever appeared
         # (diag-audio-probe.md §1.1). Evidence is the window itself (8s
         # screenshot) plus a tasklist check and a second screenshot.
+        # Repair-9 stage check (180s reserve: sndvol + beep four-beat
+        # + COM enumerator probe with its 12s wait).
+        _check_attempt_cap(attempt_deadline, "sndvol", reserve_s=180)
         try:
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
@@ -1783,10 +2081,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # currently a DORMANT no-op -- it types nothing when the
             # guard fails and the beep-guard ABSENT record above is
             # the evidence. It is kept, not deleted: if a later image
-            # ships PowerShell, this probe wakes up unchanged. A
-            # native (non-PowerShell) COM probe is a later round's
-            # job, not this one; do not "fix" this line by deleting
-            # the only COM exercise in the verifier.
+            # ships PowerShell, this probe wakes up unchanged. The
+            # native (non-PowerShell) COM probe is now the block
+            # below (content-gates-repair-9: input-probe.cmd section
+            # 14 + audio-com-enumerator-native.png); this PowerShell
+            # line stays as the dormant fallback, not the only COM
+            # exercise in the verifier.
             # The one-liner uses no $ variables (untypable) and no
             # semicolons; the braced GUID is typed via the
             # "shift-bracket_left" / "shift-bracket_right" _TYPE_MAP
@@ -1800,11 +2100,45 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(enum_shot, outdir / "audio-com-enumerator.png")
                 summary["screenshots"].append("audio-com-enumerator.png")
                 result["audio_com_enumerator_frame"] = True
+            # Content-gates-repair-9 (worker-c): P-COM-2 NATIVE -- the
+            # PowerShell line above stays dormant (powershell.exe is
+            # ABSENT), but the same CoCreateInstance is now exercised
+            # without PowerShell: input-probe.cmd section 14 generates
+            # %WinDir%\\Temp\\audio-com-enum.vbs at startup, runs it
+            # under cscript.exe (offline verified present in
+            # micpe-image-123/boot.wim with vbscript.dll registered),
+            # and writes the Render-endpoint verdict to
+            # %WinDir%\\Temp\\audio-com-enum.txt (already typed into
+            # the probe log at startup). This block types that file
+            # back in the interaction console for a dedicated frame,
+            # so the verdict is readable even if the probe pager
+            # pages scrolled past it. The braced CLSID never goes
+            # through QMP typing -- it lives inside the .vbs file.
+            # CREATE-ENUM-ERR = CoCreateInstance failed (registration
+            # or loader break, not an endpoint problem); ENUM-ERR =
+            # EnumAudioEndpoints failed; RENDER-ACTIVE-COUNT 0 with a
+            # DEFAULT-ERR = endpoints registered but none active.
+            type_text(qmp, "if exist \"%WinDir%\\Temp\\audio-com-enum.txt\" type \"%WinDir%\\Temp\\audio-com-enum.txt\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "if not exist \"%WinDir%\\Temp\\audio-com-enum.txt\" echo audio-com-enum.txt: MISSING -- native COM enum produced no verdict file")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            enum_native_shot = qmp.screendump(attempt_dir / "audio-com-enumerator-native.png")
+            if enum_native_shot:
+                shutil.copyfile(enum_native_shot, outdir / "audio-com-enumerator-native.png")
+                summary["screenshots"].append("audio-com-enumerator-native.png")
+                result["audio_com_enumerator_native_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"sndvol attempt failed: {exc!r}")
         # Content gates (builder-27): OCR the three outcome screenshots and
         # record per-attempt pass/fail in the result. A gate that cannot run
         # counts as failed; only all-three-True lets the run pass.
+        # Repair-9 stage check (reserve 0: this is the last step, and
+        # teardown after it is seconds -- but if the cap is already
+        # fully spent, do not start OCR at all; the handler marks the
+        # gates unverified instead of failed).
+        _check_attempt_cap(attempt_deadline, "content-gates", reserve_s=0)
         try:
             result["content_gates"] = content_gates(outdir)
         except Exception as exc:  # noqa: BLE001
@@ -1812,6 +2146,22 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             result["content_gates"] = {"ime_chinese": False, "ime_candidate": False,
                                        "office_word": False,
                                        "sndvol_window": False, "error": repr(exc)}
+        return result
+    except _AttemptTimeout as exc:
+        # Repair-9: clean end on the per-attempt hard cap. This must
+        # come BEFORE the generic handler below: a timeout is not a
+        # crash, and its result must say which stage was about to
+        # start, carry the gates as unverified (never failed), and
+        # still return normally so main() writes summary.json, merges
+        # the attempt flags, and can start the next attempt. The
+        # finally block still quits QMP and terminates QEMU.
+        result["attempt_timeout"] = True
+        result["attempt_timeout_stage"] = exc.stage
+        result["error"] = (f"attempt hard cap reached before {exc.stage}; "
+                           "remaining stages skipped, gates not re-probed")
+        result["content_gates"] = _unverified_content_gates(exc.stage, outdir)
+        log(f"attempt {name} ended cleanly on the hard cap before {exc.stage}; "
+            f"summary will record the timeout stage and unverified gates")
         return result
     except Exception as exc:  # noqa: BLE001 - evidence over elegance in CI
         result["error"] = repr(exc)

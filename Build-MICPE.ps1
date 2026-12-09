@@ -707,6 +707,38 @@ try {
     } else {
         Log 'TIP CLSID probe skipped: install SOFTWARE hive not found'
     }
+    # content-gates-repair-9 worker-a (report-a-sxs.md §1): SxS store
+    # readback. Run 125 proved files + manifests + Winners are NOT
+    # enough for 14001 -- the sibling IsolatedSxSAssemblies key was
+    # missing every x86 P0 value in the shipped image, and the SMI
+    # tree was missing its whole x86 half. Edit-MICPEHives.ps1 now
+    # copies both; this proves they landed in the shipped SOFTWARE
+    # hive. Pattern-based (same 6 patterns as the copy): each pattern
+    # must match at least one value, so a future install.wim re-pin
+    # that renames an assembly fails loudly here instead of shipping
+    # a partial store. The SMI gate is the x86 settings-2011 subtree
+    # (sxs.dll reads SMI\WinSxS Settings at activation).
+    $isoKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('MICPE_VERIFY_SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide\IsolatedSxSAssemblies')
+    if (-not $isoKey) { throw 'SxS readback failed: SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide\IsolatedSxSAssemblies missing' }
+    $isoNames = @($isoKey.GetValueNames())
+    $isoKey.Dispose()
+    $isoPatterns = @(
+        'x86_microsoft.windows.systemcompatible_*',
+        'x86_microsoft.windows.isolationautomation_*',
+        'x86_microsoft.windows.i..utomation.proxystub_*',
+        'x86_microsoft.windows.common-controls_*',
+        'x86_microsoft.windows.c..-controls.resources_*_en-us_*',
+        'x86_microsoft.windows.c..-controls.resources_*_zh-cn_*'
+    )
+    foreach ($pattern in $isoPatterns) {
+        $hits = @($isoNames | Where-Object { $_ -like $pattern })
+        Log "SxS readback: IsolatedSxSAssemblies pattern $pattern matched $($hits.Count) value(s)"
+        if ($hits.Count -eq 0) { throw "SxS readback failed: IsolatedSxSAssemblies pattern matched nothing in shipped SOFTWARE: $pattern" }
+    }
+    $smiX86 = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('MICPE_VERIFY_SOFTWARE\Microsoft\Windows\CurrentVersion\SMI\WinSxS Settings\x86_microsoft-windows-settings-2011_31bf3856ad364e35_none_d53df90658ea41e6')
+    if (-not $smiX86) { throw 'SxS readback failed: SOFTWARE\Microsoft\Windows\CurrentVersion\SMI\WinSxS Settings\x86_microsoft-windows-settings-2011_31bf3856ad364e35_none_d53df90658ea41e6 missing (x86 SMI half not copied)' }
+    $smiX86.Dispose()
+    Log 'SxS readback passed: IsolatedSxSAssemblies x86 P0 + resources values and x86 SMI settings present in shipped SOFTWARE'
     Log 'IME registry readback passed (Default Mode=0, Pinyin TIP enabled in DEFAULT, ctfmon CLSIDs present in SOFTWARE)'
 } finally {
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
@@ -920,19 +952,36 @@ if (-not (Test-InFinal '\Windows\SysWOW64\sxs.dll')) { throw 'boot.wim SxS asser
 if (-not (Test-InFinal '\Windows\SysWOW64\sxsstore.dll')) { throw 'boot.wim SxS assertion failed, missing: \Windows\SysWOW64\sxsstore.dll' }
 if (-not (Test-InFinal '\Windows\SysWOW64\sxstrace.exe')) { throw 'boot.wim SxS assertion failed, missing: \Windows\SysWOW64\sxstrace.exe' }
 Log 'SxS assertion passed: x86 SxS assembly files + manifests landed in final boot.wim; SysWOW64\sxs.dll, sxsstore.dll, sxstrace.exe present'
-# WinSxS catalog files: the .cat that signs the assembly. Run 122's
-# install.wim listing contains NO WinSxS\Catalogs entry at all (0 hits
-# in build-122.log), so a name-matched catalog cannot be required
-# without fabricating one -- log-only. If install.wim ever gains a
-# common-controls catalog, it becomes a hard assertion automatically.
-$installCatalogs = @($installPaths | Where-Object { $_ -match 'WinSxS\\Catalogs\\.*common-controls' })
+# WinSxS catalog files: the .cat that signs the assembly. The old
+# check below matched catalog file NAMES against 'common-controls'
+# and always found 0 -- catalog files are hash-named (64 hex chars),
+# so a name match can never hit; run 122's "0 catalogs" was that
+# grep artefact, and install.wim really has 954 .cat files. The
+# P0 catalog was identified offline by CONTENT, not by name
+# (content-gates-repair-9 worker-a, report-a-sxs.md §2): the .cat
+# whose member list contains the x86 P0 assembly files
+# (comctl32.dll 6.0/5.82, sxsoa.dll, sxsoaps.dll) is
+# f83d251ceb64f90409dd5c2e357adbb74b05f7cd53d522622fe90fc735ac2b5c.cat
+# in install.wim, and NO .cat in the run-122 shipped image mentions
+# any x86 P0 assembly (the only common-controls catalog there is the
+# amd64 one). SystemCompatible itself has no catalog member anywhere
+# (manifest-only assembly, no files). Log-only WARNING, not a hard
+# assertion: the catalog file is not extracted by this round
+# (registry/config/probe scope), and a hard throw would fail every
+# build until a file decision is made. If the IsolatedSxSAssemblies
+# + SMI repair in this round does not clear 14001 in CI, extracting
+# this one .cat is the next experiment (report-a-sxs.md §5).
+$p0Catalog = '\Windows\WinSxS\Catalogs\f83d251ceb64f90409dd5c2e357adbb74b05f7cd53d522622fe90fc735ac2b5c.cat'
 $finalCatalogs = @($finalPaths | Where-Object { $_ -match 'WinSxS\\Catalogs\\' })
-Log "SxS catalog check: install.wim common-controls catalogs ($($installCatalogs.Count)), final boot.wim WinSxS\Catalogs entries ($($finalCatalogs.Count))"
-foreach ($c in $installCatalogs) {
-    if (-not (Test-InFinal $c)) { throw "boot.wim SxS assertion failed, WinSxS catalog missing from final boot.wim: $c" }
-    Log "  SxS catalog landed: $c"
+Log "SxS catalog check: final boot.wim WinSxS\Catalogs entries ($($finalCatalogs.Count))"
+if (Test-InFinal $p0Catalog) {
+    Log "SxS catalog check: P0 catalog landed: $p0Catalog"
+} else {
+    Log "SxS catalog check WARNING: P0 catalog missing from final boot.wim: $p0Catalog (log-only; see report-a-sxs.md §2/§5 -- if 14001 survives this round, this file is the next experiment)"
 }
-if ($installCatalogs.Count -eq 0) { Log 'SxS catalog check: no common-controls catalog in install.wim (log-only; catalog files may be hash-named, so absence of a name match proves nothing about signing)' }
+if (-not ($installPaths -match 'f83d251ceb64f90409dd5c2e357adbb74b05f7cd53d522622fe90fc735ac2b5c')) {
+    Log 'SxS catalog check WARNING: P0 catalog hash not found in install.wim listing (install.wim changed? the hash above is pinned to the 22621.1 install.wim -- re-run the .cat content scan before trusting this check)'
+}
 $system32Sxs = Test-InFinal '\Windows\System32\sxs.dll'
 Log "SxS loader amd64 (base image, log-only): System32\sxs.dll present=$system32Sxs"
 $winpeshlFinal = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw

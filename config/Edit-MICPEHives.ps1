@@ -745,6 +745,99 @@ function Copy-InstallWinnersX86SxS {
     }
 }
 
+# Copy the IsolatedSxSAssemblies values for the x86 SxS assemblies the
+# 32-bit activation chain needs (content-gates-repair-9 worker-a,
+# report-a-sxs.md §1). Run 125 proved files + manifests + Winners are
+# NOT enough: charmap and Word still report the identical 14001 with
+# the P0 three-piece set landed and read back. The full-tree diff of
+# HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide between
+# install.wim SOFTWARE and the run-122 shipped SOFTWARE shows Winners
+# was the only store registration copied -- the sibling key
+# IsolatedSxSAssemblies is missing every x86 P0 value in the shipped
+# image (install.wim: x86=120 values incl. SystemCompatible,
+# IsolationAutomation, ProxyStub, CC 5.82, CC 6.0 and the en-us/zh-cn
+# resources identities; shipped: x86=17, all servicing-stack, zero P0).
+# Each value is a 256-byte REG_BINARY holding the hex-encoded assembly
+# display name (not a hash, not a catalog reference). No binary on the
+# activation path references this key by string (sxs.dll, sxsstore.dll
+# and the SysWOW64 loader DLLs were all checked), so this is a
+# store-parity restoration and an experiment, not a proven cause -- the
+# QEMU Word gate decides. Only values for assemblies whose files,
+# manifests and Winners keys ARE in the image are copied (9 values):
+# deliberately NOT copied are x86 GdiPlus (files forbidden, bluescreen
+# triggers), VC80/VC90 CRT + policy, and the licensing/professional
+# identities (no files in the image, unrelated to activation).
+# Copy path: the same P/Invoke raw-byte Copy-ValueRaw as the Winners
+# copy (run 37: never ship an emptied value), plus a per-value raw
+# read-back (type + bytes identical to source). No reg.exe whole-tree
+# copy: run 32 proved reg.exe import cannot write the base hive's
+# denied keys.
+function Copy-InstallIsolatedSxSAssembliesX86 {
+    param([string]$DestMount)
+    if (-not $InstallHiveFolder) { return }
+    $file = Join-Path $InstallHiveFolder 'SOFTWARE'
+    if (-not (Test-Path -LiteralPath $file)) { Write-Host 'install hive SOFTWARE not found; skipping SxS IsolatedSxSAssemblies copy'; return }
+    $item = Get-Item -LiteralPath $file
+    if ($item.IsReadOnly) { $item.IsReadOnly = $false }
+    $mount = 'HKLM\MICPE_INSTALL_SOFTWARE'
+    Invoke-Reg @('load', $mount, $file)
+    try {
+        $isoPath = 'MICPE_INSTALL_SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide\IsolatedSxSAssemblies'
+        $src = Open-SourceKey $isoPath
+        if (-not $src) { Write-Host 'install SideBySide IsolatedSxSAssemblies key not found; skipping'; return }
+        try {
+        $destMountName = $DestMount -replace '^HKLM\\', ''
+        $isoPatterns = @(
+            'x86_microsoft.windows.systemcompatible_*',
+            'x86_microsoft.windows.isolationautomation_*',
+            'x86_microsoft.windows.i..utomation.proxystub_*',
+            'x86_microsoft.windows.common-controls_*',
+            'x86_microsoft.windows.c..-controls.resources_*_en-us_*',
+            'x86_microsoft.windows.c..-controls.resources_*_zh-cn_*'
+        )
+        $allNames = @($src.GetValueNames())
+        $matchedNames = @($allNames | Where-Object {
+            $name = $_
+            ($isoPatterns | Where-Object { $name -like $_ }).Count -gt 0
+        })
+        Write-Host "SxS IsolatedSxSAssemblies x86 SxS assemblies enumerated: $($matchedNames -join ', ')"
+        foreach ($pattern in $isoPatterns) {
+            $hits = @($matchedNames | Where-Object { $_ -like $pattern })
+            if ($hits.Count -eq 0) { throw "copy: SxS IsolatedSxSAssemblies pattern matched nothing in install.wim: $pattern (install.wim changed, or the pattern is wrong -- refusing to ship a partial store)" }
+        }
+        $dest = Open-TargetKey "$destMountName\Microsoft\Windows\CurrentVersion\SideBySide\IsolatedSxSAssemblies"
+        try {
+            foreach ($name in $matchedNames) {
+                if (-not (Copy-ValueRaw $src $dest $name $isoPath)) { throw "copy: raw value copy failed, refusing to ship an emptied value: $isoPath [$name]" }
+            }
+            # Per-value raw read-back: type + bytes identical to source.
+            $srcHandle = $src.Handle.DangerousGetHandle()
+            $destHandle = $dest.Handle.DangerousGetHandle()
+            foreach ($name in $matchedNames) {
+                [uint32]$sType = 0; [byte[]]$sData = $null
+                $rc = [MicpePriv]::QueryValueRaw($srcHandle, $name, [ref]$sType, [ref]$sData)
+                if ($rc -ne 0) { throw "readback failed: cannot re-read source value $isoPath [$name] (rc=$rc)" }
+                [uint32]$dType = 0; [byte[]]$dData = $null
+                $rc = [MicpePriv]::QueryValueRaw($destHandle, $name, [ref]$dType, [ref]$dData)
+                if ($rc -ne 0) { throw "readback failed: SxS IsolatedSxSAssemblies value $name did not land in target hive (rc=$rc)" }
+                $same = ($sType -eq $dType) -and ($sData.Length -eq $dData.Length) -and ([System.BitConverter]::ToString($sData) -eq [System.BitConverter]::ToString($dData))
+                if (-not $same) { throw "readback failed: SxS IsolatedSxSAssemblies value $name payload mismatch (source type=$sType bytes=$($sData.Length), target type=$dType bytes=$($dData.Length))" }
+                Write-Host "readback: IsolatedSxSAssemblies [$name] present (type=$dType bytes=$($dData.Length))"
+            }
+        } finally { $dest.Dispose() }
+        Write-Host "SxS IsolatedSxSAssemblies x86 SxS assembly values copied: $($matchedNames.Count)"
+        } finally { $src.Dispose() }
+    } finally {
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        foreach ($attempt in 1..5) {
+            & reg.exe unload $mount | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 2
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        }
+    }
+}
+
 Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     param($m)
     $default = (Get-ItemProperty -Path "Registry::$m\Select").Default
@@ -961,6 +1054,23 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     Copy-InstallKey 'SOFTWARE' 'Classes\WOW6432Node' $m 'Classes\WOW6432Node' -Critical -VerifySubkeys @('CLSID\{0000030B-0000-0000-C000-000000000046}')
     Copy-InstallKey 'SOFTWARE' 'WOW6432Node' $m 'WOW6432Node' -Critical -VerifySubkeys @('Microsoft\Device Association Framework\InboxProviders\WCN')
     Copy-InstallWinnersX86SxS $m
+    # content-gates-repair-9 worker-a (report-a-sxs.md §1, §4): the
+    # store registration Winners alone does not cover. The sibling
+    # IsolatedSxSAssemblies key is missing every x86 P0 value in the
+    # shipped image (see Copy-InstallIsolatedSxSAssembliesX86), and
+    # the SMI tree is missing its whole x86 half: install.wim SMI has
+    # the x86 microsoft-windows-settings-20xx subtrees (2011/2013/2014/
+    # 2016/2017/2019, dpiAwareness/gdiScaling/longPathAware et al.)
+    # under WinSxS Settings, the base image only the amd64 ones --
+    # and sxs.dll itself reads Software\Microsoft\Windows\
+    # CurrentVersion\SMI\WinSxs Settings (its "Builtin Compatibility
+    # Info contributor"). Whole-tree SMI copy is WimBuilder2
+    # SysWOW64_Basic parity (RegCopy HKLM\Software\Microsoft\Windows\
+    # CurrentVersion\SMI); install.wim SMI is ONLY WinSxS Settings,
+    # so the copy adds exactly the 6 x86 settings subtrees. -Critical
+    # with the 2011 x86 subtree as the read-back gate.
+    Copy-InstallIsolatedSxSAssembliesX86 $m
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\SMI' $m 'Microsoft\Windows\CurrentVersion\SMI' -Critical -VerifySubkeys @('WinSxS Settings\x86_microsoft-windows-settings-2011_31bf3856ad364e35_none_d53df90658ea41e6')
 }
 
 Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {

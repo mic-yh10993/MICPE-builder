@@ -54,6 +54,8 @@ if exist "%WinDir%\System32\mode.com" (echo mode.com: PRESENT) else (echo mode.c
 if exist "%WinDir%\System32\more.com" (echo more.com: PRESENT) else (echo more.com: ABSENT) >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\ctfmon.exe" (echo ctfmon.exe: PRESENT) else (echo ctfmon.exe: ABSENT) >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\wevtutil.exe" (echo wevtutil.exe: PRESENT) else (echo wevtutil.exe: ABSENT) >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\cscript.exe" (echo cscript.exe: PRESENT) else (echo cscript.exe: ABSENT) >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\vbscript.dll" (echo vbscript.dll: PRESENT) else (echo vbscript.dll: ABSENT) >> "%LOG%" 2>&1
 echo [END tools] >> "%LOG%"
 echo --- 1 ACPI Enum top level --- >> "%LOG%"
 echo [BEGIN acpi-enum] >> "%LOG%"
@@ -284,6 +286,96 @@ ping -n 4 127.0.0.1 >nul 2>&1
 tasklist | find /I "audiodg" >> "%LOG%" 2>&1
 tasklist >> "%LOG%" 2>&1
 echo [END native-beep] >> "%LOG%"
+echo --- 14 native COM enum, VBScript, no PowerShell (content-gates-repair-9) --- >> "%LOG%"
+echo [BEGIN audio-com-enum-probe] >> "%LOG%"
+rem Repair-9 C: P-COM-2 wakes up natively. PowerShell is ABSENT in this
+rem PE, so the verifier's PowerShell CreateInstance line is a dormant
+rem no-op -- but cscript.exe + vbscript.dll ARE in the image (offline
+rem verified in micpe-image-123/boot.wim: System32\cscript.exe,
+rem wscript.exe, vbscript.dll, jscript.dll, mshta.exe, scrobj.dll all
+rem present; their non-api-ms imports all resolve; VBScript CLSID
+rem {B54F3741-5B07-11cf-A4B0-00AA004A55E8} InprocServer32 =
+rem X:\Windows\System32\vbscript.dll, ThreadingModel Both; the
+rem MMDeviceEnumerator CLSID {BCDE0395-E52F-467C-8E3D-C4579291692E}
+rem InprocServer32 = %SystemRoot%\System32\MMDevApi.dll). The probe
+rem below CoCreates the enumerator from VBScript, lists the active
+rem Render endpoints (id + state) and the default Render endpoint id,
+rem and writes them to %WinDir%\Temp\audio-com-enum.txt, which this
+rem section then types back into the probe log (prep-verdict pattern).
+rem No new file is baked into the image: Build-MICPE.ps1 copies only
+rem enumerated config files, so the .vbs is generated here with echo
+rem lines (the same trick prep.cmd uses for its verdict file). The
+rem echo lines are BARE lines, never inside a paren block, and the
+rem script text itself contains no cmd metacharacters: no & (no string
+rem concatenation -- every datum is its own WriteLine), no < > | %,
+rem no <> (comparisons are "= 0"), and the one counted loop is written
+rem so no digit sits directly before a redirect. The braced CLSID
+rem never goes through QMP typing (repair-8: QEMU rejects bare
+rem brace_left / brace_right qcodes) -- it travels inside this file.
+rem The run is guarded both ways: cscript absent = ABSENT line, no
+rem error; a run that produces no verdict file = MISSING line, never
+rem read as success. cscript's own exit code is logged on the line
+rem right after the call.
+set "VBS=%WinDir%\Temp\audio-com-enum.vbs"
+set "ENUM=%WinDir%\Temp\audio-com-enum.txt"
+echo On Error Resume Next > "%VBS%"
+echo Dim fso, f >> "%VBS%"
+echo Set fso = CreateObject("Scripting.FileSystemObject") >> "%VBS%"
+echo Set f = fso.CreateTextFile(WScript.Arguments(0), True) >> "%VBS%"
+echo f.WriteLine "[BEGIN audio-com-enum]" >> "%VBS%"
+echo Dim devEnum >> "%VBS%"
+echo Set devEnum = CreateObject("{BCDE0395-E52F-467C-8E3D-C4579291692E}") >> "%VBS%"
+echo If Err.Number = 0 Then >> "%VBS%"
+echo Dim col >> "%VBS%"
+echo Set col = devEnum.EnumAudioEndpoints(0, 1) >> "%VBS%"
+echo If Err.Number = 0 Then >> "%VBS%"
+echo f.WriteLine "RENDER-ACTIVE-COUNT" >> "%VBS%"
+echo f.WriteLine col.Count >> "%VBS%"
+echo Dim i, dev >> "%VBS%"
+echo For i = 0 To col.Count - 1 >> "%VBS%"
+echo Set dev = col.Item(i) >> "%VBS%"
+echo If Err.Number = 0 Then >> "%VBS%"
+echo f.WriteLine "ENDPOINT" >> "%VBS%"
+echo f.WriteLine dev.GetId >> "%VBS%"
+echo f.WriteLine dev.GetState >> "%VBS%"
+echo Else >> "%VBS%"
+echo f.WriteLine "ENDPOINT-ERR" >> "%VBS%"
+echo f.WriteLine Err.Number >> "%VBS%"
+echo Err.Clear >> "%VBS%"
+echo End If >> "%VBS%"
+echo Next >> "%VBS%"
+echo Else >> "%VBS%"
+echo f.WriteLine "ENUM-ERR" >> "%VBS%"
+echo f.WriteLine Err.Number >> "%VBS%"
+echo f.WriteLine Err.Description >> "%VBS%"
+echo Err.Clear >> "%VBS%"
+echo End If >> "%VBS%"
+echo Dim defEp >> "%VBS%"
+echo Set defEp = devEnum.GetDefaultAudioEndpoint(0, 1) >> "%VBS%"
+echo If Err.Number = 0 Then >> "%VBS%"
+echo f.WriteLine "DEFAULT-RENDER-ID" >> "%VBS%"
+echo f.WriteLine defEp.GetId >> "%VBS%"
+echo Else >> "%VBS%"
+echo f.WriteLine "DEFAULT-ERR" >> "%VBS%"
+echo f.WriteLine Err.Number >> "%VBS%"
+echo f.WriteLine Err.Description >> "%VBS%"
+echo Err.Clear >> "%VBS%"
+echo End If >> "%VBS%"
+echo Else >> "%VBS%"
+echo f.WriteLine "CREATE-ENUM-ERR" >> "%VBS%"
+echo f.WriteLine Err.Number >> "%VBS%"
+echo f.WriteLine Err.Description >> "%VBS%"
+echo Err.Clear >> "%VBS%"
+echo End If >> "%VBS%"
+echo f.WriteLine "[END audio-com-enum]" >> "%VBS%"
+echo f.Close >> "%VBS%"
+if not exist "%WinDir%\System32\vbscript.dll" echo vbscript.dll: ABSENT -- VBScript engine missing, cscript cannot run >> "%LOG%"
+if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%VBS%" "%ENUM%" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\cscript.exe" echo cscript audio-com-enum exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\cscript.exe" echo cscript.exe: ABSENT -- native COM enum skipped >> "%LOG%"
+if exist "%ENUM%" type "%ENUM%" >> "%LOG%" 2>&1
+if not exist "%ENUM%" echo audio-com-enum.txt: MISSING -- native COM enum produced no verdict file >> "%LOG%"
+echo [END audio-com-enum-probe] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
 rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main
