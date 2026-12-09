@@ -303,23 +303,14 @@ def ocr_text(path, langs, crop=None):
         return None
 
 
-def content_gates(frames_dir):
-    """Content assertions for the three builder-27 fixes, OCRed from the
-    screenshots. Each gate must FAIL on the builder-26 bad screenshots:
-    IME committed text is Latin-only, Office shows the "cannot run on
-    this PC" error dialog, sndvol shows a cmd window. A gate that cannot
-    run (no tesseract / no screenshot) counts as failed, never as passed.
-    Proof: the gate-proof job in .github/workflows/build.yml runs
-    scripts/gate_proof.py against tests/fixtures/builder26-bad/ and
-    tests/fixtures/run111-bad/ (these builder-26 / run-111 screenshots)
-    and requires all gates to be False. The IME gates must also FAIL on
-    run 111, where the menu bar's "帮助(H)" false-passed ime_chinese
-    (diag-ime.md §6 P1-2) and the SxS dialog false-passed office_word
-    (diag-word-sxs.md §4.4). ime_candidate (candidate window) and
-    ime_chinese (committed Chinese text) must BOTH be True for IME to pass.
-    frames_dir is the attempt dir (repair-10 single-write: frames live
-    only there, no outdir-root copies); gate_proof passes a flat
-    fixture dir, which works the same way.
+def gate_ime(frames_dir):
+    """IME gates only (ime_chinese + ime_candidate), OCRed from the
+    Notepad frames. Split out of content_gates() by repair-12 C so the
+    IME verdict can be evaluated incrementally, right after the IME
+    stage produces its frames, instead of only at the very end after
+    the netaudio/sndvol stages. Same thresholds, crops and chrome
+    stripping as the full evaluation; content_gates() calls this and
+    merges, so the two paths cannot drift apart.
     """
     gates = {}
     committed = frames_dir / "ime-committed.png"
@@ -379,6 +370,14 @@ def content_gates(frames_dir):
             gates["ime_candidate"] = bool(cand_has_cjk) and diff_pct is not None and diff_pct >= 0.5
         except Exception as exc:  # noqa: BLE001
             log(f"ime candidate gate failed: {exc!r}")
+    return gates
+
+
+def gate_office(frames_dir):
+    """Office gate only (office_word), OCRed from the settled Word
+    frame. Split out of content_gates() by repair-12 C for incremental
+    evaluation right after the Office stage (see gate_ime)."""
+    gates = {}
     # Repair-10: the settled frame is the gate frame -- run 126's
     # verdict was read from it (the root office.png WAS the settled
     # copy); the 25s office.png is kept as the before/after pair.
@@ -395,15 +394,205 @@ def content_gates(frames_dir):
                             and "并行配置不正确" not in (office_text or "")
                             and "sxstrace" not in office_text_low)
     gates["office_ocr_text"] = (office_text or "")[:300]
+    return gates
+
+
+def gate_sndvol(frames_dir):
+    """sndvol gate only (sndvol_window), OCRed from the sndvol frame.
+    Split out of content_gates() by repair-12 C for incremental
+    evaluation right after the sndvol stage (see gate_ime)."""
+    gates = {}
     sndvol_text = ocr_text(frames_dir / "sndvol.png", "chi_sim+eng")
     sndvol_low = (sndvol_text or "").lower()
     gates["sndvol_window"] = any(w in (sndvol_text or "") or w in sndvol_low
                                  for w in ("音量", "扬声器", "volume", "speaker"))
     gates["sndvol_ocr_text"] = (sndvol_text or "")[:300]
+    return gates
+
+
+def content_gates(frames_dir):
+    """Content assertions for the three builder-27 fixes, OCRed from the
+    screenshots. Each gate must FAIL on the builder-26 bad screenshots:
+    IME committed text is Latin-only, Office shows the "cannot run on
+    this PC" error dialog, sndvol shows a cmd window. A gate that cannot
+    run (no tesseract / no screenshot) counts as failed, never as passed.
+    Proof: the gate-proof job in .github/workflows/build.yml runs
+    scripts/gate_proof.py against tests/fixtures/builder26-bad/ and
+    tests/fixtures/run111-bad/ (these builder-26 / run-111 screenshots)
+    and requires all gates to be False. The IME gates must also FAIL on
+    run 111, where the menu bar's "帮助(H)" false-passed ime_chinese
+    (diag-ime.md §6 P1-2) and the SxS dialog false-passed office_word
+    (diag-word-sxs.md §4.4). ime_candidate (candidate window) and
+    ime_chinese (committed Chinese text) must BOTH be True for IME to pass.
+    frames_dir is the attempt dir (repair-10 single-write: frames live
+    only there, no outdir-root copies); gate_proof passes a flat
+    fixture dir, which works the same way.
+    """
+    gates = {}
+    gates.update(gate_ime(frames_dir))
+    gates.update(gate_office(frames_dir))
+    gates.update(gate_sndvol(frames_dir))
     log(f"content gates: ime_chinese={gates['ime_chinese']} "
         f"ime_candidate={gates['ime_candidate']} (diff_pct={gates['ime_candidate_diff_pct']}) "
         f"office_word={gates['office_word']} sndvol_window={gates['sndvol_window']}")
     return gates
+
+
+# Content-gates-repair-12 (IME worker-D): parse the probe's IME
+# verdicts out of the serial log. Repair-10 built the instruments
+# (§16 JScript COM activation with raw HRESULTs, §10 timed
+# snapshots) but nothing ever READ them: the verifier only typed
+# the §16 file back for a screenshot, and the IME pass criteria
+# stayed ime_chinese + ime_candidate OCR. These fields are
+# DIAGNOSTIC EVIDENCE, not pass/fail gates -- they never change
+# whether the run passes (ime_chinese + ime_candidate still
+# decide), so gate_proof.py needs no fixture change. A missing
+# serial.log, or a verdict block the probe never wrote, reads as
+# "MISSING" -- never as a pass and never as a failure. The
+# coordinator reads the values; the gate does not.
+_TIP_CLSID_TAGS = ("MSCTFMON-TASK", "CLASSIC-LANGBAR", "LANGBAR", "TIP-CHSIME")
+_CTF_MODULE_DLLS = ("msctf.dll", "msutb.dll", "MsCtfMonitor.dll", "InputService.dll")
+_SNAPSHOT_MARKS = ("+0s", "+5s", "+10s", "+20s")
+
+
+def _verdict_block(lines, begin, end):
+    """Lines between a [BEGIN ...] and its [END ...] marker, or
+    None when the block was never written (probe skipped, COM1
+    empty, or the section never ran)."""
+    try:
+        start = lines.index(begin) + 1
+        stop = lines.index(end, start)
+    except ValueError:
+        return None
+    return lines[start:stop]
+
+
+def _hresult_after(lines, idx):
+    """Decimal + hex lines following an -OK/-ERR verdict tag.
+    JScript writes e.number then e.number.toString(16) ("-80040154"
+    form); VBScript writes Err.Number then Hex(Err.Number)
+    ("80040154" form for a negative HRESULT, "1AD" for 429).
+    Returns (decimal_str, hex_str); either is None when the next
+    line does not look like a number."""
+    dec = hexs = None
+    if idx + 1 < len(lines):
+        nxt = lines[idx + 1].strip()
+        if nxt.lstrip("-").isdigit():
+            dec = nxt
+    if idx + 2 < len(lines):
+        nxt = lines[idx + 2].strip()
+        if nxt.lstrip("-").isalnum() and all(c in "0123456789abcdefABCDEF-" for c in nxt):
+            hexs = nxt
+    return dec, hexs
+
+
+def probe_ime_verdicts(attempt_dir):
+    """Read the IME evidence the boot probe wrote into serial.log:
+    §16 JScript COM activation (3 ctfmon CLSIDs + TIP, raw HRESULT),
+    §17 VBScript TIP cross-check (Err.Number + hex), and the §10
+    post-start trace (per-snapshot CTFMON-LOADED/NOTLOADED booleans
+    + wmic parentage). attempt_dir is the attempt dir (repair-10
+    single-write: serial.log lives there). Total function: it never
+    raises -- an unreadable or unparsable log returns MISSING
+    verdicts and logs why."""
+    verdicts = {
+        "ime_tip_activation": "MISSING",
+        "ime_tip_hresult_hex": None,
+        "ime_tip_vbs": "MISSING",
+        "ime_tip_vbs_errno": None,
+        "ime_ctfmon_clsids": {},
+        "ime_ctfmon_loaded_modules": {},
+        "ime_ctfmon_loaded_union": [],
+        "ime_chsime_parent_pid": None,
+        "ime_chsime_cmdline": None,
+        "ime_ctfmon_parent_pid": None,
+        "ime_ctfmon_cmdline": None,
+        "ime_probe_verdicts_present": False,
+    }
+    serial_path = Path(attempt_dir) / "serial.log"
+    try:
+        text = serial_path.read_text(errors="replace")
+    except OSError as exc:
+        log(f"ime probe verdicts: no serial.log: {exc!r}")
+        return verdicts
+    try:
+        lines = text.splitlines()
+        # §16 JScript: one OK/ERR tag per CLSID, each followed by a
+        # decimal line and a hex line.
+        block16 = _verdict_block(lines, "[BEGIN ime-com-activation]",
+                                 "[END ime-com-activation]")
+        if block16 is not None:
+            verdicts["ime_probe_verdicts_present"] = True
+            for tag in _TIP_CLSID_TAGS:
+                if f"{tag}-OK" in block16:
+                    verdicts["ime_ctfmon_clsids"][tag] = "OK"
+                    if tag == "TIP-CHSIME":
+                        verdicts["ime_tip_activation"] = "OK"
+                elif f"{tag}-ERR" in block16:
+                    idx = block16.index(f"{tag}-ERR")
+                    dec, hexs = _hresult_after(block16, idx)
+                    verdicts["ime_ctfmon_clsids"][tag] = f"ERR:{hexs or dec}"
+                    if tag == "TIP-CHSIME":
+                        verdicts["ime_tip_activation"] = f"ERR:{hexs or dec}"
+                        verdicts["ime_tip_hresult_hex"] = hexs
+        # §17 VBScript: TIP-VBS-OK / TIP-VBS-ERR + Err.Number +
+        # Hex(Err.Number). 429 here is the VBScript masking, not
+        # the HRESULT -- the raw code is §16's hex above.
+        block17 = _verdict_block(lines, "[BEGIN ime-tip-vbs]",
+                                 "[END ime-tip-vbs]")
+        if block17 is not None:
+            if "TIP-VBS-OK" in block17:
+                verdicts["ime_tip_vbs"] = "OK"
+            elif "TIP-VBS-ERR" in block17:
+                idx = block17.index("TIP-VBS-ERR")
+                dec, hexs = _hresult_after(block17, idx)
+                verdicts["ime_tip_vbs"] = f"ERR:{dec}"
+                verdicts["ime_tip_vbs_errno"] = dec
+        # §10 post-start trace, scoped by snapshot marker. The
+        # boolean lines are one per DLL per snapshot; the wmic
+        # ParentProcessId/CommandLine lines follow their [WMIC ...]
+        # marker until the next marker or tasklist/echo line. Last
+        # snapshot where the process was alive wins (a later
+        # snapshot only overwrites when the process is listed
+        # again -- dead snapshots print "No Instance(s)
+        # Available.", not ParentProcessId lines).
+        cur_snap = None
+        cur_wmic = None
+        for ln in lines:
+            s = ln.strip()
+            for mark in _SNAPSHOT_MARKS:
+                if f"[CTFMON-SNAPSHOT {mark}]" in s:
+                    cur_snap = mark
+                    cur_wmic = None
+            if "[WMIC ctfmon SNAP-" in s:
+                cur_wmic = "ctfmon"
+                continue
+            if "[WMIC ChsIME SNAP-" in s:
+                cur_wmic = "chsime"
+                continue
+            if s.startswith("tasklist") or s.startswith("echo ["):
+                cur_wmic = None
+            if cur_snap is not None:
+                for dll in _CTF_MODULE_DLLS:
+                    if f"CTFMON-LOADED-{dll}" in s:
+                        verdicts["ime_ctfmon_loaded_modules"].setdefault(cur_snap, {})[dll] = True
+                    elif f"CTFMON-NOTLOADED-{dll}" in s:
+                        verdicts["ime_ctfmon_loaded_modules"].setdefault(cur_snap, {})[dll] = False
+            if cur_wmic is not None:
+                if s.startswith("ParentProcessId="):
+                    verdicts[f"ime_{cur_wmic}_parent_pid"] = s.split("=", 1)[1].strip()
+                elif s.startswith("CommandLine="):
+                    verdicts[f"ime_{cur_wmic}_cmdline"] = s.split("=", 1)[1].strip()
+        verdicts["ime_ctfmon_loaded_union"] = sorted(
+            {dll for snap in verdicts["ime_ctfmon_loaded_modules"].values()
+             for dll, loaded in snap.items() if loaded})
+        log(f"ime probe verdicts: tip={verdicts['ime_tip_activation']} "
+            f"tip_vbs={verdicts['ime_tip_vbs']} "
+            f"loaded_union={verdicts['ime_ctfmon_loaded_union']} "
+            f"chsime_parent={verdicts['ime_chsime_parent_pid']}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"ime probe verdicts failed to parse: {exc!r}")
+    return verdicts
 
 
 def find_ovmf():
@@ -429,9 +618,9 @@ def _wait_probe_console_closed(qmp, attempt_dir, timeout_s=300, deadline=None):
     at PROBE-PAGE 21/36, interactions ran mid-paging). A frame only counts
     as clean when it is BOTH free of PROBE text AND pixel-still against
     the previous frame (diff_pct < 0.5): the pager advances a page every
-    8s, so a paging console never holds still for two consecutive frames
-    ~6s+OCR apart, while a closed console (static desktop) does. Two
-    consecutive clean-still frames are required. Sighting PROBE-END is
+    5s (repair-12 C, was 8s), so a paging console never holds still for
+    two consecutive frames ~6s+OCR apart, while a closed console (static
+    desktop) does. Two consecutive clean-still frames are required. Sighting PROBE-END is
     logged but is not itself a pass: the header may be off-screen even on
     the END page, and the console still needs seconds to close after it.
     Returns the clean-still frame count (2 = clean).
@@ -491,12 +680,16 @@ def _wait_probe_console_closed(qmp, attempt_dir, timeout_s=300, deadline=None):
         if clean_still < 2:
             # Content-gates-repair-7: the confirming frame must be more
             # than one pager dwell AFTER the first clean-still frame.
-            # The pager advances a page every 8s (input-probe-show.cmd
-            # :nextpage, ping -n 9), but the old code re-checked after
-            # only 6s, so two frames inside a single 8s dwell counted as
-            # "clean+still" while the pager was still paging -- run 121
-            # startnet-log-2.png shows the PROBE-PAGE 53/67 pager window
-            # still behind the re-type cmd after this wait returned.
+            # The pager advances a page every 5s (input-probe-show.cmd
+            # :nextpage, ping -n 6 -- repair-12 C, was 8s / ping -n 9),
+            # so the 6s re-check below is itself more than one dwell
+            # and the 10s gap keeps the margin: a still-paging console
+            # cannot pass. (Before repair-12 the dwell was 8s and the
+            # old code re-checked after only 6s, so two frames inside
+            # a single 8s dwell counted as "clean+still" while the
+            # pager was still paging -- run 121 startnet-log-2.png
+            # shows the PROBE-PAGE 53/67 pager window still behind
+            # the re-type cmd after this wait returned.)
             # A 10s gap (+ screendump/OCR time) forces the pager to turn
             # a page in between, so a still-paging console cannot pass.
             time.sleep(10 if clean_still == 1 else 6)
@@ -634,6 +827,46 @@ def _unverified_content_gates(stage, frames_dir):
             "frames_present": frames}
 
 
+_GATE_KEYS = ("ime_chinese", "ime_candidate", "office_word", "sndvol_window")
+
+
+def _merge_partial_gates(unverified, partial):
+    """Fold incrementally evaluated gate verdicts into a cap-ended
+    attempt's gate record (repair-12 C).
+
+    Run 130 ended on the hard cap before content-gates with all four
+    gate frames already on disk -- and still recorded every gate as
+    None, because the only evaluation ran at the very end. Each gate
+    is now also evaluated right after the stage that produces its
+    frame (office after the Office stage, IME after the IME stage,
+    sndvol after the sndvol stage); those verdicts are real OCR
+    verdicts on the same frames the final evaluation would read, so
+    they survive a later cap hit instead of being discarded. Keys
+    with a real verdict (True/False, never None) overwrite the
+    unverified None; keys never evaluated stay None. When all four
+    were evaluated the record is no longer unverified -- the gates
+    did run, only the final re-OCR did not.
+    """
+    if not partial:
+        return unverified
+    evaluated = []
+    for key in _GATE_KEYS:
+        value = partial.get(key)
+        if value is not None:
+            unverified[key] = value
+            evaluated.append(key)
+    if not evaluated:
+        return unverified
+    if len(evaluated) == len(_GATE_KEYS):
+        unverified["unverified"] = False
+        unverified["reason"] = ("attempt hard cap reached after all four "
+                                "gates were evaluated incrementally")
+    else:
+        unverified["reason"] = (unverified["reason"] + "; gates evaluated "
+                                f"incrementally: {','.join(evaluated)}")
+    return unverified
+
+
 def _save_frame(shot, frame_name, attempt_name, summary, result=None,
                 result_key=None):
     """Record a screendump that already lives in the attempt dir.
@@ -751,6 +984,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
     attempt_dir.mkdir(parents=True, exist_ok=True)
     result = {"name": name, "firmware": firmware, "frames": [], "desktop_candidate": False,
               "start_changed": False, "explorer_changed": False, "error": None}
+    # Content-gates-repair-12 C: gate verdicts evaluated incrementally
+    # as their frames land (office after the Office stage, IME after
+    # the IME stage, sndvol after the sndvol stage). The _AttemptTimeout
+    # handler folds these into the gate record, so a cap hit after a
+    # stage no longer discards verdicts that already ran (run 130).
+    partial_gates = {}
     qemu = shutil.which("qemu-system-x86_64") or "qemu-system-x86_64"
     use_kvm = os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.R_OK | os.W_OK)
     args = [
@@ -856,22 +1095,32 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # QMP keyboard/mouse input is dead in the guest below win32k and the
         # prep console is not visible during boot, so the probe log is paged
         # on a detached console by input-probe-show.cmd (started from
-        # prep.cmd, 75s delay, 20 lines/page, 8s/page; only sections 0-10 --
-        # the Enum appendix lives in a separate file for the serial channel
-        # only, so paging no longer takes ~40 minutes). Capture frames
-        # while it pages and OCR each; stop when the PROBE-END page is seen,
-        # then wait for the display console to close so the later
-        # interaction screenshots are clean.
-        # Budget guard (run 108 lesson): the full paging run is ~3 minutes (8s/page, sections 0-10 only)
-        # and the script budget is 45 minutes for two attempts, so the loop
-        # runs only on the FIRST attempt that reaches the desktop -- the
-        # probe evidence (Enum tree, service states) is firmware-independent
-        # and one capture is enough. Its deadline is "PROBE-END or 25
-        # minutes" (§2.4), bounded by the overall deadline minus a reserve
-        # for the rest of this attempt, so a missing PROBE-END can never eat
-        # the second attempt (run 108's 10-minute cap timed out mid-paging
-        # and the probe console then covered the audio/sndvol screenshots).
+        # prep.cmd, 75s delay, 20 lines/page, 5s/page -- repair-12 C, was
+        # 8s/page; sections 0-16 now, the Enum appendix lives in a
+        # separate file for the serial channel only, so paging no longer
+        # takes ~40 minutes). Capture frames while it pages and OCR each;
+        # stop when the PROBE-END page is seen, then wait for the display
+        # console to close so the later interaction screenshots are clean.
+        # Budget guard (run 108 lesson + run 130 measurement): the old
+        # "~3 minutes" note was stale -- sections grew to 0-16 and run 130
+        # paged 117 pages at 8s = 15m17s (09:39:35-09:54:52) of the 40-min
+        # attempt budget, and the content gates never ran. Repair-12 C
+        # cut the log (~6-8 pages: the duplicate §10 tasklist, the §7
+        # setupapi tail-40, the §10 startnet dump the verifier re-types
+        # anyway) and the dwell 8s -> 5s, so paging is now ~9 min for
+        # ~110 pages. The loop still runs only on the FIRST attempt that
+        # reaches the desktop -- the probe evidence (Enum tree, service
+        # states) is firmware-independent and one capture is enough. Its
+        # deadline is "PROBE-END or 25 minutes" (§2.4), bounded by the
+        # overall deadline minus a reserve for the rest of this attempt,
+        # so a missing PROBE-END can never eat the second attempt (run
+        # 108's 10-minute cap timed out mid-paging and the probe console
+        # then covered the audio/sndvol screenshots).
         probe_pages = []
+        # Repair-12 C: True only when the PROBE-END close wait above
+        # already returned 2/2 on THIS attempt -- the repeat wait below
+        # is then a pure re-verification and is skipped.
+        probe_close_verified = False
         # Repair-9 stage check: the probe loop is bounded by its own
         # deadline below, but that deadline must also respect the
         # attempt cap (was: run deadline minus 7 min -- the attempt
@@ -896,7 +1145,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                             if "PROBE-END" in text:
                                 probe_end_seen = True
                                 break
-                    time.sleep(6)
+                    # Content-gates-repair-12 C: poll every ~3s
+                    # (sleep(2) + ~1.3s screendump+OCR, measured on run
+                    # 130: 124 shots in ~900s at sleep(6)), so a 5s
+                    # pager dwell still gets at least one frame per
+                    # page. Was sleep(6): at an 8s dwell the loop
+                    # barely kept up, and the 8s dwell itself cost
+                    # 15m17s of the 40-min budget.
+                    time.sleep(2)
                 if probe_pages:
                     (outdir / "probe-pages.txt").write_text(
                         "\n\n".join(f"=== {p['file']} ===\n{p['text']}" for p in probe_pages))
@@ -909,6 +1165,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                     time.sleep(15)
                     closed = _wait_probe_console_closed(qmp, attempt_dir, deadline=attempt_deadline)
                     log(f"probe console close wait after PROBE-END returned {closed}/2")
+                    probe_close_verified = (closed == 2)
             except Exception as exc:  # noqa: BLE001
                 log(f"probe page capture failed: {exc!r}")
         result["probe_pages"] = probe_pages
@@ -919,8 +1176,18 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # Content-gates-repair-7: the return value used to be ignored --
         # a 0/2 timeout passed silently and the steps below ran with the
         # pager still open (run 121 startnet-log-2.png). Log it.
-        closed = _wait_probe_console_closed(qmp, attempt_dir, deadline=attempt_deadline)
-        log(f"probe console close wait before interactions returned {closed}/2")
+        # Content-gates-repair-12 C: skip the repeat wait when the
+        # PROBE-END wait above already returned 2/2 seconds ago with
+        # nothing in between (run 130: 09:55:31-09:55:51, 20s, pure
+        # re-verification). The wait still runs on every attempt where
+        # the probe loop did not run (BIOS second attempt, run 114
+        # lesson) and whenever the first wait did not reach 2/2.
+        if probe_close_verified:
+            log("probe console already verified closed after PROBE-END; skipping the repeat close wait before interactions")
+            closed = 2
+        else:
+            closed = _wait_probe_console_closed(qmp, attempt_dir, deadline=attempt_deadline)
+            log(f"probe console close wait before interactions returned {closed}/2")
         # Content-gates-repair-9: the repair-8 single check below used
         # to be the ONLY deadline check in the whole interaction suite
         # -- run 125 BIOS passed it (the run deadline was still ahead
@@ -1404,6 +1671,17 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             _save_frame(excel_closed, "excel-control-closed.png", name, summary)
         except Exception as exc:  # noqa: BLE001
             log(f"office launch attempt failed: {exc!r}")
+        # Content-gates-repair-12 C: evaluate the Office gate NOW, on
+        # the frame this stage just shot. Run 130 ended on the hard cap
+        # before content-gates with office-settled.png already on disk
+        # and still recorded office_word=None; a gate evaluated here
+        # survives a later cap hit (see _merge_partial_gates). The
+        # final content-gates call below still re-evaluates everything.
+        try:
+            partial_gates.update(gate_office(attempt_dir))
+            log(f"office gate evaluated incrementally: office_word={partial_gates.get('office_word')}")
+        except Exception as exc:  # noqa: BLE001
+            log(f"incremental office gate failed: {exc!r}")
         # IME shell evidence: open Notepad, type pinyin, capture the
         # candidate window, commit with Space, capture the committed text.
         # The IME only counts as working when Chinese text lands on screen.
@@ -1695,6 +1973,17 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             ime_act = qmp.screendump(attempt_dir / "ime-com-activation.png")
             if ime_act:
                 _save_frame(ime_act, "ime-com-activation.png", name, summary, result, "ime_com_activation_frame")
+            # Repair-12 D: same read-back for the §17 VBScript
+            # cross-check verdict (TIP-VBS-OK/ERR + Err.Number).
+            # The file is already in the probe log / serial.log;
+            # this frame is the human-readable copy if COM1 came
+            # back empty (run 104).
+            type_text(qmp, "type %WinDir%\\Temp\\ime-tip-vbs.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            ime_tip_vbs = qmp.screendump(attempt_dir / "ime-tip-vbs.png")
+            if ime_tip_vbs:
+                _save_frame(ime_tip_vbs, "ime-tip-vbs.png", name, summary, result, "ime_tip_vbs_frame")
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)
@@ -1737,6 +2026,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 _save_frame(commit2, "ime-committed-shift.png", name, summary, result, "ime_committed_shift_frame")
         except Exception as exc:  # noqa: BLE001
             log(f"ime notepad attempt failed: {exc!r}")
+        # Content-gates-repair-12 C: evaluate the IME gates NOW (same
+        # reasoning as the Office hook above).
+        try:
+            partial_gates.update(gate_ime(attempt_dir))
+            log(f"ime gates evaluated incrementally: ime_chinese={partial_gates.get('ime_chinese')} ime_candidate={partial_gates.get('ime_candidate')}")
+        except Exception as exc:  # noqa: BLE001
+            log(f"incremental ime gates failed: {exc!r}")
         # Network + audio evidence. All lowercase (see type_text): the old
         # inline typer dropped uppercase letters. Audio: sc.exe prints
         # nothing in this PE (run 111 audio.png: `sc query audiosrv` zero
@@ -2125,6 +2421,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 _save_frame(mmdevapi_shot, "audio-mmdevapi-dll.png", name, summary, result, "audio_mmdevapi_dll_frame")
         except Exception as exc:  # noqa: BLE001
             log(f"sndvol attempt failed: {exc!r}")
+        # Content-gates-repair-12 C: evaluate the sndvol gate NOW (same
+        # reasoning as the Office hook above).
+        try:
+            partial_gates.update(gate_sndvol(attempt_dir))
+            log(f"sndvol gate evaluated incrementally: sndvol_window={partial_gates.get('sndvol_window')}")
+        except Exception as exc:  # noqa: BLE001
+            log(f"incremental sndvol gate failed: {exc!r}")
         # Content gates (builder-27): OCR the three outcome screenshots and
         # record per-attempt pass/fail in the result. A gate that cannot run
         # counts as failed; only all-three-True lets the run pass.
@@ -2140,6 +2443,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             result["content_gates"] = {"ime_chinese": False, "ime_candidate": False,
                                        "office_word": False,
                                        "sndvol_window": False, "error": repr(exc)}
+        # Content-gates-repair-12 D: read the probe's IME verdicts
+        # (§16 COM activation, §17 VBScript cross-check, §10
+        # post-start trace) out of serial.log. Diagnostic evidence
+        # only -- never a pass/fail gate; probe_ime_verdicts is
+        # total (missing log reads as MISSING), so this cannot
+        # break the gates verdict above.
+        result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)
         return result
     except _AttemptTimeout as exc:
         # Repair-9: clean end on the per-attempt hard cap. This must
@@ -2154,6 +2464,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         result["error"] = (f"attempt hard cap reached before {exc.stage}; "
                            "remaining stages skipped, gates not re-probed")
         result["content_gates"] = _unverified_content_gates(exc.stage, attempt_dir)
+        # Content-gates-repair-12 D: the boot probe already ran, so
+        # its IME verdicts are readable even on a cap timeout.
+        result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)
+        # Content-gates-repair-12 C: fold in any gates evaluated
+        # incrementally before the cap hit (see _merge_partial_gates).
+        _merge_partial_gates(result["content_gates"], partial_gates)
         log(f"attempt {name} ended cleanly on the hard cap before {exc.stage}; "
             f"summary will record the timeout stage and unverified gates")
         return result

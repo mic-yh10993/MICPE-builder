@@ -467,54 +467,12 @@ foreach ($exe in @('WINWORD.EXE', 'EXCEL.EXE', 'POWERPNT.EXE')) {
 }
 if (Test-Path (Join-Path $programFiles 'Office2016\Office16\MSACCESS.EXE')) { throw 'Office slim assertion failed: MSACCESS.EXE present' }
 Log 'Office 2016 integrated to Program Files\Office2016 (WINWORD/EXCEL/POWERPNT present, Access absent)'
-# content-gates-repair-4 Word EXPERIMENT (third option, NOT a policy
-# route): winword.exe.config next to WINWORD.EXE, redirecting the
-# Common-Controls 6.0.1.0 reference Word's embedded manifest asks for
-# (23 optional references across the Office chain, word-sxs-forensic
-# §1.1) to the 6.0.22621.2361 assembly already in WinSxS, with
-# publisherPolicy apply="no" so no publisher policy lookup is needed.
-# Microsoft "Application Configuration Files" mechanism: an app config
-# file only binds for this one application. It does NOT touch WinSxS,
-# does NOT add or write any policy, does NOT modify any embedded
-# manifest or signed binary. The <windows> section is the native SxS
-# schema (configuration > windows > assemblyBinding > dependentAssembly);
-# the <runtime> section is the same redirect in .NET app-config form,
-# so whichever loader reads the file sees the redirect. Whether the
-# native loader actually honours an app config for a Win32 SxS
-# activation context is UNVERIFIED -- that is exactly what this
-# experiment tests in CI (Word gate + SideBySide event export). If the
-# Word gate still fails with 14001, delete this block and the file;
-# do NOT "fix" it by switching to a policy route (no policy from
-# elsewhere, no self-written policy, no embedded-manifest edit).
-$winwordConfig = @'
-<?xml version="1.0" encoding="utf-8"?>
-<!-- MICPE EXPERIMENT (content-gates-repair-4): binding redirect for Word only. -->
-<!-- See Build-MICPE.ps1 comment above; delete with it if the CI test fails. -->
-<configuration>
-  <windows>
-    <assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">
-      <dependentAssembly>
-        <assemblyIdentity name="Microsoft.Windows.Common-Controls" publicKeyToken="6595b64144ccf1df" culture="neutral" />
-        <bindingRedirect oldVersion="6.0.1.0" newVersion="6.0.22621.2361" />
-        <publisherPolicy apply="no" />
-      </dependentAssembly>
-    </assemblyBinding>
-  </windows>
-  <runtime>
-    <assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1">
-      <dependentAssembly>
-        <assemblyIdentity name="Microsoft.Windows.Common-Controls" publicKeyToken="6595b64144ccf1df" culture="neutral" />
-        <bindingRedirect oldVersion="6.0.1.0" newVersion="6.0.22621.2361" />
-        <publisherPolicy apply="no" />
-      </dependentAssembly>
-    </assemblyBinding>
-  </runtime>
-</configuration>
-'@
-$winwordConfigPath = Join-Path $programFiles 'Office2016\Office16\winword.exe.config'
-[IO.File]::WriteAllText($winwordConfigPath, $winwordConfig, (New-Object Text.UTF8Encoding($false)))
-if (-not (Test-Path -LiteralPath $winwordConfigPath)) { throw 'Word experiment failed: winword.exe.config was not written' }
-Log 'Word experiment: winword.exe.config written next to WINWORD.EXE (Common-Controls 6.0.1.0 -> 6.0.22621.2361, publisherPolicy apply=no)'
+# content-gates-repair-12 E1: the repair-4 winword.exe.config experiment is
+# REMOVED (single-variable test). run 119 Word still failed 14001 with the
+# config in place, so the config is deleted to see whether the failure
+# morphology changes without it. The block itself said: if the Word gate
+# still fails with 14001, delete this block and the file. No policy route,
+# no offxml.dll change, no WinSxS addition -- this is the only variable.
 # Start-menu entries so Office is reachable from the shell.
 $startMenu = Join-Path $overlay 'ProgramData\Microsoft\Windows\Start Menu\Programs'
 New-Item -ItemType Directory -Force -Path $startMenu | Out-Null
@@ -861,11 +819,9 @@ $required = @(
     # fabricated source. (Same for ext-ms-win-*.dll, never asserted.)
     '\Windows\InputMethod\CHS\ChsPinyin.lex',
     '\Program Files\Office2016\Office16\WINWORD.EXE',
-    # content-gates-repair-4 Word experiment (see the winword.exe.config
-    # write after the Office extraction below): the redirect file must
-    # actually ship next to WINWORD.EXE, or the experiment silently tests
-    # nothing. Asserted like the Office exes.
-    '\Program Files\Office2016\Office16\winword.exe.config',
+    # content-gates-repair-12 E1: winword.exe.config REMOVED (see the
+    # Office extraction above) -- do not re-assert it here, or the build
+    # would fail on the file this experiment deliberately deletes.
     '\Program Files\Office2016\Office16\EXCEL.EXE',
     '\Program Files\Office2016\Office16\POWERPNT.EXE'
 )
@@ -1147,8 +1103,8 @@ try {
         $smiInstallParent = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($smiBaseInstall)
         if (-not $smiFinalParent) { throw 'final-wim readback failed: SMI\WinSxS Settings missing from shipped SOFTWARE (final boot.wim)' }
         if (-not $smiInstallParent) { throw 'final-wim readback failed: SMI\WinSxS Settings missing from install SOFTWARE' }
-        $finalSubs = @($smiFinalParent.GetSubKeyNames() | Where-Object { $_ -like "x86_microsoft-windows-settings-$y_*" })
-        $installSubs = @($smiInstallParent.GetSubKeyNames() | Where-Object { $_ -like "x86_microsoft-windows-settings-$y_*" })
+        $finalSubs = @($smiFinalParent.GetSubKeyNames() | Where-Object { $_ -like "x86_microsoft-windows-settings-${y}_*" })
+        $installSubs = @($smiInstallParent.GetSubKeyNames() | Where-Object { $_ -like "x86_microsoft-windows-settings-${y}_*" })
         $smiFinalParent.Dispose()
         $smiInstallParent.Dispose()
         # Diagnostic Log lines for the run-127/run-128 "7": every

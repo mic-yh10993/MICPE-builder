@@ -1192,10 +1192,17 @@ class TestRepair9ValidatorDblclick(unittest.TestCase):
         handler = src.index("except _AttemptTimeout as exc:")
         generic = src.index('log(f"attempt {name} failed: {exc!r}")')
         self.assertLess(handler, generic)
-        tail = src[handler:handler + 1200]
+        # Content-gates-repair-12 D: slice handler-to-generic instead
+        # of a fixed window -- the handler grows by a line or two
+        # most rounds (here: ime_probe_verdicts; repair-12 C had
+        # already widened 1200 -> 1400 for _merge_partial_gates)
+        # and a fixed window silently drops the trailing
+        # "return result".
+        tail = src[handler:generic]
         self.assertIn('result["attempt_timeout"] = True', tail)
         self.assertIn('result["attempt_timeout_stage"] = exc.stage', tail)
         self.assertIn('result["content_gates"] = _unverified_content_gates(exc.stage, attempt_dir)', tail)
+        self.assertIn('result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)', tail)
         self.assertIn("return result", tail)
 
     def test_unverified_gates_are_none_not_false(self):
@@ -1648,7 +1655,7 @@ class TestRepair10SxsByteReadback(unittest.TestCase):
         src = self.build_src
         self.assertIn("foreach ($y in @('2011', '2013', '2014', '2016', '2017', '2019'))",
                       src)
-        self.assertIn('$_ -like "x86_microsoft-windows-settings-$y_*"', src)
+        self.assertIn('$_ -like "x86_microsoft-windows-settings-${y}_*"', src)
         # Pinned exact full names, one per year.
         for name in (
             "x86_microsoft-windows-settings-2011_31bf3856ad364e35_none_d53df90658ea41e6",
@@ -2071,6 +2078,550 @@ class TestRepair10VerifierHygiene(unittest.TestCase):
             (attempt / "office-settled.png").write_bytes(b"fake")
             gates = qemu_verify._unverified_content_gates("sndvol", attempt)
         self.assertTrue(gates["frames_present"]["office"])
+
+
+class TestRepair12ImeCtfmonTrace(unittest.TestCase):
+    """Content-gates-repair-12 (IME worker-D): stop proving death --
+    record what ctfmon DOES after starting, and make the verifier
+    actually READ the §16 COM-activation verdict repair-10 built
+    but nobody consumed.
+
+    Probe: §10 snapshots gain a post-start trace per snapshot --
+    tasklist /m LOADED/NOTLOADED booleans for the four CTF DLLs +
+    wmic parentage (ProcessId / ParentProcessId / CommandLine) for
+    ctfmon.exe and ChsIME.exe; §17 is a VBScript TIP cross-check.
+    Verifier: probe_ime_verdicts() parses serial.log for §16, §17
+    and the snapshot trace into result["ime_probe_verdicts"]
+    (diagnostic evidence, never a pass/fail gate)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    @staticmethod
+    def _vbs17_echo_lines(probe):
+        lines = []
+        for ln in probe.splitlines():
+            s = ln.strip()
+            if s.startswith("echo ") and (s.endswith('>> "%VBS17%"') or s.endswith('> "%VBS17%"')):
+                lines.append(s)
+        return lines
+
+    @classmethod
+    def _vbs17_text(cls, probe):
+        out = []
+        for s in cls._vbs17_echo_lines(probe):
+            body = s[len("echo "):]
+            body = body[:body.rindex(">")].rstrip()
+            if body.endswith(">"):
+                body = body[:-1].rstrip()
+            out.append(body)
+        return "\n".join(out)
+
+    def test_section_17_after_16_before_end(self):
+        """Section 17 sits after section 16 and before [END
+        input-probe]; it guards on vbscript.dll + cscript.exe, logs
+        the cscript exit code, and types the verdict file back
+        (MISSING line, never success)."""
+        probe = self.probe
+        self.assertLess(probe.index("--- 16 IME COM activation"),
+                        probe.index("--- 17 IME TIP VBScript cross-check"))
+        self.assertLess(probe.index("--- 17 IME TIP VBScript cross-check"),
+                        probe.index("echo [END input-probe] %DATE% %TIME%"))
+        start = probe.index("--- 17 IME TIP VBScript cross-check")
+        end = probe.index("[END ime-tip-vbs-probe]", start)
+        sec = probe[start:end]
+        self.assertIn('cscript //nologo "%VBS17%" "%TIPVBS%"', sec)
+        self.assertIn("ime-tip-vbs.txt: MISSING -- TIP VBScript cross-check produced no verdict file", sec)
+        self.assertIn('if exist "%TIPVBS%" type "%TIPVBS%" >> "%LOG%" 2>&1', sec)
+        self.assertIn("echo cscript ime-tip-vbs exit=%errorlevel%", sec)
+        self.assertIn("vbscript.dll: ABSENT -- VBScript engine missing, TIP cross-check skipped", sec)
+
+    def test_vbs17_tip_attempt_with_errno_and_hex(self):
+        """The VBScript cross-checks the TIP CLSID with an FSO
+        control first, then CreateObject on the TIP CLSID, reporting
+        TIP-VBS-OK / TIP-VBS-ERR with Err.Number + Hex(Err.Number)
+        in both ERR branches. VBScript surfaces a failed
+        CreateObject as 429, not the raw HRESULT -- that is why the
+        raw code still comes from §16 JScript, and why this
+        segment is a cross-check, not the HRESULT source."""
+        vbs = self._vbs17_text(self.probe)
+        self.assertIn('CreateObject("Scripting.FileSystemObject")', vbs)
+        self.assertIn("FSO-OK", vbs)
+        self.assertIn('CreateObject("{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}")', vbs)
+        self.assertIn("TIP-VBS-OK", vbs)
+        self.assertIn("TIP-VBS-ERR", vbs)
+        self.assertEqual(vbs.count("q.WriteLine Err.Number"), 2)
+        self.assertEqual(vbs.count("q.WriteLine Hex(Err.Number)"), 2)
+        self.assertEqual(vbs.count("If Err.Number = 0 Then"), 2)
+        self.assertEqual(vbs.count("End If"), 2)
+        self.assertIn("[BEGIN ime-tip-vbs]", vbs)
+        self.assertIn("[END ime-tip-vbs]", vbs)
+
+    def test_vbs17_echo_lines_have_no_cmd_metacharacters(self):
+        """Same echo-line rules as §14/§15/§16: no & | % < > in the
+        echoed VBScript text (the CLSID braces are fine in file
+        content -- they never go through QMP typing)."""
+        vbs = self._vbs17_text(self.probe)
+        self.assertGreater(len(vbs.splitlines()), 10)
+        for ln in vbs.splitlines():
+            for ch in ("&", "|", "%", "<", ">"):
+                self.assertNotIn(ch, ln, f"cmd metachar in vbs17 line: {ln!r}")
+
+    def test_vbs17_echo_lines_have_no_digit_before_redirect(self):
+        """cmd parses a digit directly before >> as a stream-handle
+        number, so `echo Dim f17 >> file` would write `Dim f1` and
+        eat the 7 (§14's warning, caught here by the offline
+        reconstruction check during repair-12: the first draft used
+        f17/tip17 and was renamed to fCtl/tip). No VBS17 echo line
+        may end its script text with a digit."""
+        import re
+        for s in self._vbs17_echo_lines(self.probe):
+            self.assertIsNone(re.search(r"\d\s*>>? \"%VBS17%\"$", s),
+                              f"digit before redirect: {s!r}")
+
+    def test_snapshots_have_post_start_trace(self):
+        """Every snapshot records the post-start trace: one
+        LOADED/NOTLOADED boolean per CTF DLL (4 DLLs x 4 snapshots
+        = 16 each), a wmic parentage query for ctfmon.exe and one
+        for ChsIME.exe per snapshot (full path, R9-IME-1), each
+        under its own [WMIC ... SNAP-...] marker. The unfiltered
+        tasklist /m tables (which prove the /m switch itself works)
+        run only at SNAP-0. No /FI anywhere (FIX-IME-6B)."""
+        src = self.probe
+        start = src.index("[CTFMON-SNAPSHOT +0s]")
+        end = src.index("[END ctfmon-snapshots]", start)
+        sec = src[start:end]
+        self.assertEqual(sec.count("&& echo CTFMON-LOADED-"), 16)
+        self.assertEqual(sec.count("|| echo CTFMON-NOTLOADED-"), 16)
+        for dll in ("msctf.dll", "msutb.dll", "MsCtfMonitor.dll", "InputService.dll"):
+            self.assertEqual(sec.count(f'tasklist /m {dll} >> "%LOG%" 2>&1'), 1)
+            self.assertEqual(sec.count(f"CTFMON-LOADED-{dll}"), 4)
+            self.assertEqual(sec.count(f"CTFMON-NOTLOADED-{dll}"), 4)
+        self.assertEqual(sec.count("process where name='ctfmon.exe' get ProcessId,ParentProcessId,CommandLine /format:list"), 4)
+        self.assertEqual(sec.count("process where name='ChsIME.exe' get ProcessId,ParentProcessId,CommandLine /format:list"), 4)
+        self.assertEqual(sec.count("[WMIC ctfmon SNAP-"), 4)
+        self.assertEqual(sec.count("[WMIC ChsIME SNAP-"), 4)
+        cmd_lines = [ln.strip() for ln in sec.splitlines()
+                     if ln.strip().startswith("tasklist")]
+        self.assertFalse(any(" /FI" in ln for ln in cmd_lines),
+                         f"stale /FI in ctfmon snapshots: {cmd_lines}")
+
+    def _synthetic_serial(self):
+        return (
+            "[BEGIN input-probe] 2026-12-09 12:00:00\n"
+            "[CTFMON-SNAPSHOT +0s] 2026-12-09 12:00:08\n"
+            "[WMIC ctfmon SNAP-+0s]\n"
+            'CommandLine="X:\\Windows\\System32\\ctfmon.exe"\n'
+            "ParentProcessId=1234\n"
+            "ProcessId=5678\n"
+            "[WMIC ChsIME SNAP-+0s]\n"
+            "No Instance(s) Available.\n"
+            "CTFMON-LOADED-msctf.dll\n"
+            "CTFMON-NOTLOADED-msutb.dll\n"
+            "CTFMON-NOTLOADED-MsCtfMonitor.dll\n"
+            "CTFMON-LOADED-InputService.dll\n"
+            "[CTFMON-SNAPSHOT +5s] 2026-12-09 12:00:13\n"
+            "[WMIC ctfmon SNAP-+5s]\n"
+            "No Instance(s) Available.\n"
+            "[WMIC ChsIME SNAP-+5s]\n"
+            "No Instance(s) Available.\n"
+            "CTFMON-NOTLOADED-msctf.dll\n"
+            "CTFMON-NOTLOADED-msutb.dll\n"
+            "CTFMON-NOTLOADED-MsCtfMonitor.dll\n"
+            "CTFMON-NOTLOADED-InputService.dll\n"
+            "[CTFMON-SNAPSHOT +10s] 2026-12-09 12:00:18\n"
+            "[WMIC ctfmon SNAP-+10s]\n"
+            'CommandLine="X:\\Windows\\System32\\ctfmon.exe"\n'
+            "ParentProcessId=1234\n"
+            "ProcessId=5678\n"
+            "[WMIC ChsIME SNAP-+10s]\n"
+            'CommandLine="X:\\Windows\\System32\\ChsIME.exe -Embedding"\n'
+            "ParentProcessId=5678\n"
+            "ProcessId=9999\n"
+            "CTFMON-LOADED-msctf.dll\n"
+            "CTFMON-NOTLOADED-msutb.dll\n"
+            "CTFMON-NOTLOADED-MsCtfMonitor.dll\n"
+            "CTFMON-NOTLOADED-InputService.dll\n"
+            "[CTFMON-SNAPSHOT +20s] 2026-12-09 12:00:28\n"
+            "[WMIC ctfmon SNAP-+20s]\n"
+            "No Instance(s) Available.\n"
+            "[WMIC ChsIME SNAP-+20s]\n"
+            "No Instance(s) Available.\n"
+            "CTFMON-NOTLOADED-msctf.dll\n"
+            "CTFMON-NOTLOADED-msutb.dll\n"
+            "CTFMON-NOTLOADED-MsCtfMonitor.dll\n"
+            "CTFMON-NOTLOADED-InputService.dll\n"
+            "[BEGIN ime-com-activation]\n"
+            "FSO-OK\n"
+            "MSCTFMON-TASK-OK\n"
+            "CLASSIC-LANGBAR-ERR\n"
+            "-2147221164\n"
+            "-80040154\n"
+            "ActiveX component can't create object\n"
+            "LANGBAR-OK\n"
+            "TIP-CHSIME-ERR\n"
+            "-2147221164\n"
+            "-80040154\n"
+            "ActiveX component can't create object\n"
+            "[END ime-com-activation]\n"
+            "[BEGIN ime-tip-vbs]\n"
+            "FSO-OK\n"
+            "TIP-VBS-ERR\n"
+            "429\n"
+            "1AD\n"
+            "ActiveX component can't create object\n"
+            "[END ime-tip-vbs]\n"
+            "[END input-probe] 2026-12-09 12:01:00\n"
+        )
+
+    def test_verifier_parses_serial_log(self):
+        """probe_ime_verdicts reads §16 (TIP ERR with raw hex,
+        one ctfmon CLSID ERR, the rest OK), §17 (TIP-VBS-ERR 429
+        -- the VBScript masking, kept as the decimal, NOT the
+        HRESULT), and the §10 trace (per-snapshot booleans, union
+        of ever-loaded DLLs, ChsIME parent = ctfmon's PID with an
+        -Embedding command line). A later dead snapshot must not
+        overwrite the +10s parentage."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(self._synthetic_serial())
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertTrue(v["ime_probe_verdicts_present"])
+        self.assertEqual(v["ime_tip_activation"], "ERR:-80040154")
+        self.assertEqual(v["ime_tip_hresult_hex"], "-80040154")
+        self.assertEqual(v["ime_tip_vbs"], "ERR:429")
+        self.assertEqual(v["ime_tip_vbs_errno"], "429")
+        self.assertEqual(v["ime_ctfmon_clsids"]["MSCTFMON-TASK"], "OK")
+        self.assertEqual(v["ime_ctfmon_clsids"]["CLASSIC-LANGBAR"], "ERR:-80040154")
+        self.assertEqual(v["ime_ctfmon_clsids"]["LANGBAR"], "OK")
+        self.assertEqual(v["ime_ctfmon_clsids"]["TIP-CHSIME"], "ERR:-80040154")
+        self.assertEqual(v["ime_ctfmon_loaded_modules"]["+0s"],
+                         {"msctf.dll": True, "msutb.dll": False,
+                          "MsCtfMonitor.dll": False, "InputService.dll": True})
+        self.assertEqual(v["ime_ctfmon_loaded_modules"]["+5s"],
+                         {"msctf.dll": False, "msutb.dll": False,
+                          "MsCtfMonitor.dll": False, "InputService.dll": False})
+        self.assertEqual(v["ime_ctfmon_loaded_union"],
+                         ["InputService.dll", "msctf.dll"])
+        self.assertEqual(v["ime_chsime_parent_pid"], "5678")
+        self.assertIn("-Embedding", v["ime_chsime_cmdline"])
+        self.assertEqual(v["ime_ctfmon_parent_pid"], "1234")
+        self.assertIn("ctfmon.exe", v["ime_ctfmon_cmdline"])
+
+    def test_verifier_missing_serial_log_is_missing_not_pass(self):
+        """No serial.log (or a log without the §16 block) reads as
+        MISSING across the board -- never as a pass, never as a
+        failure, and probe_ime_verdicts never raises."""
+        with tempfile.TemporaryDirectory() as d:
+            v = qemu_verify.probe_ime_verdicts(Path(d))
+        self.assertFalse(v["ime_probe_verdicts_present"])
+        self.assertEqual(v["ime_tip_activation"], "MISSING")
+        self.assertEqual(v["ime_tip_vbs"], "MISSING")
+        self.assertEqual(v["ime_ctfmon_loaded_union"], [])
+        self.assertIsNone(v["ime_chsime_parent_pid"])
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(
+                "[BEGIN input-probe]\n[END input-probe]\n")
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertFalse(v["ime_probe_verdicts_present"])
+        self.assertEqual(v["ime_tip_activation"], "MISSING")
+
+    def test_verifier_wired_into_run_attempt(self):
+        """run_attempt records ime_probe_verdicts on both the
+        normal path and the hard-cap timeout path (the boot probe
+        already ran, so its verdicts are readable even then), and
+        types the §17 verdict file back for its own frame right
+        after the §16 frame."""
+        src = self.src
+        self.assertIn("def probe_ime_verdicts(attempt_dir):", src)
+        self.assertEqual(src.count('result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)'), 2)
+        self.assertIn("ime-tip-vbs.png", src)
+        self.assertIn('_save_frame(ime_tip_vbs, "ime-tip-vbs.png", name, summary, result, "ime_tip_vbs_frame")', src)
+        act = src.index('screendump(attempt_dir / "ime-com-activation.png")')
+        vbs = src.index('screendump(attempt_dir / "ime-tip-vbs.png")')
+        self.assertLess(act, vbs)
+        self.assertLess(vbs, src.index('for ch in "notepad"', vbs))
+
+
+class TestRepair12ValidatorTime(unittest.TestCase):
+    """Content-gates-repair-12 lane C (validator time budget): run 130
+    measured the UEFI attempt at 40m43s with the content gates never
+    running -- boot poll 4m42s, probe paging 15m17s (117 pages x 8s),
+    probe close waits + start/explorer/double-click ~3m, IME/Office
+    ~6m45s, netaudio/sndvol ~10m12s, cap hit 10:15:36 before
+    content-gates. The fix trims the probe log, shortens the pager
+    dwell 8s -> 5s (host loop polls every ~3s now), skips the
+    redundant second probe-close wait, and evaluates each gate
+    incrementally so a later cap hit cannot discard verdicts that
+    already ran. The 40-min hard cap itself is unchanged.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.show = (REPO / "config" / "input-probe-show.cmd").read_text()
+
+    def test_pager_dwell_is_five_seconds(self):
+        """The pager advances every 5s now (ping -n 6), not 8s
+        (ping -n 9): 117 pages at 8s cost run 130 15m17s."""
+        self.assertIn("ping -n 6 127.0.0.1 >nul 2>&1", self.show)
+        self.assertNotIn("ping -n 9 127.0.0.1", self.show)
+
+    def test_probe_loop_polls_every_two_seconds(self):
+        """The host loop sleeps 2s per shot (was 6s), so its ~3.3s
+        cadence stays under the 5s dwell and every page still gets
+        at least one frame."""
+        loop = self.src[self.src.index("probe_deadline = min"):
+                        self.src.index("probe pages OCRed")]
+        self.assertIn("time.sleep(2)", loop)
+        self.assertNotIn("time.sleep(6)", loop)
+
+    def test_probe_section10_has_one_full_tasklist_before_snapshots(self):
+        """The FIX-AUD-6B duplicate full table is gone: it ran
+        back-to-back with the FIX-IME-5C table (same second, same
+        processes). One table stays; the four snapshot tables are
+        untouched (see test_each_snapshot_has_full_table_and_finds)."""
+        sec10 = self.probe[self.probe.index("[BEGIN audio-endpoints-startnet]"):
+                           self.probe.index("[CTFMON-SNAPSHOT +0s]")]
+        self.assertEqual(sec10.count('tasklist >> "%LOG%" 2>&1'), 1)
+
+    def test_probe_setupapi_tail40_removed(self):
+        """Section 7 keeps its filters + !!! lines + line count; the
+        40-line tail dump (2 pager pages of NIC-install noise) is
+        gone, with its SKIP arithmetic."""
+        self.assertNotIn("more +%SKIP%", self.probe)
+        self.assertNotIn("set /a SKIP=DEVCOUNT-40", self.probe)
+        self.assertNotIn("setupapi.dev.log tail 40 lines", self.probe)
+        self.assertIn('find /I "hdaudio" "%DEVLOG%"', self.probe)
+        self.assertIn('find "!!!" "%DEVLOG%"', self.probe)
+
+    def test_probe_section10_startnet_dump_removed(self):
+        """Section 10 no longer types the startnet log: the verifier
+        re-types the same file as startnet-log-2.png (FIX-IME-6D),
+        with the +35s lines this copy never had."""
+        self.assertNotIn('MICPE-startnet.log" >> "%LOG%"', self.probe)
+        self.assertIn('"type %windir%\\\\temp\\\\micpe-startnet.log"', self.src)
+
+    def test_redundant_probe_close_wait_skipped(self):
+        """When the PROBE-END wait already returned 2/2 on this
+        attempt, the repeat wait before interactions is skipped --
+        but both call sites still exist, so an attempt where the
+        probe loop did not run (BIOS, run 114) still waits."""
+        self.assertIn("probe_close_verified", self.src)
+        self.assertIn("probe console already verified closed after PROBE-END",
+                      self.src)
+        self.assertEqual(
+            self.src.count("_wait_probe_console_closed(qmp, attempt_dir, deadline=attempt_deadline)"), 2)
+
+    def test_incremental_gate_hooks_in_order(self):
+        """Each gate is evaluated right after the stage that produces
+        its frame, and the timeout handler folds the partial verdicts
+        into the gate record."""
+        self.assertIn("partial_gates.update(gate_office(attempt_dir))", self.src)
+        self.assertIn("partial_gates.update(gate_ime(attempt_dir))", self.src)
+        self.assertIn("partial_gates.update(gate_sndvol(attempt_dir))", self.src)
+        self.assertIn('_merge_partial_gates(result["content_gates"], partial_gates)',
+                      self.src)
+        self.assertLess(self.src.index("partial_gates.update(gate_office(attempt_dir))"),
+                        self.src.index('_check_attempt_cap(attempt_deadline, "ime-notepad"'))
+        self.assertLess(self.src.index("partial_gates.update(gate_ime(attempt_dir))"),
+                        self.src.index('_check_attempt_cap(attempt_deadline, "netaudio"'))
+        self.assertLess(self.src.index("partial_gates.update(gate_sndvol(attempt_dir))"),
+                        self.src.index('_check_attempt_cap(attempt_deadline, "content-gates"'))
+
+    def test_merge_partial_gates_subset(self):
+        """Evaluated gates overwrite the unverified None; unevaluated
+        gates stay None and the record stays unverified."""
+        with tempfile.TemporaryDirectory() as d:
+            base = qemu_verify._unverified_content_gates("netaudio", Path(d))
+        merged = qemu_verify._merge_partial_gates(
+            base, {"office_word": False, "ime_chinese": True})
+        self.assertIs(merged["office_word"], False)
+        self.assertIs(merged["ime_chinese"], True)
+        self.assertIsNone(merged["ime_candidate"])
+        self.assertIsNone(merged["sndvol_window"])
+        self.assertTrue(merged["unverified"])
+        self.assertIn("netaudio", merged["reason"])
+        self.assertIn("office_word", merged["reason"])
+
+    def test_merge_partial_gates_all_evaluated(self):
+        """When all four gates were evaluated incrementally, the
+        record is no longer unverified -- the gates did run, only
+        the final re-OCR did not."""
+        with tempfile.TemporaryDirectory() as d:
+            base = qemu_verify._unverified_content_gates("content-gates", Path(d))
+        merged = qemu_verify._merge_partial_gates(base, {
+            "ime_chinese": True, "ime_candidate": True,
+            "office_word": True, "sndvol_window": True})
+        self.assertTrue(all(merged[k] is True for k in
+                            ("ime_chinese", "ime_candidate", "office_word", "sndvol_window")))
+        self.assertFalse(merged["unverified"])
+
+    def test_merge_partial_gates_empty_is_noop(self):
+        """No partial verdicts: the record is identical to the old
+        behaviour (all None, unverified)."""
+        with tempfile.TemporaryDirectory() as d:
+            base = qemu_verify._unverified_content_gates("sndvol", Path(d))
+        before = dict(base)
+        self.assertEqual(qemu_verify._merge_partial_gates(base, {}), before)
+        self.assertEqual(qemu_verify._merge_partial_gates(base, None), before)
+
+    def test_split_gates_match_content_gates(self):
+        """gate_ime / gate_office / gate_sndvol are the same verdicts
+        content_gates() returns: with OCR stubbed, the merged call
+        and the three split calls agree on every key."""
+        from unittest import mock
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            frames = Path(d)
+            for name in ("ime-committed.png", "ime-candidate.png",
+                         "office-settled.png", "sndvol.png"):
+                Image.new("RGB", (100, 80), "white").save(frames / name)
+            texts = {"ime-committed.png": "你好",
+                     "ime-candidate.png": "你好吗 1.你好 2.你好吗",
+                     "office-settled.png": "Microsoft Word",
+                     "sndvol.png": "音量 扬声器"}
+
+            def fake_ocr(path, langs, crop=None):
+                return texts.get(Path(path).name, "")
+
+            with mock.patch.object(qemu_verify, "ocr_text",
+                                   side_effect=fake_ocr), \
+                    mock.patch.object(qemu_verify.image_tools, "compare",
+                                      return_value={"diff_pct": 5.0}):
+                merged = qemu_verify.content_gates(frames)
+                self.assertTrue(merged["ime_chinese"])
+                self.assertTrue(merged["ime_candidate"])
+                self.assertTrue(merged["office_word"])
+                self.assertTrue(merged["sndvol_window"])
+                self.assertEqual(qemu_verify.gate_ime(frames)["ime_chinese"],
+                                 merged["ime_chinese"])
+                self.assertEqual(qemu_verify.gate_ime(frames)["ime_candidate"],
+                                 merged["ime_candidate"])
+                self.assertEqual(qemu_verify.gate_office(frames)["office_word"],
+                                 merged["office_word"])
+                self.assertEqual(qemu_verify.gate_sndvol(frames)["sndvol_window"],
+                                 merged["sndvol_window"])
+
+
+class TestRepair12AudioHresultDecode(unittest.TestCase):
+    """Content-gates-repair-12 E (audio): the native CoCreateInstance
+    test finally names its HRESULT instead of only reporting 429.
+
+    Two instruments, one decode table (10 entries):
+    - Section 14 VBScript (the run-126 script): a Sub
+      WriteHresultName(n) writes Hex(Err.Number) plus a HRESULT-NAME
+      line, called in all four ERR branches (ENDPOINT-ERR, ENUM-ERR,
+      DEFAULT-ERR, CREATE-ENUM-ERR). The decode is a Select Case, not
+      If/ElseIf, so the existing If/End If count for this script (4)
+      is unchanged.
+    - Section 15 segment C JScript: the catch decodes e.number's hex
+      (lowercase, "-80040154" form) to the same names. JScript has no
+      429 branch by design: e.number IS the raw HRESULT there.
+    The 429-masking fact the table encodes: VBScript maps ANY
+    CreateObject failure to runtime error 429 (Microsoft lists both
+    unregistered class and missing/broken DLL as causes of the same
+    429), so in CREATE-ENUM-ERR the expected hex is "1AD" and the
+    name reads VBSCRIPT-429-CREATE-FAILED -- the raw HRESULT is not
+    recoverable from VBScript, and the JScript segment is the
+    authoritative discriminator. The decode CAN fire in the other
+    three VBScript branches, where a method call on an already-created
+    object reports its real COM HRESULT in Err.Number."""
+
+    DECODE = {
+        "1AD": "VBSCRIPT-429-CREATE-FAILED",
+        "80040154": "REGDB_E_CLASSNOTREG",
+        "80040111": "CLASS_E_CLASSNOTAVAILABLE",
+        "800401F3": "CO_E_CLASSSTRING",
+        "800401F0": "CO_E_NOTINITIALIZED",
+        "8007007E": "ERROR_MOD_NOT_FOUND",
+        "800706BA": "RPC_S_SERVER_UNAVAILABLE",
+        "80070005": "E_ACCESSDENIED",
+        "80004005": "E_FAIL",
+        "80080005": "CO_E_SERVER_EXEC_FAILURE",
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    @staticmethod
+    def _echo_lines(probe, var):
+        out = []
+        for ln in probe.splitlines():
+            s = ln.strip()
+            if s.startswith("echo ") and (s.endswith('>> "%' + var + '%"') or s.endswith('> "%' + var + '%"')):
+                body = s[len("echo "):]
+                body = body[:body.rindex(">")].rstrip()
+                if body.endswith(">"):
+                    body = body[:-1].rstrip()
+                out.append(body)
+        return out
+
+    def test_vbs_sub_defined_and_called_in_all_err_branches(self):
+        """The Sub exists (Select Case on Hex(n)), is defined before
+        its first use, and is called once in each of the four §14 ERR
+        branches, right after the decimal Err.Number line."""
+        vbs = self._echo_lines(self.probe, "VBS")
+        self.assertIn("Sub WriteHresultName(n)", vbs)
+        self.assertIn("End Sub", vbs)
+        self.assertIn("Select Case h2", vbs)
+        self.assertIn("End Select", vbs)
+        self.assertEqual(vbs.count("WriteHresultName Err.Number"), 4)
+        sub_at = vbs.index("Sub WriteHresultName(n)")
+        first_call = next(i for i, ln in enumerate(vbs) if ln == "WriteHresultName Err.Number")
+        self.assertLess(sub_at, first_call)
+        for tag in ("ENDPOINT-ERR", "ENUM-ERR", "DEFAULT-ERR", "CREATE-ENUM-ERR"):
+            i = vbs.index(f'f.WriteLine "{tag}"')
+            self.assertEqual(vbs[i + 1], "f.WriteLine Err.Number")
+            self.assertEqual(vbs[i + 2], "WriteHresultName Err.Number")
+
+    def test_vbs_decode_table_complete(self):
+        """Every decode-table hex has a Case and its name; the
+        429 case maps to VBSCRIPT-429-CREATE-FAILED (the masking
+        fact), and anything else maps to HRESULT-UNKNOWN."""
+        vbs = self._echo_lines(self.probe, "VBS")
+        for hx, name in self.DECODE.items():
+            self.assertIn(f'Case "{hx}"', vbs)
+            self.assertIn(f'f.WriteLine "{name}"', vbs)
+        self.assertIn("Case Else", vbs)
+        self.assertIn('f.WriteLine "HRESULT-UNKNOWN"', vbs)
+        self.assertIn('h2 = Hex(n)', vbs)
+        self.assertIn('f.WriteLine "HRESULT-HEX"', vbs)
+
+    def test_vbs_if_count_unchanged(self):
+        """The Select Case choice keeps the existing If/End If count
+        at 4 -- the decode added no If lines to the §14 script."""
+        vbs = self._echo_lines(self.probe, "VBS")
+        ifs = sum(1 for ln in vbs if ln.startswith("If "))
+        endifs = sum(1 for ln in vbs if ln == "End If")
+        self.assertEqual(ifs, 4)
+        self.assertEqual(endifs, 4)
+
+    def test_jscript_decode_table_complete(self):
+        """Segment C decodes the same table (lowercase hex, no 429
+        branch: JScript e.number IS the raw HRESULT), keeping the
+        raw decimal + hex + description lines that were already
+        there."""
+        js = self._echo_lines(self.probe, "JS")
+        js_text = "\n".join(js)
+        self.assertIn("var hx = e.number.toString(16);", js)
+        for hx, name in self.DECODE.items():
+            if hx == "1AD":
+                continue
+            self.assertIn(f'if (hx == "-{hx.lower()}")', js_text)
+            self.assertIn(f'h.WriteLine("{name}");', js)
+        self.assertIn('h.WriteLine("HRESULT-UNKNOWN");', js)
+        self.assertIn("h.WriteLine(e.number);", js)
+        self.assertIn("h.WriteLine(e.number.toString(16));", js)
+        self.assertIn("h.WriteLine(e.description);", js)
+        self.assertEqual(js_text.count("{"), js_text.count("}"))
+
+
 
 
 if __name__ == "__main__":

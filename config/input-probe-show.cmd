@@ -11,11 +11,13 @@ rem itself is not visible during boot either (run 104 BIOS frames 006-007
 rem are pure black while prep runs). This script is therefore started
 rem DETACHED from prep.cmd (start "" ...) so its own console window survives
 rem the shell starting and stays visible on the desktop; it waits 75s for
-rem the desktop to settle, then pages the log 20 lines at a time, 8s per
-rem page (the qemu_verify probe loop screenshots every ~6s, so an 8s page
-rem is guaranteed at least one frame), and closes itself after the last
-rem page plus a 15s hold on the PROBE-END page. Only sections 0-10 are
-rem paged: the Enum appendix lives in input-probe-appendix.log (serial
+rem the desktop to settle, then pages the log 20 lines at a time, 5s per
+rem page (content-gates-repair-12 C: run 130 paged 117 pages at 8s =
+rem 15m17s of the 40-min attempt budget and the content gates never ran;
+rem the qemu_verify probe loop screenshots every ~3s now -- sleep(2) plus
+rem ~1.3s screendump+OCR measured on run 130 -- so a 5s page still gets
+rem at least one frame), and closes itself after the last page plus a
+rem 15s hold on the PROBE-END page. Only sections 0-16 are paged: the
 rem channel only, run 114 lesson -- paging it took ~40 minutes and covered
 rem every interaction screenshot).
 rem
@@ -62,7 +64,7 @@ if %R%==0 if %COUNT% LSS %LINES% call :nextpage
 exit /b 0
 
 :nextpage
-ping -n 9 127.0.0.1 >nul 2>&1
+ping -n 6 127.0.0.1 >nul 2>&1
 cls
 set /a PAGE+=1
 echo === PROBE-PAGE %PAGE%/%PAGES% ===

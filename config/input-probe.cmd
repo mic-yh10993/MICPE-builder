@@ -17,13 +17,16 @@ rem
 rem Screen channel (bisect/input-screen-probe): COM1 came back empty in
 rem run 104, so the log is ALSO paged on a detached console by
 rem config/input-probe-show.cmd (started from prep.cmd, 75s delay, 20
-rem lines/page, 8s/page) and screenshotted + OCRed by qemu_verify.py.
+rem lines/page, 5s/page -- content-gates-repair-12 C, was 8s/page) and
+rem screenshotted + OCRed by qemu_verify.py.
 rem Section 4 keeps STATE lines only (screen pages are 20 lines); section 8
 rem is new (Serial runtime state + PNP0501, the COM1-vs-probe distinction).
 rem bisect/input-control-probe adds section 0 (tool presence) and section 9
 rem (HKLM\SYSTEM\Select + Services\ACPI / Services\pci Start + Enum
 rem top-level list, no /s). Section 10 (content-gates-repair-2) adds audio
-rem Render endpoints + SCM/svchost liveness + the prep startnet log. The
+rem Render endpoints + SCM/svchost liveness (the prep startnet log it
+rem used to type is gone since repair-12 C -- the verifier re-types it
+rem as startnet-log-2.png). The
 rem Enum /s appendix lives in a SEPARATE file (input-probe-appendix.log)
 rem for the serial channel only, so the screen pager stops at [END
 rem input-probe]. Existing sections 1-8 semantics unchanged.
@@ -36,6 +39,11 @@ rem 命令"), so section 0 now uses `if exist` file checks instead; section 4
 rem gains one UNFILTERED `sc query i8042prt` because the STATE/FAILED
 rem filters came back blank in run 108 and the raw output is needed to tell
 rem "sc.exe absent" from "SCM has no such service".
+rem content-gates-repair-12 D: §10 snapshots gain a post-start trace
+rem (tasklist /m LOADED/NOTLOADED booleans + wmic parentage per
+rem snapshot); §17 is the VBScript TIP cross-check. §16 JScript stays
+rem the raw-HRESULT source: VBScript reports a failed CreateObject
+rem as 429, not the HRESULT (same masking §15 proved for audio).
 setlocal
 set "LOG=%WinDir%\Temp\input-probe.log"
 set "CS=HKLM\SYSTEM\CurrentControlSet"
@@ -130,8 +138,6 @@ if exist "%DEVLOG%" (echo setupapi.dev.log: EXISTS >> "%LOG%") else (echo setupa
 if exist "%WinDir%\INF\setupapi.offline.log" (echo setupapi.offline.log: EXISTS >> "%LOG%") else (echo setupapi.offline.log: MISSING >> "%LOG%")
 set DEVCOUNT=0
 if exist "%DEVLOG%" for /f "tokens=3" %%N in ('find /c /v "" ^< "%DEVLOG%"') do set DEVCOUNT=%%N
-set /a SKIP=DEVCOUNT-40
-if %SKIP% lss 0 set SKIP=0
 if exist "%DEVLOG%" (
   echo setupapi.dev.log lines: %DEVCOUNT% >> "%LOG%"
   echo --- setupapi.dev.log filtered i8042 kbdclass mouclass hidusb hidclass PNP0303 PNP0F03 VID_0627 hdaudio wdmaudio wave AudioEndpoint --- >> "%LOG%"
@@ -144,17 +150,19 @@ if exist "%DEVLOG%" (
   find /I "PNP0F03" "%DEVLOG%" >> "%LOG%" 2>&1
   find /I "VID_0627" "%DEVLOG%" >> "%LOG%" 2>&1
   rem content-gates-repair-4 FIX-AUD-1: audio install lines were never
-  rem filtered, so the tail-40 section only showed the NIC install.
+  rem filtered, so the old tail-40 section only showed the NIC install.
   rem These four filters + the !!! error lines below are the evidence
   rem for whether the HDAudio functional driver actually started.
+  rem Content-gates-repair-12 C: the tail-40 dump itself is deleted --
+  rem 40 lines = 2 pager pages for NIC-install noise (run 130: the
+  rem probe paged 117 pages at 8s and the content gates never ran);
+  rem the filters + !!! lines + the line count above are the record.
   find /I "hdaudio" "%DEVLOG%" >> "%LOG%" 2>&1
   find /I "wdmaudio" "%DEVLOG%" >> "%LOG%" 2>&1
   find /I "wave" "%DEVLOG%" >> "%LOG%" 2>&1
   find /I "AudioEndpoint" "%DEVLOG%" >> "%LOG%" 2>&1
   echo --- setupapi.dev.log error marker lines --- >> "%LOG%"
   find "!!!" "%DEVLOG%" >> "%LOG%" 2>&1
-  echo --- setupapi.dev.log tail 40 lines --- >> "%LOG%"
-  if %SKIP%==0 (type "%DEVLOG%" >> "%LOG%" 2>&1) else (more +%SKIP% "%DEVLOG%" >> "%LOG%" 2>&1)
 )
 echo [END setupapi-log] >> "%LOG%"
 echo --- 8 Serial runtime state + PNP0501 (COM1 may be dead in WinPE) --- >> "%LOG%"
@@ -175,14 +183,17 @@ reg query "%CS%\Enum" >> "%LOG%" 2>&1
 echo [END select-services-enumtop] >> "%LOG%"
 echo --- 10 audio endpoints + startnet log (content-gates-repair-2) --- >> "%LOG%"
 echo [BEGIN audio-endpoints-startnet] >> "%LOG%"
-rem Render endpoints (SOFTWARE hive) + SCM/svchost liveness + the prep log
-rem that holds the ctfmon liveness check and the sc start audio lines.
+rem Render endpoints (SOFTWARE hive) + SCM/svchost liveness. The prep
+rem startnet log is NOT typed here anymore (repair-12 C): the verifier
+rem re-types it as startnet-log-2.png during interactions, with the
+rem +35s lines this copy never had.
 rem content-gates-repair-3: whether those sc start lines actually took
 rem effect is proven by the tasklist /svc mapping in section 5 above
 rem (Audiosrv / AudioEndpointBuilder listed under a svchost PID = hosted
 rem and running; absent = sc start silently failed). The raw sc output
-rem is in the startnet log typed below -- read it together with section 5,
-rem never alone: sc.exe prints nothing usable in this PE.
+rem is in the startnet log the verifier re-types as startnet-log-2.png
+rem (repair-12 C: no longer typed in this section) -- read it together
+rem with section 5, never alone: sc.exe prints nothing usable in this PE.
 reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render" /s >> "%LOG%" 2>&1
 rem content-gates-repair-4 FIX-IME-2: ctfmon/ChsIME liveness belongs in
 rem the probe log, not only in the startnet log -- run 118 proved the
@@ -207,9 +218,11 @@ rem this PE (run 120: every /FI line printed "cannot recognize the
 rem filter"), and find prints nothing when a process is dead -- so a
 rem bare full-table dump is the only visible evidence of whether
 rem audiodg (or anything else) is actually resident. Keep the find
-rem lines: they are the cheap greps, this is the record. Cost: one
-rem full table (~30-60 lines) in the log + screen pager.
-tasklist >> "%LOG%" 2>&1
+rem lines: they are the cheap greps, this is the record.
+rem Content-gates-repair-12 C: the second full table this fix added is
+rem deleted -- it ran back-to-back with the FIX-IME-5C table above
+rem (same second, same processes, ~2 pager pages of pure duplicate);
+rem the one table above is the record for both fixes.
 tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
 tasklist | find "services" >> "%LOG%" 2>&1
 tasklist | find "svchost" >> "%LOG%" 2>&1
@@ -239,23 +252,102 @@ echo [CTFMON-SNAPSHOT +0s] %DATE% %TIME% >> "%LOG%" 2>&1
 tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
 tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
 tasklist >> "%LOG%" 2>&1
+rem content-gates-repair-12 D: post-start trace, per snapshot. The
+rem table + find lines above only prove LISTING; these lines prove
+rem what ctfmon DID: (a) which CTF DLLs it loaded -- tasklist /m
+rem lists the processes that loaded a DLL; the && / || line prints
+rem one explicit boolean per DLL (CTFMON-LOADED-xxx.dll /
+rem CTFMON-NOTLOADED-xxx.dll) so a negative is visible, never a
+rem silent empty find (run 119). The four DLLs are the CTF stack
+rem prep.cmd already dep-checks (msctf, msutb, MsCtfMonitor,
+rem InputService): LOADED = ctfmon got that far into CTF init;
+rem all four NOTLOADED at all four snapshots = it never loaded any
+rem CTF code before exiting. (b) parentage -- wmic (full path,
+rem R9-IME-1: bare wmic is not found in this PE) prints ProcessId /
+rem ParentProcessId / CommandLine: ChsIME whose ParentProcessId is
+rem ctfmon's PID and whose CommandLine holds -Embedding = ctfmon
+rem spawned the TIP itself; any other parent = something else did;
+rem "No Instance(s) Available." = dead at this snapshot. The
+rem unfiltered tasklist /m tables run only at SNAP-0 (earliest point,
+rem proves the /m switch itself works); the boolean lines run at all
+rem four snapshots. No /FI anywhere (FIX-IME-6B); no new waits.
+echo [WMIC ctfmon SNAP-+0s] >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wbem\wmic.exe" "%WinDir%\System32\wbem\wmic.exe" process where name='ctfmon.exe' get ProcessId,ParentProcessId,CommandLine /format:list >> "%LOG%" 2>&1
+if not exist "%WinDir%\System32\wbem\wmic.exe" echo wmic.exe: ABSENT -- ctfmon parentage untestable >> "%LOG%"
+echo [WMIC ChsIME SNAP-+0s] >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wbem\wmic.exe" "%WinDir%\System32\wbem\wmic.exe" process where name='ChsIME.exe' get ProcessId,ParentProcessId,CommandLine /format:list >> "%LOG%" 2>&1
+if not exist "%WinDir%\System32\wbem\wmic.exe" echo wmic.exe: ABSENT -- ChsIME parentage untestable >> "%LOG%"
+tasklist /m msctf.dll >> "%LOG%" 2>&1
+tasklist /m msutb.dll >> "%LOG%" 2>&1
+tasklist /m MsCtfMonitor.dll >> "%LOG%" 2>&1
+tasklist /m InputService.dll >> "%LOG%" 2>&1
+tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msctf.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msctf.dll >> "%LOG%"
+tasklist /m msutb.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msutb.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msutb.dll >> "%LOG%"
+tasklist /m MsCtfMonitor.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-MsCtfMonitor.dll >> "%LOG%" || echo CTFMON-NOTLOADED-MsCtfMonitor.dll >> "%LOG%"
+tasklist /m InputService.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-InputService.dll >> "%LOG%" || echo CTFMON-NOTLOADED-InputService.dll >> "%LOG%"
 ping -n 6 127.0.0.1 >nul 2>&1
 echo [CTFMON-SNAPSHOT +5s] %DATE% %TIME% >> "%LOG%" 2>&1
 tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
 tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
 tasklist >> "%LOG%" 2>&1
+rem content-gates-repair-12 D: post-start trace, same block as SNAP-0
+rem (unfiltered tasklist /m tables only at SNAP-0; booleans + wmic
+rem at all four snapshots). See the SNAP-0 comment for the reading.
+echo [WMIC ctfmon SNAP-+5s] >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wbem\wmic.exe" "%WinDir%\System32\wbem\wmic.exe" process where name='ctfmon.exe' get ProcessId,ParentProcessId,CommandLine /format:list >> "%LOG%" 2>&1
+if not exist "%WinDir%\System32\wbem\wmic.exe" echo wmic.exe: ABSENT -- ctfmon parentage untestable >> "%LOG%"
+echo [WMIC ChsIME SNAP-+5s] >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wbem\wmic.exe" "%WinDir%\System32\wbem\wmic.exe" process where name='ChsIME.exe' get ProcessId,ParentProcessId,CommandLine /format:list >> "%LOG%" 2>&1
+if not exist "%WinDir%\System32\wbem\wmic.exe" echo wmic.exe: ABSENT -- ChsIME parentage untestable >> "%LOG%"
+tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msctf.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msctf.dll >> "%LOG%"
+tasklist /m msutb.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msutb.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msutb.dll >> "%LOG%"
+tasklist /m MsCtfMonitor.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-MsCtfMonitor.dll >> "%LOG%" || echo CTFMON-NOTLOADED-MsCtfMonitor.dll >> "%LOG%"
+tasklist /m InputService.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-InputService.dll >> "%LOG%" || echo CTFMON-NOTLOADED-InputService.dll >> "%LOG%"
 ping -n 6 127.0.0.1 >nul 2>&1
 echo [CTFMON-SNAPSHOT +10s] %DATE% %TIME% >> "%LOG%" 2>&1
 tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
 tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
 tasklist >> "%LOG%" 2>&1
+rem content-gates-repair-12 D: post-start trace, same block as SNAP-0
+rem (unfiltered tasklist /m tables only at SNAP-0; booleans + wmic
+rem at all four snapshots). See the SNAP-0 comment for the reading.
+echo [WMIC ctfmon SNAP-+10s] >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wbem\wmic.exe" "%WinDir%\System32\wbem\wmic.exe" process where name='ctfmon.exe' get ProcessId,ParentProcessId,CommandLine /format:list >> "%LOG%" 2>&1
+if not exist "%WinDir%\System32\wbem\wmic.exe" echo wmic.exe: ABSENT -- ctfmon parentage untestable >> "%LOG%"
+echo [WMIC ChsIME SNAP-+10s] >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wbem\wmic.exe" "%WinDir%\System32\wbem\wmic.exe" process where name='ChsIME.exe' get ProcessId,ParentProcessId,CommandLine /format:list >> "%LOG%" 2>&1
+if not exist "%WinDir%\System32\wbem\wmic.exe" echo wmic.exe: ABSENT -- ChsIME parentage untestable >> "%LOG%"
+tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msctf.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msctf.dll >> "%LOG%"
+tasklist /m msutb.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msutb.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msutb.dll >> "%LOG%"
+tasklist /m MsCtfMonitor.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-MsCtfMonitor.dll >> "%LOG%" || echo CTFMON-NOTLOADED-MsCtfMonitor.dll >> "%LOG%"
+tasklist /m InputService.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-InputService.dll >> "%LOG%" || echo CTFMON-NOTLOADED-InputService.dll >> "%LOG%"
 ping -n 11 127.0.0.1 >nul 2>&1
 echo [CTFMON-SNAPSHOT +20s] %DATE% %TIME% >> "%LOG%" 2>&1
 tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
 tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
 tasklist >> "%LOG%" 2>&1
+rem content-gates-repair-12 D: post-start trace, same block as SNAP-0
+rem (unfiltered tasklist /m tables only at SNAP-0; booleans + wmic
+rem at all four snapshots). See the SNAP-0 comment for the reading.
+echo [WMIC ctfmon SNAP-+20s] >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wbem\wmic.exe" "%WinDir%\System32\wbem\wmic.exe" process where name='ctfmon.exe' get ProcessId,ParentProcessId,CommandLine /format:list >> "%LOG%" 2>&1
+if not exist "%WinDir%\System32\wbem\wmic.exe" echo wmic.exe: ABSENT -- ctfmon parentage untestable >> "%LOG%"
+echo [WMIC ChsIME SNAP-+20s] >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wbem\wmic.exe" "%WinDir%\System32\wbem\wmic.exe" process where name='ChsIME.exe' get ProcessId,ParentProcessId,CommandLine /format:list >> "%LOG%" 2>&1
+if not exist "%WinDir%\System32\wbem\wmic.exe" echo wmic.exe: ABSENT -- ChsIME parentage untestable >> "%LOG%"
+tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msctf.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msctf.dll >> "%LOG%"
+tasklist /m msutb.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msutb.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msutb.dll >> "%LOG%"
+tasklist /m MsCtfMonitor.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-MsCtfMonitor.dll >> "%LOG%" || echo CTFMON-NOTLOADED-MsCtfMonitor.dll >> "%LOG%"
+tasklist /m InputService.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-InputService.dll >> "%LOG%" || echo CTFMON-NOTLOADED-InputService.dll >> "%LOG%"
 echo [END ctfmon-snapshots] >> "%LOG%" 2>&1
-type "%WinDir%\Temp\MICPE-startnet.log" >> "%LOG%" 2>&1
+rem Content-gates-repair-12 C: the startnet-log dump is deleted -- it
+rem typed the same file the verifier re-types as startnet-log-2.png
+rem during interactions (FIX-IME-6D), and the verifier's copy is newer
+rem (it holds the +35s lines, which are written only after this probe
+rem returns, so this copy never had them). Cost saved: ~2-4 pager
+rem pages. If an attempt ends between the probe and the re-type, the
+rem startnet log has no record -- that window is ~2 min and the
+rem re-type stage carries a 120s cap reserve, so it is near-certain.
 echo [END audio-endpoints-startnet] >> "%LOG%"
 echo --- 11 SideBySide events, Application log (content-gates-repair-4 Word diagnosis) --- >> "%LOG%"
 echo [BEGIN sidebyside-events] >> "%LOG%"
@@ -358,6 +450,24 @@ rem The run is guarded both ways: cscript absent = ABSENT line, no
 rem error; a run that produces no verdict file = MISSING line, never
 rem read as success. cscript's own exit code is logged on the line
 rem right after the call.
+rem content-gates-repair-12 E: HRESULT DECODE. Every Err.Number this
+rem script prints is now followed by a Hex(Err.Number) line plus a
+rem HRESULT-NAME line (Sub WriteHresultName below). One fact governs
+rem how to read it: VBScript maps ANY CreateObject failure to runtime
+rem error 429 ("ActiveX component can't create object") -- Microsoft
+rem lists unregistered class AND missing/broken DLL as causes of the
+rem SAME 429, so 429 cannot distinguish them. In the CREATE-ENUM-ERR
+rem branch the expected hex is therefore "1AD" and the name reads
+rem VBSCRIPT-429-CREATE-FAILED: the raw HRESULT is NOT recoverable
+rem from VBScript there, and the authoritative discriminator is the
+rem section 15 segment C JScript (e.number IS the raw HRESULT). The
+rem decode CAN fire in the other three ERR branches: a method call on
+rem an already-created object (EnumAudioEndpoints, GetId,
+rem GetDefaultAudioEndpoint) reports its real COM HRESULT in
+rem Err.Number, so ENUM-ERR / ENDPOINT-ERR / DEFAULT-ERR with
+rem 80040154 / 8007007E / 800706BA name the breakpoint. The decode
+rem is a Select Case (not If/ElseIf) so the existing test's If/End If
+rem count for this script (4) is unchanged.
 set "VBS=%WinDir%\Temp\audio-com-enum.vbs"
 set "ENUM=%WinDir%\Temp\audio-com-enum.txt"
 echo On Error Resume Next > "%VBS%"
@@ -365,6 +475,47 @@ echo Dim fso, f >> "%VBS%"
 echo Set fso = CreateObject("Scripting.FileSystemObject") >> "%VBS%"
 echo Set f = fso.CreateTextFile(WScript.Arguments(0), True) >> "%VBS%"
 echo f.WriteLine "[BEGIN audio-com-enum]" >> "%VBS%"
+echo Sub WriteHresultName(n) >> "%VBS%"
+echo Dim h2 >> "%VBS%"
+echo h2 = Hex(n) >> "%VBS%"
+echo f.WriteLine "HRESULT-HEX" >> "%VBS%"
+echo f.WriteLine h2 >> "%VBS%"
+echo Select Case h2 >> "%VBS%"
+echo Case "1AD" >> "%VBS%"
+echo f.WriteLine "HRESULT-NAME" >> "%VBS%"
+echo f.WriteLine "VBSCRIPT-429-CREATE-FAILED" >> "%VBS%"
+echo Case "80040154" >> "%VBS%"
+echo f.WriteLine "HRESULT-NAME" >> "%VBS%"
+echo f.WriteLine "REGDB_E_CLASSNOTREG" >> "%VBS%"
+echo Case "80040111" >> "%VBS%"
+echo f.WriteLine "HRESULT-NAME" >> "%VBS%"
+echo f.WriteLine "CLASS_E_CLASSNOTAVAILABLE" >> "%VBS%"
+echo Case "800401F3" >> "%VBS%"
+echo f.WriteLine "HRESULT-NAME" >> "%VBS%"
+echo f.WriteLine "CO_E_CLASSSTRING" >> "%VBS%"
+echo Case "800401F0" >> "%VBS%"
+echo f.WriteLine "HRESULT-NAME" >> "%VBS%"
+echo f.WriteLine "CO_E_NOTINITIALIZED" >> "%VBS%"
+echo Case "8007007E" >> "%VBS%"
+echo f.WriteLine "HRESULT-NAME" >> "%VBS%"
+echo f.WriteLine "ERROR_MOD_NOT_FOUND" >> "%VBS%"
+echo Case "800706BA" >> "%VBS%"
+echo f.WriteLine "HRESULT-NAME" >> "%VBS%"
+echo f.WriteLine "RPC_S_SERVER_UNAVAILABLE" >> "%VBS%"
+echo Case "80070005" >> "%VBS%"
+echo f.WriteLine "HRESULT-NAME" >> "%VBS%"
+echo f.WriteLine "E_ACCESSDENIED" >> "%VBS%"
+echo Case "80004005" >> "%VBS%"
+echo f.WriteLine "HRESULT-NAME" >> "%VBS%"
+echo f.WriteLine "E_FAIL" >> "%VBS%"
+echo Case "80080005" >> "%VBS%"
+echo f.WriteLine "HRESULT-NAME" >> "%VBS%"
+echo f.WriteLine "CO_E_SERVER_EXEC_FAILURE" >> "%VBS%"
+echo Case Else >> "%VBS%"
+echo f.WriteLine "HRESULT-NAME" >> "%VBS%"
+echo f.WriteLine "HRESULT-UNKNOWN" >> "%VBS%"
+echo End Select >> "%VBS%"
+echo End Sub >> "%VBS%"
 echo Dim devEnum >> "%VBS%"
 echo Set devEnum = CreateObject("{BCDE0395-E52F-467C-8E3D-C4579291692E}") >> "%VBS%"
 echo If Err.Number = 0 Then >> "%VBS%"
@@ -383,12 +534,14 @@ echo f.WriteLine dev.GetState >> "%VBS%"
 echo Else >> "%VBS%"
 echo f.WriteLine "ENDPOINT-ERR" >> "%VBS%"
 echo f.WriteLine Err.Number >> "%VBS%"
+echo WriteHresultName Err.Number >> "%VBS%"
 echo Err.Clear >> "%VBS%"
 echo End If >> "%VBS%"
 echo Next >> "%VBS%"
 echo Else >> "%VBS%"
 echo f.WriteLine "ENUM-ERR" >> "%VBS%"
 echo f.WriteLine Err.Number >> "%VBS%"
+echo WriteHresultName Err.Number >> "%VBS%"
 echo f.WriteLine Err.Description >> "%VBS%"
 echo Err.Clear >> "%VBS%"
 echo End If >> "%VBS%"
@@ -400,12 +553,14 @@ echo f.WriteLine defEp.GetId >> "%VBS%"
 echo Else >> "%VBS%"
 echo f.WriteLine "DEFAULT-ERR" >> "%VBS%"
 echo f.WriteLine Err.Number >> "%VBS%"
+echo WriteHresultName Err.Number >> "%VBS%"
 echo f.WriteLine Err.Description >> "%VBS%"
 echo Err.Clear >> "%VBS%"
 echo End If >> "%VBS%"
 echo Else >> "%VBS%"
 echo f.WriteLine "CREATE-ENUM-ERR" >> "%VBS%"
 echo f.WriteLine Err.Number >> "%VBS%"
+echo WriteHresultName Err.Number >> "%VBS%"
 echo f.WriteLine Err.Description >> "%VBS%"
 echo Err.Clear >> "%VBS%"
 echo End If >> "%VBS%"
@@ -517,6 +672,13 @@ rem unlike VBScript's 429. Same verdict file, appended after the
 rem VBScript segment; same echo-line rules (no & | % < > -- note the
 rem hex line uses .toString(16) on the negative number, "-80040154"
 rem form, so no >>> shift and no > anywhere in the echoed text).
+rem content-gates-repair-12 E: the catch now ALSO writes a
+rem HRESULT-NAME line decoding that hex (same table as the section 14
+rem VBScript Sub, JScript hex is lowercase), so the CI log names the
+rem breakpoint without a lookup table. If C reports 0x8007007E, the
+rem first suspect from the repair-12 E offline check is the
+rem psm-appnotify delay-load host twinapi.appcore.dll, absent from
+rem DWM-off images (only in dwm-files.txt); see report-e-audio-com.
 set "JS=%WinDir%\Temp\audio-mmdevapi.js"
 echo var fso3 = new ActiveXObject("Scripting.FileSystemObject"); > "%JS%"
 echo var h = fso3.OpenTextFile(WScript.Arguments(0), 8, true); >> "%JS%"
@@ -529,6 +691,38 @@ echo h.WriteLine("CREATE-ENUM-ERR"); >> "%JS%"
 echo h.WriteLine(e.number); >> "%JS%"
 echo h.WriteLine(e.number.toString(16)); >> "%JS%"
 echo h.WriteLine(e.description); >> "%JS%"
+echo var hx = e.number.toString(16); >> "%JS%"
+echo if (hx == "-80040154") { >> "%JS%"
+echo h.WriteLine("HRESULT-NAME"); >> "%JS%"
+echo h.WriteLine("REGDB_E_CLASSNOTREG"); >> "%JS%"
+echo } else if (hx == "-80040111") { >> "%JS%"
+echo h.WriteLine("HRESULT-NAME"); >> "%JS%"
+echo h.WriteLine("CLASS_E_CLASSNOTAVAILABLE"); >> "%JS%"
+echo } else if (hx == "-800401f3") { >> "%JS%"
+echo h.WriteLine("HRESULT-NAME"); >> "%JS%"
+echo h.WriteLine("CO_E_CLASSSTRING"); >> "%JS%"
+echo } else if (hx == "-800401f0") { >> "%JS%"
+echo h.WriteLine("HRESULT-NAME"); >> "%JS%"
+echo h.WriteLine("CO_E_NOTINITIALIZED"); >> "%JS%"
+echo } else if (hx == "-8007007e") { >> "%JS%"
+echo h.WriteLine("HRESULT-NAME"); >> "%JS%"
+echo h.WriteLine("ERROR_MOD_NOT_FOUND"); >> "%JS%"
+echo } else if (hx == "-800706ba") { >> "%JS%"
+echo h.WriteLine("HRESULT-NAME"); >> "%JS%"
+echo h.WriteLine("RPC_S_SERVER_UNAVAILABLE"); >> "%JS%"
+echo } else if (hx == "-80070005") { >> "%JS%"
+echo h.WriteLine("HRESULT-NAME"); >> "%JS%"
+echo h.WriteLine("E_ACCESSDENIED"); >> "%JS%"
+echo } else if (hx == "-80004005") { >> "%JS%"
+echo h.WriteLine("HRESULT-NAME"); >> "%JS%"
+echo h.WriteLine("E_FAIL"); >> "%JS%"
+echo } else if (hx == "-80080005") { >> "%JS%"
+echo h.WriteLine("HRESULT-NAME"); >> "%JS%"
+echo h.WriteLine("CO_E_SERVER_EXEC_FAILURE"); >> "%JS%"
+echo } else { >> "%JS%"
+echo h.WriteLine("HRESULT-NAME"); >> "%JS%"
+echo h.WriteLine("HRESULT-UNKNOWN"); >> "%JS%"
+echo } >> "%JS%"
 echo } >> "%JS%"
 echo h.WriteLine("[END audio-mmdevapi-js]"); >> "%JS%"
 echo h.Close(); >> "%JS%"
@@ -628,6 +822,67 @@ if not exist "%WinDir%\System32\cscript.exe" echo cscript.exe: ABSENT -- IME COM
 if exist "%IMEACT%" type "%IMEACT%" >> "%LOG%" 2>&1
 if not exist "%IMEACT%" echo ime-com-activation.txt: MISSING -- IME COM activation produced no verdict file >> "%LOG%"
 echo [END ime-com-activation-probe] >> "%LOG%"
+echo --- 17 IME TIP VBScript cross-check, raw Err.Number (content-gates-repair-12 D) --- >> "%LOG%"
+echo [BEGIN ime-tip-vbs-probe] >> "%LOG%"
+rem Repair-12 D: §16 JScript is the HRESULT source (its e.number IS
+rem the raw HRESULT); this section is the INDEPENDENT cross-check
+rem from the other script host, on the TIP CLSID only.
+rem CORRECTION to the round-12 brief's premise ("VBScript's
+rem Err.Number IS the HRESULT"): for a failed CreateObject VBScript
+rem surfaces 429 ("ActiveX component can't create object") -- the
+rem same masking §15 segment B vs C proved for audio (VBScript 429
+rem vs JScript raw HRESULT on the same CLSID). So a TIP-VBS-ERR 429
+rem here does NOT name the HRESULT: read the raw code from §16's
+rem TIP-CHSIME-ERR hex line instead. What this segment DOES prove,
+rem in the same script run: FSO-OK = general COM works here, so a
+rem TIP-VBS-ERR cannot be blamed on the scripting host; TIP-VBS-OK
+rem = the TIP CoCreates from VBScript too. Branch table: FSO-OK +
+rem TIP-VBS-OK = TIP activates from both hosts; FSO-OK + TIP-VBS-ERR
+rem 429 = TIP activation fails, raw HRESULT is §16's hex; FSO-ERR =
+rem the host itself is broken and §17 proves nothing about the TIP.
+rem Same echo-line rules as §14/§15/§16 (bare lines, no cmd
+rem metacharacters in the script text: no & | % < > -- the braced
+rem CLSID never goes through QMP typing, it travels inside this
+rem file). No new file is baked into the image: the .vbs is
+rem generated here with echo lines, the §14 pattern.
+set "VBS17=%WinDir%\Temp\ime-tip-vbs.vbs"
+set "TIPVBS=%WinDir%\Temp\ime-tip-vbs.txt"
+echo On Error Resume Next > "%VBS17%"
+echo Dim fso17, q >> "%VBS17%"
+echo Set fso17 = CreateObject("Scripting.FileSystemObject") >> "%VBS17%"
+echo Set q = fso17.CreateTextFile(WScript.Arguments(0), True) >> "%VBS17%"
+echo q.WriteLine "[BEGIN ime-tip-vbs]" >> "%VBS17%"
+echo Dim fCtl >> "%VBS17%"
+echo Set fCtl = CreateObject("Scripting.FileSystemObject") >> "%VBS17%"
+echo If Err.Number = 0 Then >> "%VBS17%"
+echo q.WriteLine "FSO-OK" >> "%VBS17%"
+echo Else >> "%VBS17%"
+echo q.WriteLine "FSO-ERR" >> "%VBS17%"
+echo q.WriteLine Err.Number >> "%VBS17%"
+echo q.WriteLine Hex(Err.Number) >> "%VBS17%"
+echo q.WriteLine Err.Description >> "%VBS17%"
+echo Err.Clear >> "%VBS17%"
+echo End If >> "%VBS17%"
+echo Dim tip >> "%VBS17%"
+echo Set tip = CreateObject("{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}") >> "%VBS17%"
+echo If Err.Number = 0 Then >> "%VBS17%"
+echo q.WriteLine "TIP-VBS-OK" >> "%VBS17%"
+echo Else >> "%VBS17%"
+echo q.WriteLine "TIP-VBS-ERR" >> "%VBS17%"
+echo q.WriteLine Err.Number >> "%VBS17%"
+echo q.WriteLine Hex(Err.Number) >> "%VBS17%"
+echo q.WriteLine Err.Description >> "%VBS17%"
+echo Err.Clear >> "%VBS17%"
+echo End If >> "%VBS17%"
+echo q.WriteLine "[END ime-tip-vbs]" >> "%VBS17%"
+echo q.Close >> "%VBS17%"
+if not exist "%WinDir%\System32\vbscript.dll" echo vbscript.dll: ABSENT -- VBScript engine missing, TIP cross-check skipped >> "%LOG%"
+if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%VBS17%" "%TIPVBS%" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\cscript.exe" echo cscript ime-tip-vbs exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\cscript.exe" echo cscript.exe: ABSENT -- TIP VBScript cross-check skipped >> "%LOG%"
+if exist "%TIPVBS%" type "%TIPVBS%" >> "%LOG%" 2>&1
+if not exist "%TIPVBS%" echo ime-tip-vbs.txt: MISSING -- TIP VBScript cross-check produced no verdict file >> "%LOG%"
+echo [END ime-tip-vbs-probe] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
 rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main
