@@ -30,6 +30,9 @@ rem hard-call links + SHEL), and the shell draws its own desktop icons;
 rem Office Start-menu .lnk files are baked into the image at build time
 rem (Build-MICPE.ps1), so no shortcut generation is needed here.
 echo MICPE startnet: %DATE% %TIME% > "%WinDir%\Temp\MICPE-startnet.log"
+rem content-gates-repair-8 R8-IME-1: verdict-file header (overwrite, so
+rem a stale file can never be read back as this boot's verdict).
+echo [BEGIN prep-verdict] %DATE% %TIME% > "%WinDir%\Temp\prep-verdict.txt"
 rem content-gates-repair-4 FIX-IME-1B: self-register the two COM DLLs
 rem ctfmon needs (MsCtfMonitor task handler + language-bar classes).
 rem WimBuilder2 does exactly this at PE startup; MICPE never did, so the
@@ -38,13 +41,34 @@ rem (run 118). Guarded both ways: regsvr32.exe itself is NOT confirmed
 rem present in this PE (not in any file list), so a missing regsvr32 or
 rem DLL must be visible in the startnet log, never silent. Log-only:
 rem a failed registration must not block the startup chain.
+rem content-gates-repair-8 R8-IME-1: file the regsvr32 verdict. Run 122
+rem proved the log-only exit lines are unreadable: the startnet log is
+rem typed at probe section 10 under two full tasklist tables, so the
+rem two exit lines had scrolled out of every frame and R7's condition
+rem (non-zero exit = copy the Component Categories keys) could never
+rem fire. Each exit code is now ALSO written to
+rem %WinDir%\Temp\prep-verdict.txt, a file that holds nothing else, and
+rem input-probe.cmd section 12 types that file back into the probe log.
+rem The verdict echo sits on the line right after its log echo: cmd
+rem `echo` does not reset %errorlevel%, so the same value is written.
+rem It is guarded by the same if-exist pair as the regsvr32 call itself:
+rem a skipped registration must not write a stale %errorlevel% into the
+rem verdict file -- a skip is recorded by the SKIPPED mirror lines
+rem below instead. The R7 log echo lines below are kept verbatim (the
+rem R7 unit test anchors on them). Condition: NOTES.md R7-IME-7.
 if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\Msutb.dll" "%WinDir%\System32\regsvr32.exe" /S "%WinDir%\System32\Msutb.dll" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 echo regsvr32 Msutb.dll exit=%errorlevel% >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\Msutb.dll" echo regsvr32 Msutb.dll exit=%errorlevel% >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\MsCtfMonitor.dll" "%WinDir%\System32\regsvr32.exe" /S "%WinDir%\System32\MsCtfMonitor.dll" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 echo regsvr32 MsCtfMonitor.dll exit=%errorlevel% >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\MsCtfMonitor.dll" echo regsvr32 MsCtfMonitor.dll exit=%errorlevel% >> "%WinDir%\Temp\prep-verdict.txt"
 if not exist "%WinDir%\System32\regsvr32.exe" echo regsvr32.exe: ABSENT -- Msutb/MsCtfMonitor COM self-registration SKIPPED >> "%WinDir%\Temp\MICPE-startnet.log"
+if not exist "%WinDir%\System32\regsvr32.exe" echo regsvr32.exe: ABSENT -- Msutb/MsCtfMonitor COM self-registration SKIPPED >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\Msutb.dll" echo Msutb.dll: ABSENT -- regsvr32 Msutb.dll SKIPPED >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\Msutb.dll" echo Msutb.dll: ABSENT -- regsvr32 Msutb.dll SKIPPED >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\MsCtfMonitor.dll" echo MsCtfMonitor.dll: ABSENT -- regsvr32 MsCtfMonitor.dll SKIPPED >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\MsCtfMonitor.dll" echo MsCtfMonitor.dll: ABSENT -- regsvr32 MsCtfMonitor.dll SKIPPED >> "%WinDir%\Temp\prep-verdict.txt"
+echo [END prep-verdict] >> "%WinDir%\Temp\prep-verdict.txt"
 rem content-gates-repair-7 R7-IME-3 (H1 control): start the Text Input
 rem Management Service BEFORE ctfmon, so the TF_InitSystem handshake
 rem cannot race a service that has not come up yet. sc.exe prints

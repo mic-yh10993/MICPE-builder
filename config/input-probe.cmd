@@ -237,6 +237,53 @@ rem Same guard style as the wevtutil line above; the quoted paths
 rem contain no parentheses, so the paren-block form is safe.
 if exist "%WinDir%\System32\winevt\Logs" (dir "%WinDir%\System32\winevt\Logs" >> "%LOG%" 2>&1) else (echo winevt\Logs: ABSENT -- no .evtx backing files >> "%LOG%")
 echo [END sidebyside-events] >> "%LOG%"
+echo --- 12 prep regsvr32 verdict file (content-gates-repair-8 R8-IME-1) --- >> "%LOG%"
+echo [BEGIN prep-verdict-readback] >> "%LOG%"
+rem Run 122 lost the regsvr32 exit codes: prep.cmd wrote them only into
+rem the startnet log, and section 10 types that log under two full
+rem tasklist tables, so the two exit lines scrolled out of every frame.
+rem prep.cmd now ALSO writes them to %WinDir%\Temp\prep-verdict.txt (a
+rem file with nothing else in it); this section types that file back
+rem here, a few lines just before [END input-probe], so the verdict sits
+rem on one pager page of its own and in the serial dump of this log.
+rem The readback is the evidence source for the R7 Component Categories
+rem condition (NOTES.md R7-IME-7): any non-zero exit in this section
+rem means the next round copies the two keys; two zeros means it does
+rem not. A MISSING line is itself the verdict that prep.cmd never
+rem recorded the codes -- do not read it as "exit 0".
+if exist "%WinDir%\Temp\prep-verdict.txt" (type "%WinDir%\Temp\prep-verdict.txt") else (echo prep-verdict.txt: MISSING -- regsvr32 exit codes not recorded) >> "%LOG%" 2>&1
+echo [END prep-verdict-readback] >> "%LOG%"
+echo --- 13 native beep + audiodg spawn (content-gates-repair-8) --- >> "%LOG%"
+echo [BEGIN native-beep] >> "%LOG%"
+rem Two cmd-native beeps -- PowerShell is ABSENT in this PE (run 122
+rem guard line), so the old [console]::Beep(440,500) route can never
+rem run, and run 121's beep evidence was void anyway (the comma was
+rem never typed). (1) `type` the BEL file the build baked in
+rem (%WinDir%\Temp\bel.txt, one 0x07 byte + CRLF): conhost sounds the
+rem console bell when BEL reaches a console, and since Windows 7 that
+rem bell is re-routed to the default sound device (MS Beep-driver
+rem blog) -- a real audio stream. The type is UNREDIRECTED on purpose:
+rem BEL must reach the prep console to sound; redirected to the log it
+rem would be a silent byte in a file. (2) rundll32
+rem user32.dll,MessageBeep: MessageBeep plays a waveform sound and
+rem falls back to Beep on the default sound device (MSDN
+rem MessageBeep). Guarded both ways: rundll32.exe is NOT confirmed
+rem in this PE (0 hits in build-122.log), so an ABSENT line is the
+rem record, never a silent skip. Both lines use the bare
+rem `if exist X command` form (no paren block): the MessageBeep
+rem argument contains a comma, which cmd's block parser mangles.
+rem After both, a find + a FULL tasklist table: a resident audiodg is
+rem the spawn-positive (AudioSrv spawns it only when a stream
+rem starts); the find prints nothing if it already exited, the table
+rem is the record.
+if exist "%WinDir%\Temp\bel.txt" type "%WinDir%\Temp\bel.txt"
+if not exist "%WinDir%\Temp\bel.txt" echo bel.txt: ABSENT -- BEL beep skipped >> "%LOG%"
+if exist "%WinDir%\System32\rundll32.exe" rundll32 user32.dll,MessageBeep
+if not exist "%WinDir%\System32\rundll32.exe" echo rundll32.exe: ABSENT -- MessageBeep skipped >> "%LOG%"
+ping -n 4 127.0.0.1 >nul 2>&1
+tasklist | find /I "audiodg" >> "%LOG%" 2>&1
+tasklist >> "%LOG%" 2>&1
+echo [END native-beep] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
 rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main

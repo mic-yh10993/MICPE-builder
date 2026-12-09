@@ -2,10 +2,10 @@
 
 ## 内容门修法第七轮（2026-12-09，main 头 d6f9e48 起）
 
-### R7-IME-7 — Component Categories 两键拷贝：条件修法，本轮未实施
+### R7-IME-7 — Component Categories 两键拷贝：条件修法，接线到文件化 verdict（R8-IME-1）
 
-- **条件**：只有当本轮新增的 `prep.cmd` regsvr32 退出码记录（`regsvr32 Msutb.dll exit=…` /
-  `regsvr32 MsCtfMonitor.dll exit=…`，写进 `MICPE-startnet.log`）读到**非 0** 时，才在
+- **条件**（不变，自第七轮）：只有当本轮新增的 `prep.cmd` regsvr32 退出码记录（`regsvr32 Msutb.dll exit=…` /
+  `regsvr32 MsCtfMonitor.dll exit=…`）读到**非 0** 时，才在
   `config/Edit-MICPEHives.ps1` 的 SOFTWARE 块、三个 CLSID 的 `Copy-InstallKey` 行之后加两行：
   ```powershell
   Copy-InstallKey 'SOFTWARE' 'Classes\Component Categories\{00021490-0000-0000-C000-000000000046}' $m 'Classes\Component Categories\{00021490-0000-0000-C000-000000000046}'
@@ -13,7 +13,13 @@
   ```
 - **为什么是条件**：COM 激活不查 Component Categories；`regsvr32` 成功时自注册会自己建这些附属项。
   工厂 SOFTWARE 里两个键都存在，成品 base SOFTWARE 里没有，但这本身不是死因证据。
-- **判定**：下一轮 run 的 startnet 日志里两行退出码任一非 0 → 下一轮加这两行；两行都是 0 → 不加。
+- **证据源（第八轮 R8-IME-1 接线）**：退出码不再只看 `MICPE-startnet.log`——run 122 证明那两行
+  会被 §10 的 tasklist 全表顶出可视区。`prep.cmd` 现把两行退出码同步写进
+  `%WinDir%\Temp\prep-verdict.txt`（只含 verdict 行与 SKIPPED 行），`config/input-probe.cmd`
+  §12 把该文件 type 回探针日志（`[BEGIN prep-verdict-readback]` … `[END prep-verdict-readback]`）。
+  判定以 probe 日志 §12 的两行为准。
+- **判定**：下一轮 run 的 probe 日志 §12 里两行退出码任一非 0 → 下一轮加这两行；两行都是 0 → 不加；
+  §12 出现 `prep-verdict.txt: MISSING` → prep.cmd 未记录退出码，条件无法判定，不得按“0”处理、不得补键。
 
 ### R-A4 — MMDeviceEnumerator CLSID：已核查，已实施
 
@@ -32,3 +38,13 @@
   误判 clean+still；且两个调用点都忽略了返回值，超时 0/2 也静默通过。
 - 修法：第一帧 clean-still 后等 10 秒再取确认帧（>8 秒周期，翻页必然发生）；超时返回 <2 时写 WARNING；
   两处调用点记录返回值。见 `scripts/qemu_verify.py` 的 `_wait_probe_console_closed`。
+
+## 内容门修法第八轮 — IME worker-b（R8-IME-1/2，2026-12-09，main 头 4a05c35 起）
+
+- R8-IME-1：`prep.cmd` 把两行 regsvr32 退出码同步写进 `%WinDir%\Temp\prep-verdict.txt`
+  （只含 verdict 行与 SKIPPED 行），`config/input-probe.cmd` §12 把该文件 type 回探针日志；
+  R7-IME-7 的 Component Categories 条件不变，证据源改为 probe 日志 §12（见上节）。
+- R8-IME-2：`scripts/qemu_verify.py` 的 ChsIME `-Embedding` 探针在 -2 截图后重打
+  `echo CHSIME-EXIT=%errorlevel%` 并单独截图 `ime-chsime-exitcode-3.png`；-3 帧无该行时
+  走与 ctfmon 探针同款的 wmic 看门狗兜底（第二 cmd 杀 ChsIME、Alt+Tab 切回、重打）。
+- 本轮未动：policy 路线、DWM 开关、WOW64 清单、wow64base/wow64con；未推 main、未触发 CI。

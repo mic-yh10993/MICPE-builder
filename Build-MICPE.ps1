@@ -156,6 +156,27 @@ if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'prep\.cm
 if ($winpeshlText.IndexOf('MICPE-Shell.exe') -lt $winpeshlText.IndexOf('prep.cmd')) { throw 'winpeshl.ini assertion failed: MICPE-Shell.exe must be the last LaunchApps item, after prep.cmd' }
 Log 'Native startup chain staged: winpeshl.ini (wpeinit + prep.cmd + MICPE-Shell.exe last, foreground)'
 
+# --- content-gates-repair-8 (worker-c): native-beep BEL file. This PE
+# has no powershell.exe (run 122: the guard line proved ABSENT), so the
+# old [console]::Beep(440,500) route can never run -- and run 121's
+# beep evidence was void anyway (the comma was never typed). The
+# cmd-native replacement needs a BEL (0x07) byte on disk: conhost
+# sounds the console bell when BEL reaches a console, and since
+# Windows 7 that bell is re-routed to the default sound device (MS
+# Beep-driver blog: "when you call the Beep() API ... the call is
+# re-routed into a user mode agent which actually plays the sounds";
+# "when you ... type (or grep) through a file containing 0x07
+# characters ... the beeps are played through the PC speakers") -- a
+# real audio stream, so audiodg spawn after `type`ing this file is
+# observable. The byte is written here, by explicit code, so no
+# invisible byte ever lives in a repo text file: input-probe.cmd §12
+# and qemu_verify.py both `type` this file (guarded by `if exist`;
+# ABSENT is the record, never a silent skip). ---
+$belFile = Join-Path $overlay 'Windows\Temp\bel.txt'
+New-Item -ItemType Directory -Force -Path (Split-Path $belFile) | Out-Null
+[IO.File]::WriteAllBytes($belFile, [byte[]]@(7, 13, 10))
+Log 'Native-beep BEL file written to overlay Windows\Temp\bel.txt (0x07 + CRLF)'
+
 # --- Base / install WIM inspection ---
 $basePaths = & $wimlib dir $BaseBootWim 1
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the base WIM directory.' }
@@ -751,6 +772,10 @@ $required = @(
     '\Windows\System32\wbem\WMIC.exe',
     '\Windows\System32\sc.exe',
     '\Windows\System32\tasklist.exe',
+    # content-gates-repair-8 (worker-c): the native-beep BEL file the
+    # build writes to the overlay above; input-probe.cmd §12 and
+    # qemu_verify.py both `type` it to trigger a real audio stream.
+    '\Windows\Temp\bel.txt',
     # Audio stack (diag-audio-probe.md §1.8 R-A3): run 108 verified all
     # seven in the image; assert them so a regression fails the build.
     '\Windows\System32\SndVol.exe',
@@ -842,6 +867,53 @@ if ($script:TipLocalServerPath) {
 $missing = @($required | Where-Object { $finalPaths -notcontains $_ })
 if ($missing.Count -gt 0) { throw "boot.wim assertion failed, missing: $($missing -join ', ')" }
 Log "boot.wim file assertions passed ($($required.Count) paths)"
+
+# --- content-gates-repair-8 (worker-c): 32-bit SxS activation-chain
+# assertions. Run 122 proved the x86 SxS infrastructure itself broken
+# (charmap, required CC 6.0.0.0, fails with the same 14001 as Word),
+# but the build never proved the x86 assembly FILES actually landed
+# in the shipped boot.wim: only the Manifests manifest is in $required
+# above, and SysWOW64\sxs.dll (the SxS loader itself, in
+# wow64-files.txt) was never asserted anywhere. This block closes
+# that gap with BUILD-TIME evidence only: it asserts, against the
+# final boot.wim listing, exactly the x86 common-controls entries the
+# extraction list already contains (no fabricated paths, no policy
+# route -- the x86 policy assembly does not exist in install.wim;
+# run 122 log: both x86 policy wildcards matched nothing).
+$finalSet = @{}
+foreach ($p in $finalPaths) { $finalSet[$p.ToLowerInvariant()] = $true }
+function Test-InFinal([string]$wimPath) {
+    $lower = $wimPath.Replace('/', '\').ToLowerInvariant()
+    if ($finalSet.ContainsKey($lower)) { return $true }
+    # Directory entries (the assembly dir itself): pass when any final
+    # path lives under it -- wimlib dir lists files, not every dir.
+    foreach ($f in $finalPaths) { if ($f.ToLowerInvariant().StartsWith($lower + '\')) { return $true } }
+    return $false
+}
+$sxsExpected = @($sourcePaths | Where-Object { $_ -match 'WinSxS.*x86_microsoft\.windows\.common-controls' })
+Log "SxS x86 common-controls entries expected in final boot.wim ($($sxsExpected.Count)):"
+foreach ($p in $sxsExpected) { Log "  SxS expected: $($p.Replace('/', '\'))" }
+$sxsMissing = @($sxsExpected | Where-Object { -not (Test-InFinal $_) })
+if ($sxsMissing.Count -gt 0) { throw "boot.wim SxS assertion failed, x86 common-controls entries missing from final boot.wim: $($sxsMissing -join ', ')" }
+# sxs.dll is the SxS loader for 32-bit processes (SysWOW64 copy);
+# extracted via wow64-files.txt but never asserted until now.
+if (-not (Test-InFinal '\Windows\SysWOW64\sxs.dll')) { throw 'boot.wim SxS assertion failed, missing: \Windows\SysWOW64\sxs.dll' }
+Log 'SxS assertion passed: x86 common-controls assembly files + manifest landed in final boot.wim; SysWOW64\sxs.dll present'
+# WinSxS catalog files: the .cat that signs the assembly. Run 122's
+# install.wim listing contains NO WinSxS\Catalogs entry at all (0 hits
+# in build-122.log), so a name-matched catalog cannot be required
+# without fabricating one -- log-only. If install.wim ever gains a
+# common-controls catalog, it becomes a hard assertion automatically.
+$installCatalogs = @($installPaths | Where-Object { $_ -match 'WinSxS\\Catalogs\\.*common-controls' })
+$finalCatalogs = @($finalPaths | Where-Object { $_ -match 'WinSxS\\Catalogs\\' })
+Log "SxS catalog check: install.wim common-controls catalogs ($($installCatalogs.Count)), final boot.wim WinSxS\Catalogs entries ($($finalCatalogs.Count))"
+foreach ($c in $installCatalogs) {
+    if (-not (Test-InFinal $c)) { throw "boot.wim SxS assertion failed, WinSxS catalog missing from final boot.wim: $c" }
+    Log "  SxS catalog landed: $c"
+}
+if ($installCatalogs.Count -eq 0) { Log 'SxS catalog check: no common-controls catalog in install.wim (log-only; catalog files may be hash-named, so absence of a name match proves nothing about signing)' }
+$system32Sxs = Test-InFinal '\Windows\System32\sxs.dll'
+Log "SxS loader amd64 (base image, log-only): System32\sxs.dll present=$system32Sxs"
 $winpeshlFinal = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
 if ($winpeshlFinal -match 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: startnet.cmd is gone; use prep.cmd' }
 if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'prep\.cmd' -or $winpeshlFinal -notmatch 'MICPE-Shell\.exe') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + prep.cmd + MICPE-Shell.exe LaunchApps entries' }

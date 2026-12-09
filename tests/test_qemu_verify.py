@@ -279,22 +279,33 @@ class TestContentGatesRepair6(unittest.TestCase):
         cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
 
     def test_beep_command_present(self):
-        """The exact beep command and its screenshot must exist."""
-        self.assertIn("powershell -NoProfile -Command", self.src)
-        self.assertIn("Beep(440,500)", self.src)
+        """The native beep commands and their screenshot must exist;
+        the PowerShell beep is gone (run 122: powershell.exe ABSENT).
+        The old call may still be named in comments explaining why it
+        is gone; no typed line may still use it."""
+        self.assertIn("MessageBeep", self.src)
+        self.assertIn("bel.txt", self.src)
+        typed_beep = [ln for ln in self.src.splitlines()
+                      if "type_text(qmp," in ln and "Beep(440,500)" in ln]
+        self.assertEqual(typed_beep, [])
+        typed_console_beep = [ln for ln in self.src.splitlines()
+                              if "type_text(qmp," in ln and "[console]::Beep" in ln]
+        self.assertEqual(typed_console_beep, [])
         self.assertIn("audio-after-beep.png", self.src)
 
     def test_beep_guarded_by_if_exist(self):
-        """powershell.exe is not confirmed in this PE: the beep must
-        be guarded, and the absent case must log a visible line."""
-        self.assertLess(self.src.index("WindowsPowerShell"),
-                        self.src.index("Beep(440,500)"))
-        self.assertIn("powershell.exe: ABSENT", self.src)
+        """rundll32.exe is not confirmed in this PE: the MessageBeep
+        must be guarded, and the absent case must log a visible line;
+        same for the BEL file."""
+        self.assertIn('if exist \\"%WinDir%\\\\System32\\\\rundll32.exe\\" rundll32 user32.dll,MessageBeep',
+                      self.src)
+        self.assertIn("rundll32.exe: ABSENT", self.src)
+        self.assertIn("bel.txt: ABSENT", self.src)
 
     def test_beep_before_full_tasklist_screenshot(self):
         """Order: beep, then a FULL tasklist (not /FI -- run 120
         proved /FI unusable), then the audio-after-beep screenshot."""
-        beep = self.src.index("Beep(440,500)")
+        beep = self.src.index("MessageBeep")
         shot = self.src.index("audio-after-beep.png")
         self.assertLess(beep, shot)
         self.assertIn('type_text(qmp, "tasklist")', self.src[beep:shot])
@@ -460,18 +471,31 @@ class TestRepair7AudioWord(unittest.TestCase):
         cls.wow64_src = (REPO / "config" / "wow64-files.txt").read_text()
 
     def test_type_map_comma_semicolon_braces(self):
-        """R-A1/R-A3: the QMP qcodes for comma, semicolon and braces."""
+        """R-A1/R-A3: the QMP qcodes for comma, semicolon and braces.
+
+        Repair-8 (worker-a): braces map to shift-bracket_left /
+        shift-bracket_right, NOT bare brace_left / brace_right --
+        run 122's qmp-transcript.txt proves QEMU rejects the bare
+        qcodes ("Parameter 'data' does not accept value
+        'brace_left'"), which is what made the run-122 CLSID probe
+        type brace-less GUIDs and falsely report the keys missing.
+        """
         self.assertEqual(qemu_verify._TYPE_MAP[","], "comma")
         self.assertEqual(qemu_verify._TYPE_MAP[";"], "semicolon")
-        self.assertEqual(qemu_verify._TYPE_MAP["{"], "brace_left")
-        self.assertEqual(qemu_verify._TYPE_MAP["}"], "brace_right")
+        self.assertEqual(qemu_verify._TYPE_MAP["{"], "shift-bracket_left")
+        self.assertEqual(qemu_verify._TYPE_MAP["}"], "shift-bracket_right")
 
     def test_beep_four_beats_in_order(self):
-        """R-A2: guard -> console (2s) -> after (12s, no tasklist yet)
-        -> full tasklist -> find audiodg, each with its own frame; the
-        beep command itself is unchanged."""
+        """R-A2 (repair-8 native beep): guard -> console (2s) -> after
+        (12s, no tasklist yet) -> full tasklist -> find audiodg, each
+        with its own frame; the beep itself is cmd-native now
+        (BEL file + rundll32 MessageBeep, no PowerShell)."""
         src = self.src
-        self.assertIn("Beep(440,500)", src)
+        self.assertIn("MessageBeep", src)
+        self.assertIn("bel.txt", src)
+        typed_beep = [ln for ln in src.splitlines()
+                      if "type_text(qmp," in ln and "Beep(440,500)" in ln]
+        self.assertEqual(typed_beep, [])
         beats = ["beep-guard.png", "beep-console.png", "beep-after.png",
                  "audio-after-beep.png", "audio-after-beep-find.png"]
         for name in beats:
@@ -539,6 +563,238 @@ class TestRepair7AudioWord(unittest.TestCase):
         self.assertIn("time.sleep(10 if clean_still == 1 else 6)", self.src)
         self.assertIn("probe console close wait after PROBE-END returned", self.src)
         self.assertIn("probe console close wait before interactions returned", self.src)
+
+
+class TestRepair8ImeExitcodes(unittest.TestCase):
+    """Content-gates-repair-8 (IME worker-b): run 122 lost the regsvr32
+    exit codes (the startnet log scrolled them out of every frame) and
+    the ChsIME -Embedding exit code never landed in a screenshot (the
+    echo was buffered behind a still-blocked start /wait, then scrolled
+    out by the output that followed). Source-level tests: the steps
+    only execute inside a QEMU run, so the tests assert the verdict
+    file is written and read back, and the ChsIME exit code gets a
+    frame of its own."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verifier_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.notes_src = (REPO / "NOTES.md").read_text()
+
+    def test_regsvr32_exit_codes_written_to_verdict_file(self):
+        """R8-IME-1: prep.cmd writes both regsvr32 exit lines to
+        prep-verdict.txt, each guarded by the same if-exist pair as
+        its regsvr32 call (a skipped registration must not file a
+        stale %errorlevel%); the file is opened fresh with a header
+        and closed with an END marker; the R7 log echo lines stay
+        verbatim and come first."""
+        src = self.prep_src
+        self.assertIn(
+            'echo [BEGIN prep-verdict] %DATE% %TIME% > "%WinDir%\\Temp\\prep-verdict.txt"',
+            src)
+        self.assertIn(
+            'echo [END prep-verdict] >> "%WinDir%\\Temp\\prep-verdict.txt"', src)
+        self.assertLess(
+            src.index("[BEGIN prep-verdict]"),
+            src.index("regsvr32 Msutb.dll exit="))
+        self.assertLess(
+            src.index("regsvr32 MsCtfMonitor.dll exit="),
+            src.index("[END prep-verdict]"))
+        for dll in ("Msutb.dll", "MsCtfMonitor.dll"):
+            log_echo = (f'echo regsvr32 {dll} exit=%errorlevel% >> '
+                        '"%WinDir%\\Temp\\MICPE-startnet.log"')
+            file_echo = (f'echo regsvr32 {dll} exit=%errorlevel% >> '
+                         '"%WinDir%\\Temp\\prep-verdict.txt"')
+            self.assertIn(log_echo, src)
+            self.assertIn(file_echo, src)
+            self.assertLess(src.index(log_echo), src.index(file_echo))
+            # The verdict echo is guarded by the same if-exist pair
+            # as the regsvr32 call: it only runs when the call ran.
+            line = [ln for ln in src.splitlines()
+                    if "prep-verdict.txt" in ln
+                    and f"regsvr32 {dll} exit=" in ln]
+            self.assertEqual(len(line), 1)
+            self.assertTrue(line[0].lstrip().startswith("if exist"))
+        # Skips are mirrored to the verdict file too (3 SKIPPED lines),
+        # so an absent regsvr32/DLL is visible there, not silent.
+        skipped = [ln for ln in src.splitlines()
+                   if "prep-verdict.txt" in ln and "SKIPPED" in ln]
+        self.assertEqual(len(skipped), 3)
+
+    def test_probe_reads_verdict_file_back_in_own_section(self):
+        """R8-IME-1: input-probe.cmd types prep-verdict.txt in a new
+        section 12, after section 11 and before [END input-probe],
+        with a MISSING line when the file is absent -- so the verdict
+        is in the probe log (serial dump + screen pager) instead of
+        buried under the section-10 startnet dump."""
+        src = self.probe_src
+        self.assertIn('type "%WinDir%\\Temp\\prep-verdict.txt"', src)
+        self.assertIn("prep-verdict.txt: MISSING", src)
+        self.assertIn("[BEGIN prep-verdict-readback]", src)
+        self.assertIn("[END prep-verdict-readback]", src)
+        self.assertLess(src.index("[END sidebyside-events]"),
+                        src.index("--- 12 prep regsvr32 verdict file"))
+        self.assertLess(src.index("--- 12 prep regsvr32 verdict file"),
+                        src.index('echo [END input-probe] %DATE% %TIME%'))
+        self.assertLess(src.index('type "%WinDir%\\Temp\\prep-verdict.txt"'),
+                        src.index("[END prep-verdict-readback]"))
+
+    def test_chsime_exit_code_reprinted_with_own_frame(self):
+        """R8-IME-2: after the -2 screenshot the verifier re-types the
+        CHSIME-EXIT echo and takes a dedicated -3 screenshot before
+        `exit`, so the exit code is guaranteed a frame of its own even
+        when the first echo was buffered behind a still-blocked
+        start /wait. No tasklist runs between the -2 and -3 frames,
+        so nothing can scroll the line out again."""
+        src = self.verifier_src
+        shot2 = src.index("ime-chsime-exitcode-2.png")
+        shot3 = src.index("ime-chsime-exitcode-3.png")
+        exit_at = src.index('type_text(qmp, "exit")', shot2)
+        self.assertLess(shot2, shot3)
+        self.assertLess(shot3, exit_at)
+        self.assertIn('result["ime_chsime_exitcode3_frame"] = True', src)
+        self.assertIn('summary["screenshots"].append("ime-chsime-exitcode-3.png")',
+                      src)
+        reprint = src.index(
+            'type_text(qmp, "echo CHSIME-EXIT=%errorlevel%")', shot2)
+        self.assertLess(shot2, reprint)
+        self.assertLess(reprint, shot3)
+        # No typed tasklist between the two frames (a comment may
+        # still name it): a tasklist dump is what scrolled the
+        # run-122 echo line out of frame.
+        self.assertNotIn('type_text(qmp, "tasklist")', src[shot2:shot3])
+
+    def test_chsime_exit_code_watchdog_fallback(self):
+        """R8-IME-2: if the -3 frame has no CHSIME-EXIT text (the wmic
+        watchdog failed to kill a live ChsIME), the verifier kills it
+        from a second cmd, switches back, and re-prints -- mirroring
+        the ctfmon fallback."""
+        src = self.verifier_src
+        self.assertIn('ocr_text(outdir / "ime-chsime-exitcode-3.png", "eng")',
+                      src)
+        self.assertIn('if "CHSIME-EXIT" not in chsime_exit3_text:', src)
+        self.assertIn("chsime exit-code probe: watchdog fallback used", src)
+        fb = src.index("chsime exit-code probe: watchdog fallback used")
+        tail = src[fb:fb + 1500]
+        self.assertIn("wmic process where name='ChsIME.exe' call terminate",
+                      tail)
+        self.assertIn('qmp.key_combo(["alt", "tab"])', tail)
+
+    def test_r7_condition_wired_to_verdict_file(self):
+        """R8 / NOTES.md R7-IME-7: the Component Categories condition
+        is unchanged (any non-zero regsvr32 exit -> copy the two keys;
+        two zeros -> do not), but its evidence source is now the
+        file-based verdict read back in probe section 12, and a
+        MISSING verdict file means the condition cannot fire."""
+        src = self.notes_src
+        self.assertIn("prep-verdict.txt", src)
+        self.assertIn("Component Categories", src)
+        self.assertIn("prep-verdict.txt: MISSING", src)
+        self.assertIn("任一非 0", src)
+        self.assertIn("两行都是 0", src)
+
+
+class TestRepair8SxsBeepValidator(unittest.TestCase):
+    """Content-gates-repair-8 (worker-c): 32-bit SxS activation-chain
+    build assertions, native-beep BEL file, probe section 13, charmap focus
+    fix, and the probe-close-wait hard cap. Run 122 evidence: charmap
+    fails inline with no window (Alt+F4 closed the cmd itself), the
+    BIOS probe wait burned its full 300s against an exhausted
+    deadline, powershell.exe is ABSENT.
+
+    Note (coordinator merge): worker-c's section was numbered 12 in
+    its own worktree, but worker-b's prep-verdict readback already
+    occupies probe section 12 in the merged tree, so the native-beep
+    section is 13 here and the test below looks for "--- 13 native
+    beep" instead of "--- 12 native beep".
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_build_writes_bel_file_and_asserts_it(self):
+        """The build writes Windows\\Temp\\bel.txt as explicit bytes
+        (0x07 + CRLF) -- no invisible byte in any repo text file --
+        and asserts it in the final boot.wim."""
+        self.assertIn("[byte[]]@(7, 13, 10)", self.build_src)
+        self.assertIn("'\\Windows\\Temp\\bel.txt'", self.build_src)
+
+    def test_build_sxs_assertions(self):
+        """The SxS block asserts the x86 common-controls entries from
+        the extraction list, SysWOW64\\sxs.dll, and the catalog check
+        against the final boot.wim listing; nothing is fabricated."""
+        src = self.build_src
+        self.assertIn("SxS x86 common-controls entries expected", src)
+        self.assertIn("WinSxS.*x86_microsoft\\.windows\\.common-controls", src)
+        self.assertIn("'\\Windows\\SysWOW64\\sxs.dll'", src)
+        self.assertIn("SxS catalog check", src)
+        self.assertIn("boot.wim SxS assertion failed", src)
+
+    def test_probe_section_13_native_beep(self):
+        """Probe section 13 types the BEL file and runs MessageBeep (both
+        guarded, ABSENT lines on record), then a find + a full
+        tasklist table for audiodg; no PowerShell beep in it."""
+        start = self.probe.index("--- 13 native beep")
+        end = self.probe.index("[END native-beep]", start)
+        sec = self.probe[start:end]
+        self.assertIn("bel.txt", sec)
+        self.assertIn("MessageBeep", sec)
+        self.assertIn('tasklist | find /I "audiodg"', sec)
+        self.assertIn('tasklist >> "%LOG%" 2>&1', sec)
+        # The old call may still be named in the section's rem comment
+        # explaining why it is gone; no command line may use it.
+        commands = [ln for ln in sec.splitlines()
+                    if not ln.strip().lower().startswith("rem")]
+        self.assertNotIn("Beep(440", "\n".join(commands))
+        self.assertNotIn("[console]::Beep", "\n".join(commands))
+
+    def test_wait_probe_close_capped_by_deadline(self):
+        """The wait takes a deadline, both call sites pass the run
+        deadline, and a deadline already in the past returns 0
+        immediately without touching QMP at all."""
+        import time
+
+        self.assertIn("def _wait_probe_console_closed(qmp, attempt_dir, timeout_s=300, deadline=None)",
+                      self.src)
+        self.assertEqual(self.src.count("_wait_probe_console_closed(qmp, attempt_dir, deadline=deadline)"), 2)
+
+        class _FakeQmp:
+            def __init__(self):
+                self.calls = 0
+
+            def screendump(self, path):
+                self.calls += 1
+                return None
+
+        qmp = _FakeQmp()
+        with tempfile.TemporaryDirectory() as d:
+            n = qemu_verify._wait_probe_console_closed(qmp, Path(d), deadline=time.time() - 1)
+        self.assertEqual(n, 0)
+        self.assertEqual(qmp.calls, 0)
+
+    def test_attempt_ends_when_deadline_reached(self):
+        """After the before-interactions wait, an exhausted overall
+        deadline ends the attempt instead of running the full
+        interaction suite into the CI job timeout."""
+        self.assertIn("overall deadline reached after probe close wait", self.src)
+        self.assertIn("interactions skipped", self.src)
+
+    def test_charmap_fresh_cmd_after_alt_f4(self):
+        """Run 122: Alt+F4 closed the cmd itself (charmap fails
+        inline, no window), so the tasklist line must run in a fresh
+        cmd opened via Run after the Alt+F4."""
+        src = self.src
+        block = src.index("sxs-control-charmap.png")
+        alt = src.index('qmp.key_combo(["alt", "f4"])', block)
+        fresh = src.index('for ch in "cmd"', alt)
+        task = src.index('tasklist | find /i \\"charmap\\"', fresh)
+        self.assertLess(block, alt)
+        self.assertLess(alt, fresh)
+        self.assertLess(fresh, task)
 
 
 if __name__ == "__main__":
