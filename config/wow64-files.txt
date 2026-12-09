@@ -164,11 +164,27 @@
 # were absent from the finished boot.wim, as were their Winners keys.
 # 5.82 common-controls + en-us/zh-cn resources complete the store the
 # Winners keys already advertise (5.82.22621.608 wins, but no 5.82
-# assembly shipped). Deliberately NOT added: x86 GdiPlus assembly,
-# wow64 GdiPlus systemcopy, SysWOW64\gdiplus.dll, SysWOW64\comdlg32.dll
-# -- GdiPlus is optional="yes" in SystemCompatible, so the chain works
-# without any GdiPlus file, and the two SysWOW64 files are the proven
-# 0xC000021A bluescreen triggers. See the report for the full reasoning.
+# assembly shipped). Deliberately NOT added by repair-8: x86 GdiPlus
+# assembly, wow64 GdiPlus systemcopy, SysWOW64\gdiplus.dll,
+# SysWOW64\comdlg32.dll -- GdiPlus is optional="yes" in
+# SystemCompatible, so the chain works without any GdiPlus file, and
+# the two SysWOW64 files are the proven 0xC000021A bluescreen
+# triggers. See the report for the full reasoning.
+# content-gates-repair-13 (worker-a, E2) supersedes the GdiPlus part of
+# the paragraph above -- but ONLY the WinSxS assemblies, never the
+# SysWOW64 files. Run 131 (head fe4a7b0) proved Word/Excel/charmap all
+# sit at 0xc0000135 now that SxS activation passes (E1 deleted
+# winword.exe.config); the static chain is EXCEL.EXE -> oart.dll ->
+# gdiplus.dll (round-10 offline diag §4.1.3) and SysWOW64 has no
+# gdiplus.dll. The WinSxS copies below are the one-variable experiment
+# for whether the loader's SxS probing picks the assembly copy up for
+# oart.dll's plain import. SysWOW64\gdiplus.dll and
+# SysWOW64\comdlg32.dll STAY OUT: the (SysWOW64/ntdll.dll, gdiplus.dll)
+# pair is a proven 0xC000021A trigger. Mechanism doubt, stated plainly
+# (see report-a-word-e2.md §2): no Office manifest references
+# Microsoft.Windows.GdiPlus, and gdiplus.dll IS a KnownDLL in the base
+# PE SYSTEM hive -- so this may still fail in CI, and the decider is
+# the QEMU Word/Excel gate, not this file list.
 /Windows/WinSxS/x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.*_none_*
 /Windows/WinSxS/Manifests/x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.*_none_*.manifest
 /Windows/WinSxS/x86_microsoft.windows.isolationautomation_6595b64144ccf1df_1.0.*_none_*
@@ -184,3 +200,29 @@
 /Windows/WinSxS/Manifests/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_5.82.*_zh-cn_*.manifest
 /Windows/WinSxS/Manifests/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.*_en-us_*.manifest
 /Windows/WinSxS/Manifests/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.*_zh-cn_*.manifest
+# content-gates-repair-13 (worker-a, E2): WinSxS GdiPlus assembly copies
+# (WimBuilder2 SysWOW64_Basic parity, the two rows repair-8 left out).
+# Identities verified offline against install.wim (see
+# report-a-word-e2.md §3 -- do not guess versions, they are pinned by
+# the listing): x86 Microsoft.Windows.GdiPlus 1.0.22621.1778
+# (x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.0.22621.1778_none_b059e809498b924b,
+# GdiPlus.dll) and 1.1.22621.1778 (..._1.1.22621.1778_none_9fab56ede2916bf2,
+# GdiPlus.dll -- byte-identical file, SHA256
+# 5aa14b6da6f6a376a8fe43aa35a9e0fe95afd2e906c321f2d88baae25307e689), plus
+# the wow64 systemcopy 10.0.22621.1778
+# (wow64_microsoft.windows.gdiplus.systemcopy_31bf3856ad364e35_10.0.22621.1778_none_d0fad926a617ed58:
+# root GdiPlus.dll same bytes, f/ + r/ are small servicing deltas).
+# Each manifest declares <file name="GdiPlus.dll"> with an asmv2 sha256
+# hash and no dependencies. Winners keys + IsolatedSxSAssemblies values
+# for the two x86 identities are copied in Edit-MICPEHives.ps1 (same
+# round). Catalog: NONE -- all 954 .cat files in install.wim were
+# scanned offline, zero mention gdiplus, and run 126 already proved SxS
+# activation passes with the P0 catalog only log-only (not extracted);
+# nothing to add. SysWOW64\gdiplus.dll is NOT here and must never be
+# added (proven 0xC000021A bluescreen trigger, see above).
+/Windows/WinSxS/x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.0.*_none_*
+/Windows/WinSxS/Manifests/x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.0.*_none_*.manifest
+/Windows/WinSxS/x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.*_none_*
+/Windows/WinSxS/Manifests/x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.*_none_*.manifest
+/Windows/WinSxS/wow64_microsoft.windows.gdiplus.systemcopy_31bf3856ad364e35_10.0.*_none_*
+/Windows/WinSxS/Manifests/wow64_microsoft.windows.gdiplus.systemcopy_31bf3856ad364e35_10.0.*_none_*.manifest

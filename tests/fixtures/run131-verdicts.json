@@ -1,0 +1,33 @@
+{
+  "probe_pages_captured": true,
+  "attempts": {
+    "uefi": {
+      "ime_tip_activation": "MISSING",
+      "ime_tip_hresult_hex": null,
+      "ime_tip_vbs": "MISSING",
+      "ime_tip_vbs_errno": null,
+      "ime_ctfmon_clsids": {},
+      "ime_ctfmon_loaded_modules": {},
+      "ime_ctfmon_loaded_union": [],
+      "ime_chsime_parent_pid": null,
+      "ime_chsime_cmdline": null,
+      "ime_ctfmon_parent_pid": null,
+      "ime_ctfmon_cmdline": null,
+      "ime_probe_verdicts_present": false
+    },
+    "bios": {
+      "ime_tip_activation": "MISSING",
+      "ime_tip_hresult_hex": null,
+      "ime_tip_vbs": "MISSING",
+      "ime_tip_vbs_errno": null,
+      "ime_ctfmon_clsids": {},
+      "ime_ctfmon_loaded_modules": {},
+      "ime_ctfmon_loaded_union": [],
+      "ime_chsime_parent_pid": null,
+      "ime_chsime_cmdline": null,
+      "ime_ctfmon_parent_pid": null,
+      "ime_ctfmon_cmdline": null,
+      "ime_probe_verdicts_present": false
+    }
+  }
+}

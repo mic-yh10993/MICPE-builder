@@ -675,13 +675,17 @@ function Copy-InstallValue {
 # the 5.82 common-controls and en-us/zh-cn resources keys the store
 # already advertises. The whole Winners tree is still far bigger than
 # Office needs, so only these patterns are copied.
-# Deliberately NOT copied: x86 GdiPlus / wow64 GdiPlus systemcopy
-# Winners keys (GdiPlus is optional="yes" in SystemCompatible; the
-# GdiPlus files stay out of the image entirely -- see wow64-files.txt);
-# x86 servicingstack Winners keys (already present from the base image);
-# x86 ...-isolationlayer (no such key exists in install.wim -- the
-# WimBuilder2 pattern matches nothing on Win11 23H2; only the wow64
-# variant exists, and it is not on the x86 activation path).
+# Deliberately NOT copied: x86 servicingstack Winners keys (already
+# present from the base image); x86 ...-isolationlayer (no such key
+# exists in install.wim -- the WimBuilder2 pattern matches nothing on
+# Win11 23H2; only the wow64 variant exists, and it is not on the x86
+# activation path).
+# (repair-13 worker-a, E2) The x86 GdiPlus / wow64 GdiPlus systemcopy
+# Winners keys ARE copied now: the WinSxS GdiPlus assemblies land in
+# the image this round (see wow64-files.txt), and the store must
+# advertise the same versions the files carry. The SysWOW64 files
+# stay out -- the ban is on SysWOW64\gdiplus.dll, not on the WinSxS
+# assembly or its Winners key.
 # Copy path: the same P/Invoke raw-byte Copy-KeyRecursive as before
 # (run 37 proved .NET value reads silently empty unrepresentable
 # types), plus an Assert-CopiedKey read-back per copied key that
@@ -714,7 +718,13 @@ function Copy-InstallWinnersX86SxS {
             'x86_microsoft.windows.c..-controls.resources_*_zh-cn_*',
             'x86_microsoft.windows.isolationautomation_*',
             'x86_microsoft.windows.i..utomation.proxystub_*',
-            'x86_microsoft.windows.systemcompatible_*'
+            'x86_microsoft.windows.systemcompatible_*',
+            # (repair-13 worker-a, E2) GdiPlus Winners keys: the WinSxS
+            # GdiPlus assemblies land this round, so the store must
+            # advertise them (1.0 -> 1.0.22621.1778, 1.1 ->
+            # 1.1.22621.1778; wow64 systemcopy 10.0 -> 10.0.22621.1778).
+            'x86_microsoft.windows.gdiplus_*',
+            'wow64_microsoft.windows.gdiplus.systemcopy_*'
         )
         $matchedSubs = @($winners.GetSubKeyNames() | Where-Object {
             $name = $_
@@ -757,16 +767,18 @@ function Copy-InstallWinnersX86SxS {
 # image (install.wim: x86=120 values incl. SystemCompatible,
 # IsolationAutomation, ProxyStub, CC 5.82, CC 6.0 and the en-us/zh-cn
 # resources identities; shipped: x86=17, all servicing-stack, zero P0).
-# Each value is a 256-byte REG_BINARY holding the hex-encoded assembly
-# display name (not a hash, not a catalog reference). No binary on the
-# activation path references this key by string (sxs.dll, sxsstore.dll
-# and the SysWOW64 loader DLLs were all checked), so this is a
-# store-parity restoration and an experiment, not a proven cause -- the
-# QEMU Word gate decides. Only values for assemblies whose files,
-# manifests and Winners keys ARE in the image are copied (9 values):
-# deliberately NOT copied are x86 GdiPlus (files forbidden, bluescreen
-# triggers), VC80/VC90 CRT + policy, and the licensing/professional
-# identities (no files in the image, unrelated to activation).
+# Each value is a REG_BINARY holding the assembly display name as
+# plain ASCII (round-10 diag §1.2 corrected the earlier "256-byte
+# hex-encoded" claim -- regipy misread; true lengths are 144-157
+# bytes, e.g. SystemCompatible is 144). No binary on the activation
+# path references this key by string (sxs.dll, sxsstore.dll and the
+# SysWOW64 loader DLLs were all checked), so this is a store-parity
+# restoration and an experiment, not a proven cause -- the QEMU Word
+# gate decides. Only values for assemblies whose files, manifests and
+# Winners keys ARE in the image are copied (9 values + 2 GdiPlus
+# values from repair-13 E2): deliberately NOT copied are VC80/VC90
+# CRT + policy, and the licensing/professional identities (no files
+# in the image, unrelated to activation).
 # Copy path: the same P/Invoke raw-byte Copy-ValueRaw as the Winners
 # copy (run 37: never ship an emptied value), plus a per-value raw
 # read-back (type + bytes identical to source). No reg.exe whole-tree
@@ -793,7 +805,13 @@ function Copy-InstallIsolatedSxSAssembliesX86 {
             'x86_microsoft.windows.i..utomation.proxystub_*',
             'x86_microsoft.windows.common-controls_*',
             'x86_microsoft.windows.c..-controls.resources_*_en-us_*',
-            'x86_microsoft.windows.c..-controls.resources_*_zh-cn_*'
+            'x86_microsoft.windows.c..-controls.resources_*_zh-cn_*',
+            # (repair-13 worker-a, E2) x86 GdiPlus values (1.0 +
+            # 1.1.22621.1778): the WinSxS GdiPlus assemblies land this
+            # round, so their store values land with them. The old
+            # exclusion ("files forbidden") was about SysWOW64 files,
+            # which stay out; the WinSxS copies are a different thing.
+            'x86_microsoft.windows.gdiplus_*'
         )
         $allNames = @($src.GetValueNames())
         $matchedNames = @($allNames | Where-Object {

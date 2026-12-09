@@ -44,6 +44,10 @@ rem (tasklist /m LOADED/NOTLOADED booleans + wmic parentage per
 rem snapshot); §17 is the VBScript TIP cross-check. §16 JScript stays
 rem the raw-HRESULT source: VBScript reports a failed CreateObject
 rem as 429, not the HRESULT (same masking §15 proved for audio).
+rem content-gates-repair-13 B: §18 is the native COM probe
+rem (com-probe.exe): CoCreateInstance from native code, raw HRESULT per
+rem CLSID -- §16/§17 stay as the script-engine cross-checks, §18 is the
+rem authoritative source now that run 131 proved the engines mask the code.
 setlocal
 set "LOG=%WinDir%\Temp\input-probe.log"
 set "CS=HKLM\SYSTEM\CurrentControlSet"
@@ -883,6 +887,28 @@ if not exist "%WinDir%\System32\cscript.exe" echo cscript.exe: ABSENT -- TIP VBS
 if exist "%TIPVBS%" type "%TIPVBS%" >> "%LOG%" 2>&1
 if not exist "%TIPVBS%" echo ime-tip-vbs.txt: MISSING -- TIP VBScript cross-check produced no verdict file >> "%LOG%"
 echo [END ime-tip-vbs-probe] >> "%LOG%"
+echo --- 18 COM native probe, raw HRESULTs (content-gates-repair-13 B) --- >> "%LOG%"
+echo [BEGIN com-probe] >> "%LOG%"
+rem Repair-13 B: com-probe.exe calls CoCreateInstance directly from
+rem native code (5 CLSIDs: MMDeviceEnumerator in-proc, 3 ctfmon in-proc,
+rem Pinyin TIP local server) and prints the RAW HRESULT per CLSID to
+rem stdout and to %WinDir%\Temp\com-probe.txt. This is the probe run 131
+rem proved necessary: VBScript masks a failed CreateObject as 429 and
+rem JScript/PowerShell surface 0x800A01AD, so no script engine can name
+rem the real failure. Exit code is always 0 by design (a failing CLSID
+rem is data, not a process failure); the verdict is the COM-PROBE lines.
+rem The exe is compiled in CI (build.yml) and staged to System32 by
+rem Build-MICPE.ps1, which throws if it is missing -- so ABSENT here
+rem means the image was built without it, never a silent skip.
+rem Stdout is appended to the log AND the file is typed back, so the
+rem lines survive even if the file write itself fails.
+set "COMPROBE=%WinDir%\Temp\com-probe.txt"
+if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe: ABSENT -- native COM probe not in image, raw HRESULTs unavailable >> "%LOG%"
+if exist "%COMPROBE%" type "%COMPROBE%" >> "%LOG%" 2>&1
+if not exist "%COMPROBE%" echo com-probe.txt: MISSING -- native COM probe produced no verdict file >> "%LOG%"
+echo [END com-probe] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
 rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main

@@ -19,6 +19,8 @@ micpe-builder-bisect/content-gates-repair-3/run118/qemu-verify-118/uefi/):
 
 Run: python3 -m unittest discover -s tests -v
 """
+import json
+import re
 import shutil
 import sys
 import tempfile
@@ -836,13 +838,18 @@ class TestRepair8SxsBeepValidator(unittest.TestCase):
     def test_build_sxs_assertions(self):
         """The SxS block asserts the x86 Win32-assembly entries from
         the extraction list, SysWOW64\\sxs.dll, and the catalog check
-        against the final boot.wim listing; nothing is fabricated."""
+        against the final boot.wim listing; nothing is fabricated.
+        (repair-13 worker-a, E2) The expected set now includes the
+        WinSxS GdiPlus assemblies, and the block hard-fails the build
+        if either forbidden SysWOW64 file ever lands."""
         src = self.build_src
         self.assertIn("SxS x86 Win32-assembly entries expected", src)
-        self.assertIn("WinSxS.*x86_microsoft\\.windows\\.(common-controls|isolationautomation|i\\.\\.utomation\\.proxystub|systemcompatible|c\\.\\.-controls\\.resources)", src)
+        self.assertIn("WinSxS.*(x86_microsoft\\.windows\\.(common-controls|isolationautomation|i\\.\\.utomation\\.proxystub|systemcompatible|c\\.\\.-controls\\.resources|gdiplus)|wow64_microsoft\\.windows\\.gdiplus\\.systemcopy)", src)
         self.assertIn("'\\Windows\\SysWOW64\\sxs.dll'", src)
         self.assertIn("SxS catalog check", src)
         self.assertIn("boot.wim SxS assertion failed", src)
+        self.assertIn("FORBIDDEN file present: \\Windows\\SysWOW64\\gdiplus.dll", src)
+        self.assertIn("FORBIDDEN file present: \\Windows\\SysWOW64\\comdlg32.dll", src)
 
     def test_probe_section_13_native_beep(self):
         """Probe section 13 types the BEL file and runs MessageBeep (both
@@ -930,8 +937,12 @@ class TestRepair8Wb2Sxs(unittest.TestCase):
     sxs.dll itself carries "SXS.DLL: assembly
     Microsoft.Windows.SystemCompatible is not found!", and the
     SystemCompatible assembly requires IsolationAutomation, which
-    requires its ProxyStub. GdiPlus stays out entirely: it is
-    optional="yes" in SystemCompatible, and SysWOW64\\gdiplus.dll /
+    requires its ProxyStub. (repair-13 worker-a, E2) GdiPlus no longer
+    stays out entirely: the WinSxS x86 1.0/1.1 + wow64 systemcopy
+    assemblies are added this round, because run 131 proved
+    Word/Excel/charmap all sit at 0xc0000135 with SxS activation
+    passing and the static chain EXCEL.EXE -> oart.dll -> gdiplus.dll.
+    What stays banned is the SysWOW64 files: SysWOW64\\gdiplus.dll /
     comdlg32.dll are the proven 0xC000021A bluescreen triggers.
     """
 
@@ -970,20 +981,30 @@ class TestRepair8Wb2Sxs(unittest.TestCase):
             self.assertIn(entry, joined)
 
     def test_wow64_files_has_no_forbidden_file(self):
-        """No active (non-comment) entry adds any GdiPlus or comdlg32
-        file anywhere: no SysWOW64 copy, no WinSxS assembly, no wow64
-        systemcopy. The names may appear only in comments explaining
-        why they are left out."""
+        """No active (non-comment) entry adds any SysWOW64 GdiPlus /
+        comdlg32 file, and no comdlg32 file anywhere. (repair-13
+        worker-a, E2) GdiPlus IS allowed now, but only as WinSxS
+        assembly copies (x86 1.0/1.1 + wow64 systemcopy): the ban is
+        on the SysWOW64 files, which are the proven 0xC000021A
+        bluescreen triggers -- see wow64-files.txt."""
         active = self._active_lines(self.wow64)
         joined = "\n".join(active).lower()
-        self.assertNotIn("gdiplus", joined)
+        self.assertNotIn("/windows/syswow64/gdiplus.dll", joined)
+        self.assertNotIn("/windows/syswow64/comdlg32.dll", joined)
         self.assertNotIn("comdlg32", joined)
+        gdiplus_lines = [ln for ln in active if "gdiplus" in ln.lower()]
+        self.assertTrue(gdiplus_lines, "E2 WinSxS GdiPlus rules missing")
+        for ln in gdiplus_lines:
+            self.assertIn("/windows/winsxs/", ln.lower(),
+                          f"GdiPlus outside WinSxS: {ln}")
 
     def test_winners_copies_full_sxs_set_via_raw_copy(self):
         """The Winners copy covers the whole SxS set (not just
         common-controls), still through P/Invoke raw-byte
-        Copy-KeyRecursive with an Assert-CopiedKey read-back per key,
-        and it does not copy any GdiPlus Winners key."""
+        Copy-KeyRecursive with an Assert-CopiedKey read-back per key.
+        (repair-13 worker-a, E2) The GdiPlus Winners keys are copied
+        now too: the WinSxS GdiPlus assemblies land this round, so
+        the store must advertise them."""
         src = self.hives_src
         self.assertIn("function Copy-InstallWinnersX86SxS", src)
         self.assertNotIn("function Copy-InstallWinnersX86CommonControls", src)
@@ -995,11 +1016,12 @@ class TestRepair8Wb2Sxs(unittest.TestCase):
             "'x86_microsoft.windows.isolationautomation_*'",
             "'x86_microsoft.windows.i..utomation.proxystub_*'",
             "'x86_microsoft.windows.systemcompatible_*'",
+            "'x86_microsoft.windows.gdiplus_*'",
+            "'wow64_microsoft.windows.gdiplus.systemcopy_*'",
         ]:
             self.assertIn(pattern, src)
         self.assertIn("Copy-KeyRecursive $child", src)
         self.assertIn("Assert-CopiedKey -DestMountName $destMountName", src)
-        self.assertNotIn("x86_microsoft.windows.gdiplus", src)
 
     def test_build_asserts_sxs_store_and_tracer(self):
         """The build-time SxS block asserts the store helper and the
@@ -1020,12 +1042,15 @@ class TestRepair9SxsStore(unittest.TestCase):
     closed here at registry level only: IsolatedSxSAssemblies is
     missing every x86 P0 value, and the SMI tree is missing its whole
     x86 half (sxs.dll reads SMI\\WinSxs Settings at activation). No
-    new WinSxS file extraction, no GdiPlus/comdlg32 anywhere, no
+    new WinSxS file extraction, no comdlg32 anywhere, no
     policy, no wow64base/wow64con, no DWM/DiagSkipWow64 change. The
     P0 catalog (.cat, hash-named) stays out of the patch -- it is a
     file, and this round is registry/config/probe only; the build
     now warns about it by content hash instead of the dead
     name-match that always found 0.
+    (repair-13 worker-a, E2) The GdiPlus exclusion in this class is
+    lifted: the x86 GdiPlus IsolatedSxSAssemblies values are copied
+    now, because the WinSxS GdiPlus assemblies land this round.
     """
 
     @classmethod
@@ -1041,10 +1066,11 @@ class TestRepair9SxsStore(unittest.TestCase):
 
     def test_isolated_sxs_assemblies_copy(self):
         """The new copy covers exactly the x86 P0 + resources
-        identities (9 values via 6 patterns), through P/Invoke
-        raw-byte Copy-ValueRaw with a per-value raw read-back, and
-        refuses to ship a partial store when a pattern matches
-        nothing in install.wim."""
+        identities (9 values via 6 patterns) plus, from repair-13
+        E2, the x86 GdiPlus identities (2 values via 1 pattern),
+        through P/Invoke raw-byte Copy-ValueRaw with a per-value raw
+        read-back, and refuses to ship a partial store when a pattern
+        matches nothing in install.wim."""
         src = self.hives_src
         self.assertIn("function Copy-InstallIsolatedSxSAssembliesX86", src)
         self.assertIn("Copy-InstallIsolatedSxSAssembliesX86 $m", src)
@@ -1055,18 +1081,18 @@ class TestRepair9SxsStore(unittest.TestCase):
             "'x86_microsoft.windows.common-controls_*'",
             "'x86_microsoft.windows.c..-controls.resources_*_en-us_*'",
             "'x86_microsoft.windows.c..-controls.resources_*_zh-cn_*'",
+            "'x86_microsoft.windows.gdiplus_*'",
         ]:
             self.assertIn(pattern, src)
         self.assertIn("Copy-ValueRaw $src $dest $name $isoPath", src)
         self.assertIn("readback failed: SxS IsolatedSxSAssemblies value", src)
         self.assertIn("pattern matched nothing in install.wim", src)
-        # The new copy's pattern list must not match GdiPlus / CRT /
-        # licensing identities: only the P0 + resources patterns.
+        # The copy's pattern list must not match CRT / licensing
+        # identities: only the P0 + resources + GdiPlus patterns.
         # (The function's comment names the excluded items; the
         # patterns themselves are what decides what gets copied.)
         fn = src[src.index("function Copy-InstallIsolatedSxSAssembliesX86"):]
         pats = fn[fn.index("$isoPatterns = @("):fn.index(")", fn.index("$isoPatterns = @("))]
-        self.assertNotIn("gdiplus", pats.lower())
         self.assertNotIn("vc80", pats.lower())
         self.assertNotIn("vc90", pats.lower())
         self.assertNotIn("licens", pats.lower())
@@ -2329,6 +2355,164 @@ class TestRepair12ImeCtfmonTrace(unittest.TestCase):
         self.assertFalse(v["ime_probe_verdicts_present"])
         self.assertEqual(v["ime_tip_activation"], "MISSING")
 
+    # Content-gates-repair-13 D: the serial channel is dead on run
+    # 131, so a verdict block the serial never carried must not
+    # read as "the probe never ran". Fixtures are run 131's real
+    # artifacts, copied verbatim (tests/fixtures/run131-*):
+    # UEFI serial.log (367 bytes of OVMF ANSI output), BIOS
+    # serial.log (89 bytes), probe-pages.txt (17,626 bytes,
+    # PROBE-PAGE 36/74-74/74 only), and the two attempts'
+    # ime_probe_verdicts blocks as summary.json recorded them.
+    @staticmethod
+    def _run131_attempt(d, serial_fixture="run131-serial-uefi.log",
+                        with_frame=True, with_probe_pages=True):
+        """Temp outdir/attempt layout mirroring a real run: the
+        attempt dir holds serial.log (+ the §16 frame when the
+        probe reached interactions); the outdir holds
+        probe-pages.txt. Returns (outdir, attempt)."""
+        fixtures = REPO / "tests" / "fixtures"
+        outdir = Path(d) / "run"
+        attempt = outdir / "uefi"
+        attempt.mkdir(parents=True)
+        shutil.copyfile(fixtures / serial_fixture,
+                        attempt / "serial.log")
+        if with_frame:
+            (attempt / "ime-com-activation.png").write_bytes(b"")
+        if with_probe_pages:
+            shutil.copyfile(fixtures / "run131-probe-pages.txt",
+                            outdir / "probe-pages.txt")
+        return outdir, attempt
+
+    def test_run131_old_recording_was_missing_despite_probe_pages(self):
+        """Pins the run 131 misread the repair-13 D fix corrects:
+        summary.json recorded both attempts' verdicts as all
+        MISSING with present=false -- while probe_pages_captured
+        was true and the §16/§17 frames existed. MISSING said
+        "probe never ran"; the probe had run, only the serial
+        channel was dead."""
+        recorded = json.loads(
+            (REPO / "tests" / "fixtures" / "run131-verdicts.json")
+            .read_text())
+        self.assertTrue(recorded["probe_pages_captured"])
+        for name, v in recorded["attempts"].items():
+            self.assertEqual(v["ime_tip_activation"], "MISSING", name)
+            self.assertEqual(v["ime_tip_vbs"], "MISSING", name)
+            self.assertFalse(v["ime_probe_verdicts_present"], name)
+
+    def test_run131_probe_pages_hold_no_section16_17_markers(self):
+        """Why option (a) -- parse probe-pages.txt -- was rejected:
+        the real run 131 probe-pages.txt holds ZERO §16/§17
+        markers (no CHSIME/TIP-VBS/ime-com-activation text at
+        all) because capture only covers PROBE-PAGE 36/74-74/74,
+        and all 12 §10 NOTLOADED lines are OCR-mangled
+        ("TFMON-NOTLOADED", "TFHON-NOTLOADED", "dl1") -- zero
+        exact "CTFMON-LOADED-"/"CTFMON-NOTLOADED-" matches, so
+        exact parsing recovers nothing and fuzzy parsing would
+        invent verdicts."""
+        text = (REPO / "tests" / "fixtures" / "run131-probe-pages.txt"
+                ).read_text(errors="replace")
+        for marker in ("[BEGIN ime-com-activation]", "[BEGIN ime-tip-vbs]",
+                       "TIP-CHSIME", "TIP-VBS-ERR", "TIP-VBS-OK",
+                       "CHSIME-EXIT", "CREATE-ENUM-ERR", "80040154"):
+            self.assertNotIn(marker, text, f"unexpected marker: {marker}")
+        pages = sorted(set(
+            m for m in re.findall(r"PROBE-PAGE (\d+)/74", text)))
+        self.assertEqual(pages[0], "36")
+        self.assertEqual(pages[-1], "74")
+        self.assertEqual(text.count("NOTLOADED-"), 12)
+        self.assertEqual(text.count("CTFMON-NOTLOADED-"), 0)
+        self.assertEqual(text.count("CTFMON-LOADED-"), 0)
+
+    def test_run131_dead_serial_with_frame_is_unreadable_not_missing(self):
+        """The headline case: run 131's real dead serial.log (367
+        bytes, OVMF only) + the §16 verdict frame + the real
+        probe-pages.txt reads as UNREADABLE-BY-VERIFIER, never
+        MISSING. Nothing is invented: per-CLSID / §10 fields stay
+        empty, present stays False (§16 block was never in the
+        serial), and the reason names the serial size and the
+        evidence."""
+        with tempfile.TemporaryDirectory() as d:
+            _, attempt = self._run131_attempt(d)
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertEqual(v["ime_probe_verdicts_source"],
+                         "unreadable-by-verifier")
+        self.assertEqual(v["ime_tip_activation"], "UNREADABLE-BY-VERIFIER")
+        self.assertEqual(v["ime_tip_vbs"], "UNREADABLE-BY-VERIFIER")
+        self.assertFalse(v["ime_probe_verdicts_present"])
+        self.assertEqual(v["ime_ctfmon_clsids"], {})
+        self.assertEqual(v["ime_ctfmon_loaded_union"], [])
+        self.assertIsNone(v["ime_tip_hresult_hex"])
+        self.assertIn("367 bytes", v["ime_probe_verdicts_reason"])
+        self.assertIn("ime-com-activation.png",
+                      v["ime_probe_verdicts_reason"])
+        self.assertIn("probe-pages.txt", v["ime_probe_verdicts_reason"])
+
+    def test_run131_bios_dead_serial_is_unreadable(self):
+        """Same shape on the BIOS attempt: 89-byte serial.log +
+        verdict frame + probe-pages.txt is UNREADABLE, not MISSING."""
+        with tempfile.TemporaryDirectory() as d:
+            _, attempt = self._run131_attempt(
+                d, serial_fixture="run131-serial-bios.log")
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertEqual(v["ime_probe_verdicts_source"],
+                         "unreadable-by-verifier")
+        self.assertEqual(v["ime_tip_activation"], "UNREADABLE-BY-VERIFIER")
+        self.assertIn("89 bytes", v["ime_probe_verdicts_reason"])
+
+    def test_unreadable_via_probe_pages_only(self):
+        """probe-pages.txt alone (no verdict frame yet -- e.g. the
+        hard cap hit during the probe-pages stage) is still
+        evidence the probe ran: dead serial + probe-pages.txt is
+        UNREADABLE, not MISSING."""
+        with tempfile.TemporaryDirectory() as d:
+            _, attempt = self._run131_attempt(d, with_frame=False)
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertEqual(v["ime_probe_verdicts_source"],
+                         "unreadable-by-verifier")
+        self.assertEqual(v["ime_tip_vbs"], "UNREADABLE-BY-VERIFIER")
+
+    def test_unreadable_via_frame_only_no_serial_log(self):
+        """No serial.log at all + the §17 verdict frame: the probe
+        ran and the channel never existed, so this is UNREADABLE,
+        not MISSING -- the function must not return early on the
+        missing log."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d) / "uefi"
+            attempt.mkdir()
+            (attempt / "ime-tip-vbs.png").write_bytes(b"")
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertEqual(v["ime_probe_verdicts_source"],
+                         "unreadable-by-verifier")
+        self.assertEqual(v["ime_tip_activation"], "UNREADABLE-BY-VERIFIER")
+        self.assertIn("serial.log missing",
+                      v["ime_probe_verdicts_reason"])
+
+    def test_run131_dead_serial_without_probe_evidence_stays_missing(self):
+        """MISSING is kept for the genuinely-no-evidence case:
+        run 131's dead serial.log with no verdict frame and no
+        probe-pages.txt still reads MISSING -- the probe may never
+        have run, and the verifier must not claim otherwise."""
+        with tempfile.TemporaryDirectory() as d:
+            _, attempt = self._run131_attempt(
+                d, with_frame=False, with_probe_pages=False)
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertEqual(v["ime_probe_verdicts_source"], "missing")
+        self.assertEqual(v["ime_tip_activation"], "MISSING")
+        self.assertEqual(v["ime_tip_vbs"], "MISSING")
+        self.assertIn("367 bytes", v["ime_probe_verdicts_reason"])
+
+    def test_serial_source_when_block_parsed(self):
+        """A §16/§17 block actually parsed from serial.log still
+        reads source "serial" with no reason -- the new sentinel
+        only fires when the serial yields no verdict block."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(self._synthetic_serial())
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertEqual(v["ime_probe_verdicts_source"], "serial")
+        self.assertIsNone(v["ime_probe_verdicts_reason"])
+        self.assertEqual(v["ime_tip_activation"], "ERR:-80040154")
+
     def test_verifier_wired_into_run_attempt(self):
         """run_attempt records ime_probe_verdicts on both the
         normal path and the hard-cap timeout path (the boot probe
@@ -2622,6 +2806,82 @@ class TestRepair12AudioHresultDecode(unittest.TestCase):
         self.assertEqual(js_text.count("{"), js_text.count("}"))
 
 
+
+
+class TestRepair13WordE2GdiplusSxs(unittest.TestCase):
+    """Content-gates-repair-13 (worker-a, E2): WinSxS GdiPlus assembly
+    copies for the Word/Excel 0xc0000135. Run 131 proved Word, Excel
+    and charmap all sit at 0xc0000135 once SxS activation passes (E1
+    deleted winword.exe.config); the static chain is EXCEL.EXE ->
+    oart.dll -> gdiplus.dll (round-10 offline diag §4.1.3) and
+    SysWOW64 has no gdiplus.dll. This round adds ONLY the WinSxS
+    copies (x86 1.0/1.1 + wow64 systemcopy, directory + manifest)
+    with their Winners keys and IsolatedSxSAssemblies values, and a
+    build-time hard ban on the two SysWOW64 bluescreen triggers.
+    Identities were verified offline against install.wim (see
+    report-a-word-e2.md §3): versions 1.0/1.1.22621.1778 and
+    systemcopy 10.0.22621.1778; no .cat covers GdiPlus (954 scanned,
+    0 hits), so no catalog is added. The mechanism doubt -- no Office
+    manifest references Microsoft.Windows.GdiPlus, and gdiplus.dll is
+    a KnownDLL in the base PE SYSTEM hive -- is NOT settled here; the
+    QEMU Word/Excel gate decides.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.wow64 = (REPO / "config" / "wow64-files.txt").read_text()
+        cls.hives_src = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    @staticmethod
+    def _active_lines(text):
+        return [ln.strip() for ln in text.splitlines()
+                if ln.strip() and not ln.strip().startswith("#")]
+
+    def test_wow64_files_has_gdiplus_sxs_rules(self):
+        """The extraction list gains exactly the six WinSxS GdiPlus
+        rules: x86 1.0 + 1.1 directory + manifest, wow64 systemcopy
+        directory + manifest. No SysWOW64 GdiPlus file is added."""
+        active = self._active_lines(self.wow64)
+        joined = "\n".join(active)
+        for entry in [
+            "/Windows/WinSxS/x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.0.*_none_*",
+            "/Windows/WinSxS/Manifests/x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.0.*_none_*.manifest",
+            "/Windows/WinSxS/x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.*_none_*",
+            "/Windows/WinSxS/Manifests/x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.*_none_*.manifest",
+            "/Windows/WinSxS/wow64_microsoft.windows.gdiplus.systemcopy_31bf3856ad364e35_10.0.*_none_*",
+            "/Windows/WinSxS/Manifests/wow64_microsoft.windows.gdiplus.systemcopy_31bf3856ad364e35_10.0.*_none_*.manifest",
+        ]:
+            self.assertIn(entry, joined)
+        self.assertNotIn("/Windows/SysWOW64/gdiplus.dll",
+                         joined.lower())
+
+    def test_winners_and_isolated_values_cover_gdiplus(self):
+        """Winners + IsolatedSxSAssemblies cover the GdiPlus
+        identities the files carry, through the same raw-byte copy +
+        read-back as the P0 set -- no new copy path, no reg.exe."""
+        src = self.hives_src
+        self.assertIn("'x86_microsoft.windows.gdiplus_*'", src)
+        self.assertIn("'wow64_microsoft.windows.gdiplus.systemcopy_*'", src)
+        self.assertIn("Copy-KeyRecursive $child", src)
+        self.assertIn("Copy-ValueRaw $src $dest $name $isoPath", src)
+
+    def test_build_asserts_gdiplus_in_final_and_bans_syswow64(self):
+        """The build-time SxS block expects the WinSxS GdiPlus
+        entries in the final boot.wim (via the extraction list, not
+        fabricated paths) and hard-fails if either forbidden SysWOW64
+        file ever lands."""
+        src = self.build_src
+        self.assertIn("gdiplus", src)
+        self.assertIn("wow64_microsoft\\.windows\\.gdiplus\\.systemcopy",
+                      src)
+        self.assertIn("SxS chain in install.wim: "
+                      "isolationautomation/systemcompatible/gdiplus",
+                      src)
+        self.assertIn("FORBIDDEN file present: "
+                      "\\Windows\\SysWOW64\\gdiplus.dll", src)
+        self.assertIn("FORBIDDEN file present: "
+                      "\\Windows\\SysWOW64\\comdlg32.dll", src)
 
 
 if __name__ == "__main__":

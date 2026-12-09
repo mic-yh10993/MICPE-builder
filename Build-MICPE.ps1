@@ -141,6 +141,18 @@ Copy-Item -LiteralPath (Join-Path $config 'winpeshl.ini') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'prep.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'input-probe.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'input-probe-show.cmd') -Destination $system32
+# --- content-gates-repair-13 B: native COM activation probe. The exe is
+# compiled in CI before this script runs (build.yml "Compile COM probe":
+# cl.exe on tools/com-probe/com-probe.c) and MUST be present: the probe
+# is the only source of raw COM HRESULTs (run 131 proved the script
+# engines mask them as 429 / 0x800A01AD), so a missing exe fails the
+# build instead of shipping an image whose input-probe.cmd section 18
+# can only report ABSENT. Local builds need the same file first:
+# cl.exe /nologo /O2 /W4 /EHsc tools/com-probe/com-probe.c ---
+$comProbeExe = Join-Path $root 'tools\com-probe\com-probe.exe'
+if (-not (Test-Path $comProbeExe)) { throw 'com-probe.exe missing: compile tools/com-probe/com-probe.c first (CI does this in build.yml "Compile COM probe"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/com-probe/com-probe.c)' }
+Copy-Item -LiteralPath $comProbeExe -Destination $system32
+Log 'COM probe staged: System32\com-probe.exe (repair-13 B, raw-HRESULT source)'
 Copy-Item -LiteralPath (Join-Path $config 'branding') -Destination (Join-Path $system32 'MICPE\Branding') -Recurse
 $prepText = Get-Content -LiteralPath (Join-Path $system32 'prep.cmd') -Raw
 if ($prepText -notmatch 'ctfmon\.exe') { throw 'prep.cmd assertion failed: ctfmon.exe launch line missing' }
@@ -787,6 +799,10 @@ $required = @(
     # build writes to the overlay above; input-probe.cmd §12 and
     # qemu_verify.py both `type` it to trigger a real audio stream.
     '\Windows\Temp\bel.txt',
+    # content-gates-repair-13 B: native COM probe exe (compiled in CI
+    # from tools/com-probe/com-probe.c, staged into System32 above);
+    # input-probe.cmd section 18 runs it for the raw HRESULTs.
+    '\Windows\System32\com-probe.exe',
     # Audio stack (diag-audio-probe.md §1.8 R-A3): run 108 verified all
     # seven in the image; assert them so a regression fails the build.
     '\Windows\System32\SndVol.exe',
@@ -896,9 +912,18 @@ Log "boot.wim file assertions passed ($($required.Count) paths)"
 # not found!"), and SystemCompatible requires IsolationAutomation,
 # which requires its ProxyStub -- all three were absent in run 122,
 # as were the 5.82 common-controls and en-us/zh-cn resources
-# assemblies. GdiPlus is NOT in the set on purpose: it is
-# optional="yes" in SystemCompatible, and its SysWOW64 file is a
-# proven 0xC000021A bluescreen trigger (see wow64-files.txt).
+# assemblies. (repair-13 worker-a, E2) GdiPlus joins the set as WinSxS
+# assembly copies ONLY: run 131 proved Word/Excel/charmap all sit at
+# 0xc0000135 once SxS activation passes, and the static chain is
+# EXCEL.EXE -> oart.dll -> gdiplus.dll with no gdiplus.dll in
+# SysWOW64. The SysWOW64 files stay banned -- (SysWOW64/ntdll.dll,
+# gdiplus.dll) is a proven 0xC000021A bluescreen trigger, and the
+# hard assertion below fails the build if either SysWOW64 file ever
+# lands. Whether the loader's SxS probing picks the WinSxS copy up
+# for oart.dll's plain import is the open mechanism question of this
+# round (no Office manifest references Microsoft.Windows.GdiPlus;
+# gdiplus.dll is a KnownDLL in the base PE SYSTEM hive) -- the QEMU
+# Word/Excel gate decides, not this block.
 $finalSet = @{}
 foreach ($p in $finalPaths) { $finalSet[$p.ToLowerInvariant()] = $true }
 function Test-InFinal([string]$wimPath) {
@@ -912,9 +937,11 @@ function Test-InFinal([string]$wimPath) {
 # (worker-d) install.wim presence of the SystemCompatible chain, so
 # the log answers whether the source even has these assemblies before
 # the hard assertion below can blame the extraction.
-$sxsChainInstall = @($installPaths | Where-Object { $_ -match 'isolationautomation|systemcompatible' })
-Log "SxS chain in install.wim: isolationautomation/systemcompatible paths ($($sxsChainInstall.Count))"
-$sxsExpected = @($sourcePaths | Where-Object { $_ -match 'WinSxS.*x86_microsoft\.windows\.(common-controls|isolationautomation|i\.\.utomation\.proxystub|systemcompatible|c\.\.-controls\.resources)' })
+# (repair-13 worker-a, E2) gdiplus rides the same log line: the
+# source must have the x86 1.0/1.1 + wow64 systemcopy assemblies.
+$sxsChainInstall = @($installPaths | Where-Object { $_ -match 'isolationautomation|systemcompatible|gdiplus' })
+Log "SxS chain in install.wim: isolationautomation/systemcompatible/gdiplus paths ($($sxsChainInstall.Count))"
+$sxsExpected = @($sourcePaths | Where-Object { $_ -match 'WinSxS.*(x86_microsoft\.windows\.(common-controls|isolationautomation|i\.\.utomation\.proxystub|systemcompatible|c\.\.-controls\.resources|gdiplus)|wow64_microsoft\.windows\.gdiplus\.systemcopy)' })
 Log "SxS x86 Win32-assembly entries expected in final boot.wim ($($sxsExpected.Count)):"
 foreach ($p in $sxsExpected) { Log "  SxS expected: $($p.Replace('/', '\'))" }
 $sxsMissing = @($sxsExpected | Where-Object { -not (Test-InFinal $_) })
@@ -928,6 +955,14 @@ if (-not (Test-InFinal '\Windows\SysWOW64\sxs.dll')) { throw 'boot.wim SxS asser
 # user to run, so a PE without it cannot even diagnose the next 14001.
 if (-not (Test-InFinal '\Windows\SysWOW64\sxsstore.dll')) { throw 'boot.wim SxS assertion failed, missing: \Windows\SysWOW64\sxsstore.dll' }
 if (-not (Test-InFinal '\Windows\SysWOW64\sxstrace.exe')) { throw 'boot.wim SxS assertion failed, missing: \Windows\SysWOW64\sxstrace.exe' }
+# (repair-13 worker-a, E2) Hard ban: the two SysWOW64 bluescreen
+# triggers must NEVER land in the final boot.wim, even though the
+# WinSxS GdiPlus assembly copies are added this round. The ban is on
+# the SysWOW64 files, not on the WinSxS assembly -- if a future list
+# change (or a Test-InBase miss) ever pulls either file in, the build
+# fails here instead of shipping a bluescreening image.
+if (Test-InFinal '\Windows\SysWOW64\gdiplus.dll') { throw 'boot.wim SxS assertion failed, FORBIDDEN file present: \Windows\SysWOW64\gdiplus.dll (proven 0xC000021A bluescreen trigger with SysWOW64/ntdll.dll; WinSxS copies only -- see wow64-files.txt)' }
+if (Test-InFinal '\Windows\SysWOW64\comdlg32.dll') { throw 'boot.wim SxS assertion failed, FORBIDDEN file present: \Windows\SysWOW64\comdlg32.dll (proven 0xC000021A bluescreen trigger; see wow64-files.txt)' }
 Log 'SxS assertion passed: x86 SxS assembly files + manifests landed in final boot.wim; SysWOW64\sxs.dll, sxsstore.dll, sxstrace.exe present'
 # WinSxS catalog files: the .cat that signs the assembly. The old
 # check below matched catalog file NAMES against 'common-controls'

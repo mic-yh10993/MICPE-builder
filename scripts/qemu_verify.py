@@ -450,9 +450,51 @@ def content_gates(frames_dir):
 # serial.log, or a verdict block the probe never wrote, reads as
 # "MISSING" -- never as a pass and never as a failure. The
 # coordinator reads the values; the gate does not.
+#
+# Content-gates-repair-13 D: run 131 proved the serial channel
+# itself is dead -- UEFI serial.log is 367 bytes of OVMF ANSI
+# output ("BdsDxe: loading..."), BIOS 89 bytes -- so "MISSING"
+# was misread as "the probe never ran" when the probe HAD run
+# and its §16/§17 verdicts existed only in the frames
+# (ime-com-activation.png, ime-tip-vbs.png), read by the
+# coordinator by eye. Parsing probe-pages.txt instead was
+# rejected: it covers only PROBE-PAGE 36/74-74/74 (the pager was
+# already at page 36 when capture started, and early pages are
+# structurally missed -- capture starts after the desktop
+# settles), it contains ZERO §16/§17 markers in all 1372 lines,
+# and the §10 lines it does hold are OCR-mangled beyond exact
+# matching ("TFMON-NOTLOADED", "TFHON-NOTLOADED", "dl1" for
+# "dll") -- fuzzy-matching LOADED/NOTLOADED out of that would
+# invent verdicts. So when the serial yields no verdict block
+# BUT there is evidence the probe ran (the verdict frames, or
+# the run-level probe-pages.txt), the tip fields now read
+# "UNREADABLE-BY-VERIFIER" with source "unreadable-by-verifier":
+# the channel is dead, not the probe. "MISSING" is kept only
+# when there is no evidence the probe ran at all. Nothing is
+# ever back-filled from mangled OCR: per-CLSID / §10 fields stay
+# whatever the (dead) serial actually yielded -- usually empty.
 _TIP_CLSID_TAGS = ("MSCTFMON-TASK", "CLASSIC-LANGBAR", "LANGBAR", "TIP-CHSIME")
 _CTF_MODULE_DLLS = ("msctf.dll", "msutb.dll", "MsCtfMonitor.dll", "InputService.dll")
 _SNAPSHOT_MARKS = ("+0s", "+5s", "+10s", "+20s")
+# Frames the verifier saves during interactions that prove the
+# §16/§17 probe sections ran -- the coordinator reads the
+# verdicts off these by eye when the serial channel is dead.
+_VERDICT_FRAME_EVIDENCE = ("ime-com-activation.png", "ime-tip-vbs.png")
+
+
+def _probe_ran_evidence(attempt_dir):
+    """Evidence the boot probe ran, independent of the dead serial
+    channel: the §16/§17 verdict frames in the attempt dir, or the
+    run-level probe-pages.txt the pager OCR stage wrote next to
+    it. Existence only -- the content is never parsed (its OCR is
+    too mangled to trust, see the repair-13 D note above).
+    Returns the evidence names found (empty = no evidence)."""
+    attempt_dir = Path(attempt_dir)
+    found = [f for f in _VERDICT_FRAME_EVIDENCE
+             if (attempt_dir / f).exists()]
+    if (attempt_dir.parent / "probe-pages.txt").exists():
+        found.append("probe-pages.txt")
+    return found
 
 
 def _verdict_block(lines, begin, end):
@@ -494,7 +536,21 @@ def probe_ime_verdicts(attempt_dir):
     + wmic parentage). attempt_dir is the attempt dir (repair-10
     single-write: serial.log lives there). Total function: it never
     raises -- an unreadable or unparsable log returns MISSING
-    verdicts and logs why."""
+    verdicts and logs why.
+
+    Repair-13 D: the serial channel is dead on run 131 (367 bytes
+    UEFI / 89 bytes BIOS, OVMF output only), so a verdict block the
+    serial never carried must NOT read as "the probe never ran".
+    `ime_probe_verdicts_source` says which case this is: "serial"
+    (a §16/§17 block was parsed from serial.log), "missing" (no
+    block AND no evidence the probe ran), or
+    "unreadable-by-verifier" (no block BUT the probe ran -- the
+    verdict frames / probe-pages.txt exist -- so the §16/§17
+    verdicts live only in frames the coordinator reads by eye).
+    In the last case the tip fields read "UNREADABLE-BY-VERIFIER"
+    instead of "MISSING"; the per-CLSID / §10 fields stay whatever
+    the serial actually yielded (usually empty) and are never
+    back-filled from mangled probe-pages OCR."""
     verdicts = {
         "ime_tip_activation": "MISSING",
         "ime_tip_hresult_hex": None,
@@ -508,13 +564,21 @@ def probe_ime_verdicts(attempt_dir):
         "ime_ctfmon_parent_pid": None,
         "ime_ctfmon_cmdline": None,
         "ime_probe_verdicts_present": False,
+        "ime_probe_verdicts_source": "missing",
+        "ime_probe_verdicts_reason": None,
     }
     serial_path = Path(attempt_dir) / "serial.log"
+    serial_bytes = None
     try:
         text = serial_path.read_text(errors="replace")
+        serial_bytes = serial_path.stat().st_size
     except OSError as exc:
+        # No serial.log at all: do NOT return early -- the probe
+        # may still have run (frames / probe-pages.txt), in which
+        # case the verdicts are UNREADABLE-BY-VERIFIER, not MISSING.
         log(f"ime probe verdicts: no serial.log: {exc!r}")
-        return verdicts
+        text = ""
+    serial_had_verdicts = False
     try:
         lines = text.splitlines()
         # §16 JScript: one OK/ERR tag per CLSID, each followed by a
@@ -522,6 +586,7 @@ def probe_ime_verdicts(attempt_dir):
         block16 = _verdict_block(lines, "[BEGIN ime-com-activation]",
                                  "[END ime-com-activation]")
         if block16 is not None:
+            serial_had_verdicts = True
             verdicts["ime_probe_verdicts_present"] = True
             for tag in _TIP_CLSID_TAGS:
                 if f"{tag}-OK" in block16:
@@ -541,6 +606,7 @@ def probe_ime_verdicts(attempt_dir):
         block17 = _verdict_block(lines, "[BEGIN ime-tip-vbs]",
                                  "[END ime-tip-vbs]")
         if block17 is not None:
+            serial_had_verdicts = True
             if "TIP-VBS-OK" in block17:
                 verdicts["ime_tip_vbs"] = "OK"
             elif "TIP-VBS-ERR" in block17:
@@ -592,6 +658,30 @@ def probe_ime_verdicts(attempt_dir):
             f"chsime_parent={verdicts['ime_chsime_parent_pid']}")
     except Exception as exc:  # noqa: BLE001
         log(f"ime probe verdicts failed to parse: {exc!r}")
+    # Repair-13 D: say WHERE the verdicts came from -- or why the
+    # verifier cannot read them. This runs even when the parse
+    # above raised: a half-parsed log still counts as "serial"
+    # only if a verdict block was actually found.
+    if serial_had_verdicts:
+        verdicts["ime_probe_verdicts_source"] = "serial"
+    else:
+        evidence = _probe_ran_evidence(attempt_dir)
+        serial_note = (f"serial.log {serial_bytes} bytes, no §16/§17 block"
+                       if serial_bytes is not None else
+                       "serial.log missing/unreadable, no §16/§17 block")
+        if evidence:
+            verdicts["ime_probe_verdicts_source"] = "unreadable-by-verifier"
+            verdicts["ime_tip_activation"] = "UNREADABLE-BY-VERIFIER"
+            verdicts["ime_tip_vbs"] = "UNREADABLE-BY-VERIFIER"
+            verdicts["ime_probe_verdicts_reason"] = (
+                f"{serial_note}; probe ran ({', '.join(evidence)}); "
+                "§16/§17 verdicts exist only in frames, read by coordinator")
+        else:
+            verdicts["ime_probe_verdicts_source"] = "missing"
+            verdicts["ime_probe_verdicts_reason"] = (
+                f"{serial_note}; no evidence the probe ran "
+                "(no ime-com-activation.png / ime-tip-vbs.png / probe-pages.txt)")
+    log(f"ime probe verdicts source={verdicts['ime_probe_verdicts_source']}")
     return verdicts
 
 
@@ -2447,8 +2537,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # (§16 COM activation, §17 VBScript cross-check, §10
         # post-start trace) out of serial.log. Diagnostic evidence
         # only -- never a pass/fail gate; probe_ime_verdicts is
-        # total (missing log reads as MISSING), so this cannot
-        # break the gates verdict above.
+        # total (dead serial with probe-ran evidence reads as
+        # UNREADABLE-BY-VERIFIER, not MISSING -- repair-13 D), so
+        # this cannot break the gates verdict above.
         result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)
         return result
     except _AttemptTimeout as exc:

@@ -138,6 +138,32 @@ jobs:
           New-Item -ItemType Directory -Force media | Out-Null
           7z x base\win11.iso -omedia boot efi bootmgr bootmgr.efi -y | Out-Null
 
+      - name: Compile COM probe (repair-13 B)
+        shell: pwsh
+        run: |
+          # content-gates-repair-13 B: native COM activation probe.
+          # tools/com-probe/com-probe.c calls CoCreateInstance directly
+          # and prints the RAW HRESULT per CLSID -- run 131 proved the
+          # script engines mask it (VBScript 429, JScript/PowerShell
+          # 0x800A01AD). Build-MICPE.ps1 stages the exe into the image
+          # and throws if it is missing, so a compile failure here must
+          # fail this step, never silently skip: every throw below is
+          # a hard build failure by design.
+          $src = 'tools\com-probe\com-probe.c'
+          $out = 'tools\com-probe\com-probe.exe'
+          if (-not (Test-Path $src)) { throw "COM probe source missing: $src" }
+          $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found: $vswhere" }
+          $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $install) { throw 'No Visual Studio install with C++ tools found (vswhere -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64)' }
+          $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvarsall.bat'
+          if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat not found: $vcvars" }
+          Write-Host "MSVC: $install"
+          cmd /c "`"$vcvars`" x64 && cl.exe /nologo /O2 /W4 /EHsc $src /link /OUT:$out"
+          if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE) -- COM probe did not compile, build stops here" }
+          if (-not (Test-Path $out)) { throw "COM probe exe missing after cl.exe exit 0: $out" }
+          Write-Host "com-probe.exe: $((Get-Item $out).Length) bytes"
+
       - name: Build MICPE
         shell: pwsh
         env:

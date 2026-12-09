@@ -1,0 +1,1372 @@
+=== probe-page-01.png ===
+Hana
+ellis === PROBE-PAGE 36/74 === >
+: 556 &
+: Console ee
+po a
+: services. exe
+: 592
+: Services
+Fo oa
+! Isass. exe
+: 616
+: Services
+: 0 Z
+! fontdrvhost. exe a
+y : 716 bo eee
+a : Services h fo NG utes
+— BA: fontdrvhost. exe eS Cet
+a eee cw
+
+
+=== probe-page-02.png ===
+Hana
+ellis === PROBE-PAGE 36/74 === >
+: 556 &
+: Console ee
+po a
+: services. exe
+: 592
+: Services
+Fo oa
+! Isass. exe
+: 616
+: Services
+: 0 Z
+! fontdrvhost. exe a
+y : 716 bo eee
+a : Services h fo NG utes
+— BA: fontdrvhost. exe eS Cet
+a eee cw
+
+
+=== probe-page-03.png ===
+Hee
+ellis === PROBE-PAGE 37/74 === >
+is 724 &
+: Console ee
+po a
+! svchost. exe
+: 740
+: Services
+F° oa
+! svchost. exe
+i: 824
+: Services
+: 0 Z
+! winpeshl. exe a
+y : 900 bo eee
+= Bee * bo eae NEY 8
+-_ SBA: conhost. exe Pine tt
+a eee cw
+
+
+=== probe-page-04.png ===
+Hee
+ellis === PROBE-PAGE 37/74 === >
+is 724 &
+: Console ee
+po a
+! svchost. exe
+: 740
+: Services
+F° oa
+! svchost. exe
+i: 824
+: Services
+: 0 Z
+! winpeshl. exe a
+y : 900 bo eee
+= Bee * bo eae NEY 8
+-_ SBA: conhost. exe Pine tt
+a eee cw
+
+
+=== probe-page-05.png ===
+Hana
+@ Fe | lees)
+oie == PROBE-PAGE 38/74 === 2
+: 916 E
+; Console a
+Fc &
+! svchost. exe
+: 94g
+! Services
+: 0 2
+! svchost. exe
+: 1008
+! Services
+: 0 ée
+! svchost. exe ees
+y : 236 bo eee
+We 80. Vallpapertiost. exe sf ey “AM
+Se ag ag : Se
+ie a
+
+
+=== probe-page-06.png ===
+Ia
+(oltert === PROBE-PAGE 39/74 === a
+: 520 ~
+: Console Ty
+! svchost. exe
+tg Nae = | iW
+wee ig ae
+= — = Ry a}
+
+
+=== probe-page-07.png ===
+Hee
+8 eles)
+oie F== PROBE-PAGE 39/74 === a
+: 520 =
+: Console as
+fie 3
+! svchost. exe
+: 600
+: Services
+E® e
+! svchost. exe
+: 360
+: Services
+: 0 Ve
+svchost. exe en
+y : 1028 bo eee
+& E Semioos Ls bo eae NEY 8
+| .. ey: svchost. exe Pa SN aie
+We ge Se NR
+
+
+=== probe-page-08.png ===
+Hee
+8 eles)
+oie F== PROBE-PAGE 40/74 === a
+: 1040 =
+: Services as
+: 0 3
+! svchost. exe
+P1184
+: Services
+E® e
+! svchost. exe
+: 1240
+: Services
+: 0 Ve
+svchost. exe en
+y 1432 bo eee
+& b Semrioos Ls bo eae NEY 8
+) .. gin ey: svchost. exe Pa SN aie
+We ge Se NR
+
+
+=== probe-page-09.png ===
+Hee
+8 eles)
+oie F== PROBE-PAGE 40/74 === a
+: 1040 =
+: Services as
+: 0 3
+! svchost. exe
+P1184
+: Services
+E® e
+! svchost. exe
+: 1240
+: Services
+: 0 Ve
+svchost. exe en
+y 1432 bo eee
+& b Semrioos Ls bo eae NEY 8
+) .. gin ey: svchost. exe Pa SN aie
+We ge Se NR
+
+
+=== probe-page-10.png ===
+Hana
+8 eles)
+ie == PROBE-PAGE 41/74 === rN
+1492 E
+! Services Se
+: 0 2
+! svchost. exe
+: 1560
+! Services
+E® e
+| omd. exe
+: 1708
+: Console
+B i ke
+: conhost. exe en
+y : 1716 bo eee
+& : Console Ls bo eae NEY 8
+| .. ey: svchost. exe Pa SN aie
+) ee ee
+
+
+=== probe-page-11.png ===
+Hana
+8 eles)
+ie == PROBE-PAGE 41/74 === rN
+1492 E
+! Services Se
+: 0 2
+! svchost. exe
+: 1560
+! Services
+E® e
+| omd. exe
+: 1708
+: Console
+B i ke
+: conhost. exe en
+y : 1716 bo eee
+& : Console Ls bo eae NEY 8
+| .. ey: svchost. exe Pa SN aie
+) ee ee
+
+
+=== probe-page-12.png ===
+Hana
+8 eles)
+oie == PROBE-PAGE 42/74 === rN
+: 1884 E
+! Services Se
+: 0 2
+: WiPrvSE. exe
+: 892
+! Services
+E® e
+! omd. exe
+: 1300
+: Console
+B i ke
+: conhost. exe en
+“s f 1220 bo eee
+& : Console Ls bo eae NEY 8
+-_ py: PING. EXE eG a
+ee oe SR
+) ee ee
+
+
+=== probe-page-13.png ===
+Hana
+8 eles)
+oie == PROBE-PAGE 42/74 === rN
+: 1884 E
+! Services Se
+: 0 2
+: WiPrvSE. exe
+: 892
+! Services
+E® e
+! omd. exe
+: 1300
+: Console
+B i ke
+: conhost. exe en
+“s f 1220 bo eee
+& : Console Ls bo eae NEY 8
+-_ py: PING. EXE eG a
+ee oe SR
+) ee ee
+
+
+=== probe-page-14.png ===
+Hee
+| ses}
+ellis === PROBE-PAGE 43/74 === ay
+552 &
+: Console ee
+BG ES
+: tasklist. exe
+: 1828
+: Console
+po &
+: services. exe
+: svchost. exe
+: svchost. exe
+: svchost. exe be
+: svchost. exe Ss
+: svchost. exe £4 aos om
+y S svchost. exe OA, eee:
+& E exes. cre Ls fa) eae NEE es
+i : svchost. exe LORS. Oe
+: svchost. exe bedi. + Re
+Be EAL: svchost. exe e- ey aii
+Pe ee
+as \, 3 ft FG
+
+
+=== probe-page-15.png ===
+HR
+
+8 eles)
+
+(oltert === PROBE-PAGE 44/74 === ay
+: svchost. exe oa
+: svchost. exe as
+: svchost. exe 2
+: svchost. exe
+; svchost. exe
+[CTFMON-SNAPSHOT +0s] 2026/12/09 JI= 10:54:55. 55
+: System Idle Process
+EO 3
+: Services a
+: 0
+: System
+p 4 bp
+: Services 2s
+. 4, Rote
+p® Soran
+
+B Registry m fa eos NAY st
+i ae ag Bee AR
+pation oe SR
+
+
+=== probe-page-16.png ===
+Hee
+
+8 eles)
+
+(oltert === PROBE-PAGE 44/74 === ay
+: svchost. exe oa
+: svchost. exe as
+: svchost. exe 2
+: svchost. exe
+; svchost. exe
+[CTFMON-SNAPSHOT +0s] 2026/12/09 JI= 10:54:55. 55
+: System Idle Process
+Ea) A
+: Services a
+: 0
+: System
+p 4 bp
+: Services 2s
+. 4, Rote
+p® Soran
+
+B Registry m fa eos NAY st
+SW og: Se NR
+
+
+=== probe-page-17.png ===
+JEG, i
+ellis === PROBE-PAGE 45/74 === aN
+! smss. exe Ck
+: 316 3
+: Services
+: 0
+! csrss. exe
+400 2
+: Services ai
+: 0
+! wininit, exe
+: 468, Le
+! Services *
+a ! csrss. exe Ls f+ ee NEY os
+p ae i OE SS Oe
+eee i. a
+ge” ee we Wh
+
+
+=== probe-page-18.png ===
+JEG, i
+ellis === PROBE-PAGE 45/74 === aN
+! smss. exe Ck
+: 316 3
+: Services
+: 0
+! csrss. exe
+400 2
+: Services ai
+: 0
+! wininit, exe
+: 468, Le
+! Services *
+a ! csrss. exe Ls f+ ee NEY os
+p ae i OE SS Oe
+eee i. a
+ge” ee we Wh
+
+
+=== probe-page-19.png ===
+Hee
+ellis === PROBE-PAGE 46/74 === aN
+! winlogon, exe Ck
+: 556 a
+: Console
+po
+: services. exe
+: 592 &
+: Services ak
+: 0
+: Isass. exe
+: 616 ke
+: Services ies
+E° oi
+a ! fontdrvhost. exe Ls SIN ale
+ge” ee we Wh
+
+
+=== probe-page-20.png ===
+Hee
+ellis === PROBE-PAGE 46/74 === aN
+! winlogon, exe Ck
+: 556 a
+: Console
+po
+: services. exe
+: 592 &
+: Services ak
+: 0
+: Isass. exe
+: 616 ke
+: Services ies
+E° oi
+a ! fontdrvhost. exe Ls SIN ale
+ge” ee we Wh
+
+
+=== probe-page-21.png ===
+Ia
+& Een)
+(oltert === PROBE-PAGE 47/74 === a
+! fontdrvhost. exe xa
+724 a
+: Console
+1
+! svchost. exe
+S740 a
+: Services ai
+: 0
+! svchost. exe
+: B24 he
+f Sesion : ep;
+SAT ge Se ae,
+
+
+=== probe-page-22.png ===
+Ia
+(oltert === PROBE-PAGE 48/74 === a
+! conhost. exe oe
+: 916 2
+: Console
+1
+! svchost. exe
+: 948 é
+ce ae
+) ee ee
+
+
+=== probe-page-23.png ===
+JEG, i
+ellis === PROBE-PAGE 48/74 === aN
+! conhost. exe Ck
+: 916 aa
+: Console
+po
+! svchost. exe
+: 948 &
+: Services ak
+: 0
+! svchost. exe
+: 1008 ke
+: Services ies
+a ! svchost. exe Ls f+ ee NEY os
+ge” ee we Wh
+
+
+=== probe-page-24.png ===
+Hee
+ellis === PROBE-PAGE 49/74 === aN
+: VallpaperHst. exe a
+: 520 a
+: Console
+po
+! svchost. exe
+: 600 &
+: Services ak
+: 0
+! svchost. exe
+: 360 ke
+! Services *
+E° Sas
+a ! svchost. exe Ls fa ates NYRR ss
+: Services bedi. + Re
+ge” ee we Wh
+
+
+=== probe-page-25.png ===
+Hee
+ellis === PROBE-PAGE 49/74 === aN
+: VallpaperHst. exe a
+: 520 a
+: Console
+po
+! svchost. exe
+: 600 &
+: Services ak
+: 0
+! svchost. exe
+: 360 ke
+! Services *
+E° Sas
+a ! svchost. exe Ls fa ates NYRR ss
+: Services bedi. + Re
+ge” ee we Wh
+
+
+=== probe-page-26.png ===
+HR
+ellis === PROBE-PAGE 50/74 === aN
+! svchost. exe a
+: 1040 a
+: Services
+: 0
+! svchost. exe
+: 1184 &
+: Services ak
+: 0
+! svchost. exe
+: 1240 ke
+: Services ies
+E° oi
+a ! svchost. exe Ls SIN ale
+; 1432 a cee <a
+ge” ee we Wh
+
+
+=== probe-page-27.png ===
+HR
+ellis === PROBE-PAGE 50/74 === aN
+! svchost. exe a
+: 1040 a
+: Services
+: 0
+! svchost. exe
+: 1184 &
+: Services ak
+: 0
+! svchost. exe
+: 1240 ke
+: Services ies
+E° oi
+a ! svchost. exe Ls SIN ale
+; 1432 a cee <a
+ge” ee we Wh
+
+
+=== probe-page-28.png ===
+JEG, i
+(oltert === PROBE-PAGE 51/74 === aN
+! svchost. exe a
+: 1492 3
+: Services
+: 0
+! svchost. exe
+: 1560 2
+: Services ai
+: 0
+| omd. exe
+1708 Le
+: Console i
+a ! conhost. exe Ls f+ ee NEY os
+eee i. a
+ge” ee we Wh
+
+
+=== probe-page-29.png ===
+JEG, i
+(oltert === PROBE-PAGE 51/74 === aN
+! svchost. exe a
+: 1492 3
+: Services
+: 0
+! svchost. exe
+: 1560 2
+: Services ai
+: 0
+| omd. exe
+1708 Le
+: Console i
+a ! conhost. exe Ls f+ ee NEY os
+eee i. a
+ge” ee we Wh
+
+
+=== probe-page-30.png ===
+HR
+ellis === PROBE-PAGE 52/74 === aN
+! svchost. exe a
+: 1884 a
+: Services
+: 0
+} WmiPrvSE. exe
+i: 892 2
+: Services ak
+: 0
+! omd. exe
+: 1300 ke
+: Console ies
+ES ee |
+a ! conhost. exe Ls f+ ee NEY os
+ge” ee we Wh
+
+
+=== probe-page-31.png ===
+JEG, i
+(oltert === PROBE-PAGE 53/74 === a
+: PING. EXE oe
+552. 2
+: Console
+1
+! WniPrvSE. exe
+We oS Se
+= — = Ry a}
+
+
+=== probe-page-32.png ===
+Hee
+oie F== PROBE-PAGE 63/74 === a
+! PING. EXE a
+; 552 =
+: Console
+fie
+! WiPrvSE. exe
+P1196 2
+: Services a
+: 0
+: tasklist. exe
+b 1772 y
+: Console
+po , ‘asi
+G [yic ctfmon SNAP-+0s] hal ees ee et
+d aslaps ‘p hia a el
+shay Lee eee one ah
+eee RRR TES. Ye < yA
+SW og: oS Se
+
+
+=== probe-page-35.png ===
+Hana
+ie == PROBE-PAGE 55/74 === x
+! omss. exe 3
+: 316
+! Services
+: 0
+: cerss. exe 3
+: 400 os
+! Services
+: 0
+! wininit. exe Z
+: 468 Ee
+! Services Ss innate
+y Ea) OA, eee:
+© aca ae
+ee ee Se
+
+
+=== probe-page-36.png ===
+Hana
+ie == PROBE-PAGE 55/74 === x
+! omss. exe 3
+: 316
+! Services
+: 0
+: cerss. exe 3
+: 400 os
+! Services
+: 0
+! wininit. exe Z
+: 468 Ee
+! Services Ss innate
+y Ea) OA, eee:
+© aca ae
+ee ee Se
+
+
+=== probe-page-37.png ===
+Hee
+ellis === PROBE-PAGE 56/74 === aN
+! winlogon, exe =
+: 556
+: Console
+po
+: services. exe 3
+: 592 ad
+: Services
+: 0
+: Isass. exe Z
+: 616 Ee
+: Services Re om
+0 see
+i |: fontdrvhost. exe i ae a.
+la AN: Services eS Cet
+ge” ee we Wh
+
+
+=== probe-page-38.png ===
+Ia
+(oltert === PROBE-PAGE 57/74 === >
+: 0 ~
+! fontdrvhost. exe a3
+724
+: Console
+
+
+=== probe-page-39.png ===
+Hee
+ellis === PROBE-PAGE 57/74 === >
+! fontdrvhost. exe 2
+is 724
+: Console
+po
+! svchost. exe 3
+: 740 oe
+: Services
+: 0
+! svchost. exe VA
+B24 *
+: Services Re om
+y Ea) OA, eee:
+i : winpeshl. exe a ee “a
+ae ee wa AE
+
+
+=== probe-page-40.png ===
+JEG, i
+8 fas)
+(oltert === PROBE-PAGE 58/74 === a
+! conhost. exe 3
+: 916
+: Console
+1
+! svchost. exe 3
+: 948, ai
+: Services
+: 0
+! svchost. exe VA
++ 1908 he
+: Services 8 nena
+y Ea) OA, eee:
+We oS Se
+) ee ee
+
+
+=== probe-page-41.png ===
+Hee
+ellis === PROBE-PAGE 58/74 === aN
+! conhost. exe =
+: 916
+: Console
+po
+! svchost. exe 3
+: 948 ae
+: Services
+: 0
+! svchost. exe VA
+: 1008 he
+: Services Re om
+y Ea) OA, eee:
+i : svchost. exe i ae oe
+_ AN: Services eS Cet
+ge” ee we Wh
+
+
+=== probe-page-42.png ===
+Hee
+NESE == PROBE-PAGE 59/74 === _
+: VallpaperHst. exe ES
+: 520
+: Console
+po
+! svchost. exe 3
+: 600 ae
+: Services
+: 0
+! svchost. exe VA
+: 360 Ee
+: Services Re om
+y Ea) OA, eee:
+i : svchost. exe a ee “a
+Wee E: Services Pine tt
+
+
+=== probe-page-43.png ===
+Hee
+NESE == PROBE-PAGE 59/74 === _
+: VallpaperHst. exe ES
+: 520
+: Console
+po
+! svchost. exe 3
+: 600 ae
+: Services
+: 0
+! svchost. exe VA
+: 360 Ee
+: Services Re om
+y Ea) OA, eee:
+i : svchost. exe a ee “a
+Wee E: Services Pine tt
+
+
+=== probe-page-44.png ===
+Hee
+ellis === PROBE-PAGE 60/74 === aN
+! svchost. exe a3
+: 1040
+: Services
+: 0
+! svchost. exe 3
+P1184 oe
+: Services
+: 0
+! svchost. exe VA
+: 1240 Ee
+: Services Re om
+y Ea) OA, eee:
+i : svchost. exe i ae a.
+1432 bedi. + Re
+la AN: Services eS Cet
+ge” ee we Wh
+
+
+=== probe-page-45.png ===
+Hee
+ellis === PROBE-PAGE 60/74 === aN
+! svchost. exe a3
+: 1040
+: Services
+: 0
+! svchost. exe 3
+P1184 oe
+: Services
+: 0
+! svchost. exe VA
+: 1240 Ee
+: Services Re om
+y Ea) OA, eee:
+i : svchost. exe i ae a.
+1432 bedi. + Re
+la AN: Services eS Cet
+ge” ee we Wh
+
+
+=== probe-page-46.png ===
+Ia
+(oltert === PROBE-PAGE 61/74 === aN
+! svchost. exe a3
+: 1492
+: Services
+: 0
+! svchost. exe 3
+: 1560 oe
+: Services
+: 0
+! cmd. exe h
+1708 ff
+: Console es
+y B il OA, eee:
+i : conhast. exe i ae oe
+it aca ae
+eee i. a
+ge” ee we Wh
+
+
+=== probe-page-47.png ===
+JEG, i
+(oltert === PROBE-PAGE 62/74 === a
+! svchost. exe 5S
+: 1884
+: Services
+: 0
+: WiPrvSE. exe 3
+892 ai
+ce aS
+) ee ee
+
+
+=== probe-page-48.png ===
+JEG, i
+(oltert === PROBE-PAGE 62/74 === aN
+! svchost. exe a3
+: 1884
+: Services
+: 0
+: WiPrvSE. exe 3
+892 ae
+: Services
+: 0
+! omd. exe VA
+: 1300 ff
+: Console es
+y B il OA, eee:
+i : conhast. exe i ae oe
+ie aca ae
+ge” ee we Wh
+
+
+=== probe-page-49.png ===
+Hee
+@ {cote fe)
+oie F== PROBE-PAGE 63/74 === _
+fet 2
+! PING. EXE =
+: 552
+: Console
+fie
+! WiPrvSE. exe 3
+P1196 as
+: Services
+: 0
+! tasklist. exe Z
+: 1680 ki
+: Console Scan
+fie ra
+i iyuzc cttmon SNAP-*5s] [2 EN ee a
+ese BES of a
+SNe Sec Oe
+
+
+=== probe-page-50.png ===
+Hee
+@ {cote fe)
+oie F== PROBE-PAGE 63/74 === _
+fet 2
+! PING. EXE =
+: 552
+: Console
+fie
+! WiPrvSE. exe 3
+P1196 as
+: Services
+: 0
+! tasklist. exe Z
+: 1680 ki
+: Console Scan
+fie ra
+i iyuzc cttmon SNAP-*5s] [2 EN ee a
+ese BES of a
+SNe Sec Oe
+
+
+=== probe-page-51.png ===
+ieee
+
+8 fas)
+
+(oltert === PROBE-PAGE 64/74 === a
+‘TFMON-NOTLOADED-msutb. dll ~
+‘TFMON-NOTLOADED-MsCtfMonitor. dll Se,
+‘TFHON-NOTLOADED-InputService. dl1 2
+[CTFMON-SNAPSHOT +10s] 2026/12/09 A= 10:55:22. 04
+|: System Idle Process
+: 0
+: Services
+E® 2
+: System
+n 4
+: Services
+: 0 ke
+! Registry en
+
+“s p92 bo eee
+
+& E Semrfoss Ls bo eae NEY 8
+
+| .. Sey: smss. exe ee oe aie 2
+
+mete ee Se
+) ee ee
+
+
+=== probe-page-52.png ===
+ieee
+
+8 fas)
+
+(oltert === PROBE-PAGE 64/74 === a
+‘TFMON-NOTLOADED-msutb. dll ~
+‘TFMON-NOTLOADED-MsCtfMonitor. dll Se,
+‘TFHON-NOTLOADED-InputService. dl1 2
+[CTFMON-SNAPSHOT +10s] 2026/12/09 A= 10:55:22. 04
+|: System Idle Process
+: 0
+: Services
+E® 2
+: System
+n 4
+: Services
+: 0 ke
+! Registry en
+
+“s p92 bo eee
+
+& E Semrfoss Ls bo eae NEY 8
+
+| .. Sey: smss. exe ee oe aie 2
+
+mete ee Se
+) ee ee
+
+
+=== probe-page-53.png ===
+Hee
+@ ESSERE)
+ellis === PROBE-PAGE 65/74 === me
+: 316 &
+: Services as
+: 0 =
+ esrss. exe
+: 400
+: Services
+: 0 &
+! wininit. exe ;
+: 468
+: Services
+: 0 bp
+ esrss. exe in a
+y : 480 bo eee
+PN: wintogon. exe + ey Gant)
+ae ag : Se
+
+
+=== probe-page-54.png ===
+Ia
+(oltert === PROBE-PAGE 66/74 === a
+: 556. ~
+: Console as
+1 2
+: services. exe
+592
+: Services
+p® ee
+) ee ee
+
+
+=== probe-page-55.png ===
+Hana
+ellis === PROBE-PAGE 66/74 === >
+: 556 &
+: Console ee
+po a
+: services. exe
+: 592
+: Services
+Fo oa
+! Isass. exe
+: 616
+: Services
+: 0 Z
+! fontdrvhost. exe a
+y : 716 bo eee
+a : Services h fo NG utes
+— BA: fontdrvhost. exe eS Cet
+a eee cw
+
+
+=== probe-page-56.png ===
+Hee
+ellis === PROBE-PAGE 67/74 === >
+is 724 &
+: Console ee
+po a
+! svchost. exe
+: 740
+: Services
+F° oa
+! svchost. exe
+i: 824
+: Services
+: 0 Z
+! winpeshl. exe a
+y : 900 bo eee
+= Bee * bo eae NEY 8
+-_ SBA: conhost. exe Pine tt
+a eee cw
+
+
+=== probe-page-57.png ===
+Hee
+ellis === PROBE-PAGE 67/74 === >
+is 724 &
+: Console ee
+po a
+! svchost. exe
+: 740
+: Services
+F° oa
+! svchost. exe
+i: 824
+: Services
+: 0 Z
+! winpeshl. exe a
+y : 900 bo eee
+= Bee * bo eae NEY 8
+-_ SBA: conhost. exe Pine tt
+a eee cw
+
+
+=== probe-page-58.png ===
+Hana
+@ Fe | lees)
+oie == PROBE-PAGE 68/74 === 2
+: 916 E
+; Console a
+Fc &
+! svchost. exe
+: 94g
+! Services
+: 0 2
+! svchost. exe
+: 1008
+! Services
+: 0 ée
+! svchost. exe ees
+y : 236 bo eee
+We 80. Vallpapertiost. exe sf ey “AM
+Se ag ag : Se
+ie a
+
+
+=== probe-page-59.png ===
+Hana
+@ Fe | lees)
+oie == PROBE-PAGE 68/74 === 2
+: 916 E
+; Console a
+Fc &
+! svchost. exe
+: 94g
+! Services
+: 0 2
+! svchost. exe
+: 1008
+! Services
+: 0 ée
+! svchost. exe ees
+y : 236 bo eee
+We 80. Vallpapertiost. exe sf ey “AM
+Se ag ag : Se
+ie a
+
+
+=== probe-page-60.png ===
+Hee
+8 eles)
+oie F== PROBE-PAGE 69/74 === a
+: 520 =
+: Console as
+fie 3
+! svchost. exe
+: 600
+: Services
+E® e
+! svchost. exe
+: 360
+: Services
+: 0 Ve
+svchost. exe en
+y : 1028 bo eee
+& E Semioos Ls bo eae NEY 8
+| .. ey: svchost. exe Pa SN aie
+We ge Se NR
+
+
+=== probe-page-61.png ===
+Hee
+8 eles)
+oie F== PROBE-PAGE 69/74 === a
+: 520 =
+: Console as
+fie 3
+! svchost. exe
+: 600
+: Services
+E® e
+! svchost. exe
+: 360
+: Services
+: 0 Ve
+svchost. exe en
+y : 1028 bo eee
+& E Semioos Ls bo eae NEY 8
+| .. ey: svchost. exe Pa SN aie
+We ge Se NR
+
+
+=== probe-page-62.png ===
+Hee
+8 eles)
+oie F== PROBE-PAGE 70/74 === a
+: 1040 =
+: Services as
+: 0 3
+! svchost. exe
+P1184
+: Services
+E® e
+! svchost. exe
+: 1240
+: Services
+: 0 Ve
+svchost. exe en
+y 1432 bo eee
+& b Semrioos Ls bo eae NEY 8
+) .. gin ey: svchost. exe Pa SN aie
+We ge Se NR
+
+
+=== probe-page-63.png ===
+Ia
+8 fo aa
+(oltert === PROBE-PAGE 71/74 === a
+: 1492 ~
+: Services as
+: 0 2
+! svchost. exe
+: 1560
+: Services
+E® e
+! cmd. exe
+1708
+: Console
+B i Ve
+gs aS
+) ee ee
+
+
+=== probe-page-64.png ===
+Hana
+8 eles)
+ie == PROBE-PAGE 71/74 === rN
+1492 E
+! Services Se
+: 0 2
+! svchost. exe
+: 1560
+! Services
+E® e
+| omd. exe
+: 1708
+: Console
+B i ke
+: conhost. exe en
+y : 1716 bo eee
+& : Console Ls bo eae NEY 8
+| .. ey: svchost. exe Pa SN aie
+) ee ee
+
+
+=== probe-page-65.png ===
+Hana
+8 eles)
+oie == PROBE-PAGE 72/74 === rN
+: 1884 E
+! Services Se
+: 0 2
+: WiPrvSE. exe
+: 892
+! Services
+E® e
+! omd. exe
+: 1300
+: Console
+B i ke
+: conhost. exe en
+“s f 1220 bo eee
+& : Console Ls bo eae NEY 8
+-_ py: PING. EXE eG a
+ee oe SR
+) ee ee
+
+
+=== probe-page-66.png ===
+Hana
+8 eles)
+oie == PROBE-PAGE 72/74 === rN
+: 1884 E
+! Services Se
+: 0 2
+: WiPrvSE. exe
+: 892
+! Services
+E® e
+! omd. exe
+: 1300
+: Console
+B i ke
+: conhost. exe en
+“s f 1220 bo eee
+& : Console Ls bo eae NEY 8
+-_ py: PING. EXE eG a
+ee oe SR
+) ee ee
+
+
+=== probe-page-67.png ===
+Hee
+oie F== PROBE-PAGE 73/74 === _
+: 552 =
+: Console a
+fie ES
+! WiPrvSE. exe
+P1196
+: Services
+p® oa
+} tasklist. exe ;
+: 1048
+: Console
+fie Z
+TR SNAP-+10s] oe
+ea A FRSC. Ls bso NE os
+i TRION-NOTLOADED-msutb. dl ae
+“TFHON-NOTLOADED-MsCt#lfoni tor. dl bedi. + a's
+We oe JIE TPMON-NOTLOADED-InputService. dl1 Pa ey as)
+ge” ee we Wh
+
+
+=== probe-page-68.png ===
+Hee
+oie F== PROBE-PAGE 73/74 === _
+: 552 =
+: Console a
+fie ES
+! WiPrvSE. exe
+P1196
+: Services
+p® oa
+} tasklist. exe ;
+: 1048
+: Console
+fie Z
+TR SNAP-+10s] oe
+ea A FRSC. Ls bso NE os
+i TRION-NOTLOADED-msutb. dl ae
+“TFHON-NOTLOADED-MsCt#lfoni tor. dl bedi. + a's
+We oe JIE TPMON-NOTLOADED-InputService. dl1 Pa ey as)
+ge” ee we Wh
+
+
+=== probe-page-69.png ===
+Ee
+8 ies)
+ellis === PROBE-PAGE 74/74 === ay
+[CTFMON-SNAPSHOT +20s] 2026/12/09 FI= 10:55:39. 62 &
+: System Idle Process as
+: 0 a
+: Services
+: 0
+: System
+bg 2
+: Services ak
+: 0
+: Registry
+: 92 ke
+: Services be
+A “ Roasts
+a ! smss. exe Ls f+ ee NEY os
+Reape? == PROBE-END === ee : a
+Pee. | ae
