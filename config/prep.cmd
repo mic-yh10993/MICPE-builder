@@ -77,6 +77,23 @@ rem evidence of its own -- the verdict comes from the R1 CTFMON-ALIVE /
 rem CTFMON-DEAD lines and the R4 exit-code probe.
 if exist "%WinDir%\System32\sc.exe" sc start TextInputManagementService >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
+rem content-gates-repair-14 C: ctfmon early-death forensics. The §10
+rem snapshots start ~8s after this line, so the first 8 seconds were
+rem invisible -- and a process that dies in under a second leaves no
+rem trace there (run 132: DEAD at all four snapshots, msctf never
+rem loaded). Three records, all in the startnet log (the verifier
+rem re-types it as startnet-log-2.png, so these lines are readable):
+rem (1) launch timestamp; (2) the tasklist row itself, which carries
+rem ctfmon's PID while it lives (empty = already dead at +0s);
+rem (3) whether TextInputManagementService is hosted under a svchost
+rem at launch -- tasklist /svc is the proven mapping (§5 of the
+rem probe uses it for Audiosrv); sc query is NOT used here because
+rem it prints nothing usable in this PE (run 111 audio.png: `sc
+rem query audiosrv` zero output + errorlevel 0), so a sc-based
+rem boolean would read NOT-RUNNING even for a running service.
+echo CTFMON-EARLY-START %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+tasklist | find /I "ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+tasklist /svc | find /I "TextInputManagementService" >nul && echo TIMS-HOSTED %TIME% >> "%WinDir%\Temp\MICPE-startnet.log" || echo TIMS-NOT-HOSTED %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem content-gates-repair-5 FIX-IME-5A: visible ctfmon survival evidence.
 rem Run 119 proved "tasklist | find" prints NOTHING when ctfmon is dead,
 rem so absence was invisible until a human read a screenshot.
@@ -97,10 +114,38 @@ if exist "%WinDir%\System32\msctf.dll" (echo ctfmon-dep msctf.dll: PRESENT >> "%
 if exist "%WinDir%\System32\InputService.dll" (echo ctfmon-dep InputService.dll: PRESENT >> "%WinDir%\Temp\MICPE-startnet.log") else (echo ctfmon-dep InputService.dll: ABSENT >> "%WinDir%\Temp\MICPE-startnet.log")
 if exist "%WinDir%\System32\TabSvc.dll" (echo ctfmon-dep TabSvc.dll: PRESENT >> "%WinDir%\Temp\MICPE-startnet.log") else (echo ctfmon-dep TabSvc.dll: ABSENT >> "%WinDir%\Temp\MICPE-startnet.log")
 rem ctfmon must be verified alive, not just started (diag-ime.md §6 P0-3):
-rem run 111 had no evidence ctfmon ever lived. Wait 5s for it to init,
-rem then log the tasklist match (find.exe exists in this PE; findstr.exe
-rem does not). Log-only: a dead ctfmon must not block the startup chain.
-ping -n 6 127.0.0.1 >nul 2>&1
+rem run 111 had no evidence ctfmon ever lived. The bare 5s wait that
+rem used to sit here (ping -n 6) is replaced by the repair-14 C early
+rem loop below: five ~1s ticks, each filing an ALIVE/DEAD boolean, so
+rem the death window is bracketed to ~1s instead of one point at +5s.
+rem The msctf check (tasklist /m, the slow call) runs on ticks 1, 3
+rem and 5 only -- every tick would triple the loop cost for ~2s of
+rem extra granularity, and the 50ms-native watch replay (§19 of the
+rem probe) is the fine instrument. Each tick carries its own %TIME%
+rem line, so the loop's real span is visible even though tasklist
+rem time stretches it past 5s; the +5s check after the loop therefore
+rem lands at loop end (timestamped), and the probe's §10 SNAP-0
+rem lands later than the old ~+8s -- align via the %TIME% stamps
+rem (CTFMON-EARLY-START vs [CTFMON-SNAPSHOT +0s]), not the labels.
+rem Log-only: a dead ctfmon must not block the startup chain.
+ping -n 2 127.0.0.1 >nul 2>&1
+echo CTFMON-EARLY-TICK-1 %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-EARLY-ALIVE-1 >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-EARLY-DEAD-1 >> "%WinDir%\Temp\MICPE-startnet.log"
+tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-EARLY-MSCTF-1 >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-EARLY-NOMSCTF-1 >> "%WinDir%\Temp\MICPE-startnet.log"
+ping -n 2 127.0.0.1 >nul 2>&1
+echo CTFMON-EARLY-TICK-2 %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-EARLY-ALIVE-2 >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-EARLY-DEAD-2 >> "%WinDir%\Temp\MICPE-startnet.log"
+ping -n 2 127.0.0.1 >nul 2>&1
+echo CTFMON-EARLY-TICK-3 %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-EARLY-ALIVE-3 >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-EARLY-DEAD-3 >> "%WinDir%\Temp\MICPE-startnet.log"
+tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-EARLY-MSCTF-3 >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-EARLY-NOMSCTF-3 >> "%WinDir%\Temp\MICPE-startnet.log"
+ping -n 2 127.0.0.1 >nul 2>&1
+echo CTFMON-EARLY-TICK-4 %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-EARLY-ALIVE-4 >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-EARLY-DEAD-4 >> "%WinDir%\Temp\MICPE-startnet.log"
+ping -n 2 127.0.0.1 >nul 2>&1
+echo CTFMON-EARLY-TICK-5 %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-EARLY-ALIVE-5 >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-EARLY-DEAD-5 >> "%WinDir%\Temp\MICPE-startnet.log"
+tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-EARLY-MSCTF-5 >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-EARLY-NOMSCTF-5 >> "%WinDir%\Temp\MICPE-startnet.log"
 tasklist | find /I "ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 echo ctfmon +5s check done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem content-gates-repair-6 FIX-IME-6B: full tasklist table, not /FI (see

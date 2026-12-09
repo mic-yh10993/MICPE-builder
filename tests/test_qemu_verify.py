@@ -98,25 +98,40 @@ class TestRefreshCleanDesktopReference(unittest.TestCase):
     def test_refresh_replaces_contaminated_reference(self):
         """Repair-10 single-write: the clean re-shoot lives in the
         attempt dir only (no outdir/desktop.png root copy); the
-        function returns the attempt path as the new reference."""
+        function returns the attempt path as the new reference.
+        Repair-14 E: it also returns a trust flag -- the re-shot
+        frame is validated (OCR-clean + still across one pager
+        dwell), so a genuinely clean frame reports trusted=True.
+        Sleep is stubbed: the 7s validation gap is timing, not
+        behaviour under test."""
+        from unittest import mock
+
         with tempfile.TemporaryDirectory(prefix="refresh-ref-") as tmp:
             tmp = Path(tmp)
             attempt_dir = tmp / "uefi"
             old_ref = FIX / "desktop-settled.png"
-            new_ref = qemu_verify.refresh_clean_desktop_reference(
-                FakeQmp(FIX / "desktop-clean.png"), attempt_dir, old_ref)
+            with mock.patch.object(qemu_verify.time, "sleep", lambda s: None):
+                new_ref, trusted = qemu_verify.refresh_clean_desktop_reference(
+                    FakeQmp(FIX / "desktop-clean.png"), attempt_dir, old_ref)
             self.assertEqual(new_ref, attempt_dir / "desktop-clean.png")
+            self.assertTrue(trusted)
             self.assertEqual(new_ref.read_bytes(),
                              (FIX / "desktop-clean.png").read_bytes())
             self.assertFalse((tmp / "desktop.png").exists())
 
     def test_refresh_keeps_old_reference_on_screendump_failure(self):
+        """On screendump failure the old reference is kept -- but
+        repair-14 E reports it UNTRUSTED: it was shot before the
+        console closed and may itself show the pager (run 132 BIOS
+        desktop-settled.png shows PROBE-PAGE 22/98), so no
+        double-click verdict may rely on it."""
         with tempfile.TemporaryDirectory(prefix="refresh-ref-") as tmp:
             tmp = Path(tmp)
             old_ref = FIX / "desktop-settled.png"
-            new_ref = qemu_verify.refresh_clean_desktop_reference(
+            new_ref, trusted = qemu_verify.refresh_clean_desktop_reference(
                 FakeQmp(None), tmp / "uefi", old_ref)
             self.assertEqual(new_ref, old_ref)
+            self.assertFalse(trusted)
 
 
 class TestMergeAttemptFlags(unittest.TestCase):
@@ -1365,7 +1380,7 @@ class TestRepair9DoubleClickPrecheck(unittest.TestCase):
         self.assertIn('"console_closed_before": console_closed_before', src)
         self.assertIn('"retry_used": dblclick_retry_used', src)
         self.assertIn("(d_desktop >= 2 and d_start >= 5)", src)
-        self.assertIn("dblclick_confirmed(dok, dok2)", src)
+        self.assertIn("dblclick_confirmed(dok, dok2, desktop_reference_trusted)", src)
 
 class TestRepair9AudioNativeCom(unittest.TestCase):
     """Content-gates-repair-9 (worker-c): native COM enumeration of the
@@ -2560,7 +2575,13 @@ class TestRepair12ValidatorTime(unittest.TestCase):
         cadence stays under the 5s dwell and every page still gets
         at least one frame."""
         loop = self.src[self.src.index("probe_deadline = min"):
-                        self.src.index("probe pages OCRed")]
+                        # Repair-14 E: the end anchor must be the
+                        # post-settle loop's own log line (ending
+                        # pages") -- the BIOS branch added a second
+                        # "probe pages OCRed" line BEFORE this one
+                        # ("... pages (boot loop only)"), and the bare
+                        # string would slice empty.
+                        self.src.index('probe pages OCRed: {len(probe_pages)} pages")')]
         self.assertIn("time.sleep(2)", loop)
         self.assertNotIn("time.sleep(6)", loop)
 
@@ -2705,14 +2726,16 @@ class TestRepair12AudioHresultDecode(unittest.TestCase):
       is unchanged.
     - Section 15 segment C JScript: the catch decodes e.number's hex
       (lowercase, "-80040154" form) to the same names. JScript has no
-      429 branch by design: e.number IS the raw HRESULT there.
+      429 branch by design -- but run 132 proved e.number is NOT the
+      raw HRESULT for activation failures either (uniform 0x800A01AD);
+      only the §18 native probe names it (repair-14 B correction).
     The 429-masking fact the table encodes: VBScript maps ANY
     CreateObject failure to runtime error 429 (Microsoft lists both
     unregistered class and missing/broken DLL as causes of the same
     429), so in CREATE-ENUM-ERR the expected hex is "1AD" and the
     name reads VBSCRIPT-429-CREATE-FAILED -- the raw HRESULT is not
-    recoverable from VBScript, and the JScript segment is the
-    authoritative discriminator. The decode CAN fire in the other
+    recoverable from VBScript, and the §18 native probe is the
+    authoritative discriminator (repair-14 B: run 132). The decode CAN fire in the other
     three VBScript branches, where a method call on an already-created
     object reports its real COM HRESULT in Err.Number."""
 
@@ -2788,9 +2811,10 @@ class TestRepair12AudioHresultDecode(unittest.TestCase):
 
     def test_jscript_decode_table_complete(self):
         """Segment C decodes the same table (lowercase hex, no 429
-        branch: JScript e.number IS the raw HRESULT), keeping the
-        raw decimal + hex + description lines that were already
-        there."""
+        branch -- and, per the repair-14 B run-132 correction, its
+        e.number is the engine-mapped 0x800A01AD for activation
+        failures, NOT the raw HRESULT), keeping the raw decimal +
+        hex + description lines that were already there."""
         js = self._echo_lines(self.probe, "JS")
         js_text = "\n".join(js)
         self.assertIn("var hx = e.number.toString(16);", js)
@@ -3270,6 +3294,974 @@ class TestRepair13ProbePagerWaitsForEnd(unittest.TestCase):
     def test_pager_dwell_still_five_seconds(self):
         """The page dwell itself is untouched by the wait fix."""
         self.assertIn("ping -n 6 127.0.0.1 >nul 2>&1", self.show)
+
+
+class TestRepair14CtfmonEarly(unittest.TestCase):
+    """Content-gates-repair-14 (IME worker-C): what ctfmon did BEFORE
+    loading msctf -- forensics earlier than the +0s snapshot.
+
+    Run-132 finding (briefed, verified): ctfmon is DEAD at all four
+    §10 snapshots (+0s/+5s/+10s/+20s, MSCTF-RESHOOT-FIND=0) with
+    msctf.dll / msutb.dll / MsCtfMonitor.dll / InputService.dll all
+    NOTLOADED, and exit 255 is its OWN self-exit (the R4/R7 wmic
+    watchdog never actually fired). Death itself is nailed down;
+    what is missing is WHERE it got to before it died -- and the
+    §10 snapshots start ~8s after prep.cmd starts ctfmon, so the
+    first 8 seconds are invisible.
+
+    Offline import-table facts (objdump -p, round-4 offline copies):
+    ctfmon.exe statically imports ONLY KERNEL32/msvcrt/ntdll/
+    MsCtfMonitor.dll (one function: DoMsCtfMonitor) -- NO msctf.dll,
+    NO delay-import directory. MsCtfMonitor.dll statically imports
+    MSUTB.dll and DELAY-loads MSCTF.dll; msutb.dll DELAY-loads
+    MSCTF.dll too. So msctf.dll can only appear once DoMsCtfMonitor
+    runs far enough to touch a delay-loaded msctf function, and
+    NOTLOADED at +0s does NOT mean "the loader failed" (the loader
+    only needs the four static DLLs, and exit 255 proves ctfmon's
+    own code ran).
+
+    Three instruments, coarse to fine: (a) prep.cmd records the
+    launch timestamp + PID row + TIMS-hosted check at +0s, then a
+    5-tick early loop (~1s ticks) replaces the bare 5s wait;
+    (b) a native ctfmon-watch.exe replays ctfmon startup in §19
+    (suspended launch, 50ms module polling, lifetime + exit code);
+    (c) the verifier reads the watch verdict file back for its own
+    frame. No DWM switch, no wow64base/wow64con, no SysWOW64
+    gdiplus/comdlg32 touched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.watch = (REPO / "tools" / "ctfmon-watch" / "ctfmon-watch.c").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.wf = (REPO / ".github" / "workflows" / "build.yml").read_text()
+
+    def test_prep_early_loop_five_ticks(self):
+        """Five ~1s ticks replace the bare ping -n 6 wait: each tick
+        files its own %TIME% line plus an ALIVE/DEAD boolean, so the
+        death window is bracketed to ~1s instead of one point at
+        +5s. The old bare wait must be gone from prep.cmd (its only
+        ping -n 6 was the +5s wait)."""
+        self.assertNotIn("ping -n 6 127.0.0.1 >nul 2>&1", self.prep)
+        for tick in ("1", "2", "3", "4", "5"):
+            self.assertIn(f"CTFMON-EARLY-TICK-{tick} %TIME%", self.prep)
+            self.assertIn(f"CTFMON-EARLY-ALIVE-{tick}", self.prep)
+            self.assertIn(f"CTFMON-EARLY-DEAD-{tick}", self.prep)
+        self.assertEqual(self.prep.count("ping -n 2 127.0.0.1 >nul 2>&1"), 5)
+        # The loop sits between the ctfmon start and the +5s check.
+        self.assertLess(self.prep.index("CTFMON-EARLY-START"),
+                        self.prep.index("CTFMON-EARLY-TICK-1"))
+        self.assertLess(self.prep.index("CTFMON-EARLY-TICK-5"),
+                        self.prep.index("ctfmon +5s check done"))
+
+    def test_prep_early_msctf_checks_on_ticks_1_3_5(self):
+        """The slow tasklist /m msctf check runs on ticks 1, 3 and 5
+        only -- every tick would triple the loop cost for ~2s of
+        extra granularity, and the 50ms native replay is the fine
+        instrument. Same proven boolean form as the §10 lines."""
+        for tick in ("1", "3", "5"):
+            self.assertIn(f"CTFMON-EARLY-MSCTF-{tick}", self.prep)
+            self.assertIn(f"CTFMON-EARLY-NOMSCTF-{tick}", self.prep)
+        for tick in ("2", "4"):
+            self.assertNotIn(f"CTFMON-EARLY-MSCTF-{tick}", self.prep)
+            self.assertNotIn(f"CTFMON-EARLY-NOMSCTF-{tick}", self.prep)
+        msctf_lines = [ln for ln in self.prep.splitlines()
+                       if "CTFMON-EARLY-MSCTF-" in ln or "CTFMON-EARLY-NOMSCTF-" in ln]
+        self.assertEqual(len(msctf_lines), 3)
+        for ln in msctf_lines:
+            self.assertTrue(ln.strip().startswith("tasklist /m msctf.dll 2>&1 | find /I \"ctfmon.exe\" >nul"),
+                            f"early msctf check is not the proven boolean form: {ln!r}")
+
+    def test_prep_launch_records_and_tims_hosted(self):
+        """Launch timestamp + PID row at +0s, and the
+        TextInputManagementService hosted check via tasklist /svc
+        (the proven §5 mapping). sc query is deliberately NOT used:
+        it prints nothing usable in this PE (run 111), so a sc-based
+        boolean would read NOT-RUNNING even for a running service."""
+        self.assertIn("CTFMON-EARLY-START %TIME%", self.prep)
+        self.assertIn("tasklist /svc | find /I \"TextInputManagementService\"", self.prep)
+        self.assertIn("TIMS-HOSTED %TIME%", self.prep)
+        self.assertIn("TIMS-NOT-HOSTED %TIME%", self.prep)
+        # Only the three NEW command lines (launch timestamp, PID row,
+        # TIMS check) are in scope here -- the old FIX-IME-5A/6B
+        # comment block between them and the loop mentions /FI and sc
+        # query in prose, so command lines are checked separately
+        # from comment lines.
+        block = self.prep[self.prep.index("rem content-gates-repair-14 C: ctfmon early-death"):
+                          self.prep.index("rem content-gates-repair-5 FIX-IME-5A")]
+        cmds = [ln for ln in block.splitlines()
+                if ln.strip() and not ln.strip().startswith("rem")]
+        self.assertEqual(len(cmds), 3)
+        for ln in cmds:
+            self.assertNotIn("sc query", ln)
+            self.assertNotIn("sc.exe", ln)
+            self.assertNotIn("/FI", ln)
+
+    def test_watch_source_suspended_launch_and_poll(self):
+        """The native watch launches ctfmon suspended, resumes it,
+        and polls modules + liveness on a 50ms tick with a 30s cap.
+        It watches the full static-to-delay chain (loader-time
+        statics first, msctf.dll as the key datum) and reports
+        first-seen times, lifetime and exit code -- never killing a
+        still-alive ctfmon."""
+        for token in ("CREATE_SUSPENDED", "ResumeThread",
+                      "CreateToolhelp32Snapshot", "TH32CS_SNAPMODULE",
+                      "WaitForSingleObject", "GetExitCodeProcess",
+                      "GetTickCount64"):
+            self.assertIn(token, self.watch)
+        for dll in ("KERNEL32.dll", "MsCtfMonitor.dll", "msutb.dll",
+                    "USER32.dll", "msctf.dll", "dwmapi.dll", "imm32.dll",
+                    "ole32.dll", "InputService.dll"):
+            self.assertIn(f'"{dll}"', self.watch)
+        self.assertIn("kPollMs 50", self.watch)
+        self.assertIn("kCapMs 30000", self.watch)
+        self.assertIn("CTFWATCH-SKIPPED-ALREADY-ALIVE", self.watch)
+        self.assertIn("CTFWATCH-EXIT STILL-ALIVE", self.watch)
+        self.assertIn("CTFWATCH-ENUM-FAIL", self.watch)
+        self.assertIn("CTFWATCH-MODULE %s FIRST-SEEN", self.watch)
+        self.assertIn("CTFWATCH-MODULE %s NEVER", self.watch)
+        # Exit code always 0: a dead ctfmon is data, not a failure.
+        self.assertTrue(self.watch.rstrip().endswith("return 0;\n}"),
+                        "watch main must end with return 0")
+        # Repair-13 C2051 lesson: no switch on computed values, no
+        # HRESULT_FROM_WIN32 anywhere in this file. The header comment
+        # itself mentions "switch/case" in prose, so the check runs
+        # on the code after the header comment, not the whole file.
+        code = self.watch[self.watch.index("*/") + 2:]
+        self.assertNotIn("switch", code)
+        self.assertNotIn("HRESULT_FROM_WIN32", code)
+
+    def test_probe_section_19_wiring(self):
+        """§19 sits after [END com-probe] and before [END
+        input-probe]: skip-if-alive guard, run + exit echo, ABSENT
+        line, verdict-file type-back, annotated MISSING line. The
+        run/exit/ABSENT lines stay separate (no parenthesised
+        blocks) so %errorlevel% reads the watch exe's exit code,
+        like §17's cscript pair."""
+        start = self.probe.index("[END com-probe]")
+        end = self.probe.index("[END input-probe]", start)
+        sec = self.probe[start:end]
+        self.assertIn("[BEGIN ctfmon-watch]", sec)
+        self.assertIn("[END ctfmon-watch]", sec)
+        self.assertIn("ctfmon-watch: SKIPPED-ALREADY-ALIVE", sec)
+        self.assertIn('"%WinDir%\\System32\\ctfmon-watch.exe"', sec)
+        self.assertIn("ctfmon-watch.exe exit=%errorlevel%", sec)
+        self.assertIn("ctfmon-watch.exe: ABSENT", sec)
+        self.assertIn('type "%CTFWATCH%"', sec)
+        self.assertIn("ctfmon-watch.txt: MISSING", sec)
+        self.assertIn("SKIPPED-ALREADY-ALIVE", sec.split("ctfmon-watch.txt: MISSING")[1])
+        self.assertIn('set "CTFWATCH=%WinDir%\\Temp\\ctfmon-watch.txt"', sec)
+        # §10's nominal offsets are now annotated: the prep early
+        # loop shifts SNAP-0 later, align via %TIME% stamps.
+        self.assertIn("CTFMON-EARLY-START", self.probe)
+
+    def test_build_stages_watch_exe(self):
+        """Build-MICPE.ps1 throws when the watch exe is missing
+        (same hard rule as com-probe), stages it to System32, and
+        lists it as required; build.yml compiles it with the same
+        cl.exe step shape as the COM probe."""
+        self.assertIn("tools\\ctfmon-watch\\ctfmon-watch.exe", self.build)
+        self.assertIn("ctfmon-watch.exe missing: compile tools/ctfmon-watch/ctfmon-watch.c first", self.build)
+        self.assertIn("'\\Windows\\System32\\ctfmon-watch.exe',", self.build)
+        self.assertIn("Compile ctfmon watch (repair-14 C)", self.wf)
+        self.assertIn("tools\\ctfmon-watch\\ctfmon-watch.c", self.wf)
+        self.assertIn("cl.exe /nologo /O2 /W4 /EHsc $src /link /OUT:$out", self.wf)
+        self.assertIn("ctfmon watch did not compile, build stops here", self.wf)
+
+    def test_verifier_ctfmon_watch_frame(self):
+        """The verifier types ctfmon-watch.txt back for its own
+        frame ime-ctfmon-watch.png, after the msctf-reshoot frame
+        and before `exit` (the notepad IME gate that follows). OCR
+        reads three ways: module lines, skip, or unreadable."""
+        self.assertIn('"type %WinDir%\\\\Temp\\\\ctfmon-watch.txt"', self.src)
+        self.assertIn('"ime-ctfmon-watch.png"', self.src)
+        self.assertIn('"ime_ctfmon_watch_frame"', self.src)
+        self.assertIn("CTFWATCH-MODULE", self.src)
+        self.assertIn("CTFWATCH-SKIPPED-ALREADY-ALIVE", self.src)
+        reshoot = self.src.index("ime-msctf-reshoot.png")
+        watch = self.src.index("ime-ctfmon-watch.png")
+        exit_call = self.src.index('type_text(qmp, "exit")', watch)
+        self.assertLess(reshoot, watch)
+        self.assertLess(watch, exit_call)
+
+
+class TestRepair14WordH1GdiplusShim(unittest.TestCase):
+    """Content-gates-repair-14 (worker-a, H1): oart.dll gdiplus.dll
+    forwarder shim for the Word/Excel 0xc0000135. Run 134 falsified
+    E2 (WinSxS copies landed, Extracting 273, Word/Excel/charmap
+    still 0xc0000135): no Office manifest references
+    Microsoft.Windows.GdiPlus, so SxS never redirects oart.dll's
+    plain import. H1 stages a tiny 32-bit DLL named gdiplus.dll in
+    the Office application directory (Office16, first in the
+    loader's standard search order) forwarding all 630 named exports
+    of the real GdiPlus.dll to gdiplus_sxs.dll -- the real bytes,
+    copied from the E2 WinSxS copy (x86 1.1.22621.1778, SHA256
+    pinned in Build-MICPE.ps1). The KnownDLL question is settled
+    offline in report-a-word-h1.md §2: gdiplus.dll IS a KnownDLL in
+    the base PE SYSTEM hive, but \\KnownDlls32\\gdiplus.dll cannot
+    exist at boot (no SysWOW64\\gdiplus.dll for smss to map) -- 7 of
+    the 34 KnownDLL values have no SysWOW64 file, yet the image
+    boots and runs 32-bit processes. One variable: charmap is NOT
+    touched (its app directory is SysWOW64) -- that is E3, a
+    separate round. SysWOW64 gdiplus.dll / comdlg32.dll stay banned.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.def_text = (REPO / "tools" / "gdiplus-shim" / "gdiplus.def").read_text()
+        cls.exports_text = (REPO / "tools" / "gdiplus-shim" / "gdiplus-real-exports.txt").read_text()
+        cls.shim_c = (REPO / "tools" / "gdiplus-shim" / "shim.c").read_text()
+        cls.gen = (REPO / "tools" / "gdiplus-shim" / "gen_def.py").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.workflow = (REPO / ".github" / "workflows" / "build.yml").read_text()
+        cls.wow64 = (REPO / "config" / "wow64-files.txt").read_text()
+
+    @staticmethod
+    def _forwarder_lines(text):
+        out = []
+        for ln in text.splitlines():
+            m = re.match(r"^\s+(\S+)=(\S+)\.(\S+) @(\d+)$", ln)
+            if m:
+                out.append(m.groups())
+        return out
+
+    def test_def_forwards_all_real_exports(self):
+        """The .def forwards exactly the real GdiPlus.dll's 630
+        named exports (ordinals 1..630), each to gdiplus_sxs.dll --
+        never to gdiplus.dll itself (a forwarder to the shim's own
+        module name would resolve to the already-loaded shim)."""
+        expected = []
+        for ln in self.exports_text.splitlines():
+            if not ln.strip():
+                continue
+            ordinal, name = ln.split("\t")
+            expected.append((name, "gdiplus_sxs", name, ordinal))
+        self.assertEqual(len(expected), 630)
+        self.assertEqual([o for _, _, _, o in expected],
+                         [str(i) for i in range(1, 631)])
+        fwd = self._forwarder_lines(self.def_text)
+        self.assertEqual(len(fwd), 630)
+        self.assertEqual(sorted(fwd), sorted(expected))
+        self.assertIn("LIBRARY gdiplus", self.def_text)
+        self.assertNotIn("=gdiplus.", self.def_text)
+
+    def test_exports_ground_truth_is_the_real_dll(self):
+        """The ground-truth file is the real export table: 630
+        unique Gdip* names, ordinals 1..630, and the generator
+        pins the real DLL's SHA256 (the 1.0/1.1 copies are
+        byte-identical). The checked-in .def is the generator's
+        output -- hand edits would drift from the ground truth."""
+        names = []
+        for ln in self.exports_text.splitlines():
+            if not ln.strip():
+                continue
+            ordinal, name = ln.split("\t")
+            self.assertTrue(name.startswith("Gdip"), name)
+            names.append((int(ordinal), name))
+        self.assertEqual(len(names), 630)
+        self.assertEqual(len({n for _, n in names}), 630)
+        self.assertEqual([o for o, _ in names], list(range(1, 631)))
+        self.assertIn(
+            "5aa14b6da6f6a376a8fe43aa35a9e0fe95afd2e906c321f2d88baae25307e689",
+            self.gen)
+        self.assertIn("gdiplus.def", self.gen)
+
+    def test_shim_source_is_trivial(self):
+        """The shim carries no logic: exports live in the .def,
+        shim.c is only a do-nothing DllMain so the DLL has a normal
+        entry point. No forwarding code to get wrong."""
+        self.assertIn("DllMain", self.shim_c)
+        self.assertNotIn("LoadLibrary", self.shim_c)
+        self.assertNotIn("GetProcAddress", self.shim_c)
+
+    def test_build_stages_shim_and_real_bytes(self):
+        """Build-MICPE.ps1 stages both files into Office16 right
+        after the Office integration: the compiled shim (hard fail
+        if missing), the real bytes copied from the E2 WinSxS copy
+        with a pinned SHA256, and a COFF Machine check refusing a
+        64-bit shim. The final-image block asserts both files
+        landed in the shipped boot.wim."""
+        src = self.build_src
+        self.assertIn("tools\\gdiplus-shim\\gdiplus.dll", src)
+        self.assertIn("x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.*",
+                      src)
+        self.assertIn(
+            "5aa14b6da6f6a376a8fe43aa35a9e0fe95afd2e906c321f2d88baae25307e689",
+            src)
+        self.assertIn("gdiplus_sxs.dll", src)
+        self.assertIn("0x014c", src)
+        self.assertIn("boot.wim H1 assertion failed, missing: "
+                      "\\Program Files\\Office2016\\Office16\\gdiplus.dll",
+                      src)
+        self.assertIn("boot.wim H1 assertion failed, missing: "
+                      "\\Program Files\\Office2016\\Office16\\gdiplus_sxs.dll",
+                      src)
+
+    def test_workflow_compiles_shim_x86(self):
+        """build.yml compiles the shim for x86 (vcvarsall x86, not
+        x64 -- Office is entirely PE32), with the .def, after the
+        COM probe step and before the build step, hard-failing on
+        any compile error."""
+        wf = self.workflow
+        self.assertIn("Compile GDI+ shim", wf)
+        self.assertIn("`\"$vcvars`\" x86", wf)
+        self.assertIn("/DEF:$def", wf)
+        self.assertIn("/MACHINE:X86", wf)
+        self.assertIn("cl.exe failed for", wf)
+        self.assertLess(wf.index("Compile COM probe"),
+                        wf.index("Compile GDI+ shim"))
+        self.assertLess(wf.index("Compile GDI+ shim"),
+                        wf.index("      - name: Build MICPE"))
+
+    def test_syswow64_ban_still_intact(self):
+        """H1 adds nothing to SysWOW64: the ban assertions still
+        fail the build if either bluescreen trigger lands, the
+        extraction list gains no SysWOW64 gdiplus/comdlg32 entry,
+        and the H1 staging block copies only into Office16."""
+        src = self.build_src
+        self.assertIn("FORBIDDEN file present: "
+                      "\\Windows\\SysWOW64\\gdiplus.dll", src)
+        self.assertIn("FORBIDDEN file present: "
+                      "\\Windows\\SysWOW64\\comdlg32.dll", src)
+        active = [ln.strip() for ln in self.wow64.splitlines()
+                  if ln.strip() and not ln.strip().startswith("#")]
+        self.assertNotIn("/Windows/SysWOW64/gdiplus.dll",
+                         "\n".join(active).lower())
+        self.assertNotIn("/Windows/SysWOW64/comdlg32.dll",
+                         "\n".join(active).lower())
+        start = src.index(
+            "$office16 = Join-Path $programFiles 'Office2016\\Office16'")
+        block = src[start:src.index(
+            "Log 'gdiplus shim staged:", start)]
+        self.assertNotIn("SysWOW64", block)
+
+
+class TestRepair14BComScriptGap(unittest.TestCase):
+    """Content-gates-repair-14 B (COM/script gap): run 132 proved the
+    script engines mask activation failures BOTH ways (VBScript 429,
+    JScript 0x800A01AD) while the native probe's IUnknown arm is S_OK
+    for 4/5 CLSIDs. Offline elimination (factory install.wim SOFTWARE
+    hive + PE headers + import tables, see the round report):
+    System32\\cscript.exe is PE32+ x64 and the probe invokes it from
+    64-bit cmd (no 32-bit host, no WOW64 redirection); all 5 CLSIDs
+    exist identically in Classes\\CLSID and Classes\\WOW6432Node\\CLSID
+    (both views copied by Edit-MICPEHives.ps1); both engines load and
+    run (FSO-OK in every script section) with complete import chains.
+    The remaining discriminator is the requested interface: engines
+    ask for IDispatch, the repair-13 probe asked for IUnknown. This
+    lane therefore extends the native probe with an IDispatch arm and
+    a DWM-composition arm (LanguageBar E_FAIL follow-up) and corrects
+    the probe comments that claimed JScript preserves the raw HRESULT.
+    No COM registration is touched, no DWM switch, no WOW64 file."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.c = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_idispatch_arm_present(self):
+        """The probe activates every CLSID a second time requesting
+        IID_IDispatch ({00020400-...}, hand-written literal like the
+        IUnknown one) and prints COM-PROBE-IDISPATCH lines plus a
+        COM-PROBE-IDISPATCH-SUMMARY line, to stdout and to the file."""
+        self.assertIn("0x00020400", self.c)
+        self.assertIn("kIID_IDispatch", self.c)
+        self.assertIn("CoCreateInstance(&e->clsid, NULL, e->ctx,", self.c)
+        self.assertIn("&kIID_IDispatch, (void **)&disp", self.c)
+        self.assertIn('"COM-PROBE-IDISPATCH"', self.c)
+        self.assertIn("COM-PROBE-IDISPATCH-SUMMARY ok=%d err=%d total=5", self.c)
+        self.assertIn('ReportLine(stdout, "COM-PROBE-IDISPATCH", e, hrDisp);', self.c)
+        self.assertIn('ReportLine(f, "COM-PROBE-IDISPATCH", e, hrDisp);', self.c)
+
+    def test_iunknown_arm_unchanged(self):
+        """The repair-13 IUnknown arm is untouched: same 5 entries in
+        the same order (TIP last, CLSCTX_LOCAL_SERVER; the other four
+        CLSCTX_INPROC_SERVER), same COM-PROBE-SUMMARY format the D
+        lane parses, exit code still always 0."""
+        self.assertIn("&kIID_IUnknown, (void **)&unk", self.c)
+        self.assertIn('printf("COM-PROBE-SUMMARY ok=%d err=%d total=5\\n", ok, err);', self.c)
+        # Initializer lines only (the ProbeEntry struct comment also
+        # names both constants, so a raw substring count would be 5/2).
+        stripped = [ln.strip() for ln in self.c.splitlines()]
+        self.assertEqual(stripped.count("CLSCTX_INPROC_SERVER"), 4)
+        self.assertEqual(stripped.count("CLSCTX_LOCAL_SERVER"), 1)
+        self.assertLess(self.c.index('"LanguageBar"'), self.c.index('"TIP-ChsIME"'))
+        self.assertIn("return 0;", self.c)
+
+    def test_efail_named(self):
+        """Run 132's LanguageBar line printed UNKNOWN for 0x80004005;
+        HrName now maps E_FAIL so the next run names it. The mapping
+        stays a plain if (repair-13 C2051 lesson: no switch/case on
+        HRESULT_FROM_WIN32 expressions, and E_FAIL needs no macro)."""
+        self.assertIn('if (hr == E_FAIL)', self.c)
+        self.assertIn('return "E_FAIL";', self.c)
+        self.assertNotIn("case E_FAIL", self.c)
+
+    def test_dwm_arm_present(self):
+        """LanguageBar follow-up: the probe reports DWM composition
+        state at probe time via a dynamically loaded
+        DwmIsCompositionEnabled (no dwmapi.lib link dependency, so a
+        missing dwmapi.dll is data, not a link failure)."""
+        self.assertIn("DwmIsCompositionEnabled", self.c)
+        self.assertIn('"COM-PROBE-DWM', self.c)
+        self.assertIn('LoadLibraryA("dwmapi.dll")', self.c)
+        # No dwmapi.lib link: the only link pragma stays ole32.lib,
+        # and the DWM comment says so in words (hence the word-level
+        # check below, not a bare substring ban).
+        self.assertEqual(self.c.count("#pragma comment(lib"), 1)
+        self.assertIn('#pragma comment(lib, "ole32.lib")', self.c)
+        self.assertNotIn('comment(lib, "dwmapi.lib")', self.c)
+        self.assertIn("composition=%d hr=0x%08X", self.c)
+
+    def test_script_masking_comments_corrected(self):
+        """No probe comment may still claim a script engine preserves
+        the raw HRESULT for activation failures (run 132 disproved
+        it); the §18 comment describes the two new arms, and the
+        §16/§17 comments point at §18 for the raw code."""
+        for stale in ("e.number IS the raw HRESULT",
+                      "JScript preserves the raw HRESULT",
+                      "JScript raw HRESULT",
+                      "raw HRESULT is §16's hex",
+                      "read the raw code from §16's"):
+            self.assertNotIn(stale, self.probe)
+        # The corrected wording states the negation explicitly.
+        self.assertIn("no script host preserves the raw HRESULT", self.probe)
+        self.assertIn("repair-14 B", self.probe)
+        sec18 = self.probe[self.probe.index("[BEGIN com-probe]"):]
+        self.assertIn("COM-PROBE-IDISPATCH", sec18)
+        self.assertIn("DwmIsCompositionEnabled", sec18)
+
+    def test_activexobject_count_unchanged(self):
+        """No new script activation was added (the repair-13 E pin):
+        the ActiveXObject surface stays at 11 -- the IDispatch
+        question is answered by the native probe, not by a 12th
+        script call."""
+        self.assertEqual(self.probe.count("ActiveXObject"), 11)
+
+    def test_probe_wiring_intact(self):
+        """Section markers and the §18 exe guards are untouched, so
+        the D lane's parser and the probe pager keep working."""
+        for marker in ("[BEGIN ime-com-activation]", "[END ime-com-activation]",
+                       "[BEGIN ime-tip-vbs]", "[BEGIN com-probe]", "[END com-probe]"):
+            self.assertIn(marker, self.probe)
+        self.assertIn('if exist "%WinDir%\\System32\\com-probe.exe" "%WinDir%\\System32\\com-probe.exe" >> "%LOG%" 2>&1',
+                      self.probe)
+
+
+class TestRepair14AudioDownstream(unittest.TestCase):
+    """Content-gates-repair-14 D (audio, downstream of activation):
+    run 132 proved MMDeviceEnumerator activates (S_OK) while sndvol
+    still exits at once and audiodg never spawns, so the breakpoint
+    moved past activation. com-probe.exe gains a second phase that
+    walks the real stream path natively -- enumerator -> default
+    endpoint -> Activate IAudioClient -> GetMixFormat -> Initialize
+    -> Start -- one AUD-CLIENT line per step with the raw HRESULT,
+    plus a Toolhelp audiodg census before the first call, after Start
+    and after Stop. The verdict lives in those lines; the exit code
+    stays 0 throughout (a failed step is data, not a process failure).
+
+    Guards in this class:
+    - the three audio IIDs are the verified literals (the enumerator
+      IID ends in ...17E6, NOT the oft-misremembered ...BEB9 -- three
+      shipped codebases agree: FreeRDP win_wasapi.c + wf_wasapi.c,
+      SDL's WASAPI backend, AutoIt WASAPI tag lists);
+    - the AUDCLNT_E_* decode values are the verified hex (one
+      windows-sys 0.59.0 constant page per code, generated from
+      Microsoft's own metadata);
+    - the vtable method orders are the audioclient.h / mmdeviceapi.h
+      orders (AutoIt tag lists state them in declaration order);
+    - the audio phase runs before the TIP entry (the only
+      CLSCTX_LOCAL_SERVER one), so a TIP stall cannot delay it;
+    - no SDK audio headers are introduced, and the C2051 rule from
+      repair-13 still holds (HRESULT_FROM_WIN32() never appears as
+      a switch case label)."""
+
+    # IID -> (Data1, Data2, Data3, Data4 bytes), as written in the
+    # hand-written GUID literals in com-probe.c.
+    EXPECTED_IIDS = {
+        "kIID_IMMDeviceEnumerator": (
+            0xA95664D2, 0x9614, 0x4F35,
+            (0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6)),
+        "kIID_IMMDevice": (
+            0xD666063F, 0x1587, 0x4E43,
+            (0x81, 0xF1, 0xB9, 0x48, 0xE8, 0x07, 0x36, 0x3F)),
+        "kIID_IAudioClient": (
+            0x1CB9AD4C, 0xDBFA, 0x4C32,
+            (0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2)),
+    }
+
+    # name -> verified hex (windows-sys 0.59.0 constant pages).
+    AUDCLNT_E = {
+        "AUDCLNT_E_NOT_INITIALIZED": "0x88890001",
+        "AUDCLNT_E_ALREADY_INITIALIZED": "0x88890002",
+        "AUDCLNT_E_WRONG_ENDPOINT_TYPE": "0x88890003",
+        "AUDCLNT_E_DEVICE_INVALIDATED": "0x88890004",
+        "AUDCLNT_E_NOT_STOPPED": "0x88890005",
+        "AUDCLNT_E_UNSUPPORTED_FORMAT": "0x88890008",
+        "AUDCLNT_E_DEVICE_IN_USE": "0x8889000A",
+        "AUDCLNT_E_ENDPOINT_CREATE_FAILED": "0x8889000F",
+        "AUDCLNT_E_SERVICE_NOT_RUNNING": "0x88890010",
+    }
+
+    AUDIO_STEPS = ["ENUMERATOR", "DEFAULT-ENDPOINT", "ACTIVATE",
+                   "MIX-FORMAT", "INITIALIZE", "START", "STOP"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.c = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.build_yml = (REPO / ".github" / "workflows" / "build.yml").read_text()
+
+    @staticmethod
+    def _guid_literal(src, name):
+        m = re.search(
+            r"static const GUID " + re.escape(name) + r" = \{\s*"
+            r"0x([0-9A-Fa-f]+), 0x([0-9A-Fa-f]+), 0x([0-9A-Fa-f]+),\s*"
+            r"\{((?:\s*0x[0-9A-Fa-f]+,?)+)\s*\}\s*\};",
+            src)
+        assert m is not None, f"GUID literal {name} not found"
+        d4 = tuple(int(x, 16) for x in re.findall(r"0x([0-9A-Fa-f]+)", m.group(4)))
+        return (int(m.group(1), 16), int(m.group(2), 16),
+                int(m.group(3), 16), d4)
+
+    def test_audio_iids_are_the_verified_literals(self):
+        """All three audio IIDs match the verified values byte for
+        byte; in particular the enumerator IID ends in ...17E6."""
+        for name, expected in self.EXPECTED_IIDS.items():
+            with self.subTest(iid=name):
+                self.assertEqual(self._guid_literal(self.c, name), expected)
+
+    def test_enumerator_iid_is_not_the_misremembered_beb9(self):
+        """...BEB9 is the value a careless copy from memory produces;
+        no GUID string in the probe source may end in it (the header
+        comment names it only as the warned-against wrong value)."""
+        self.assertNotIn("DE8DB636BEB9", self.c)
+        self.assertNotIn("0xBE, 0xB9", self.c)
+
+    def test_audclnt_e_decode_values_are_verified(self):
+        """Each AUDCLNT_E_* name maps to its verified hex literal in
+        HrName(); no code is decoded from an unverified value."""
+        for name, hx in self.AUDCLNT_E.items():
+            with self.subTest(code=name):
+                self.assertIn(
+                    f'if (hr == (HRESULT){hx})       return "{name}";',
+                    self.c)
+
+    def test_hrname_covers_e_fail_and_error_not_found(self):
+        """Run 132 printed LanguageBar 0x80004005 as UNKNOWN because
+        E_FAIL was missing from the table; GetDefaultAudioEndpoint
+        with no default device reports ERROR_NOT_FOUND (0x80070490)
+        via HRESULT_FROM_WIN32, so both belong in the table now."""
+        self.assertIn('if (hr == E_FAIL)', self.c)
+        self.assertIn('HRESULT_FROM_WIN32(ERROR_NOT_FOUND)', self.c)
+
+    def test_no_sdk_audio_headers(self):
+        """The probe keeps building on windows.h + objbase.h +
+        tlhelp32.h only: no mmdeviceapi.h, no audioclient.h, no TIP
+        headers (repair-13 B rule, unchanged). The header names may
+        appear in comments (naming what is NOT included); the check
+        is on #include lines."""
+        self.assertNotIn("#include <mmdeviceapi.h>", self.c)
+        self.assertNotIn("#include <audioclient.h>", self.c)
+        includes = re.findall(r'#include <([^>]+)>', self.c)
+        self.assertEqual(includes, ["windows.h", "objbase.h",
+                                    "initguid.h", "tlhelp32.h",
+                                    "stdio.h"])
+
+    def test_no_switch_case_on_hresult_from_win32(self):
+        """C2051 regression guard (repair-13): HRESULT_FROM_WIN32()
+        expands to a conditional expression, so it can never be a
+        switch case label -- it appears only inside if() lines, and
+        there is no switch statement at all in the file (the word
+        'switch' survives only inside the repair-13 comment that
+        states this rule)."""
+        self.assertNotIn("case HRESULT_FROM_WIN32", self.c)
+        self.assertIsNone(re.search(r"(?m)^\s*switch\s*\(", self.c))
+
+    def test_audio_steps_in_order_and_all_reported(self):
+        """The EmitAudio calls in RunAudioClientProbe follow the real
+        stream path in order, and every step reports its HRESULT."""
+        body = self.c[self.c.index("static void RunAudioClientProbe"):]
+        steps = re.findall(r'EmitAudio\(f, "([A-Z-]+)", hr\)', body)
+        self.assertEqual(steps, self.AUDIO_STEPS)
+
+    def test_audiodg_census_before_after_start_after_stop(self):
+        """The census runs before the first audio call (baseline --
+        absent there is normal, audiodg is demand-started), after
+        Start (the decisive observation), and after Stop; a Sleep
+        separates Start from its census so the spawn has time."""
+        body = self.c[self.c.index("static void RunAudioClientProbe"):]
+        self.assertLess(body.index('EmitAudiodg(f, "BEFORE")'),
+                        body.index("CoCreateInstance(&kEntries[0]"))
+        self.assertLess(body.index('EmitAudio(f, "START", hr)'),
+                        body.index("Sleep(2000)"))
+        self.assertLess(body.index("Sleep(2000)"),
+                        body.index('EmitAudiodg(f, "AFTER-START")'))
+        self.assertLess(body.index('EmitAudio(f, "STOP", hr)'),
+                        body.index('EmitAudiodg(f, "AFTER-STOP")'))
+
+    def test_audio_phase_runs_before_the_tip_entry(self):
+        """The audio path is invoked inside the CLSID loop exactly
+        when the loop reaches the only CLSCTX_LOCAL_SERVER entry
+        (the TIP), i.e. after the four in-proc probes and before any
+        out-of-proc activation can stall."""
+        loop = self.c[self.c.index("for (i = 0; i < sizeof(kEntries)"):]
+        self.assertLess(loop.index("RunAudioClientProbe(f);"),
+                        loop.index("CoCreateInstance(&e->clsid"))
+        self.assertIn("if (e->ctx == CLSCTX_LOCAL_SERVER)", loop)
+
+    def test_audio_vtable_orders(self):
+        """The IAudioClient vtable lists Initialize first after the
+        three IUnknown slots and GetService last;
+        IMMDeviceEnumerator lists GetDefaultAudioEndpoint second;
+        IMMDevice lists Activate first after IUnknown -- a shifted
+        slot would call the wrong method with no compile error."""
+        ia = self.c[self.c.index("struct IAudioClientVtbl {"):
+                    self.c.index("};", self.c.index("struct IAudioClientVtbl {"))]
+        methods = re.findall(r"\*(\w+)\)\(IAudioClient", ia)
+        self.assertEqual(methods[3], "Initialize")
+        self.assertEqual(methods[-1], "GetService")
+        self.assertEqual(methods, ["QueryInterface", "AddRef", "Release",
+                                   "Initialize", "GetBufferSize",
+                                   "GetStreamLatency", "GetCurrentPadding",
+                                   "IsFormatSupported", "GetMixFormat",
+                                   "GetDevicePeriod", "Start", "Stop",
+                                   "Reset", "SetEventHandle", "GetService"])
+        ie = self.c[self.c.index("struct IMMDeviceEnumeratorVtbl {"):
+                    self.c.index("};", self.c.index("struct IMMDeviceEnumeratorVtbl {"))]
+        self.assertEqual(
+            re.findall(r"\*(\w+)\)\(IMMDeviceEnumerator", ie),
+            ["QueryInterface", "AddRef", "Release",
+             "EnumAudioEndpoints", "GetDefaultAudioEndpoint", "GetDevice",
+             "RegisterEndpointNotificationCallback",
+             "UnregisterEndpointNotificationCallback"])
+        im = self.c[self.c.index("struct IMMDeviceVtbl {"):
+                    self.c.index("};", self.c.index("struct IMMDeviceVtbl {"))]
+        self.assertEqual(
+            re.findall(r"\*(\w+)\)\(IMMDevice", im),
+            ["QueryInterface", "AddRef", "Release", "Activate",
+             "OpenPropertyStore", "GetId", "GetState"])
+
+    def test_input_probe_section_18_names_the_audio_lines(self):
+        """§18's header text registers the AUD-CLIENT / AUDIODG lines
+        as this round's verdict, and the section still runs the same
+        single com-probe.exe (no new section, no new wiring)."""
+        self.assertIn("AUD-CLIENT", self.probe)
+        self.assertIn("AUDIODG-BEFORE", self.probe)
+        self.assertIn("AUDIODG-AFTER-START", self.probe)
+        run_lines = [ln for ln in self.probe.splitlines()
+                     if "com-probe.exe\" >> " in ln]
+        self.assertEqual(len(run_lines), 1)
+
+    def test_no_new_compile_step(self):
+        """The same build.yml step compiles the same file -- the
+        audio phase needs no new CI wiring, no new staging, no new
+        link library (tlhelp32 + CoTaskMemFree are kernel32/ole32)."""
+        self.assertEqual(self.build_yml.count("Compile COM probe"), 1)
+        self.assertIn("tools\\com-probe\\com-probe.c", self.build_yml)
+
+
+class TestRepair14Run132FalseAccept(unittest.TestCase):
+    """Content-gates-repair-14 (validator worker-E): run 132 BIOS
+    double-click false accept. Real frames, copied verbatim from
+    micpe-builder-bisect/content-gates-repair-13/run132/
+    qemu-verify-bios-134/bios/ (the run-132 artifact set; the
+    reshoot frame thispc-dblclick-forced-2.png is NOT copied -- it
+    scored the identical 62.83 and adds nothing over the initial
+    frame):
+
+    - desktop-clean.png: the "clean" reference, OCR-read as
+      PROBE-PAGE 77/98 (contaminated).
+    - desktop-settled.png: the pre-probe reference, PROBE-PAGE 22/98.
+    - thispc-dblclick-forced.png: the double-click frame -- a pure
+      desktop, icon selected, no window ever opened.
+    - start-win.png: the open Start menu.
+    - explorer-win-e.png: a real Explorer window (positive control:
+      Win+E genuinely worked on this BIOS attempt).
+
+    Log evidence (full-134.log): the close wait before interactions
+    returned 0/2 at 12:26:53 and the code re-shot the reference
+    anyway ("clean desktop reference re-shot ... diff vs pre-probe
+    reference=2.47" -- both references show the pager); the
+    double-click then accepted twice at diff 62.82/62.83.
+    """
+
+    FIX132 = REPO / "tests" / "fixtures" / "run132-bios-thispc"
+
+    def test_run132_dirty_reference_false_accepts_noop_double_click(self):
+        """Reproduces the run-132 bug with the real frames: against
+        the pager-covered reference the no-op double-click scores as
+        a file window, twice over (initial and re-shoot both
+        62.83 in the run summary)."""
+        d_desktop, d_start, ok = qemu_verify.explorer_score(
+            self.FIX132 / "desktop-clean.png", self.FIX132 / "start-win.png",
+            self.FIX132 / "thispc-dblclick-forced.png")
+        self.assertTrue(ok, f"expected false-accept, got diff_desktop={d_desktop}")
+        self.assertAlmostEqual(d_desktop, 62.83, delta=1.0)
+
+    def test_run132_clean_desktop_rejects_noop_and_keeps_real_window(self):
+        """Control: against a genuinely clean desktop (the
+        double-click frame itself -- a pure desktop) the same frame
+        scores ~0 and is rejected, while the real Win+E window is
+        still accepted."""
+        d_desktop, _, ok = qemu_verify.explorer_score(
+            self.FIX132 / "thispc-dblclick-forced.png",
+            self.FIX132 / "start-win.png",
+            self.FIX132 / "thispc-dblclick-forced.png")
+        self.assertFalse(ok, f"expected reject, got diff_desktop={d_desktop}")
+        self.assertAlmostEqual(d_desktop, 0.0, delta=1.0)
+        _, _, ok_real = qemu_verify.explorer_score(
+            self.FIX132 / "thispc-dblclick-forced.png",
+            self.FIX132 / "start-win.png",
+            self.FIX132 / "explorer-win-e.png")
+        self.assertTrue(ok_real, "real Win+E window must still accept")
+
+    def test_frame_has_probe_text_on_run132_frames(self):
+        """The detector behind the fix, on real OCR: the run-132
+        reference reads PROBE-PAGE 77/98, the double-click frame
+        reads no probe text, and the run-118 clean reference
+        reads none either."""
+        self.assertTrue(
+            qemu_verify.frame_has_probe_text(self.FIX132 / "desktop-clean.png"))
+        self.assertFalse(
+            qemu_verify.frame_has_probe_text(self.FIX132 / "thispc-dblclick-forced.png"))
+        self.assertFalse(
+            qemu_verify.frame_has_probe_text(FIX / "desktop-clean.png"))
+
+    def test_dblclick_confirmed_fails_closed_on_untrusted_reference(self):
+        """The re-shoot alone cannot save run 132 (both frames
+        accepted against the dirty reference), so an untrusted
+        reference vetoes the verdict outright -- initial and
+        re-shoot agreeing True still ends False. The default
+        (trusted) keeps the old two-argument meaning."""
+        self.assertFalse(qemu_verify.dblclick_confirmed(True, True, reference_trusted=False))
+        self.assertFalse(qemu_verify.dblclick_confirmed(False, True, reference_trusted=False))
+        self.assertTrue(qemu_verify.dblclick_confirmed(True, True, reference_trusted=True))
+        self.assertFalse(qemu_verify.dblclick_confirmed(True, False, reference_trusted=True))
+        self.assertTrue(qemu_verify.dblclick_confirmed(True, True))
+
+    def test_refresh_retries_contaminated_reference(self):
+        """Run-132 replay: the first re-shoot is the contaminated
+        reference (PROBE-PAGE 77/98), the close wait reports the
+        pager still open (0/2), the retry re-shoot is the clean
+        desktop -- the refresh returns the retry path, trusted.
+        Sleep is stubbed; the close wait is stubbed (its timing is
+        covered by its own tests)."""
+        from unittest import mock
+
+        qmp = _SequenceQmp([self.FIX132 / "desktop-clean.png",
+                            self.FIX132 / "thispc-dblclick-forced.png",
+                            self.FIX132 / "thispc-dblclick-forced.png"])
+        with tempfile.TemporaryDirectory(prefix="refresh-132-") as tmp:
+            tmp = Path(tmp)
+            with mock.patch.object(qemu_verify.time, "sleep", lambda s: None), \
+                    mock.patch.object(qemu_verify, "_wait_probe_console_closed",
+                                      return_value=0):
+                new_ref, trusted = qemu_verify.refresh_clean_desktop_reference(
+                    qmp, tmp / "bios", self.FIX132 / "desktop-settled.png")
+            self.assertEqual(new_ref, tmp / "bios" / "desktop-clean-retry.png")
+            self.assertTrue(trusted)
+
+    def test_refresh_returns_untrusted_when_pager_never_closes(self):
+        """When the pager never closes (every re-shoot still shows
+        the console), the refresh reports untrusted instead of
+        handing back a dirty reference as clean -- the double-click
+        verdict then fails closed, never false-accepts."""
+        from unittest import mock
+
+        qmp = _SequenceQmp([self.FIX132 / "desktop-clean.png"])
+        with tempfile.TemporaryDirectory(prefix="refresh-132-") as tmp:
+            tmp = Path(tmp)
+            with mock.patch.object(qemu_verify.time, "sleep", lambda s: None), \
+                    mock.patch.object(qemu_verify, "_wait_probe_console_closed",
+                                      return_value=0):
+                new_ref, trusted = qemu_verify.refresh_clean_desktop_reference(
+                    qmp, tmp / "bios", self.FIX132 / "desktop-settled.png")
+            self.assertEqual(new_ref, tmp / "bios" / "desktop-clean-retry.png")
+            self.assertFalse(trusted)
+
+    def test_prepare_precheck_ignores_untrusted_reference(self):
+        """With an untrusted reference the precheck's diff < 2
+        fallback is disabled: the wait reports 0/2 and the fresh
+        frame IS the clean desktop, but against a dirty reference
+        that proves nothing -- so the helper reports dirty WITHOUT
+        Alt+F4 (there may be no covering window at all; Alt+F4 on
+        a bare desktop could close the shell)."""
+        import time
+        from unittest import mock
+
+        qmp = _RecordingQmp(self.FIX132 / "thispc-dblclick-forced.png")
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(qemu_verify.time, "sleep", lambda s: None), \
+                    mock.patch.object(qemu_verify, "_wait_probe_console_closed",
+                                      return_value=0):
+                clean, closed = qemu_verify.prepare_desktop_for_double_click(
+                    qmp, Path(d), self.FIX132 / "desktop-clean.png",
+                    deadline=time.time() + 3600, reference_trusted=False)
+        self.assertFalse(clean)
+        self.assertFalse(closed)
+        self.assertEqual(qmp.key_combos, [])
+
+    def test_doubleclick_verdict_wired_to_trust_flag(self):
+        """Source-level wiring: the forced double-click passes the
+        trust flag into the precheck and the confirmation, records
+        it in the result (both the success and the exception path),
+        and the explorer fallback double-click discards its accept
+        on an untrusted reference."""
+        src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        self.assertIn(
+            "desktop_png, desktop_reference_trusted = refresh_clean_desktop_reference(",
+            src)
+        self.assertIn("reference_trusted=desktop_reference_trusted", src)
+        self.assertIn('"reference_trusted": desktop_reference_trusted', src)
+        self.assertIn("if ok and not desktop_reference_trusted:", src)
+        self.assertIn("explorer This PC double-click accept DISCARDED", src)
+        self.assertIn("this-pc double-click re-shoot accept DISCARDED", src)
+
+
+class _SequenceQmp:
+    """QMP stand-in serving a canned frame per screendump call, in
+    order; the last frame repeats (a still-paging console keeps
+    showing the same page, a closed desktop keeps showing the same
+    desktop)."""
+
+    def __init__(self, frames):
+        self.frames = list(frames)
+        self.calls = 0
+
+    def screendump(self, png_path):
+        idx = min(self.calls, len(self.frames) - 1)
+        self.calls += 1
+        frame = self.frames[idx]
+        if frame is None:
+            return None
+        png_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(frame, png_path)
+        return png_path
+
+
+class TestRepair14ProbeCapture(unittest.TestCase):
+    """Content-gates-repair-14 (validator worker-E): the probe-page
+    capture loop drops the first 23 pages (run 132 UEFI: first
+    captured page 24/99, 70 distinct pages of 99). Trigger point,
+    proved on the run-132 log + frames: the pager starts paging
+    the moment [END input-probe] appears in the guest log, ~80s
+    before the shell paints the desktop (BIOS frame-016, the first
+    desktop candidate, already shows PROBE-PAGE 16/98), while the
+    capture loop only started after two desktop polls + 15s settle
+    (~35s more). Two unsynchronised clocks, no handshake. The fix
+    is two-sided: the guest pager waits for the shell process
+    before paging, and the host captures from the boot loop (which
+    is already running before the pager starts)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.show = (REPO / "config" / "input-probe-show.cmd").read_text()
+
+    def test_probe_page_number_parsing(self):
+        self.assertEqual(qemu_verify.probe_page_number("=== PROBE-PAGE 36/74 ==="), 36)
+        self.assertEqual(qemu_verify.probe_page_number("PROBE-PAGE 99/99"), 99)
+        self.assertIsNone(qemu_verify.probe_page_number("no header here"))
+        self.assertIsNone(qemu_verify.probe_page_number(""))
+        self.assertIsNone(qemu_verify.probe_page_number(None))
+
+    def test_record_probe_page_dedupes_by_number(self):
+        """Same page twice -> second dropped; different pages kept;
+        PROBE-END kept once (its 15s hold is shot several times);
+        PROBE text with no readable number is always kept (the old
+        behaviour -- a mangled header must not lose a page); text
+        with no probe marker is never recorded."""
+        pages, seen = [], set()
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "p36a.png", "=== PROBE-PAGE 36/74 ===\ntext"))
+        self.assertFalse(qemu_verify.record_probe_page(
+            pages, seen, "p36b.png", "=== PROBE-PAGE 36/74 ===\ntext again"))
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "p37.png", "=== PROBE-PAGE 37/74 ===\ntext"))
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "end1.png", "=== PROBE-END ===\ntext"))
+        self.assertFalse(qemu_verify.record_probe_page(
+            pages, seen, "end2.png", "=== PROBE-END ===\ntext"))
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "mangled1.png", "PROBE-PAGE ??/74\ntext"))
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "mangled2.png", "PROBE-PAGE ??/74\nother text"))
+        self.assertFalse(qemu_verify.record_probe_page(
+            pages, seen, "boot.png", "some boot text, no probe here"))
+        self.assertEqual(len(pages), 5)
+        self.assertEqual([p["file"] for p in pages],
+                         ["p36a.png", "p37.png", "end1.png",
+                          "mangled1.png", "mangled2.png"])
+
+    def test_record_probe_page_collapses_run131_duplicates(self):
+        """The real run-131 probe-pages.txt holds 67 PROBE-PAGE
+        mentions for 38 distinct pages (36-74): feeding every
+        mention through the recorder must yield exactly the 38
+        distinct pages, not 67 shots."""
+        text = (REPO / "tests" / "fixtures" / "run131-probe-pages.txt").read_text()
+        mentions = re.findall(r"PROBE-PAGE\s+\d+\s*/\s*\d+", text)
+        distinct = {qemu_verify.probe_page_number(m) for m in mentions}
+        pages, seen = [], set()
+        for m in mentions:
+            qemu_verify.record_probe_page(pages, seen, "shot.png", m)
+        self.assertEqual(len(pages), len(distinct))
+        self.assertEqual(len(pages), 38)
+        self.assertLess(len(pages), len(mentions))
+
+    def test_boot_loop_captures_probe_pages(self):
+        """Source-level wiring: the boot loop OCRs each frame for
+        PROBE text, records it through the deduping recorder, and
+        switches from the 15s boot poll to a ~3s poll once the pager
+        is seen (under the 5s dwell, so no later page is skipped)."""
+        self.assertIn("record_probe_page(probe_pages, seen_probe_pages,", self.src)
+        self.assertIn("probe pager first seen in boot frame", self.src)
+        self.assertIn("time.sleep(2 if probe_seen else 15)", self.src)
+
+    def test_probe_loop_dedupes_instead_of_appending(self):
+        """The post-settle probe loop continues the boot loop's
+        list through the same recorder -- no raw append remains in
+        the loop body (a raw append is what recorded the same page
+        twice at ~3s cadence vs the 5s dwell)."""
+        loop = self.src[self.src.index("probe_deadline = min"):
+                        # End anchor is the post-settle loop's own log
+                        # line (ending pages"): the BIOS branch added
+                        # a second "probe pages OCRed" line BEFORE
+                        # this one ("... pages (boot loop only)"), and
+                        # the bare string would slice empty.
+                        self.src.index('probe pages OCRed: {len(probe_pages)} pages")')]
+        self.assertIn("record_probe_page(", loop)
+        self.assertNotIn("probe_pages.append(", loop)
+        self.assertIn("time.sleep(2)", loop)
+
+    def test_bios_job_writes_boot_loop_pages(self):
+        """The BIOS-only job still skips the long probe loop, but
+        the boot loop's free early pages are written out instead of
+        dropped (a BIOS-only job previously produced zero probe
+        pages at all)."""
+        self.assertIn("probe pages OCRed: {len(probe_pages)} pages (boot loop only)", self.src)
+        self.assertIn('if probe_pages and not summary.get("probe_pages_captured"):',
+                      self.src)
+
+    def test_pager_waits_for_shell_before_paging(self):
+        """Guest-side half: show.cmd waits for the MICPE-Shell.exe
+        process before paging (the shell starting means the desktop
+        is imminent), polling with tasklist + find.exe (findstr.exe
+        is absent in this PE), capped so a missing shell still pages
+        instead of blocking the attempt -- and the paging itself
+        still starts only after that wait."""
+        show = self.show
+        self.assertIn('tasklist 2>nul | find /I "MICPE-Shell.exe"', show)
+        self.assertIn(":wait_shell", show)
+        self.assertIn(":shell_ready", show)
+        self.assertIn("GEQ 240", show)
+        self.assertLess(show.index(":shell_ready"), show.index("set LINES=0"))
+        # The probe-end wait and the 5s dwell are untouched.
+        self.assertIn('find "[END input-probe]"', show)
+        self.assertIn("GEQ 300", show)
+        self.assertIn("ping -n 6 127.0.0.1 >nul 2>&1", show)
 
 
 if __name__ == "__main__":

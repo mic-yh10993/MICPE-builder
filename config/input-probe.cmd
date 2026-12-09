@@ -41,13 +41,32 @@ rem filters came back blank in run 108 and the raw output is needed to tell
 rem "sc.exe absent" from "SCM has no such service".
 rem content-gates-repair-12 D: §10 snapshots gain a post-start trace
 rem (tasklist /m LOADED/NOTLOADED booleans + wmic parentage per
-rem snapshot); §17 is the VBScript TIP cross-check. §16 JScript stays
-rem the raw-HRESULT source: VBScript reports a failed CreateObject
-rem as 429, not the HRESULT (same masking §15 proved for audio).
+rem snapshot); §17 is the VBScript TIP cross-check. §16 JScript was
+rem believed to be the raw-HRESULT source (repair-14 B, run 132: it
+rem is NOT -- JScript maps every activation failure to 0x800A01AD);
+rem VBScript reports a failed CreateObject as 429, not the HRESULT.
 rem content-gates-repair-13 B: §18 is the native COM probe
 rem (com-probe.exe): CoCreateInstance from native code, raw HRESULT per
 rem CLSID -- §16/§17 stay as the script-engine cross-checks, §18 is the
 rem authoritative source now that run 131 proved the engines mask the code.
+rem content-gates-repair-14 C: §19 is the native ctfmon watch replay
+rem (ctfmon-watch.exe): it re-launches ctfmon suspended, resumes it, and
+rem polls its module list every 50ms, so a msctf.dll that loads only
+rem transiently before the process dies is still recorded with its
+rem first-seen time. §10's snapshots start ~8s after prep.cmd starts
+rem ctfmon (later still since repair-14 C's prep early loop precedes
+rem them -- align via %TIME% stamps, not the SNAP labels); §19 is the
+rem instrument for the first 8 seconds.
+rem content-gates-repair-14 D: §18 also runs the audio-client path
+rem (com-probe.exe, after the four in-proc CLSIDs, before the TIP):
+rem enumerator -> default endpoint -> Activate IAudioClient ->
+rem GetMixFormat -> Initialize -> Start, one AUD-CLIENT line per step
+rem with the raw HRESULT, plus an audiodg census (Toolhelp) before the
+rem first call, after Start and after Stop. Run 132 proved activation
+rem S_OK while sndvol still exits at once and audiodg never spawns, so
+rem the breakpoint is downstream of activation and this is the test
+rem that names it; the §18 stdout/file type-back below carries the
+rem AUD-CLIENT and AUDIODG lines with no new wiring.
 setlocal
 set "LOG=%WinDir%\Temp\input-probe.log"
 set "CS=HKLM\SYSTEM\CurrentControlSet"
@@ -241,7 +260,12 @@ rem ctfmon): SNAP-0 ~ctfmon+8s, SNAP-5 ~+13s, SNAP-10 ~+18s,
 rem SNAP-20 ~+28s; prep.cmd's +35s check brackets the far end. The
 rem questions each snapshot answers: is ctfmon still listed, did
 rem ChsIME.exe ever appear (TIP load attempt), and what else
-rem started/stopped between snapshots. RE-QUALIFICATION (diag §2.5):
+rem started/stopped between snapshots. NOTE (repair-14 C): these
+rem offsets are probe-relative AND pre-date the prep.cmd early loop,
+rem which now sits between the ctfmon start and this section -- SNAP-0
+rem lands later than the old ~+8s by the loop's real span. Align with
+rem the %TIME% stamps (prep's CTFMON-EARLY-START vs the snapshot
+rem headers below), not with these nominal offsets. RE-QUALIFICATION (diag §2.5):
 rem ChsIME exit 0 is no longer read as a fault -- a LocalServer TIP
 rem with no activation request arriving exits 0 cleanly, which may be
 rem NORMAL. The ChsIME find lines below are therefore only an
@@ -515,8 +539,13 @@ rem lists unregistered class AND missing/broken DLL as causes of the
 rem SAME 429, so 429 cannot distinguish them. In the CREATE-ENUM-ERR
 rem branch the expected hex is therefore "1AD" and the name reads
 rem VBSCRIPT-429-CREATE-FAILED: the raw HRESULT is NOT recoverable
-rem from VBScript there, and the authoritative discriminator is the
-rem section 15 segment C JScript (e.number IS the raw HRESULT). The
+rem from VBScript there, and the authoritative discriminator is
+rem section 18 (com-probe.exe, native CoCreateInstance). CORRECTION
+rem (repair-14 B, run 132): section 15 segment C JScript does NOT
+rem preserve the raw HRESULT either -- it maps every activation
+rem failure to the uniform engine code 0x800A01AD (-2146827859),
+rem even for CLSIDs the native probe activates S_OK. No script hex
+rem line names the COM HRESULT. The
 rem decode CAN fire in the other three ERR branches: a method call on
 rem an already-created object (EnumAudioEndpoints, GetId,
 rem GetDefaultAudioEndpoint) reports its real COM HRESULT in
@@ -658,9 +687,12 @@ rem FSO-OK + CREATE-ENUM-ERR 429 in the SAME script run re-proves
 rem general COM works while this class fails, so a 429 here cannot be
 rem blamed on the scripting host. VBScript maps most CoCreate failures
 rem to 429, so this segment alone cannot name the HRESULT.
-rem Segment C -- ACTIVATION (JScript, raw HRESULT): JScript's
-rem ActiveXObject throws an Error whose .number IS the raw HRESULT
-rem (VBScript hides it behind 429). cscript //E:JScript runs it;
+rem Segment C -- ACTIVATION (JScript, engine-mapped code, NOT the raw
+rem HRESULT): run 132 proved JScript's ActiveXObject ALSO maps every
+rem activation failure to the uniform 0x800A01AD (-2146827859), even
+rem for CLSIDs the native probe (section 18) activates S_OK -- so
+rem .number here names the engine failure, not the COM HRESULT.
+rem (VBScript hides it behind 429.) cscript //E:JScript runs it;
 rem jscript.dll was verified present in micpe-image-123. The three
 rem codes the diag names: 0x80040154 unregistered / 0x8007007E module
 rem not found / 0x800706BA RPC server unavailable -- each points at a
@@ -671,7 +703,8 @@ rem (contradicts the hive evidence -- recheck); A non-zero =
 rem load failure (read the regsvr32 HRESULT + the msvcp_win line).
 rem PowerShell [Activator]::CreateInstance (diag §3.5 step 2) is NOT
 rem used: powershell.exe is ABSENT in this PE (established since run
-rem 122); JScript is the script host that preserves the raw HRESULT.
+rem 122); no script host preserves the raw HRESULT for activation
+rem failures (repair-14 B, run 132) -- only section 18 does.
 rem Re-registering is idempotent: DllRegisterServer rewrites the same
 rem keys the image already carries (verified in the shipped SOFTWARE
 rem hive, Build-MICPE.ps1 audio readback). Same echo-line rules as §14:
@@ -721,11 +754,12 @@ if not exist "%WinDir%\System32\vbscript.dll" echo vbscript.dll: ABSENT -- VBScr
 if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%VBS2%" "%MMD%" >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\cscript.exe" echo cscript audio-mmdevapi exit=%errorlevel% >> "%LOG%"
 if not exist "%WinDir%\System32\cscript.exe" echo cscript.exe: ABSENT -- MMDevAPI COM control skipped >> "%LOG%"
-rem Segment C -- JScript raw HRESULT (diag §3.5 step 2, PowerShell
+rem Segment C -- JScript activation (diag §3.5 step 2, PowerShell
 rem form replaced: powershell.exe is ABSENT in this PE). JScript's
-rem ActiveXObject throws an Error whose .number IS the raw HRESULT,
-rem unlike VBScript's 429. Same verdict file, appended after the
-rem VBScript segment; same echo-line rules (no & | % < > -- note the
+rem ActiveXObject throws an Error whose .number is the ENGINE-mapped
+rem 0x800A01AD for activation failures, unlike VBScript's 429 --
+rem neither is the raw HRESULT (repair-14 B, run 132; see §18).
+rem Same verdict file, appended after the VBScript segment; same echo-line rules (no & | % < > -- note the
 rem hex line uses .toString(16) on the negative number, "-80040154"
 rem form, so no >>> shift and no > anywhere in the echoed text).
 rem content-gates-repair-12 E: the catch now ALSO writes a
@@ -789,7 +823,7 @@ if not exist "%WinDir%\System32\jscript.dll" echo audio-mmdevapi-js: SKIPPED -- 
 if exist "%MMD%" type "%MMD%" >> "%LOG%" 2>&1
 if not exist "%MMD%" echo audio-mmdevapi-probe.txt: MISSING -- MMDevAPI probe produced no verdict file >> "%LOG%"
 echo [END audio-mmdevapi-probe] >> "%LOG%"
-echo --- 16 IME COM activation, JScript raw HRESULT, no PowerShell (content-gates-repair-10) --- >> "%LOG%"
+echo --- 16 IME COM activation, JScript engine-mapped code, no PowerShell (content-gates-repair-10) --- >> "%LOG%"
 echo [BEGIN ime-com-activation-probe] >> "%LOG%"
 rem Repair-10 / diag-round10-offline.md §2.5-2.6: ChsIME exit 0 is
 rem RE-QUALIFIED -- a LocalServer TIP with no activation request
@@ -797,15 +831,23 @@ rem arriving exits 0 cleanly, which may be NORMAL behaviour, not a
 rem fault. "Direct-start ChsIME, is it in tasklist" is therefore NO
 rem LONGER the TIP-alive criterion (run 126's CHSIME-EXIT=0 proves
 rem nothing either way). Test COM activation itself instead: JScript
-rem ActiveXObject on the 4 CLSIDs below, each reporting its raw
-rem HRESULT (.number decimal + .toString(16) hex + description).
+rem ActiveXObject on the 4 CLSIDs below, each reporting its
+rem ENGINE-mapped code (.number decimal + .toString(16) hex +
+rem description). CORRECTION (repair-14 B, run 132): the hex is NOT
+rem the raw COM HRESULT -- every activation failure here reports the
+rem uniform 0x800A01AD (-2146827859), even for CLSIDs the native
+rem probe (§18) activates S_OK. The raw HRESULT lives only in §18.
 rem The 3 ctfmon CLSIDs (diag §2.6.1 -- DoMsCtfMonitor instantiates
 rem {01575CFE...} first): {01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}
 rem MsCtfMonitor task handler, {3318360C-1AFC-4D09-A86B-9F9CB6DCEB9C}
 rem ClassicLangBar, {540D8A8B-1C3F-4E32-8132-530F6A502090} Language
 rem bar. The TIP: {81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E} LocalServer32
 rem = ChsIME.exe -- CoCreate here is the real activation path ctfmon
-rem uses (not a bare command-line start). Branch table: TIP
+rem uses (not a bare command-line start). Branch table (repair-14 B:
+rem the COM-code readings below are STALE -- run 132 proved §16
+rem reports the uniform engine code 0x800A01AD for every activation
+rem failure, so a COM code here can never appear; read the COM
+rem verdict from §18's COM-PROBE lines instead): TIP
 rem 0x80040154 REGDB_E_CLASSNOTREG = registration problem (but the
 rem hive evidence says the key is present -- recheck); TIP OK = the
 rem TIP CAN activate, and any later exit is TIP internal init, not
@@ -816,9 +858,10 @@ rem creating the language-bar objects in-process may show UI (the
 rem language bar); the probe runs at boot in the probe console, so
 rem any popup is visible evidence in the probe pages, not a silent
 rem failure. PowerShell [Activator]::CreateInstance is NOT used:
-rem powershell.exe is ABSENT in this PE; JScript preserves the raw
-rem HRESULT where VBScript would report 429. Same echo-line rules
-rem as §15 segment C (no & | % < >).
+rem powershell.exe is ABSENT in this PE; and no script host preserves
+rem the raw HRESULT for activation failures (repair-14 B, run 132) --
+rem VBScript reports 429, JScript reports 0x800A01AD. Same echo-line
+rem rules as §15 segment C (no & | % < >).
 set "JS16=%WinDir%\Temp\ime-com-activation.js"
 set "IMEACT=%WinDir%\Temp\ime-com-activation.txt"
 echo var fso4 = new ActiveXObject("Scripting.FileSystemObject"); > "%JS16%"
@@ -880,21 +923,25 @@ if not exist "%IMEACT%" echo ime-com-activation.txt: MISSING -- IME COM activati
 echo [END ime-com-activation-probe] >> "%LOG%"
 echo --- 17 IME TIP VBScript cross-check, raw Err.Number (content-gates-repair-12 D) --- >> "%LOG%"
 echo [BEGIN ime-tip-vbs-probe] >> "%LOG%"
-rem Repair-12 D: §16 JScript is the HRESULT source (its e.number IS
-rem the raw HRESULT); this section is the INDEPENDENT cross-check
-rem from the other script host, on the TIP CLSID only.
+rem Repair-12 D: §16 JScript was believed to be the HRESULT source;
+rem CORRECTION (repair-14 B, run 132): it is NOT -- JScript maps
+rem every activation failure to the uniform 0x800A01AD, so this
+rem section is the INDEPENDENT cross-check from the other script
+rem host on the TIP CLSID only, and the raw HRESULT lives in §18.
 rem CORRECTION to the round-12 brief's premise ("VBScript's
 rem Err.Number IS the HRESULT"): for a failed CreateObject VBScript
 rem surfaces 429 ("ActiveX component can't create object") -- the
-rem same masking §15 segment B vs C proved for audio (VBScript 429
-rem vs JScript raw HRESULT on the same CLSID). So a TIP-VBS-ERR 429
-rem here does NOT name the HRESULT: read the raw code from §16's
-rem TIP-CHSIME-ERR hex line instead. What this segment DOES prove,
+rem same masking §15 segment B vs C was believed to prove for audio
+rem (VBScript 429 vs JScript supposedly preserving the raw HRESULT on
+rem the same CLSID), but run 132 proved BOTH hosts mask. So a TIP-VBS-ERR 429
+rem here does NOT name the HRESULT: read the raw code from §18's COM-PROBE-TIP
+rem line instead. What this segment DOES prove,
 rem in the same script run: FSO-OK = general COM works here, so a
 rem TIP-VBS-ERR cannot be blamed on the scripting host; TIP-VBS-OK
 rem = the TIP CoCreates from VBScript too. Branch table: FSO-OK +
 rem TIP-VBS-OK = TIP activates from both hosts; FSO-OK + TIP-VBS-ERR
-rem 429 = TIP activation fails, raw HRESULT is §16's hex; FSO-ERR =
+rem 429 = TIP activation fails from the script host (raw HRESULT is
+rem §18's COM-PROBE TIP-ChsIME line, not §16's hex); FSO-ERR =
 rem the host itself is broken and §17 proves nothing about the TIP.
 rem Same echo-line rules as §14/§15/§16 (bare lines, no cmd
 rem metacharacters in the script text: no & | % < > -- the braced
@@ -947,8 +994,24 @@ rem Pinyin TIP local server) and prints the RAW HRESULT per CLSID to
 rem stdout and to %WinDir%\Temp\com-probe.txt. This is the probe run 131
 rem proved necessary: VBScript masks a failed CreateObject as 429 and
 rem JScript/PowerShell surface 0x800A01AD, so no script engine can name
-rem the real failure. Exit code is always 0 by design (a failing CLSID
-rem is data, not a process failure); the verdict is the COM-PROBE lines.
+rem the real failure. Repair-14 B adds two arms (same exe, same run):
+rem COM-PROBE-IDISPATCH lines activate every CLSID a second time
+rem requesting IID_IDispatch -- the interface script engines actually
+rem ask for -- and a COM-PROBE-DWM line reports DwmIsCompositionEnabled
+rem at probe time (LanguageBar E_FAIL follow-up, run 132). Exit code is
+rem always 0 by design (a failing CLSID is data, not a process failure);
+rem the verdict is the COM-PROBE lines.
+rem Repair-14 D: the same exe also walks the audio-client path between
+rem the in-proc CLSIDs and the TIP (AUD-CLIENT lines: ENUMERATOR,
+rem DEFAULT-ENDPOINT, ACTIVATE, MIX-FORMAT, INITIALIZE, START, STOP --
+rem one raw HRESULT per step -- plus AUDIODG-BEFORE /
+rem AUDIODG-AFTER-START / AUDIODG-AFTER-STOP census lines and an
+rem AUD-CLIENT-SUMMARY). Run 132 proved
+rem the enumerator activates (S_OK) while sndvol still exits at once
+rem and audiodg never spawns, so the breakpoint is downstream of
+rem activation and these lines are the test that names it. A failed
+rem audio step is data too: the exe still exits 0 and the summary
+rem names the step it reached.
 rem The exe is compiled in CI (build.yml) and staged to System32 by
 rem Build-MICPE.ps1, which throws if it is missing -- so ABSENT here
 rem means the image was built without it, never a silent skip.
@@ -961,6 +1024,55 @@ if not exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe: ABSENT -- nat
 if exist "%COMPROBE%" type "%COMPROBE%" >> "%LOG%" 2>&1
 if not exist "%COMPROBE%" echo com-probe.txt: MISSING -- native COM probe produced no verdict file >> "%LOG%"
 echo [END com-probe] >> "%LOG%"
+echo --- 19 ctfmon watch replay, first-8-seconds forensics (content-gates-repair-14 C) --- >> "%LOG%"
+echo [BEGIN ctfmon-watch] >> "%LOG%"
+rem Repair-14 C: the §10 snapshots start ~8s after prep.cmd starts
+rem ctfmon, and run 132 has ctfmon DEAD at all four with msctf.dll
+rem never loaded -- the first 8 seconds are invisible, and a process
+rem that dies in under a second leaves no trace there. This section
+rem replays ctfmon startup under a native watch: ctfmon-watch.exe
+rem launches ctfmon.exe suspended, resumes it, and polls its module
+rem list every 50ms (first-seen time per DLL) plus lifetime and exit
+rem code, to %WinDir%\Temp\ctfmon-watch.txt. The watch is the fine
+rem instrument; prep.cmd's 5-tick early loop is the coarse record of
+rem the FIRST instance, this replay is the fine record of a second
+rem launch in the same PE state (services up, regsvr32 done).
+rem Offline import-table facts behind the watch list: ctfmon.exe
+rem statically imports ONLY KERNEL32/msvcrt/ntdll/MsCtfMonitor.dll
+rem (DoMsCtfMonitor) -- msctf.dll is a DELAY-load of MsCtfMonitor.dll
+rem and msutb.dll, so it can only appear once DoMsCtfMonitor runs far
+rem enough to touch it. A CTFWATCH-MODULE msctf.dll FIRST-SEEN line
+rem therefore means CTF init reached the delay-load; NEVER + a short
+rem lifetime means it died before that touch.
+rem Guards (same proven line shapes as §18, no parenthesised blocks:
+rem %errorlevel% inside a block expands at parse time, not after the
+rem exe runs). The exit-echo line below relies on the SAME parse-time
+rem rule in its favour, exactly like §17's cscript pair: the whole
+rem line is expanded BEFORE its own `tasklist | find` runs, so the
+rem %errorlevel% it prints is the previous line's value -- the watch
+rem exe's exit code -- not the find's. Do not "fix" this by moving
+rem the echo into a block or onto the run line. If a ctfmon is still
+rem listed, the replay is SKIPPED --
+rem a second launch next to a live instance would be ambiguous, and
+rem the live instance's modules are already covered by §10. The
+rem MISSING line below is annotated for that case: SKIPPED means no
+rem verdict file is expected. Exit code is always 0 by design (a
+rem dead ctfmon is data, not a probe failure); the verdict is the
+rem CTFWATCH lines. The exe is compiled in CI (build.yml) and staged
+rem to System32 by Build-MICPE.ps1, which throws if it is missing --
+rem so ABSENT here means the image was built without it, never a
+rem silent skip. Stdout is appended to the log AND the file is typed
+rem back, so the lines survive even if the file write itself fails.
+rem The replay costs at most 30s (the watch's own cap) and only when
+rem prep's ctfmon is dead; a live ctfmon skips it in ~1s.
+set "CTFWATCH=%WinDir%\Temp\ctfmon-watch.txt"
+tasklist | find /I "ctfmon.exe" >nul && echo ctfmon-watch: SKIPPED-ALREADY-ALIVE -- prep ctfmon still listed, replay would be ambiguous >> "%LOG%"
+tasklist | find /I "ctfmon.exe" >nul || if exist "%WinDir%\System32\ctfmon-watch.exe" "%WinDir%\System32\ctfmon-watch.exe" >> "%LOG%" 2>&1
+tasklist | find /I "ctfmon.exe" >nul || if exist "%WinDir%\System32\ctfmon-watch.exe" echo ctfmon-watch.exe exit=%errorlevel% >> "%LOG%"
+tasklist | find /I "ctfmon.exe" >nul || if not exist "%WinDir%\System32\ctfmon-watch.exe" echo ctfmon-watch.exe: ABSENT -- native ctfmon watch not in image, replay unavailable >> "%LOG%"
+if exist "%CTFWATCH%" type "%CTFWATCH%" >> "%LOG%" 2>&1
+if not exist "%CTFWATCH%" echo ctfmon-watch.txt: MISSING -- native ctfmon watch produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
+echo [END ctfmon-watch] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
 rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main

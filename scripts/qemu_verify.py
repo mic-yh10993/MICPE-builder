@@ -465,7 +465,13 @@ def content_gates(frames_dir):
 # and the §10 lines it does hold are OCR-mangled beyond exact
 # matching ("TFMON-NOTLOADED", "TFHON-NOTLOADED", "dl1" for
 # "dll") -- fuzzy-matching LOADED/NOTLOADED out of that would
-# invent verdicts. So when the serial yields no verdict block
+# invent verdicts. (Repair-14 E: capture now starts in the boot
+# loop and the pager waits for the shell before paging, so the
+# "structurally missed" half of this no longer holds -- coverage
+# starts at page ~1. The rejection still stands on the other
+# legs: the OCR is too mangled for exact matching, and the
+# verdicts are read off the dedicated frames, not the pager.)
+# So when the serial yields no verdict block
 # BUT there is evidence the probe ran (the verdict frames, or
 # the run-level probe-pages.txt), the tip fields now read
 # "UNREADABLE-BY-VERIFIER" with source "unreadable-by-verifier":
@@ -805,7 +811,8 @@ def explorer_score(desktop_png, start_png, path):
     return d_desktop, d_start, (d_desktop >= 2 and d_start >= 5)
 
 
-def dblclick_confirmed(initial_accepted, reshoot_accepted):
+def dblclick_confirmed(initial_accepted, reshoot_accepted,
+                       reference_trusted=True):
     """The 30s re-shoot verdict is final for a This PC double-click.
 
     Run 118: the first frame false-accepted on both firmwares (a clean
@@ -814,8 +821,79 @@ def dblclick_confirmed(initial_accepted, reshoot_accepted):
     accept never got its re-shoot. A re-shoot that shows no file window
     overturns an initial accept; a re-shoot that shows one confirms an
     initial miss (slow drawing). Either way the re-shoot decides.
+
+    Content-gates-repair-14 E: the re-shoot alone cannot save run 132
+    BIOS -- initial AND re-shoot both accepted (diff 62.83 twice)
+    because the REFERENCE itself was contaminated (desktop-clean.png
+    shows PROBE-PAGE 77/98), so two pure-desktop frames both differ
+    from it by the same ~63%. When the reference is not trusted
+    (contaminated, or never proven clean), no diff against it can
+    prove a window opened: the verdict is False, never an accept.
+    reference_trusted defaults True so the old two-argument calls
+    keep their meaning; run_attempt passes the real trust flag.
     """
-    return bool(reshoot_accepted)
+    return bool(reshoot_accepted) and bool(reference_trusted)
+
+
+# Content-gates-repair-14 E: the probe-console text markers, shared by
+# the close wait, the reference validation and the page recorder
+# below. One predicate, three users -- they cannot drift apart again.
+_PROBE_TEXT_MARKERS = ("PROBE-PAGE", "PROBE-END", "INPUT-PROBE")
+
+
+def frame_has_probe_text(path):
+    """OCR one frame for probe-console text.
+
+    Returns True when a PROBE marker is read (the frame shows the
+    pager console), False when OCR ran and found none, and None when
+    OCR could not run at all (no tesseract / unreadable frame) --
+    unknown, never clean: callers that need a proven-clean frame
+    must treat None as contaminated.
+    """
+    text = ocr_text(path, "eng")
+    if text is None:
+        return None
+    return any(m in text for m in _PROBE_TEXT_MARKERS)
+
+
+_PROBE_PAGE_RE = re.compile(r"PROBE-PAGE\s+(\d+)\s*/\s*(\d+)")
+
+
+def probe_page_number(text):
+    """The page number from an OCRed pager header ("PROBE-PAGE 36/74"
+    -> 36), or None when the header did not OCR (mangled header, or
+    a frame with PROBE text but no readable page line)."""
+    if not text:
+        return None
+    m = _PROBE_PAGE_RE.search(text)
+    return int(m.group(1)) if m else None
+
+
+def record_probe_page(probe_pages, seen_probe_pages, filename, text):
+    """Record one OCRed probe frame, deduplicated by page number.
+
+    The probe loop polls every ~3s against a 5s pager dwell, so the
+    same page is routinely shot twice (run 131: 127 shots, 70
+    distinct pages); the boot-loop capture below can shoot a page
+    the probe loop later re-shoots. A page number already seen is
+    skipped; PROBE-END is keyed "END" (its 15s hold is shot several
+    times); PROBE text with no readable number is always kept (the
+    old behaviour -- dropping it could lose a page whose header
+    OCRed badly). Returns True when the frame was recorded.
+    """
+    if not text or not any(m in text for m in _PROBE_TEXT_MARKERS):
+        return False
+    if "PROBE-END" in text:
+        key = "END"
+    else:
+        num = probe_page_number(text)
+        key = num if num is not None else None
+    if key is not None:
+        if key in seen_probe_pages:
+            return False
+        seen_probe_pages.add(key)
+    probe_pages.append({"file": filename, "text": text[:2000]})
+    return True
 
 
 def merge_attempt_flags(summary, result):
@@ -978,7 +1056,49 @@ def _save_frame(shot, frame_name, attempt_name, summary, result=None,
     return True
 
 
-def refresh_clean_desktop_reference(qmp, attempt_dir, desktop_png):
+def validate_clean_reference(qmp, attempt_dir, candidate_path):
+    """Prove a desktop-reference frame is really a clean desktop.
+
+    Content-gates-repair-14 E (run 132 BIOS): the old refresh trusted
+    the re-shot frame on sight, but it showed PROBE-PAGE 77/98 -- the
+    close wait before it had returned 0/2 and nobody checked. A
+    reference is trusted only when TWO frames prove it: the candidate
+    itself OCR-clean, and a second frame shot one pager dwell later
+    (7s: any 7s interval contains a page turn at the 5s dwell, so a
+    still-paging console cannot hold still across it) also OCR-clean
+    and pixel-still against the first (diff < 0.5, the same bar as
+    the close wait). OCR absence alone is NOT enough (run 115: a long
+    wrapped line can push the header off-screen while the pager is
+    still running); stillness alone is NOT enough either (a
+    PROBE-END hold is static for 15s -- but its OCR says PROBE-END,
+    so the OCR half catches it). Either half failing, or OCR being
+    unavailable (unknown, never clean), returns False.
+    """
+    if frame_has_probe_text(candidate_path) is not False:
+        log("clean reference validation failed: the frame shows probe-console text (or OCR could not run)")
+        return False
+    time.sleep(7)
+    verify_path = attempt_dir / "desktop-clean-verify.png"
+    verify_shot = qmp.screendump(verify_path)
+    if verify_shot is None:
+        log("clean reference validation failed: verifying re-shoot failed")
+        return False
+    if frame_has_probe_text(verify_shot) is not False:
+        log("clean reference validation failed: the verifying frame shows probe-console text (or OCR could not run)")
+        return False
+    try:
+        still = image_tools.compare(str(candidate_path), str(verify_shot))["diff_pct"] < 0.5
+    except Exception as exc:  # noqa: BLE001
+        log(f"clean reference validation failed: stillness compare failed: {exc!r}")
+        return False
+    if not still:
+        log("clean reference validation failed: the frame moved within one pager dwell (pager still paging)")
+        return False
+    log("clean reference validated: two OCR-clean frames one dwell apart, pixel-still")
+    return True
+
+
+def refresh_clean_desktop_reference(qmp, attempt_dir, desktop_png, deadline=None):
     """Re-shoot the desktop reference after the probe console has closed.
 
     Run 118 root cause: desktop-settled.png was shot BEFORE the
@@ -989,14 +1109,34 @@ def refresh_clean_desktop_reference(qmp, attempt_dir, desktop_png):
     both firmwares with no window open. The reference must therefore be
     re-shot AFTER _wait_probe_console_closed() returns, and that clean
     frame replaces desktop.png for every later comparison (Start menu,
-    explorer, double-click). Returns the path to use as the reference
-    from here on; on screendump failure it keeps the old reference and
-    logs the risk instead of failing the attempt outright.
+    explorer, double-click).
+
+    Content-gates-repair-14 E (run 132 BIOS): re-shooting after the
+    wait is NOT enough -- the wait returned 0/2 (pager still at page
+    77/98 after its full 300s) and the code re-shot anyway, so the
+    "clean" reference was itself contaminated and the double-click
+    false-accepted TWICE (initial and 30s re-shoot, diff 62.83 both
+    times: two pure-desktop frames against the same dirty reference).
+    So the re-shot frame is now VALIDATED (see
+    validate_clean_reference): if it is contaminated, wait once more
+    for the console to close (bounded, 120s, capped by the attempt
+    deadline) and re-shoot once. If it is still contaminated after
+    that, the reference is returned UNTRUSTED and every diff-based
+    double-click verdict against it fails closed (see
+    dblclick_confirmed) instead of false-accepting.
+
+    Returns (path, trusted): path is the frame to use as the
+    reference from here on (the newest shot when one exists, else
+    the old reference), trusted is True only when the frame was
+    proven clean. On screendump failure it keeps the old reference
+    and reports untrusted -- the old frame was shot before the
+    console closed and may itself show the pager (run 132 BIOS
+    desktop-settled.png shows PROBE-PAGE 22/98).
     """
     clean_shot = qmp.screendump(attempt_dir / "desktop-clean.png")
     if not clean_shot:
         log("clean desktop re-shoot failed; keeping pre-probe desktop reference (may still show the probe console)")
-        return desktop_png
+        return desktop_png, False
     try:
         old_diff = image_tools.compare(str(desktop_png), str(clean_shot))["diff_pct"]
         log(f"clean desktop reference re-shot after probe console closed; diff vs pre-probe reference={old_diff}")
@@ -1004,14 +1144,29 @@ def refresh_clean_desktop_reference(qmp, attempt_dir, desktop_png):
             log("pre-probe desktop reference was contaminated (probe console open when shot); clean reference replaces it")
     except Exception as exc:  # noqa: BLE001
         log(f"clean desktop reference compare failed: {exc!r}")
-    # Repair-10: single-write -- the clean frame lives in the attempt
-    # dir only. The old outdir/desktop.png root copy duplicated the
-    # attempt frame in the artifact under the same basename; callers
-    # use the returned attempt path as the reference from here on.
-    return clean_shot
+    if validate_clean_reference(qmp, attempt_dir, clean_shot):
+        # Repair-10: single-write -- the clean frame lives in the attempt
+        # dir only. The old outdir/desktop.png root copy duplicated the
+        # attempt frame in the artifact under the same basename; callers
+        # use the returned attempt path as the reference from here on.
+        return clean_shot, True
+    log("WARNING: clean desktop re-shoot is contaminated (probe console still open); "
+        "waiting once more for the console to close and re-shooting")
+    closed = _wait_probe_console_closed(qmp, attempt_dir, timeout_s=120, deadline=deadline)
+    log(f"clean desktop retry: probe close wait returned {closed}/2")
+    retry_shot = qmp.screendump(attempt_dir / "desktop-clean-retry.png")
+    if retry_shot is None:
+        log("clean desktop retry re-shoot failed; keeping the untrusted re-shot reference")
+        return clean_shot, False
+    if validate_clean_reference(qmp, attempt_dir, retry_shot):
+        return retry_shot, True
+    log("WARNING: desktop reference still contaminated after one retry; "
+        "double-click verdicts against it will fail closed (unverified is never a pass)")
+    return retry_shot, False
 
 
-def prepare_desktop_for_double_click(qmp, attempt_dir, desktop_png, deadline=None):
+def prepare_desktop_for_double_click(qmp, attempt_dir, desktop_png, deadline=None,
+                                     reference_trusted=True):
     """Clean-desktop precondition for the forced This PC double-click.
 
     Run 125 (UEFI): thispc-dblclick.png is a pure desktop, the icon
@@ -1037,6 +1192,18 @@ def prepare_desktop_for_double_click(qmp, attempt_dir, desktop_png, deadline=Non
     Returns (clean, console_closed). Never raises _AttemptTimeout:
     its waits are bounded by `deadline`, so a spent cap just makes
     the waits return 0 at once.
+
+    Content-gates-repair-14 E: the diff < 2 fallback above is only
+    valid against a TRUSTED reference. Against a contaminated one
+    (run 132 BIOS: the reference itself shows PROBE-PAGE 77/98) a
+    pager-covered desktop ALSO scores diff < 2 -- the precheck would
+    report "clean" precisely when the desktop is covered. So when
+    reference_trusted is False the fallback is disabled: the wait's
+    2/2 (reference-independent, live OCR + stillness) can still
+    prove clean, but a failed wait proves nothing either way -- no
+    Alt+F4 (there may be no covering window at all) and the helper
+    reports dirty; the caller clicks anyway and the verdict fails
+    closed on the untrusted reference.
     """
     closed = _wait_probe_console_closed(qmp, attempt_dir, timeout_s=60, deadline=deadline)
     if closed >= 2:
@@ -1044,6 +1211,11 @@ def prepare_desktop_for_double_click(qmp, attempt_dir, desktop_png, deadline=Non
         return True, False
     log(f"desktop NOT confirmed clean before double-click (probe close wait {closed}/2); "
         f"checking whether a window covers the desktop")
+    if not reference_trusted:
+        log("desktop reference is untrusted (contaminated or unverified); "
+            "a diff against it cannot tell a covering window from the reference's own "
+            "contamination, so nothing is closed and the desktop is reported dirty")
+        return False, False
     shot = qmp.screendump(attempt_dir / "thispc-dblclick-precheck.png")
     if shot is None:
         log("double-click precheck screendump failed; proceeding (30s re-shoot still decides)")
@@ -1176,6 +1348,29 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         frame = 0
         candidate_count = 0
         desktop_png = None
+        # Content-gates-repair-14 E: the probe-page capture starts
+        # HERE, in the boot loop -- not after desktop+settle. Run 132
+        # UEFI lost pages 1-23 (first captured page 24/99): the pager
+        # starts paging the moment [END input-probe] appears in the
+        # log, ~80s before the shell paints the desktop (run 132
+        # BIOS frame-016, the first desktop candidate, already shows
+        # PROBE-PAGE 16/98) and the old capture only started after
+        # two desktop polls + 15s settle (~35s more). The boot loop
+        # is already running before the pager starts, so it is armed
+        # in time: OCR each boot frame for PROBE text, record what it
+        # shows (deduplicated by page number), and switch to a ~3s
+        # poll as soon as the pager is seen, so every later page gets
+        # a frame. Pages paged before the desktop exists can still be
+        # missed (the console has no desktop to draw on yet) -- the
+        # guest-side half of this fix (input-probe-show.cmd waits for
+        # MICPE-Shell.exe before paging) closes that half instead.
+        # Boot-loop capture runs on every attempt, including the
+        # BIOS-only job (it costs one OCR per boot frame and ends at
+        # the desktop candidate); only the long post-settle probe
+        # loop below is gated by capture_probe_pages.
+        probe_pages = []
+        seen_probe_pages = set()
+        probe_seen = False
         boot_deadline = min(attempt_deadline, time.time() + 12 * 60)
         while time.time() < boot_deadline:
             if proc.poll() is not None:
@@ -1196,8 +1391,22 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         break
                 else:
                     candidate_count = 0
+                # Early probe-page capture (see the note above): the
+                # frame is already on disk; one OCR tells whether the
+                # pager console is visible in it.
+                boot_text = ocr_text(shot, "eng")
+                if boot_text and record_probe_page(probe_pages, seen_probe_pages,
+                                                   shot.name, boot_text):
+                    if not probe_seen:
+                        log(f"probe pager first seen in boot frame {frame} "
+                            f"(page {probe_page_number(boot_text)}); "
+                            "switching boot poll to ~3s")
+                    probe_seen = True
             (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
-            time.sleep(15)
+            # Fast poll once the pager is seen (~3s cadence, same as
+            # the probe loop: under the 5s dwell, so no page is
+            # skipped); 15s while the screen is still boot text.
+            time.sleep(2 if probe_seen else 15)
         if not result["desktop_candidate"]:
             if not result["error"]:
                 result["error"] = "desktop candidate not reached before attempt timeout"
@@ -1246,7 +1455,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # so a missing PROBE-END can never eat the second attempt (run
         # 108's 10-minute cap timed out mid-paging and the probe console
         # then covered the audio/sndvol screenshots).
-        probe_pages = []
+        # probe_pages / seen_probe_pages were initialised in the boot
+        # loop above (repair-14 E: early capture) -- the probe loop
+        # below CONTINUES that list, it does not restart it.
         # Repair-12 C: True only when the PROBE-END close wait above
         # already returned 2/2 on THIS attempt -- the repeat wait below
         # is then a pure re-verification and is skipped.
@@ -1268,6 +1479,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # page capture is skipped.
             log("probe page capture skipped (firmware-only run); "
                 "the UEFI job captures the probe pages")
+            # Repair-14 E: the long loop is still skipped, but the
+            # boot loop above may already have captured the first
+            # pager pages for free -- write those out instead of
+            # dropping them (a BIOS-only job previously produced
+            # zero probe pages at all).
+            if probe_pages and not summary.get("probe_pages_captured"):
+                (outdir / "probe-pages.txt").write_text(
+                    "\n\n".join(f"=== {p['file']} ===\n{p['text']}" for p in probe_pages))
+                log(f"probe pages OCRed: {len(probe_pages)} pages (boot loop only)")
+                summary["probe_pages_captured"] = True
         elif not summary.get("probe_pages_captured"):
             try:
                 probe_deadline = min(time.time() + 25 * 60, attempt_deadline - 7 * 60)
@@ -1281,9 +1502,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         # frame directly, no root copy.
                         summary["screenshots"].append(f"{name}/probe-page-{pidx:02d}.png")
                         text = ocr_text(pshot, "eng")
-                        if text and ("PROBE-PAGE" in text or "PROBE-END" in text
-                                     or "BEGIN input-probe" in text):
-                            probe_pages.append({"file": pshot.name, "text": text[:2000]})
+                        # Repair-14 E: deduplicated by page number
+                        # (see record_probe_page) -- the ~3s poll
+                        # against a 5s dwell used to record the same
+                        # page twice, and the boot loop above may
+                        # already hold it. probe_pages now counts
+                        # DISTINCT pages, not shots.
+                        if text:
+                            record_probe_page(probe_pages, seen_probe_pages,
+                                              pshot.name, text)
                             if "PROBE-END" in text:
                                 probe_end_seen = True
                                 break
@@ -1348,7 +1575,18 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # every comparison below. Without this, a clean desktop scores
         # 49-63% against the reference and every diff-based check
         # false-accepts (run 118 This PC double-click, both firmwares).
-        desktop_png = refresh_clean_desktop_reference(qmp, attempt_dir, desktop_png)
+        # Content-gates-repair-14 E: the reference comes with a trust
+        # flag now (run 132 BIOS: an unvalidated re-shoot showed
+        # PROBE-PAGE 77/98 and false-accepted the double-click
+        # twice). All diff-based double-click verdicts below fail
+        # closed when it is False; the flag is recorded on the
+        # result so the summary says why.
+        desktop_png, desktop_reference_trusted = refresh_clean_desktop_reference(
+            qmp, attempt_dir, desktop_png, deadline=attempt_deadline)
+        result["desktop_reference_trusted"] = desktop_reference_trusted
+        if not desktop_reference_trusted:
+            log("WARNING: desktop reference is UNTRUSTED (contaminated or unverified); "
+                "double-click verdicts against it will fail closed")
         # Content-gates-repair-6 FIX-IME-6D: re-type the startnet log now
         # that the probe console has closed. The +35s ctfmon check is
         # written to MICPE-startnet.log only after input-probe returns,
@@ -1454,6 +1692,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             cand = qmp.screendump(attempt_dir / "explorer-thispc-dblclick.png")
             d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand)
             log(f"explorer after This PC double-click diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
+            # Repair-14 E: this accept is a diff against the desktop
+            # reference, so the same contaminated-reference hole as
+            # the forced double-click applies (run 132 BIOS: a
+            # no-op double-click scored 62.83 against a reference
+            # showing PROBE-PAGE 77/98). An untrusted reference
+            # fails this closed; Win+E accepts above are untouched
+            # (their frames show a real window).
+            if ok and not desktop_reference_trusted:
+                log("explorer This PC double-click accept DISCARDED: desktop reference is untrusted")
+                ok = False
             eshot, ediff, accepted = cand, d_desktop, ok
         if accepted and eshot:
             # Run 115: the accepted frame was only a black explorer.exe
@@ -1519,7 +1767,20 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # link is flaky). The helper closes ONE covering window
             # first if there is one; it never Alt+F4s a clean desktop.
             desktop_clean_before, console_closed_before = prepare_desktop_for_double_click(
-                qmp, attempt_dir, desktop_png, deadline=attempt_deadline)
+                qmp, attempt_dir, desktop_png, deadline=attempt_deadline,
+                reference_trusted=desktop_reference_trusted)
+            # Repair-14 E: second chance at a trusted reference. The
+            # refresh above may have failed its validation while the
+            # pager was still closing (run 132 BIOS: page 77/98 at
+            # refresh time, console gone ~2 min later); the precheck
+            # wait just ran, so a fresh re-shoot now has the pager
+            # gone and can validate. Only when still untrusted does
+            # the verdict below fail closed.
+            if not desktop_reference_trusted:
+                log("desktop reference was untrusted at refresh time; re-shooting after the pre-click wait")
+                desktop_png, desktop_reference_trusted = refresh_clean_desktop_reference(
+                    qmp, attempt_dir, desktop_png, deadline=attempt_deadline)
+                result["desktop_reference_trusted"] = desktop_reference_trusted
             qmp.mouse_click(0.042, 0.045, double=True)
             time.sleep(8)
             dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced.png")
@@ -1555,7 +1816,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             dbl2 = qmp.screendump(attempt_dir / "thispc-dblclick-forced-2.png")
             dd2, ds2, dok2 = explorer_score(desktop_png, start_png, dbl2)
             log(f"this-pc double-click 30s re-shoot diff_desktop={dd2} diff_start={ds2} accepted={dok2} (initial accepted={initial_accepted})")
-            dok = dblclick_confirmed(dok, dok2)
+            dok = dblclick_confirmed(dok, dok2, desktop_reference_trusted)
+            if dok2 and not desktop_reference_trusted:
+                log("this-pc double-click re-shoot accept DISCARDED: desktop reference is untrusted "
+                    "(contaminated or unverified); marking as failed")
             if dbl2:
                 # The re-shot frame is the verdict's evidence, pass or fail.
                 dbl, dd, ds = dbl2, dd2, ds2
@@ -1566,6 +1830,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             result["thispc_dblclick"] = {"accepted": bool(dok), "diff_desktop": dd, "diff_start": ds,
                                          "initial_accepted": initial_accepted,
                                          "reshoot_accepted": bool(dok2),
+                                         "reference_trusted": desktop_reference_trusted,
                                          "desktop_clean_before": desktop_clean_before,
                                          "console_closed_before": console_closed_before,
                                          "retry_used": dblclick_retry_used,
@@ -1574,6 +1839,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             log(f"this-pc double-click attempt failed: {exc!r}")
             result["thispc_dblclick"] = {"accepted": False, "initial_accepted": False,
                                          "reshoot_accepted": False,
+                                         "reference_trusted": desktop_reference_trusted,
                                          "desktop_clean_before": desktop_clean_before,
                                          "console_closed_before": console_closed_before,
                                          "retry_used": dblclick_retry_used,
@@ -2161,6 +2427,32 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 log("msctf reshoot frame: FIND echo visible but no reshoot lines OCRed")
             else:
                 log("msctf reshoot frame: MSCTF-RESHOOT-FIND echo missing -- find output may have scrolled or the console is blocked")
+            # Content-gates-repair-14 C: ctfmon watch replay read-back.
+            # Run 132 has ctfmon DEAD at all four §10 snapshots with
+            # msctf.dll never loaded; the snapshots start ~8s after
+            # prep.cmd starts ctfmon, so the first 8 seconds need the
+            # §19 replay (50ms module polling + lifetime + exit code).
+            # Same pattern as the reshoot frame above: type the verdict
+            # file, screenshot, OCR three ways -- CTFWATCH lines
+            # visible (the verdict itself), SKIPPED-ALREADY-ALIVE
+            # visible (prep's ctfmon lived, no replay expected), or
+            # neither (frame unreadable). Diagnostic only; the IME
+            # gates still come from ime_chinese + ime_candidate OCR.
+            type_text(qmp, "type %WinDir%\\Temp\\ctfmon-watch.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            ctfmon_watch = qmp.screendump(attempt_dir / "ime-ctfmon-watch.png")
+            if ctfmon_watch:
+                _save_frame(ctfmon_watch, "ime-ctfmon-watch.png", name, summary, result, "ime_ctfmon_watch_frame")
+            watch_text = ocr_text(attempt_dir / "ime-ctfmon-watch.png", "eng") or ""
+            if "CTFWATCH-MODULE" in watch_text:
+                log("ctfmon watch frame: CTFWATCH module lines visible")
+            elif "CTFWATCH-SKIPPED-ALREADY-ALIVE" in watch_text:
+                log("ctfmon watch frame: replay skipped, prep ctfmon still alive")
+            elif "CTFWATCH" in watch_text:
+                log("ctfmon watch frame: CTFWATCH text visible but no module lines OCRed")
+            else:
+                log("ctfmon watch frame: no CTFWATCH text -- file may be missing or the console is blocked")
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)

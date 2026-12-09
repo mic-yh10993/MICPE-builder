@@ -35,12 +35,61 @@
  * build.yml "Compile COM probe"): cl.exe /nologo /O2 /W4 /EHsc
  * com-probe.c -- ole32.lib comes from the #pragma below, no extra
  * link argument needed. No other headers, no mmdeviceapi.h, no TIP
- * headers: every CLSID/IID is a hand-written literal and only IUnknown
- * is requested, so there is no SDK dependency beyond windows.h.
+ * headers: every CLSID/IID is a hand-written literal; the probe
+ * requests IUnknown (repair-13) and IDispatch (repair-14 B), so there
+ * is no SDK dependency beyond windows.h.
  *
- * Run: no arguments. Prints one COM-PROBE line per CLSID to stdout AND
+ * Repair-14 B (run 132): two extra arms, because run 132 proved the
+ * script engines mask the failure BOTH ways (VBScript 429, JScript
+ * 0x800A01AD) while the IUnknown arm below is S_OK for 4/5 CLSIDs.
+ * (a) IDispatch arm: script engines do not ask for IUnknown, they ask
+ * for IDispatch -- so every entry is activated a second time requesting
+ * IID_IDispatch (COM-PROBE-IDISPATCH lines). IUnknown OK + IDispatch
+ * E_NOINTERFACE proves the class simply has no automation interface
+ * and no script host can ever drive it: the script failures are a host
+ * limitation, not COM damage. (b) DWM arm: LanguageBar is the one
+ * E_FAIL (0x80004005) while its twin ClassicLangBar -- same server
+ * (msutb.dll), same ThreadingModel (Apartment), registration identical
+ * except one MenuTextPUI value -- is S_OK. Offline elimination
+ * (repair-14 B) found no registration difference, and msutb.dll's
+ * delay-load set (dwmapi.dll, msctf.dll, winsta.dll) is present in the
+ * stock base image, so the probe reports DwmIsCompositionEnabled at
+ * probe time (COM-PROBE-DWM line): composition OFF + E_FAIL keeps the
+ * "LanguageBar construction needs live DWM composition" hypothesis
+ * alive; composition ON + E_FAIL kills it.
+ *
+ * Run: no arguments. Prints two lines per CLSID to stdout AND
+
+ * Repair-14 D adds a second phase AFTER the five CLSID probes (but
+ * BEFORE the out-of-proc TIP entry, so a TIP stall can never delay
+ * it): the audio-client path. Run 132 proved the enumerator activates
+ * (S_OK) while sndvol still exits at once and audiodg never spawns,
+ * so the breakpoint moved downstream of activation. This phase walks
+ * the real stream path natively -- CoCreateInstance MMDeviceEnumerator
+ * (CLSCTX_ALL, IID_IMMDeviceEnumerator) -> GetDefaultAudioEndpoint
+ * (eRender, eConsole) -> IMMDevice::Activate(IID_IAudioClient) ->
+ * GetMixFormat -> IAudioClient::Initialize(SHARED, 200 ms, mix format)
+ * -> Start -- reporting the RAW HRESULT of every step, plus a
+ * Toolhelp census of audiodg.exe before the first call, after Start,
+ * and after Stop. If Start returns S_OK and audiodg appears, the
+ * whole chain works and "audiodg never spawns" was only "no client
+ * ever opened a stream"; if a step fails, its HRESULT names the
+ * downstream breakpoint (e.g. AUDCLNT_E_SERVICE_NOT_RUNNING means
+ * AudioSrv is not actually serving, AUDCLNT_E_ENDPOINT_CREATE_FAILED
+ * means the engine could not be created for this endpoint).
+ * Call order and vtable layouts follow FreeRDP's win_wasapi_start
+ * (CoCreateInstance -> GetDefaultAudioEndpoint -> Activate ->
+ * GetMixFormat -> Initialize -> GetService -> Start) and the AutoIt
+ * WASAPI tag lists, which state the IAudioClient vtable order as
+ * Initialize, GetBufferSize, GetStreamLatency, GetCurrentPadding,
+ * IsFormatSupported, GetMixFormat, GetDevicePeriod, Start, Stop,
+ * Reset, SetEventHandle, GetService. The probe renders nothing and
+ * writes no samples: Start on an initialized shared-mode stream
+ * plays silence, which is enough to make AudioSrv spawn audiodg.
  * to %WinDir%\Temp\com-probe.txt (input-probe.cmd section 18 runs it
- * and types the file back into input-probe.log). Failure of an
+ * and types the file back into input-probe.log): one COM-PROBE line
+ * (IUnknown arm) and one COM-PROBE-IDISPATCH line (IDispatch arm),
+ * plus one COM-PROBE-DWM line before the loop. Failure of an
  * activation is NORMAL OUTPUT, not a process failure: the exit code is
  * always 0, the verdict lives in the output lines.
  */
@@ -48,6 +97,7 @@
 #include <windows.h>
 #include <objbase.h>
 #include <initguid.h>
+#include <tlhelp32.h>
 #include <stdio.h>
 
 #pragma comment(lib, "ole32.lib")
@@ -56,6 +106,15 @@
  * {00000000-0000-0000-C000-000000000046}. */
 static const GUID kIID_IUnknown = {
     0x00000000, 0x0000, 0x0000,
+    { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 }
+};
+
+/* IID_IDispatch, hand-written literal (repair-14 B: this is the
+ * interface the script engines actually request, unlike the IUnknown
+ * this probe asked for in repair-13):
+ * {00020400-0000-0000-C000-000000000046}. */
+static const GUID kIID_IDispatch = {
+    0x00020400, 0x0000, 0x0000,
     { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 }
 };
 
@@ -112,6 +171,7 @@ static const char *HrName(HRESULT hr)
      * Plain if/else keeps the exact same mapping. */
     if (hr == S_OK)                      return "S_OK";
     if (hr == S_FALSE)                   return "S_FALSE";
+    if (hr == E_FAIL)                    return "E_FAIL";
     if (hr == REGDB_E_CLASSNOTREG)       return "REGDB_E_CLASSNOTREG";
     if (hr == CLASS_E_NOAGGREGATION)     return "CLASS_E_NOAGGREGATION";
     if (hr == CLASS_E_CLASSNOTAVAILABLE) return "CLASS_E_CLASSNOTAVAILABLE";
@@ -131,22 +191,341 @@ static const char *HrName(HRESULT hr)
                                          return "ERROR_PROC_NOT_FOUND";
     if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
                                          return "ERROR_FILE_NOT_FOUND";
+    if (hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
+                                         return "ERROR_NOT_FOUND";
     if (hr == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE))
                                          return "RPC_S_SERVER_UNAVAILABLE";
     if (hr == HRESULT_FROM_WIN32(ERROR_BAD_EXE_FORMAT))
                                          return "ERROR_BAD_EXE_FORMAT";
     if (hr == HRESULT_FROM_WIN32(ERROR_DLL_INIT_FAILED))
                                          return "ERROR_DLL_INIT_FAILED";
+    /* AUDCLNT_E_* (audioclient.h: MAKE_HRESULT(SEVERITY_ERROR,
+     * FACILITY_AUDCLNT = 0x889, N), i.e. 0x88890000 | N). Each value
+     * below was verified 2026-12-09 against one constant page of the
+     * windows-sys 0.59.0 crate (generated from Microsoft's own
+     * metadata; decimal i32 shown, converted to hex here):
+     * NOT_INITIALIZED -2004287487 = 0x88890001,
+     * ALREADY_INITIALIZED -2004287486 = 0x88890002,
+     * WRONG_ENDPOINT_TYPE -2004287485 = 0x88890003,
+     * DEVICE_INVALIDATED -2004287484 = 0x88890004 (also two
+     * independent web sources), NOT_STOPPED -2004287483 = 0x88890005,
+     * UNSUPPORTED_FORMAT -2004287480 = 0x88890008,
+     * DEVICE_IN_USE -2004287478 = 0x8889000A,
+     * ENDPOINT_CREATE_FAILED -2004287473 = 0x8889000F,
+     * SERVICE_NOT_RUNNING -2004287472 = 0x88890010. */
+    if (hr == (HRESULT)0x88890001)       return "AUDCLNT_E_NOT_INITIALIZED";
+    if (hr == (HRESULT)0x88890002)       return "AUDCLNT_E_ALREADY_INITIALIZED";
+    if (hr == (HRESULT)0x88890003)       return "AUDCLNT_E_WRONG_ENDPOINT_TYPE";
+    if (hr == (HRESULT)0x88890004)       return "AUDCLNT_E_DEVICE_INVALIDATED";
+    if (hr == (HRESULT)0x88890005)       return "AUDCLNT_E_NOT_STOPPED";
+    if (hr == (HRESULT)0x88890008)       return "AUDCLNT_E_UNSUPPORTED_FORMAT";
+    if (hr == (HRESULT)0x8889000A)       return "AUDCLNT_E_DEVICE_IN_USE";
+    if (hr == (HRESULT)0x8889000F)       return "AUDCLNT_E_ENDPOINT_CREATE_FAILED";
+    if (hr == (HRESULT)0x88890010)       return "AUDCLNT_E_SERVICE_NOT_RUNNING";
     return "UNKNOWN";
 }
 
 /* One line per entry, identical on stdout and in the file:
- *   COM-PROBE <tag> <OK|ERR> hr=0x%08X (<decimal>) <name> [<label> via <server>] */
-static void ReportLine(FILE *out, const ProbeEntry *e, HRESULT hr)
+ *   <prefix> <tag> <OK|ERR> hr=0x%08X (<decimal>) <name> [<label> via <server>]
+ * prefix is "COM-PROBE" for the IUnknown arm (repair-13) and
+ * "COM-PROBE-IDISPATCH" for the IDispatch arm (repair-14 B). */
+static void ReportLine(FILE *out, const char *prefix, const ProbeEntry *e, HRESULT hr)
 {
-    fprintf(out, "COM-PROBE %s %s hr=0x%08X (%d) %s [%s via %s]\n",
-            e->tag, SUCCEEDED(hr) ? "OK" : "ERR",
+    fprintf(out, "%s %s %s hr=0x%08X (%d) %s [%s via %s]\n",
+            prefix, e->tag, SUCCEEDED(hr) ? "OK" : "ERR",
             (unsigned int)hr, (int)hr, HrName(hr), e->label, e->server);
+}
+
+/* ---- Repair-14 D: audio-client path (downstream of activation) ----
+ * Hand-written GUIDs, vtables and WAVEFORMATEX -- same rule as the
+ * CLSID table above: no mmdeviceapi.h / audioclient.h, so the probe
+ * keeps building with only windows.h + objbase.h + tlhelp32.h.
+ *
+ * GUIDs (verified 2026-12-09, three shipped codebases agree --
+ * FreeRDP win_wasapi.c + wf_wasapi.c, SDL's WASAPI backend, AutoIt
+ * WASAPI tag lists; the enumerator IID ends in ...17E6, NOT ...BEB9):
+ *   IID_IMMDeviceEnumerator {A95664D2-9614-4F35-A746-DE8DB63617E6}
+ *   IID_IMMDevice           {D666063F-1587-4E43-81F1-B948E807363F}
+ *   IID_IAudioClient        {1CB9AD4C-DBFA-4C32-B178-C2F568A703B2}
+ * Vtable orders (AutoIt WASAPI tag lists state them in declaration
+ * order; they match audioclient.h / mmdeviceapi.h):
+ *   IMMDeviceEnumerator: EnumAudioEndpoints, GetDefaultAudioEndpoint,
+ *     GetDevice, RegisterEndpointNotificationCallback,
+ *     UnregisterEndpointNotificationCallback.
+ *   IMMDevice: Activate, OpenPropertyStore, GetId, GetState.
+ *   IAudioClient: Initialize, GetBufferSize, GetStreamLatency,
+ *     GetCurrentPadding, IsFormatSupported, GetMixFormat,
+ *     GetDevicePeriod, Start, Stop, Reset, SetEventHandle, GetService.
+ * Only the methods the probe calls need to be exactly right, but the
+ * full tables are declared so a wrong order cannot silently shift a
+ * later slot. */
+static const GUID kIID_IMMDeviceEnumerator = {
+    0xA95664D2, 0x9614, 0x4F35,
+    { 0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6 }
+};
+static const GUID kIID_IMMDevice = {
+    0xD666063F, 0x1587, 0x4E43,
+    { 0x81, 0xF1, 0xB9, 0x48, 0xE8, 0x07, 0x36, 0x3F }
+};
+static const GUID kIID_IAudioClient = {
+    0x1CB9AD4C, 0xDBFA, 0x4C32,
+    { 0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2 }
+};
+
+/* WAVEFORMATEX, hand-written (mmsystem.h is not included):
+ * wFormatTag, nChannels, nSamplesPerSec, nAvgBytesPerSec,
+ * nBlockAlign, wBitsPerSample, cbSize. */
+typedef struct {
+    WORD  wFormatTag;
+    WORD  nChannels;
+    DWORD nSamplesPerSec;
+    DWORD nAvgBytesPerSec;
+    WORD  nBlockAlign;
+    WORD  wBitsPerSample;
+    WORD  cbSize;
+} ProbeWaveFormatEx;
+
+typedef struct IMMDeviceEnumeratorVtbl IMMDeviceEnumeratorVtbl;
+typedef struct IMMDeviceEnumerator {
+    const IMMDeviceEnumeratorVtbl *lpVtbl;
+} IMMDeviceEnumerator;
+typedef struct IMMDeviceVtbl IMMDeviceVtbl;
+typedef struct IMMDevice {
+    const IMMDeviceVtbl *lpVtbl;
+} IMMDevice;
+typedef struct IAudioClientVtbl IAudioClientVtbl;
+typedef struct IAudioClient {
+    const IAudioClientVtbl *lpVtbl;
+} IAudioClient;
+
+struct IMMDeviceEnumeratorVtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IMMDeviceEnumerator *This, REFIID riid, void **ppvObject);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IMMDeviceEnumerator *This);
+    ULONG (STDMETHODCALLTYPE *Release)(IMMDeviceEnumerator *This);
+    HRESULT (STDMETHODCALLTYPE *EnumAudioEndpoints)(IMMDeviceEnumerator *This, DWORD dataFlow, DWORD dwStateMask, void **ppDevices);
+    HRESULT (STDMETHODCALLTYPE *GetDefaultAudioEndpoint)(IMMDeviceEnumerator *This, DWORD dataFlow, DWORD role, IMMDevice **ppEndpoint);
+    HRESULT (STDMETHODCALLTYPE *GetDevice)(IMMDeviceEnumerator *This, LPCWSTR pwstrId, IMMDevice **ppDevice);
+    HRESULT (STDMETHODCALLTYPE *RegisterEndpointNotificationCallback)(IMMDeviceEnumerator *This, void *pClient);
+    HRESULT (STDMETHODCALLTYPE *UnregisterEndpointNotificationCallback)(IMMDeviceEnumerator *This, void *pClient);
+};
+
+struct IMMDeviceVtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IMMDevice *This, REFIID riid, void **ppvObject);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IMMDevice *This);
+    ULONG (STDMETHODCALLTYPE *Release)(IMMDevice *This);
+    HRESULT (STDMETHODCALLTYPE *Activate)(IMMDevice *This, REFIID iid, DWORD dwClsCtx, void *pActivationParams, void **ppInterface);
+    HRESULT (STDMETHODCALLTYPE *OpenPropertyStore)(IMMDevice *This, DWORD stgmAccess, void **ppProperties);
+    HRESULT (STDMETHODCALLTYPE *GetId)(IMMDevice *This, LPWSTR *ppstrId);
+    HRESULT (STDMETHODCALLTYPE *GetState)(IMMDevice *This, DWORD *pdwState);
+};
+
+struct IAudioClientVtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IAudioClient *This, REFIID riid, void **ppvObject);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IAudioClient *This);
+    ULONG (STDMETHODCALLTYPE *Release)(IAudioClient *This);
+    HRESULT (STDMETHODCALLTYPE *Initialize)(IAudioClient *This, DWORD ShareMode, DWORD StreamFlags, LONGLONG hnsBufferDuration, LONGLONG hnsPeriodicity, const ProbeWaveFormatEx *pFormat, const GUID *AudioSessionGuid);
+    HRESULT (STDMETHODCALLTYPE *GetBufferSize)(IAudioClient *This, UINT32 *pNumBufferFrames);
+    HRESULT (STDMETHODCALLTYPE *GetStreamLatency)(IAudioClient *This, LONGLONG *phnsLatency);
+    HRESULT (STDMETHODCALLTYPE *GetCurrentPadding)(IAudioClient *This, UINT32 *pNumPaddingFrames);
+    HRESULT (STDMETHODCALLTYPE *IsFormatSupported)(IAudioClient *This, DWORD ShareMode, const ProbeWaveFormatEx *pFormat, ProbeWaveFormatEx **ppClosestMatch);
+    HRESULT (STDMETHODCALLTYPE *GetMixFormat)(IAudioClient *This, ProbeWaveFormatEx **ppDeviceFormat);
+    HRESULT (STDMETHODCALLTYPE *GetDevicePeriod)(IAudioClient *This, LONGLONG *phnsDefaultDevicePeriod, LONGLONG *phnsMinimumDevicePeriod);
+    HRESULT (STDMETHODCALLTYPE *Start)(IAudioClient *This);
+    HRESULT (STDMETHODCALLTYPE *Stop)(IAudioClient *This);
+    HRESULT (STDMETHODCALLTYPE *Reset)(IAudioClient *This);
+    HRESULT (STDMETHODCALLTYPE *SetEventHandle)(IAudioClient *This, HANDLE eventHandle);
+    HRESULT (STDMETHODCALLTYPE *GetService)(IAudioClient *This, REFIID riid, void **ppv);
+};
+
+/* audiodg census via a Toolhelp process snapshot. Returns 1 if an
+ * audiodg.exe process is resident (its PID in *pidOut when given),
+ * 0 if not, -1 if the snapshot itself failed. */
+static int AudiodgPresent(DWORD *pidOut)
+{
+    HANDLE h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32 pe;
+    int found = 0;
+    if (h == INVALID_HANDLE_VALUE) {
+        return -1;
+    }
+    pe.dwSize = sizeof(pe);
+    if (Process32First(h, &pe)) {
+        do {
+            if (lstrcmpiA(pe.szExeFile, "audiodg.exe") == 0) {
+                found = 1;
+                if (pidOut != NULL) {
+                    *pidOut = pe.th32ProcessID;
+                }
+                break;
+            }
+        } while (Process32Next(h, &pe));
+    }
+    CloseHandle(h);
+    return found;
+}
+
+/* One audio-path line, identical on stdout and in the file:
+ *   AUD-CLIENT <STEP> <OK|ERR> hr=0x%08X (<decimal>) <name> */
+static void EmitAudio(FILE *f, const char *step, HRESULT hr)
+{
+    printf("AUD-CLIENT %s %s hr=0x%08X (%d) %s\n",
+           step, SUCCEEDED(hr) ? "OK" : "ERR",
+           (unsigned int)hr, (int)hr, HrName(hr));
+    if (f != NULL) {
+        fprintf(f, "AUD-CLIENT %s %s hr=0x%08X (%d) %s\n",
+                step, SUCCEEDED(hr) ? "OK" : "ERR",
+                (unsigned int)hr, (int)hr, HrName(hr));
+    }
+}
+
+/* One audiodg census line, identical on stdout and in the file:
+ *   AUDIODG-<WHEN> present pid=<pid> | absent | snapshot-failed */
+static void EmitAudiodg(FILE *f, const char *when)
+{
+    DWORD pid = 0;
+    int present = AudiodgPresent(&pid);
+    if (present > 0) {
+        printf("AUDIODG-%s present pid=%lu\n", when, (unsigned long)pid);
+        if (f != NULL) {
+            fprintf(f, "AUDIODG-%s present pid=%lu\n", when, (unsigned long)pid);
+        }
+    } else if (present == 0) {
+        printf("AUDIODG-%s absent\n", when);
+        if (f != NULL) {
+            fprintf(f, "AUDIODG-%s absent\n", when);
+        }
+    } else {
+        printf("AUDIODG-%s snapshot-failed\n", when);
+        if (f != NULL) {
+            fprintf(f, "AUDIODG-%s snapshot-failed\n", when);
+        }
+    }
+}
+
+/* The audio-client path. Runs after the four in-proc CLSID probes and
+ * before the TIP entry (main calls it there). Each step stops the
+ * chain on failure -- the summary names the step it reached, so a
+ * missing later line is never ambiguous with a skipped one. The
+ * process exit code stays 0 throughout: a failed step is data.
+ * No samples are ever written: Start on an initialized shared-mode
+ * stream plays silence, which is all AudioSrv needs to spawn
+ * audiodg. hnsBufferDuration 2000000 (200 ms) copies FreeRDP's
+ * win_wasapi_start, a shipped caller of this exact sequence. */
+static void RunAudioClientProbe(FILE *f)
+{
+    IMMDeviceEnumerator *enumerator = NULL;
+    IMMDevice *device = NULL;
+    IAudioClient *client = NULL;
+    ProbeWaveFormatEx *mix = NULL;
+    HRESULT hr;
+    const char *reached = "NOT-STARTED";
+    int audiodgAfterStart = -1;
+    DWORD pidAfterStart = 0;
+
+    printf("[BEGIN audio-client]\n");
+    if (f != NULL) { fprintf(f, "[BEGIN audio-client]\n"); }
+
+    /* Baseline: audiodg is demand-started, so absent here is normal
+     * and is NOT read as a fault -- it only matters as the "before"
+     * half of the after-Start comparison. */
+    EmitAudiodg(f, "BEFORE");
+
+    hr = CoCreateInstance(&kEntries[0].clsid, NULL, CLSCTX_ALL,
+                          &kIID_IMMDeviceEnumerator, (void **)&enumerator);
+    /* kEntries[0] is the MMDeviceEnumerator CLSID (same literal as
+     * the COM-PROBE table above, not a second copy of the GUID). */
+    EmitAudio(f, "ENUMERATOR", hr);
+    if (FAILED(hr)) {
+        reached = "ENUMERATOR";
+        goto done;
+    }
+
+    /* eRender = 0, eConsole = 0. */
+    hr = enumerator->lpVtbl->GetDefaultAudioEndpoint(enumerator, 0, 0, &device);
+    EmitAudio(f, "DEFAULT-ENDPOINT", hr);
+    if (FAILED(hr)) {
+        reached = "DEFAULT-ENDPOINT";
+        goto done;
+    }
+
+    hr = device->lpVtbl->Activate(device, &kIID_IAudioClient, CLSCTX_ALL,
+                                  NULL, (void **)&client);
+    EmitAudio(f, "ACTIVATE", hr);
+    if (FAILED(hr)) {
+        reached = "ACTIVATE";
+        goto done;
+    }
+
+    hr = client->lpVtbl->GetMixFormat(client, &mix);
+    EmitAudio(f, "MIX-FORMAT", hr);
+    if (FAILED(hr)) {
+        reached = "MIX-FORMAT";
+        goto done;
+    }
+    printf("AUD-CLIENT MIX-FORMAT-DETAIL tag=0x%04X ch=%u rate=%lu Hz bits=%u\n",
+           (unsigned int)mix->wFormatTag, (unsigned int)mix->nChannels,
+           (unsigned long)mix->nSamplesPerSec,
+           (unsigned int)mix->wBitsPerSample);
+    if (f != NULL) {
+        fprintf(f, "AUD-CLIENT MIX-FORMAT-DETAIL tag=0x%04X ch=%u rate=%lu Hz bits=%u\n",
+                (unsigned int)mix->wFormatTag, (unsigned int)mix->nChannels,
+                (unsigned long)mix->nSamplesPerSec,
+                (unsigned int)mix->wBitsPerSample);
+    }
+
+    /* AUDCLNT_SHAREMODE_SHARED = 0, StreamFlags = 0, hnsPeriodicity
+     * = 0 (shared mode ignores it), AudioSessionGuid = NULL. */
+    hr = client->lpVtbl->Initialize(client, 0, 0, 2000000, 0, mix, NULL);
+    EmitAudio(f, "INITIALIZE", hr);
+    if (FAILED(hr)) {
+        reached = "INITIALIZE";
+        goto done;
+    }
+
+    hr = client->lpVtbl->Start(client);
+    EmitAudio(f, "START", hr);
+    if (FAILED(hr)) {
+        reached = "START";
+        goto done;
+    }
+    reached = "START";
+
+    /* Give AudioSrv time to spawn audiodg, then census. Two seconds
+     * is generous: on a healthy system the spawn is immediate. */
+    Sleep(2000);
+    audiodgAfterStart = AudiodgPresent(&pidAfterStart);
+    EmitAudiodg(f, "AFTER-START");
+
+    hr = client->lpVtbl->Stop(client);
+    EmitAudio(f, "STOP", hr);
+    Sleep(500);
+    EmitAudiodg(f, "AFTER-STOP");
+
+done:
+    if (mix != NULL) {
+        CoTaskMemFree(mix);
+    }
+    if (client != NULL) {
+        client->lpVtbl->Release(client);
+    }
+    if (device != NULL) {
+        device->lpVtbl->Release(device);
+    }
+    if (enumerator != NULL) {
+        enumerator->lpVtbl->Release(enumerator);
+    }
+    printf("AUD-CLIENT-SUMMARY reached=%s audiodg_after_start=%s\n",
+           reached,
+           audiodgAfterStart > 0 ? "present" :
+           (audiodgAfterStart == 0 ? "absent" : "unknown"));
+    if (f != NULL) {
+        fprintf(f, "AUD-CLIENT-SUMMARY reached=%s audiodg_after_start=%s\n",
+                reached,
+                audiodgAfterStart > 0 ? "present" :
+                (audiodgAfterStart == 0 ? "absent" : "unknown"));
+    }
+    printf("[END audio-client]\n");
+    if (f != NULL) { fprintf(f, "[END audio-client]\n"); }
 }
 
 int main(void)
@@ -156,6 +535,7 @@ int main(void)
     FILE *f = NULL;
     HRESULT hrInit;
     int ok = 0, err = 0;
+    int okDisp = 0, errDisp = 0;
     size_t i;
 
     /* Output file: %WinDir%\Temp\com-probe.txt. WinDir comes from the
@@ -187,10 +567,60 @@ int main(void)
     }
 
     if (SUCCEEDED(hrInit)) {
+        /* Repair-14 B, DWM arm (see header): LanguageBar is E_FAIL
+         * while ClassicLangBar is S_OK, and msutb.dll delay-loads
+         * dwmapi.dll -- report whether DWM composition is live at
+         * probe time. Dynamically loaded (no dwmapi.lib link) so a
+         * missing dwmapi.dll is data, not a link failure. */
+        {
+            typedef HRESULT (WINAPI *PFN_DwmIsCompositionEnabled)(BOOL *pfEnabled);
+            HMODULE hDwm = LoadLibraryA("dwmapi.dll");
+            if (hDwm != NULL) {
+                PFN_DwmIsCompositionEnabled pfn = (PFN_DwmIsCompositionEnabled)
+                    GetProcAddress(hDwm, "DwmIsCompositionEnabled");
+                if (pfn != NULL) {
+                    BOOL enabled = FALSE;
+                    HRESULT hrDwm = pfn(&enabled);
+                    printf("COM-PROBE-DWM composition=%d hr=0x%08X (%d) %s\n",
+                           enabled ? 1 : 0,
+                           (unsigned int)hrDwm, (int)hrDwm, HrName(hrDwm));
+                    if (f != NULL) {
+                        fprintf(f, "COM-PROBE-DWM composition=%d hr=0x%08X (%d) %s\n",
+                                enabled ? 1 : 0,
+                                (unsigned int)hrDwm, (int)hrDwm, HrName(hrDwm));
+                    }
+                } else {
+                    DWORD gle = GetLastError();
+                    printf("COM-PROBE-DWM ERR proc-missing gle=0x%08X (%u)\n",
+                           (unsigned int)gle, (unsigned int)gle);
+                    if (f != NULL) {
+                        fprintf(f, "COM-PROBE-DWM ERR proc-missing gle=0x%08X (%u)\n",
+                                (unsigned int)gle, (unsigned int)gle);
+                    }
+                }
+                FreeLibrary(hDwm);
+            } else {
+                DWORD gle = GetLastError();
+                printf("COM-PROBE-DWM ERR dwmapi-load gle=0x%08X (%u)\n",
+                       (unsigned int)gle, (unsigned int)gle);
+                if (f != NULL) {
+                    fprintf(f, "COM-PROBE-DWM ERR dwmapi-load gle=0x%08X (%u)\n",
+                            (unsigned int)gle, (unsigned int)gle);
+                }
+            }
+        }
         for (i = 0; i < sizeof(kEntries) / sizeof(kEntries[0]); ++i) {
             const ProbeEntry *e = &kEntries[i];
             IUnknown *unk = NULL;
-            HRESULT hr = CoCreateInstance(&e->clsid, NULL, e->ctx,
+            HRESULT hr;
+            /* Repair-14 D: the audio-client path runs after the four
+             * in-proc probes and BEFORE the TIP entry (the only
+             * CLSCTX_LOCAL_SERVER one), so an out-of-proc stall on
+             * the TIP can never delay the audio verdict. */
+            if (e->ctx == CLSCTX_LOCAL_SERVER) {
+                RunAudioClientProbe(f);
+            }
+            hr = CoCreateInstance(&e->clsid, NULL, e->ctx,
                                           &kIID_IUnknown, (void **)&unk);
             if (SUCCEEDED(hr)) {
                 ++ok;
@@ -198,8 +628,27 @@ int main(void)
             } else {
                 ++err;
             }
-            ReportLine(stdout, e, hr);
-            if (f != NULL) { ReportLine(f, e, hr); }
+            ReportLine(stdout, "COM-PROBE", e, hr);
+            if (f != NULL) { ReportLine(f, "COM-PROBE", e, hr); }
+            /* Repair-14 B, IDispatch arm: same CLSID, same context,
+             * but the interface the script engines actually request.
+             * Released through the IUnknown pointer: IDispatch shares
+             * IUnknown's first three vtbl slots (QueryInterface /
+             * AddRef / Release), so no extra header or type is needed.
+             * The TIP entry reuses its already-running local server. */
+            {
+                IUnknown *disp = NULL;
+                HRESULT hrDisp = CoCreateInstance(&e->clsid, NULL, e->ctx,
+                                                  &kIID_IDispatch, (void **)&disp);
+                if (SUCCEEDED(hrDisp)) {
+                    ++okDisp;
+                    if (disp != NULL) { disp->lpVtbl->Release(disp); }
+                } else {
+                    ++errDisp;
+                }
+                ReportLine(stdout, "COM-PROBE-IDISPATCH", e, hrDisp);
+                if (f != NULL) { ReportLine(f, "COM-PROBE-IDISPATCH", e, hrDisp); }
+            }
         }
         CoUninitialize();
     } else {
@@ -215,6 +664,8 @@ int main(void)
     if (SUCCEEDED(hrInit)) {
         printf("COM-PROBE-SUMMARY ok=%d err=%d total=5\n", ok, err);
         if (f != NULL) { fprintf(f, "COM-PROBE-SUMMARY ok=%d err=%d total=5\n", ok, err); }
+        printf("COM-PROBE-IDISPATCH-SUMMARY ok=%d err=%d total=5\n", okDisp, errDisp);
+        if (f != NULL) { fprintf(f, "COM-PROBE-IDISPATCH-SUMMARY ok=%d err=%d total=5\n", okDisp, errDisp); }
     }
 
     printf("[END com-probe]\n");

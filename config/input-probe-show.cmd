@@ -12,7 +12,10 @@ rem are pure black while prep runs). This script is therefore started
 rem DETACHED from prep.cmd (start "" ...) so its own console window survives
 rem the shell starting and stays visible on the desktop; it waits for the
 rem probe to finish writing the log (polls for [END input-probe], capped
-rem at 300s), then pages the log 20 lines at a time, 5s per
+rem at 300s), then waits for the shell process before paging (repair-14
+rem E: paging before the desktop exists loses the first ~16 pages --
+rem run 132 BIOS frame-016 already shows PROBE-PAGE 16/98), then pages
+rem the log 20 lines at a time, 5s per
 rem page (content-gates-repair-12 C: run 130 paged 117 pages at 8s =
 rem 15m17s of the 40-min attempt budget and the content gates never ran;
 rem the qemu_verify probe loop screenshots every ~3s now -- sleep(2) plus
@@ -59,6 +62,30 @@ if not exist "%LOG%" (
   endlocal
   exit /b 0
 )
+rem Content-gates-repair-14 E: do NOT page before the desktop exists.
+rem The pager starts paging the moment [END input-probe] appears, but
+rem the shell only paints the desktop ~80s later (run 132: BIOS
+rem frame-016, the first desktop candidate, already shows PROBE-PAGE
+rem 16/98; UEFI lost pages 1-23 the same way), so the first ~16 pages
+rem are paged "in the dark" and no host capture can ever see them --
+rem the console has no desktop to draw on yet. Wait here for the shell
+rem process (MICPE-Shell.exe is the last LaunchApps item; its process
+rem starting means the desktop is imminent), polling tasklist every
+rem ~5s, capped at 240s so a missing shell (prep.cmd's diagnosis-cmd
+rem fallback) still pages a partial log instead of blocking the
+rem attempt. find.exe is present in the image (findstr.exe is not).
+rem The host-side half (qemu_verify.py captures from the boot loop)
+rem covers the remaining verifier lag; together the first captured
+rem page should be ~1-3, not 24.
+set SHELLWAITED=0
+:wait_shell
+tasklist 2>nul | find /I "MICPE-Shell.exe" >nul 2>&1
+if %errorlevel%==0 goto :shell_ready
+ping -n 6 127.0.0.1 >nul 2>&1
+set /a SHELLWAITED+=5
+if %SHELLWAITED% GEQ 240 goto :shell_ready
+goto :wait_shell
+:shell_ready
 set LINES=0
 for /f "delims=" %%L in ('type "%LOG%"') do set /a LINES+=1
 set /a PAGES=(LINES+19)/20

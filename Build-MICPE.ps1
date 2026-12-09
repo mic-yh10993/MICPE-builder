@@ -153,6 +153,19 @@ $comProbeExe = Join-Path $root 'tools\com-probe\com-probe.exe'
 if (-not (Test-Path $comProbeExe)) { throw 'com-probe.exe missing: compile tools/com-probe/com-probe.c first (CI does this in build.yml "Compile COM probe"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/com-probe/com-probe.c)' }
 Copy-Item -LiteralPath $comProbeExe -Destination $system32
 Log 'COM probe staged: System32\com-probe.exe (repair-13 B, raw-HRESULT source)'
+# --- content-gates-repair-14 C: native ctfmon early-death watch. The
+# exe is compiled in CI before this script runs (build.yml "Compile
+# ctfmon watch": cl.exe on tools/ctfmon-watch/ctfmon-watch.c) and MUST
+# be present: the probe is the only record of ctfmon's first 8 seconds
+# (run 132: DEAD at all four §10 snapshots, msctf.dll never loaded),
+# so a missing exe fails the build instead of shipping an image whose
+# input-probe.cmd section 19 can only report ABSENT. Local builds need
+# the same file first:
+# cl.exe /nologo /O2 /W4 /EHsc tools/ctfmon-watch/ctfmon-watch.c ---
+$ctfmonWatchExe = Join-Path $root 'tools\ctfmon-watch\ctfmon-watch.exe'
+if (-not (Test-Path $ctfmonWatchExe)) { throw 'ctfmon-watch.exe missing: compile tools/ctfmon-watch/ctfmon-watch.c first (CI does this in build.yml "Compile ctfmon watch"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/ctfmon-watch/ctfmon-watch.c)' }
+Copy-Item -LiteralPath $ctfmonWatchExe -Destination $system32
+Log 'ctfmon watch staged: System32\ctfmon-watch.exe (repair-14 C, first-8-seconds replay)'
 Copy-Item -LiteralPath (Join-Path $config 'branding') -Destination (Join-Path $system32 'MICPE\Branding') -Recurse
 $prepText = Get-Content -LiteralPath (Join-Path $system32 'prep.cmd') -Raw
 if ($prepText -notmatch 'ctfmon\.exe') { throw 'prep.cmd assertion failed: ctfmon.exe launch line missing' }
@@ -479,6 +492,46 @@ foreach ($exe in @('WINWORD.EXE', 'EXCEL.EXE', 'POWERPNT.EXE')) {
 }
 if (Test-Path (Join-Path $programFiles 'Office2016\Office16\MSACCESS.EXE')) { throw 'Office slim assertion failed: MSACCESS.EXE present' }
 Log 'Office 2016 integrated to Program Files\Office2016 (WINWORD/EXCEL/POWERPNT present, Access absent)'
+# --- content-gates-repair-14 A (H1): oart.dll gdiplus.dll forwarder shim.
+# Word/Excel die at 0xc0000135 on oart.dll's static gdiplus.dll import
+# (173 functions, all by name; EXCEL.EXE itself delay-imports 14 more,
+# MSO.DLL 315; whole slim package: 353 distinct Gdip names, 0 by
+# ordinal -- all inside the real GdiPlus.dll's 630 named exports).
+# SysWOW64\gdiplus.dll is absent AND banned (0xC000021A trigger with
+# SysWOW64\ntdll.dll), and repair-13 E2 proved the WinSxS copies are
+# never hit for a plain import (run 134: Extracting 273, still
+# 0xc0000135; no Office manifest references Microsoft.Windows.GdiPlus).
+# H1 puts a forwarder shim named gdiplus.dll in the Office application
+# directory (Program Files\Office2016\Office16\), where the loader's
+# standard search order looks first, forwarding all 630 named exports
+# to gdiplus_sxs.dll -- the real bytes, copied here from the E2 WinSxS
+# copy already extracted into the overlay (x86 1.1.22621.1778, SHA256
+# pinned below; byte-identical to the 1.0 copy). KnownDLLs do not block
+# this: gdiplus.dll IS a KnownDLL in the base PE SYSTEM hive, but the
+# section object \KnownDlls32\gdiplus.dll cannot exist at boot because
+# smss has no SysWOW64\gdiplus.dll file to map -- and the image itself
+# proves smss tolerates missing KnownDLL files (7 of 34 values have no
+# SysWOW64 file, yet the image boots and runs 32-bit processes). That
+# is inferred, not runtime-observed; the QEMU Word/Excel gate decides.
+# One variable: charmap is NOT touched (its app directory is SysWOW64,
+# not Office16) -- that is E3, a separate round. ---
+$office16 = Join-Path $programFiles 'Office2016\Office16'
+$gdiplusShim = Join-Path $root 'tools\gdiplus-shim\gdiplus.dll'
+if (-not (Test-Path $gdiplusShim)) { throw 'gdiplus shim missing: compile tools/gdiplus-shim/gdiplus.def first (CI does this in build.yml "Compile GDI+ shim"; locally: vcvarsall.bat x86 && cl.exe /nologo /O2 /W4 /LD tools\gdiplus-shim\shim.c /link /DEF:tools\gdiplus-shim\gdiplus.def /OUT:tools\gdiplus-shim\gdiplus.dll /MACHINE:X86)' }
+$gdiplusSxsDirs = @(Get-ChildItem -LiteralPath (Join-Path $overlay 'Windows\WinSxS') -Directory -Filter 'x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.*')
+if ($gdiplusSxsDirs.Count -ne 1) { throw "gdiplus shim staging failed: expected exactly one x86 GdiPlus 1.1 WinSxS dir in overlay, found $($gdiplusSxsDirs.Count) (E2 WinSxS extraction did not land it)" }
+$gdiplusReal = Join-Path $gdiplusSxsDirs[0].FullName 'GdiPlus.dll'
+if (-not (Test-Path $gdiplusReal)) { throw "gdiplus shim staging failed: $gdiplusReal missing (E2 WinSxS extraction did not land it)" }
+$gdiplusRealHash = Get-Sha256 $gdiplusReal
+if ($gdiplusRealHash -ne '5aa14b6da6f6a376a8fe43aa35a9e0fe95afd2e906c321f2d88baae25307e689') { throw "gdiplus shim staging failed: WinSxS GdiPlus.dll SHA256 mismatch: $gdiplusRealHash" }
+Copy-Item -LiteralPath $gdiplusReal -Destination (Join-Path $office16 'gdiplus_sxs.dll')
+Copy-Item -LiteralPath $gdiplusShim -Destination (Join-Path $office16 'gdiplus.dll')
+$shimBytes = [IO.File]::ReadAllBytes((Join-Path $office16 'gdiplus.dll'))
+if ($shimBytes[0] -ne 0x4d -or $shimBytes[1] -ne 0x5a) { throw 'gdiplus shim staging failed: Office16\gdiplus.dll is not an MZ executable' }
+$shimPeOff = [BitConverter]::ToInt32($shimBytes, 0x3c)
+$shimMachine = [BitConverter]::ToUInt16($shimBytes, $shimPeOff + 4)
+if ($shimMachine -ne 0x014c) { throw "gdiplus shim staging failed: Office16\gdiplus.dll Machine is 0x$($shimMachine.ToString('x4')), expected 0x014c (I386) -- was it compiled with vcvarsall.bat x86, not x64?" }
+Log 'gdiplus shim staged: Office16\gdiplus.dll (forwarder, 630 exports) + gdiplus_sxs.dll (real GdiPlus.dll 1.1.22621.1778, SHA256 verified)'
 # content-gates-repair-12 E1: the repair-4 winword.exe.config experiment is
 # REMOVED (single-variable test). run 119 Word still failed 14001 with the
 # config in place, so the config is deleted to see whether the failure
@@ -803,6 +856,11 @@ $required = @(
     # from tools/com-probe/com-probe.c, staged into System32 above);
     # input-probe.cmd section 18 runs it for the raw HRESULTs.
     '\Windows\System32\com-probe.exe',
+    # content-gates-repair-14 C: native ctfmon watch exe (compiled in
+    # CI from tools/ctfmon-watch/ctfmon-watch.c, staged into System32
+    # above); input-probe.cmd section 19 runs it for the first-8s
+    # module-load replay.
+    '\Windows\System32\ctfmon-watch.exe',
     # Audio stack (diag-audio-probe.md §1.8 R-A3): run 108 verified all
     # seven in the image; assert them so a regression fails the build.
     '\Windows\System32\SndVol.exe',
@@ -924,6 +982,21 @@ Log "boot.wim file assertions passed ($($required.Count) paths)"
 # round (no Office manifest references Microsoft.Windows.GdiPlus;
 # gdiplus.dll is a KnownDLL in the base PE SYSTEM hive) -- the QEMU
 # Word/Excel gate decides, not this block.
+# (repair-14 worker-a, H1) E2 is now FALSIFIED: run 134 landed the
+# WinSxS copies (Extracting 273) and Word/Excel/charmap still sit at
+# 0xc0000135, so SxS probing does NOT pick the WinSxS copy up for
+# oart.dll's plain import -- as the E2 report warned. The WinSxS
+# copies stay (they are the real bytes the H1 shim forwards to), and
+# H1 stages a forwarder shim + real-bytes copy into the Office
+# application directory instead; the H1 assertions sit below, next
+# to the ban. The KnownDLL question is answered in
+# content-gates-repair-14/report-a-word-h1.md §2: the KnownDLL
+# section object for gdiplus cannot exist at boot (no
+# SysWOW64\gdiplus.dll for smss to map), so the loader falls through
+# to the standard search order, application directory first -- but
+# that is inferred from the image's own boot history, not observed
+# on a running Windows, so the QEMU Word/Excel gate is still the
+# arbiter for H1 as well.
 $finalSet = @{}
 foreach ($p in $finalPaths) { $finalSet[$p.ToLowerInvariant()] = $true }
 function Test-InFinal([string]$wimPath) {
@@ -963,7 +1036,13 @@ if (-not (Test-InFinal '\Windows\SysWOW64\sxstrace.exe')) { throw 'boot.wim SxS 
 # fails here instead of shipping a bluescreening image.
 if (Test-InFinal '\Windows\SysWOW64\gdiplus.dll') { throw 'boot.wim SxS assertion failed, FORBIDDEN file present: \Windows\SysWOW64\gdiplus.dll (proven 0xC000021A bluescreen trigger with SysWOW64/ntdll.dll; WinSxS copies only -- see wow64-files.txt)' }
 if (Test-InFinal '\Windows\SysWOW64\comdlg32.dll') { throw 'boot.wim SxS assertion failed, FORBIDDEN file present: \Windows\SysWOW64\comdlg32.dll (proven 0xC000021A bluescreen trigger; see wow64-files.txt)' }
-Log 'SxS assertion passed: x86 SxS assembly files + manifests landed in final boot.wim; SysWOW64\sxs.dll, sxsstore.dll, sxstrace.exe present'
+# (repair-14 worker-a, H1) The forwarder shim and the real bytes it
+# forwards to must both be in the final boot.wim, in the Office
+# application directory. The ban above still applies: no SysWOW64
+# gdiplus.dll anywhere -- the shim lives in Office16, not SysWOW64.
+if (-not (Test-InFinal '\Program Files\Office2016\Office16\gdiplus.dll')) { throw 'boot.wim H1 assertion failed, missing: \Program Files\Office2016\Office16\gdiplus.dll (gdiplus forwarder shim)' }
+if (-not (Test-InFinal '\Program Files\Office2016\Office16\gdiplus_sxs.dll')) { throw 'boot.wim H1 assertion failed, missing: \Program Files\Office2016\Office16\gdiplus_sxs.dll (real GdiPlus.dll for the shim to forward to)' }
+Log 'SxS assertion passed: x86 SxS assembly files + manifests landed in final boot.wim; SysWOW64\sxs.dll, sxsstore.dll, sxstrace.exe present; H1 gdiplus shim + gdiplus_sxs.dll present in Office16'
 # WinSxS catalog files: the .cat that signs the assembly. The old
 # check below matched catalog file NAMES against 'common-controls'
 # and always found 0 -- catalog files are hash-named (64 hex chars),
