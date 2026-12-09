@@ -1097,6 +1097,14 @@ $finalSoftware = Join-Path $finalHiveTmp 'SOFTWARE'
 $installSoftwareFinal = Join-Path $installHiveFolder 'SOFTWARE'
 $finalItem = Get-Item -LiteralPath $finalSoftware
 if ($finalItem.IsReadOnly) { $finalItem.IsReadOnly = $false }
+# SOFTWARE file hashes for the run-128 "7" diagnosis (log-only, no
+# gate semantics): MUST be computed BEFORE the reg.exe loads below --
+# run 129 proved a loaded hive file is locked ("being used by another
+# process") and Get-FileHash throws on it. The files do not change
+# between here and the SMI loop (the loop only reads the mounted
+# hives), so the hashes still describe the files the loop reads.
+$finalSoftwareHash = (Get-FileHash -LiteralPath $finalSoftware -Algorithm SHA256).Hash
+$installSoftwareFinalHash = (Get-FileHash -LiteralPath $installSoftwareFinal -Algorithm SHA256).Hash
 $finalLoaded = @()
 try {
     & reg.exe load "HKLM\MICPE_FINAL_SOFTWARE" $finalSoftware | Out-Null
@@ -1132,11 +1140,6 @@ try {
         '2017' = 'x86_microsoft-windows-settings-2017_31bf3856ad364e35_none_d53d705658eadbac'
         '2019' = 'x86_microsoft-windows-settings-2019_31bf3856ad364e35_none_d53d42c658eb0eee'
     }
-    # SOFTWARE file hashes for the run-128 "7" diagnosis: computed
-    # once (the files do not change during the loop), logged per
-    # year below.
-    $finalSoftwareHash = (Get-FileHash -LiteralPath $finalSoftware -Algorithm SHA256).Hash
-    $installSoftwareFinalHash = (Get-FileHash -LiteralPath $installSoftwareFinal -Algorithm SHA256).Hash
     $smiBaseFinal = 'MICPE_FINAL_SOFTWARE\Microsoft\Windows\CurrentVersion\SMI\WinSxS Settings'
     $smiBaseInstall = 'MICPE_FINAL_INSTALL_SOFTWARE\Microsoft\Windows\CurrentVersion\SMI\WinSxS Settings'
     foreach ($y in @('2011', '2013', '2014', '2016', '2017', '2019')) {
