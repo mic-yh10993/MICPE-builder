@@ -3506,32 +3506,40 @@ class TestRepair14WordH1GdiplusShim(unittest.TestCase):
     boots and runs 32-bit processes. One variable: charmap is NOT
     touched (its app directory is SysWOW64) -- that is E3, a
     separate round. SysWOW64 gdiplus.dll / comdlg32.dll stay banned.
+
+    The forwarders are #pragma comment(linker, "/export:...") lines
+    in forwards.h, NOT a .def file: the first version declared them
+    in gdiplus.def and MSVC link failed run 48311137417 with 630x
+    LNK2001 -- the linker statically verifies .def forwarders
+    against linkable symbols. The pragma form bypasses that check.
     """
 
     @classmethod
     def setUpClass(cls):
-        cls.def_text = (REPO / "tools" / "gdiplus-shim" / "gdiplus.def").read_text()
+        cls.fwd_text = (REPO / "tools" / "gdiplus-shim" / "forwards.h").read_text()
         cls.exports_text = (REPO / "tools" / "gdiplus-shim" / "gdiplus-real-exports.txt").read_text()
         cls.shim_c = (REPO / "tools" / "gdiplus-shim" / "shim.c").read_text()
-        cls.gen = (REPO / "tools" / "gdiplus-shim" / "gen_def.py").read_text()
+        cls.gen = (REPO / "tools" / "gdiplus-shim" / "gen_forwards.py").read_text()
         cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
         cls.workflow = (REPO / ".github" / "workflows" / "build.yml").read_text()
         cls.wow64 = (REPO / "config" / "wow64-files.txt").read_text()
 
     @staticmethod
-    def _forwarder_lines(text):
+    def _forwarder_pragmas(text):
         out = []
         for ln in text.splitlines():
-            m = re.match(r"^\s+(\S+)=(\S+)\.(\S+) @(\d+)$", ln)
+            m = re.match(r'^#pragma comment\(linker, "/export:(\S+)=(\S+)\.(\S+),@(\d+)"\)$', ln)
             if m:
                 out.append(m.groups())
         return out
 
-    def test_def_forwards_all_real_exports(self):
-        """The .def forwards exactly the real GdiPlus.dll's 630
+    def test_forwards_h_forwards_all_real_exports(self):
+        """forwards.h forwards exactly the real GdiPlus.dll's 630
         named exports (ordinals 1..630), each to gdiplus_sxs.dll --
         never to gdiplus.dll itself (a forwarder to the shim's own
-        module name would resolve to the already-loaded shim)."""
+        module name would resolve to the already-loaded shim). No
+        .def forwarder remains: the .def mechanism is what link
+        rejected with 630x LNK2001 in run 48311137417."""
         expected = []
         for ln in self.exports_text.splitlines():
             if not ln.strip():
@@ -3541,18 +3549,22 @@ class TestRepair14WordH1GdiplusShim(unittest.TestCase):
         self.assertEqual(len(expected), 630)
         self.assertEqual([o for _, _, _, o in expected],
                          [str(i) for i in range(1, 631)])
-        fwd = self._forwarder_lines(self.def_text)
+        fwd = self._forwarder_pragmas(self.fwd_text)
         self.assertEqual(len(fwd), 630)
         self.assertEqual(sorted(fwd), sorted(expected))
-        self.assertIn("LIBRARY gdiplus", self.def_text)
-        self.assertNotIn("=gdiplus.", self.def_text)
+        self.assertNotIn("=gdiplus.", self.fwd_text)
+        self.assertFalse(
+            (REPO / "tools" / "gdiplus-shim" / "gdiplus.def").exists())
+        self.assertFalse(
+            (REPO / "tools" / "gdiplus-shim" / "gen_def.py").exists())
 
     def test_exports_ground_truth_is_the_real_dll(self):
         """The ground-truth file is the real export table: 630
         unique Gdip* names, ordinals 1..630, and the generator
         pins the real DLL's SHA256 (the 1.0/1.1 copies are
-        byte-identical). The checked-in .def is the generator's
-        output -- hand edits would drift from the ground truth."""
+        byte-identical). The checked-in forwards.h is the
+        generator's output -- hand edits would drift from the
+        ground truth."""
         names = []
         for ln in self.exports_text.splitlines():
             if not ln.strip():
@@ -3566,13 +3578,15 @@ class TestRepair14WordH1GdiplusShim(unittest.TestCase):
         self.assertIn(
             "5aa14b6da6f6a376a8fe43aa35a9e0fe95afd2e906c321f2d88baae25307e689",
             self.gen)
-        self.assertIn("gdiplus.def", self.gen)
+        self.assertIn("forwards.h", self.gen)
 
     def test_shim_source_is_trivial(self):
-        """The shim carries no logic: exports live in the .def,
-        shim.c is only a do-nothing DllMain so the DLL has a normal
-        entry point. No forwarding code to get wrong."""
+        """The shim carries no logic: exports live in forwards.h
+        (included by shim.c), shim.c is only a do-nothing DllMain
+        so the DLL has a normal entry point. No forwarding code
+        to get wrong."""
         self.assertIn("DllMain", self.shim_c)
+        self.assertIn('#include "forwards.h"', self.shim_c)
         self.assertNotIn("LoadLibrary", self.shim_c)
         self.assertNotIn("GetProcAddress", self.shim_c)
 
@@ -3601,13 +3615,14 @@ class TestRepair14WordH1GdiplusShim(unittest.TestCase):
 
     def test_workflow_compiles_shim_x86(self):
         """build.yml compiles the shim for x86 (vcvarsall x86, not
-        x64 -- Office is entirely PE32), with the .def, after the
-        COM probe step and before the build step, hard-failing on
-        any compile error."""
+        x64 -- Office is entirely PE32), WITHOUT any /DEF: (a .def
+        forwarder list is what link rejected with 630x LNK2001 in
+        run 48311137417), after the COM probe step and before the
+        build step, hard-failing on any compile error."""
         wf = self.workflow
         self.assertIn("Compile GDI+ shim", wf)
         self.assertIn("`\"$vcvars`\" x86", wf)
-        self.assertIn("/DEF:$def", wf)
+        self.assertNotIn("/DEF:", wf)
         self.assertIn("/MACHINE:X86", wf)
         self.assertIn("cl.exe failed for", wf)
         self.assertLess(wf.index("Compile COM probe"),

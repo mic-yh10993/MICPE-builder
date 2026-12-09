@@ -175,15 +175,18 @@ jobs:
           # exports of the real GdiPlus.dll to gdiplus_sxs.dll, the
           # real bytes staged beside it in the Office application
           # directory. It MUST be x86 (Office 2016 slim is entirely
-          # PE32) -- vcvarsall x86, not x64. Build-MICPE.ps1 stages
+          # PE32) -- vcvarsall x86, not x64. The 630 forwarders live
+          # in tools/gdiplus-shim/forwards.h as #pragma comment(linker,
+          # "/export:...") lines, NOT in a .def file: a .def forwarder
+          # list made MSVC link fail with 630x LNK2001 (run
+          # 48311137417 -- the linker statically verifies .def
+          # forwarders). Build-MICPE.ps1 stages
           # the dll into the image and throws if it is missing or
           # not I386, so a compile failure here must fail this step,
           # never silently skip: every throw below is a hard build
           # failure by design.
-          $def = 'tools\gdiplus-shim\gdiplus.def'
           $src = 'tools\gdiplus-shim\shim.c'
           $out = 'tools\gdiplus-shim\gdiplus.dll'
-          if (-not (Test-Path $def)) { throw "GDI+ shim def missing: $def" }
           if (-not (Test-Path $src)) { throw "GDI+ shim source missing: $src" }
           $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
           if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found: $vswhere" }
@@ -192,7 +195,7 @@ jobs:
           $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvarsall.bat'
           if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat not found: $vcvars" }
           Write-Host "MSVC: $install"
-          cmd /c "`"$vcvars`" x86 && cl.exe /nologo /O2 /W4 /LD $src /link /DEF:$def /OUT:$out /MACHINE:X86"
+          cmd /c "`"$vcvars`" x86 && cl.exe /nologo /O2 /W4 /LD $src /link /OUT:$out /MACHINE:X86"
           if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE) -- GDI+ shim did not compile, build stops here" }
           if (-not (Test-Path $out)) { throw "GDI+ shim dll missing after cl.exe exit 0: $out" }
           Write-Host "gdiplus shim: $((Get-Item $out).Length) bytes"

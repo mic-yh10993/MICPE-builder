@@ -517,7 +517,7 @@ Log 'Office 2016 integrated to Program Files\Office2016 (WINWORD/EXCEL/POWERPNT 
 # not Office16) -- that is E3, a separate round. ---
 $office16 = Join-Path $programFiles 'Office2016\Office16'
 $gdiplusShim = Join-Path $root 'tools\gdiplus-shim\gdiplus.dll'
-if (-not (Test-Path $gdiplusShim)) { throw 'gdiplus shim missing: compile tools/gdiplus-shim/gdiplus.def first (CI does this in build.yml "Compile GDI+ shim"; locally: vcvarsall.bat x86 && cl.exe /nologo /O2 /W4 /LD tools\gdiplus-shim\shim.c /link /DEF:tools\gdiplus-shim\gdiplus.def /OUT:tools\gdiplus-shim\gdiplus.dll /MACHINE:X86)' }
+if (-not (Test-Path $gdiplusShim)) { throw 'gdiplus shim missing: compile tools/gdiplus-shim/shim.c first (CI does this in build.yml "Compile GDI+ shim"; locally: vcvarsall.bat x86 && cl.exe /nologo /O2 /W4 /LD tools\gdiplus-shim\shim.c /link /OUT:tools\gdiplus-shim\gdiplus.dll /MACHINE:X86)' }
 $gdiplusSxsDirs = @(Get-ChildItem -LiteralPath (Join-Path $overlay 'Windows\WinSxS') -Directory -Filter 'x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.*')
 if ($gdiplusSxsDirs.Count -ne 1) { throw "gdiplus shim staging failed: expected exactly one x86 GdiPlus 1.1 WinSxS dir in overlay, found $($gdiplusSxsDirs.Count) (E2 WinSxS extraction did not land it)" }
 $gdiplusReal = Join-Path $gdiplusSxsDirs[0].FullName 'GdiPlus.dll'

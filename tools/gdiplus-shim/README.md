@@ -43,13 +43,19 @@ in `content-gates-repair-14/`.
 | File | Role |
 |---|---|
 | `gdiplus-real-exports.txt` | Ground truth: the real `GdiPlus.dll` export table, `ordinal\tname`, 630 lines, ordinals 1..630. |
-| `gen_def.py` | Regenerates `gdiplus.def` from the exports file. |
-| `gdiplus.def` | Generated: `LIBRARY gdiplus` + 630 forwarder lines `Name=gdiplus_sxs.Name @ordinal`. |
-| `shim.c` | Trivial `DllMain` (does nothing); the exports live in the `.def`. |
+| `gen_forwards.py` | Regenerates `forwards.h` from the exports file. |
+| `forwards.h` | Generated: 630 `#pragma comment(linker, "/export:Name=gdiplus_sxs.Name,@ordinal")` lines. |
+| `shim.c` | Trivial `DllMain` (does nothing); it `#include`s `forwards.h` for the exports. |
 | `gdiplus.dll` | Build output, compiled in CI (build.yml "Compile GDI+ shim", `vcvarsall.bat x86` + `cl /LD`); gitignored like `com-probe.exe`. |
 
 ## Notes
 
+- The forwarders are `#pragma comment(linker, "/export:...")`
+  lines, NOT a `.def` file: the first version declared them in
+  `gdiplus.def` and MSVC link failed the build with 630x LNK2001
+  (run 48311137417) -- the linker statically verifies `.def`
+  forwarders against linkable symbols. The pragma form bypasses
+  that verification and writes the raw forwarder strings.
 - The forwarder target is `gdiplus_sxs.dll`, never `gdiplus.dll`:
   forwarding to the shim's own module name would resolve to the
   already-loaded shim itself.
