@@ -193,13 +193,26 @@ jobs:
   qemu-verify:
     needs: build
     runs-on: ubuntu-latest
-    # Budget raised for the input-probe screenshot loop (diag-audio-probe.md
-    # §2.4): one full paging run is ~20 minutes (75s delay + 42 pages x 25s
-    # + 30s PROBE-END hold). UEFI attempt ~30 min (desktop + probe + the
-    # interaction steps), BIOS attempt ~10 min (probe runs once, on the first
-    # attempt that reaches the desktop). Script 45 / step 50 / job 60 leaves
-    # margin for a slow boot; the probe loop itself is still capped by the
-    # script deadline minus a reserve (see qemu_verify.py).
+    # Repair-13 C: UEFI and BIOS are separate legs of one matrix job,
+    # each with its own 45-minute run deadline (script
+    # --timeout-minutes 45), 40-minute per-attempt hard cap
+    # (ATTEMPT_BUDGET_SECONDS in qemu_verify.py), 50-minute step
+    # timeout and 60-minute job timeout. Run 131 proved a single job
+    # cannot hold two 40-minute attempts: UEFI took ~33 min, BIOS
+    # started with ~12 min left and hit the hard cap before
+    # interactions, all four gates null. Splitting decouples them (a
+    # slow UEFI leg can no longer starve BIOS) and runs them in
+    # parallel, so wall time stays ~35 min instead of 80+ min serial.
+    # fail-fast MUST stay false: the default (true) would cancel the
+    # BIOS leg the moment the UEFI leg fails, which is exactly the
+    # starvation this split removes. The BIOS leg skips the probe-page
+    # capture (--firmware bios: firmware-independent evidence, the
+    # UEFI leg captures it) so its whole budget goes to boot +
+    # interactions. Artifact names stay per-leg and distinct.
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [uefi, bios]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -223,13 +236,13 @@ jobs:
       - name: QEMU boot screenshot verification
         timeout-minutes: 50
         run: |
-          python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 45
+          python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 45 --firmware ${{ matrix.firmware }}
 
       - name: Upload QEMU verification evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: qemu-verify-${{ github.run_number }}
+          name: qemu-verify-${{ matrix.firmware }}-${{ github.run_number }}
           path: qemu-verify/**
           if-no-files-found: warn
 
@@ -267,18 +280,40 @@ jobs:
           name: micpe-image-${{ github.run_number }}
           path: image
 
-      - name: Download QEMU evidence
+      - name: Download QEMU evidence (UEFI)
         uses: actions/download-artifact@v4
         with:
-          name: qemu-verify-${{ github.run_number }}
-          path: qemu-verify
+          name: qemu-verify-uefi-${{ github.run_number }}
+          path: qemu-verify-uefi
+
+      - name: Download QEMU evidence (BIOS)
+        uses: actions/download-artifact@v4
+        with:
+          name: qemu-verify-bios-${{ github.run_number }}
+          path: qemu-verify-bios
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="micpe-builder-${GITHUB_RUN_NUMBER}"
-          mkdir -p release
+          mkdir -p release qemu-verify
+          # Repair-13 C: the two verify legs upload separate artifacts
+          # (qemu-verify-uefi-<n> holds uefi/ + summary.json +
+          # probe-pages.txt; qemu-verify-bios-<n> holds bios/ +
+          # summary.json). Rebuild the old single-tree layout the
+          # frame loop below expects, and merge the two summaries:
+          # release/qemu-summary.json now has uefi/bios keys, and the
+          # per-leg summaries are kept alongside it.
+          cp qemu-verify-uefi/summary.json release/qemu-summary-uefi.json
+          cp qemu-verify-bios/summary.json release/qemu-summary-bios.json
+          python3 -c "import json; merged = {fw: json.load(open(f'qemu-verify-{fw}/summary.json')) for fw in ('uefi', 'bios')}; json.dump(merged, open('release/qemu-summary.json', 'w'), indent=2)"
+          cp -r qemu-verify-uefi/uefi qemu-verify/uefi
+          cp -r qemu-verify-bios/bios qemu-verify/bios
+          # probe-pages.txt only exists when the UEFI leg actually
+          # captured probe pages (no file if it failed before the
+          # desktop); its absence must not fail the release.
+          cp qemu-verify-uefi/probe-pages.txt qemu-verify/probe-pages.txt 2>/dev/null || true
           cp image/boot.wim image/MICPE.iso image/build.log image/SHA256SUMS.txt release/
           # Repair-10 single-write: frames live only in the attempt
           # dirs (qemu-verify/uefi/*.png, bios/ fallback); the old
@@ -300,6 +335,8 @@ jobs:
             fi
             if [ -n "$src" ]; then cp "$src" "release/qemu-${f}.png"; fi
           done
-          cp qemu-verify/summary.json release/qemu-summary.json
+          # release/qemu-summary.json was already written by the merge
+          # above (uefi/bios keys); qemu-verify/summary.json no longer
+          # exists as a single file.
           ls -l release
           gh release create "$tag" release/* --repo mic-yh10993/MICPE-builder --title "MICPE builder $tag" --notes-file image/build.log

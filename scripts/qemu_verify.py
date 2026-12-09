@@ -1069,7 +1069,47 @@ def prepare_desktop_for_double_click(qmp, attempt_dir, desktop_png, deadline=Non
     return False, True
 
 
-def run_attempt(name, firmware, iso, outdir, deadline, summary):
+def select_attempts(firmware):
+    """(name, firmware) pairs main() runs, in order.
+
+    Content-gates-repair-13 C (run structure split): UEFI and BIOS run
+    as separate CI jobs, each with its own 45-minute run deadline, so a
+    long UEFI attempt can no longer starve the BIOS attempt. Run 131
+    proved the old single job could not hold two 40-minute attempts:
+    UEFI took ~33 min, BIOS started with ~12 min left, reached the
+    desktop candidate at ~7.5 min in, and hit the hard cap before
+    interactions -- all four gates null. "all" preserves the old
+    behaviour exactly (UEFI then BIOS in one process); a single
+    firmware runs only that attempt.
+    """
+    if firmware == "uefi":
+        return [("uefi", "uefi")]
+    if firmware == "bios":
+        return [("bios", "bios")]
+    if firmware == "all":
+        return [("uefi", "uefi"), ("bios", "bios")]
+    raise ValueError(f"unknown firmware selection: {firmware!r} "
+                     "(expected uefi, bios or all)")
+
+
+def parse_args(argv=None):
+    """CLI for the verifier. Split out of main() so the --firmware
+    default and choices are unit-testable (repair-13 C)."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--iso", required=True)
+    parser.add_argument("--outdir", required=True)
+    parser.add_argument("--timeout-minutes", type=int, default=25)
+    parser.add_argument("--firmware", choices=("uefi", "bios", "all"),
+                        default="all",
+                        help="which firmware attempt(s) to run "
+                             "(default all: UEFI then BIOS in one "
+                             "process); a single-firmware CI job "
+                             "passes uefi or bios")
+    return parser.parse_args(argv)
+
+
+def run_attempt(name, firmware, iso, outdir, deadline, summary,
+                capture_probe_pages=True):
     attempt_dir = outdir / name
     attempt_dir.mkdir(parents=True, exist_ok=True)
     result = {"name": name, "firmware": firmware, "frames": [], "desktop_candidate": False,
@@ -1216,7 +1256,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # attempt cap (was: run deadline minus 7 min -- the attempt
         # cap is <= the run deadline, so it is the tighter bound).
         _check_attempt_cap(attempt_deadline, "probe-pages", reserve_s=60)
-        if not summary.get("probe_pages_captured"):
+        if not capture_probe_pages:
+            # Content-gates-repair-13 C: BIOS-only job -- the probe
+            # evidence (Enum tree, service states) is
+            # firmware-independent and the UEFI job captures it, so
+            # this attempt spends its whole budget on boot +
+            # interactions instead of ~9 min of paging. Run 131 BIOS
+            # reached the desktop candidate ~7.5 min after start and
+            # hit the cap 1 min later; every minute matters. The
+            # close wait below still runs (run 114 lesson), only the
+            # page capture is skipped.
+            log("probe page capture skipped (firmware-only run); "
+                "the UEFI job captures the probe pages")
+        elif not summary.get("probe_pages_captured"):
             try:
                 probe_deadline = min(time.time() + 25 * 60, attempt_deadline - 7 * 60)
                 pidx = 0
@@ -2590,24 +2642,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--iso", required=True)
-    parser.add_argument("--outdir", required=True)
-    parser.add_argument("--timeout-minutes", type=int, default=25)
-    ns = parser.parse_args()
+    ns = parse_args()
     iso = str(Path(ns.iso).resolve())
     outdir = Path(ns.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
-    summary = {"iso": iso, "attempts": [], "desktop_candidate": False,
+    summary = {"iso": iso, "firmware": ns.firmware, "attempts": [],
+               "desktop_candidate": False,
                "start_changed": False, "explorer_changed": False, "screenshots": [], "error": None}
     (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
     deadline = time.time() + ns.timeout_minutes * 60
     exit_code = 1
-    for name, firmware in [("uefi", "uefi"), ("bios", "bios")]:
+    # Content-gates-repair-13 C: the BIOS-only job skips the probe-page
+    # capture (see run_attempt); in "all" mode the BIOS attempt still
+    # gets capture_probe_pages=True and the summary guard inside
+    # run_attempt skips it only when UEFI already captured -- the old
+    # behaviour is preserved exactly.
+    capture_probe = ns.firmware != "bios"
+    for name, firmware in select_attempts(ns.firmware):
         if time.time() >= deadline:
             log("overall timeout reached")
             break
-        result = run_attempt(name, firmware, iso, outdir, deadline, summary)
+        result = run_attempt(name, firmware, iso, outdir, deadline, summary,
+                             capture_probe_pages=capture_probe)
         summary["attempts"].append(result)
         (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
         if result["desktop_candidate"] and result["start_changed"] and result["explorer_changed"]:

@@ -2884,5 +2884,177 @@ class TestRepair13WordE2GdiplusSxs(unittest.TestCase):
                       "\\Windows\\SysWOW64\\comdlg32.dll", src)
 
 
+class TestRepair13RunStructure(unittest.TestCase):
+    """Content-gates-repair-13 C (run structure): run 131 proved a
+    single qemu-verify job cannot hold two 40-minute attempts -- UEFI
+    took ~33 min, BIOS started with ~12 min left, reached the desktop
+    candidate ~7.5 min in, and hit the hard cap before interactions,
+    all four gates null. The fix splits UEFI/BIOS into separate CI
+    legs (one matrix job, fail-fast false), each with its own 45-min
+    run deadline, and gives qemu_verify.py a --firmware switch so a
+    leg runs only its own attempt. The BIOS-only leg skips the
+    probe-page capture (firmware-independent evidence, the UEFI leg
+    captures it) so its whole budget goes to boot + interactions.
+    The 40-minute attempt cap itself is NOT raised.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.wf = (REPO / ".github" / "workflows" / "build.yml").read_text()
+
+    def test_select_attempts_single_firmware(self):
+        """One firmware runs only that attempt, in the same
+        (name, firmware) shape main() already used."""
+        self.assertEqual(qemu_verify.select_attempts("uefi"),
+                         [("uefi", "uefi")])
+        self.assertEqual(qemu_verify.select_attempts("bios"),
+                         [("bios", "bios")])
+
+    def test_select_attempts_all_preserves_old_order(self):
+        """Default "all" is exactly the old loop order: UEFI first,
+        then BIOS -- old invocations without --firmware behave as
+        before."""
+        self.assertEqual(qemu_verify.select_attempts("all"),
+                         [("uefi", "uefi"), ("bios", "bios")])
+
+    def test_select_attempts_unknown_rejected(self):
+        """A typo'd firmware selection fails loudly instead of
+        silently running nothing (or everything)."""
+        with self.assertRaises(ValueError):
+            qemu_verify.select_attempts("UEFI")
+        with self.assertRaises(ValueError):
+            qemu_verify.select_attempts("")
+
+    def test_parse_args_default_is_all(self):
+        """No --firmware flag: default "all", timeout default 25 --
+        the old command line keeps its old meaning."""
+        ns = qemu_verify.parse_args(["--iso", "x.iso", "--outdir", "out"])
+        self.assertEqual(ns.firmware, "all")
+        self.assertEqual(ns.timeout_minutes, 25)
+
+    def test_parse_args_single_firmware(self):
+        ns = qemu_verify.parse_args(["--iso", "x.iso", "--outdir", "out",
+                                     "--timeout-minutes", "45",
+                                     "--firmware", "bios"])
+        self.assertEqual(ns.firmware, "bios")
+        self.assertEqual(ns.timeout_minutes, 45)
+
+    def test_parse_args_invalid_firmware_exits(self):
+        """argparse choices reject anything outside uefi/bios/all
+        before any QEMU process spawns."""
+        with self.assertRaises(SystemExit):
+            qemu_verify.parse_args(["--iso", "x.iso", "--outdir", "out",
+                                    "--firmware", "sea"])
+
+    def test_attempt_budget_not_raised(self):
+        """The fix is structural, not a bigger cap: the 40-minute
+        per-attempt hard cap is unchanged (raising it alone was
+        explicitly out of scope)."""
+        self.assertIn("ATTEMPT_BUDGET_SECONDS = 40 * 60", self.src)
+
+    def test_bios_only_skips_probe_capture(self):
+        """run_attempt takes a capture_probe_pages flag (default True,
+        so old callers are unaffected) and the probe loop is gated on
+        it -- the BIOS-only leg never spends ~9 min paging."""
+        self.assertIn("capture_probe_pages=True", self.src)
+        self.assertIn("if not capture_probe_pages:", self.src)
+        self.assertIn("probe page capture skipped (firmware-only run)",
+                      self.src)
+        # In "all" mode the second attempt still relies on the summary
+        # guard (UEFI captured already -> BIOS skips), not on the flag.
+        self.assertIn('elif not summary.get("probe_pages_captured"):',
+                      self.src)
+        self.assertIn('capture_probe = ns.firmware != "bios"', self.src)
+
+    def _run_main_with_fake_attempt(self, firmware):
+        """Drive main() with run_attempt stubbed out: returns the
+        (calls, exit code, summary) so the wiring -- which attempts
+        run, in which order, with which probe flag -- is testable
+        without QEMU."""
+        from unittest import mock
+        calls = []
+
+        def fake_run_attempt(name, fw, iso, outdir, deadline, summary,
+                             capture_probe_pages=True):
+            calls.append((name, fw, capture_probe_pages))
+            return {"name": name, "firmware": fw,
+                    "desktop_candidate": False, "start_changed": False,
+                    "explorer_changed": False}
+
+        with tempfile.TemporaryDirectory() as d:
+            outdir = Path(d) / "qemu-verify"
+            argv = ["qemu_verify.py", "--iso", "x.iso",
+                    "--outdir", str(outdir), "--timeout-minutes", "45",
+                    "--firmware", firmware]
+            with mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(qemu_verify, "run_attempt",
+                                      side_effect=fake_run_attempt):
+                code = qemu_verify.main()
+            summary = json.loads((outdir / "summary.json").read_text())
+        return calls, code, summary
+
+    def test_main_bios_only_runs_one_attempt_without_probe(self):
+        """--firmware bios: exactly one run_attempt call, BIOS, probe
+        capture off; the summary records the selection and the one
+        attempt, and the run still exits 1 (no pass claimed)."""
+        calls, code, summary = self._run_main_with_fake_attempt("bios")
+        self.assertEqual(calls, [("bios", "bios", False)])
+        self.assertEqual(code, 1)
+        self.assertEqual(summary["firmware"], "bios")
+        self.assertEqual(len(summary["attempts"]), 1)
+        self.assertEqual(summary["attempts"][0]["firmware"], "bios")
+
+    def test_main_uefi_only_runs_one_attempt_with_probe(self):
+        """--firmware uefi: exactly one run_attempt call, UEFI, probe
+        capture on (this leg owns the probe evidence)."""
+        calls, code, summary = self._run_main_with_fake_attempt("uefi")
+        self.assertEqual(calls, [("uefi", "uefi", True)])
+        self.assertEqual(code, 1)
+        self.assertEqual(summary["firmware"], "uefi")
+
+    def test_main_all_runs_both_attempts_with_probe_flag(self):
+        """--firmware all (and the no-flag default): UEFI then BIOS,
+        both with capture on -- the summary guard inside run_attempt
+        is what skips the second capture, exactly as before."""
+        calls, code, summary = self._run_main_with_fake_attempt("all")
+        self.assertEqual(calls, [("uefi", "uefi", True),
+                                 ("bios", "bios", True)])
+        self.assertEqual(code, 1)
+        self.assertEqual(summary["firmware"], "all")
+        self.assertEqual(len(summary["attempts"]), 2)
+
+    def test_workflow_splits_verify_into_matrix_legs(self):
+        """build.yml: one qemu-verify matrix job, uefi+bios legs,
+        fail-fast false (a failing UEFI leg must NOT cancel the BIOS
+        leg -- that would reintroduce the starvation), per-leg
+        artifact names, and the --firmware flag on the invocation."""
+        self.assertIn("matrix:\n        firmware: [uefi, bios]", self.wf)
+        self.assertIn("fail-fast: false", self.wf)
+        self.assertIn("--firmware ${{ matrix.firmware }}", self.wf)
+        self.assertIn("name: qemu-verify-${{ matrix.firmware }}-${{ github.run_number }}",
+                      self.wf)
+        # The old single artifact name is gone: the two legs must
+        # not collide.
+        self.assertNotIn("name: qemu-verify-${{ github.run_number }}",
+                         self.wf)
+
+    def test_workflow_publish_downloads_both_legs_and_keeps_main_guard(self):
+        """publish still only runs on main, still needs build +
+        qemu-verify (both matrix legs), downloads both per-leg
+        artifacts, and merges the two summaries instead of copying
+        a single summary.json that no longer exists."""
+        self.assertIn("if: github.ref == 'refs/heads/main'", self.wf)
+        self.assertIn("needs: [build, qemu-verify]", self.wf)
+        self.assertIn("name: qemu-verify-uefi-${{ github.run_number }}",
+                      self.wf)
+        self.assertIn("name: qemu-verify-bios-${{ github.run_number }}",
+                      self.wf)
+        self.assertIn("release/qemu-summary-uefi.json", self.wf)
+        self.assertIn("release/qemu-summary-bios.json", self.wf)
+        self.assertIn("release/qemu-summary.json", self.wf)
+        self.assertNotIn("cp qemu-verify/summary.json release/qemu-summary.json",
+                         self.wf)
+
 if __name__ == "__main__":
     unittest.main()
