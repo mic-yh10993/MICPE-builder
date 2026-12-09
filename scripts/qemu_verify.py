@@ -673,6 +673,33 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # 49-63% against the reference and every diff-based check
         # false-accepts (run 118 This PC double-click, both firmwares).
         desktop_png = refresh_clean_desktop_reference(qmp, attempt_dir, outdir, desktop_png)
+        # Content-gates-repair-6 FIX-IME-6D: re-type the startnet log now
+        # that the probe console has closed. The +35s ctfmon check is
+        # written to MICPE-startnet.log only after input-probe returns,
+        # but the log was typed inside probe §10 -- the +35s lines never
+        # entered any artifact (run 120). This re-type puts them on
+        # screen and into startnet-log-2.png. The +35s lines are the
+        # tail of the log (nothing writes to it after prep.cmd ends),
+        # so the tail frame is the one that matters. Exit the console
+        # afterwards so the desktop is clean for the steps below.
+        qmp.key_combo(["meta_l", "r"])
+        time.sleep(3)
+        for ch in "cmd":
+            qmp.key_combo([ch])
+            time.sleep(0.4)
+        qmp.key_combo(["ret"])
+        time.sleep(5)
+        type_text(qmp, "type %windir%\\temp\\micpe-startnet.log")
+        qmp.key_combo(["ret"])
+        time.sleep(4)
+        log2_shot = qmp.screendump(attempt_dir / "startnet-log-2.png")
+        if log2_shot:
+            shutil.copyfile(log2_shot, outdir / "startnet-log-2.png")
+            summary["screenshots"].append("startnet-log-2.png")
+            result["startnet_log2_frame"] = True
+        type_text(qmp, "exit")
+        qmp.key_combo(["ret"])
+        time.sleep(2)
         # Start menu. Escape first: the Win key TOGGLES the menu, so if a
         # previous step left it open, Win would close it and the click step
         # below would land on the desktop (run 114 UEFI: Start click 0.86).
@@ -957,6 +984,22 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(sxs_logs, outdir / "sidebyside-logs.png")
                 summary["screenshots"].append("sidebyside-logs.png")
                 result["sidebyside_logs_frame"] = True
+            # Content-gates-repair-6 FIX-WORD-3: run 120 proved wevtutil
+            # el lists channels but qe Application fails "system cannot
+            # find the file" -- the Application channel has no backing
+            # file. List the .evtx files actually on disk so the next
+            # round knows which channels exist at all. Guarded: the
+            # Logs directory itself may not exist in this PE. The
+            # quoted paths contain no parentheses, so the paren-block
+            # form is safe here (unlike the beep line above).
+            type_text(qmp, "if exist \"%WinDir%\\System32\\winevt\\Logs\" (dir \"%WinDir%\\System32\\winevt\\Logs\") else (echo winevt\\Logs: ABSENT)")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            winevt_shot = qmp.screendump(attempt_dir / "winevt-logs.png")
+            if winevt_shot:
+                shutil.copyfile(winevt_shot, outdir / "winevt-logs.png")
+                summary["screenshots"].append("winevt-logs.png")
+                result["winevt_logs_frame"] = True
             type_text(qmp, "wevtutil qe Application /c:10 /f:text /q:\"*[System[Provider[@Name='Microsoft-Windows-SideBySide'] and (EventID=33 or EventID=59)]]\"")
             qmp.key_combo(["ret"])
             time.sleep(6)
@@ -965,6 +1008,26 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(sxs_evt, outdir / "sidebyside-events.png")
                 summary["screenshots"].append("sidebyside-events.png")
                 result["sidebyside_events_frame"] = True
+            # Content-gates-repair-6 FIX-WORD-4: Excel control
+            # experiment -- excel.exe is also 32-bit, from the same
+            # Office install. If it fails with the same SxS dialog, the
+            # fault is a shared SxS problem, not Word-specific; if it
+            # opens, the fault is Word-specific. Evidence only: it does
+            # not change the Word gate verdict. A 5s frame is enough to
+            # catch the SxS dialog (SxS failure is fast); a slow-but-
+            # healthy Excel start would show a splash instead.
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(3)
+            for ch in "excel":
+                qmp.key_combo([ch])
+                time.sleep(0.4)
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            excel_shot = qmp.screendump(attempt_dir / "excel-control.png")
+            if excel_shot:
+                shutil.copyfile(excel_shot, outdir / "excel-control.png")
+                summary["screenshots"].append("excel-control.png")
+                result["excel_control_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"office launch attempt failed: {exc!r}")
         # IME shell evidence: open Notepad, type pinyin, capture the
@@ -980,8 +1043,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # Content-gates-repair-5 FIX-IME-5D: run ctfmon directly from
             # a cmd instead of Win+R, so a loader popup (missing DLL)
             # would be on screen, and check survival IMMEDIATELY with
-            # the /FI form (visible INFO line when dead). Run 119 only
-            # ever checked minutes later, after it was already gone.
+            # a full tasklist dump (screenshot right after, so the table
+            # cannot scroll off). Run 119 only ever checked minutes
+            # later, after it was already gone.
+            # Content-gates-repair-6 FIX-IME-6B: the /FI form is gone
+            # here -- run 120 proved it is systemically unusable in
+            # this PE ("无法识别搜索/筛选器" on all four channels).
+            # The full table is the visible evidence.
             # ctfmon.exe is a GUI-subsystem program, so cmd does not wait
             # for it: the prompt returns at once either way, and the
             # tasklist right after is the survival verdict.
@@ -1000,7 +1068,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(ctfmon_run, outdir / "ime-ctfmon-run.png")
                 summary["screenshots"].append("ime-ctfmon-run.png")
                 result["ime_ctfmon_run_frame"] = True
-            type_text(qmp, "tasklist /FI \"IMAGENAME eq ctfmon.exe\"")
+            type_text(qmp, "tasklist")
             qmp.key_combo(["ret"])
             time.sleep(4)
             ctfmon_alive = qmp.screendump(attempt_dir / "ime-ctfmon-alive.png")
@@ -1008,6 +1076,32 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(ctfmon_alive, outdir / "ime-ctfmon-alive.png")
                 summary["screenshots"].append("ime-ctfmon-alive.png")
                 result["ime_ctfmon_alive_frame"] = True
+            # Content-gates-repair-6 FIX-IME-6A: ChsIME.exe activation
+            # chain. The TIP CLSID has only LocalServer32, pointing at
+            # %WinDir%\System32\InputMethod\CHS\ChsIME.exe -- Microsoft
+            # Pinyin is out-of-proc, so ctfmon loading the TIP pulls in
+            # ChsIME.exe; if that activation fails, ctfmon may exit
+            # with it. Run it directly like ctfmon above: a loader
+            # popup (missing DLL) would be on screen, and the prompt
+            # coming back (or not) is itself the evidence. ChsIME is a
+            # GUI-subsystem program, so cmd does not wait for it. The
+            # full tasklist right after is the survival verdict.
+            type_text(qmp, "%windir%\\system32\\inputmethod\\chs\\chsime.exe")
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            chsime_run = qmp.screendump(attempt_dir / "ime-chsime-run.png")
+            if chsime_run:
+                shutil.copyfile(chsime_run, outdir / "ime-chsime-run.png")
+                summary["screenshots"].append("ime-chsime-run.png")
+                result["ime_chsime_run_frame"] = True
+            type_text(qmp, "tasklist")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            chsime_list = qmp.screendump(attempt_dir / "ime-chsime-tasklist.png")
+            if chsime_list:
+                shutil.copyfile(chsime_list, outdir / "ime-chsime-tasklist.png")
+                summary["screenshots"].append("ime-chsime-tasklist.png")
+                result["ime_chsime_tasklist_frame"] = True
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)
@@ -1231,6 +1325,38 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(vol_shot2, outdir / "sndvol-tasklist.png")
                 summary["screenshots"].append("sndvol-tasklist.png")
                 result["sndvol_tasklist_frame"] = True
+            # Content-gates-repair-6 FIX-AUD-6A: actually trigger an
+            # audio stream. Run 120 proved audiodg.exe loads and exits
+            # cleanly on a direct run, AudioSrv is hosted, and the
+            # Render endpoint is active -- the open question is whether
+            # AudioSrv spawns audiodg only when a stream starts. A
+            # console beep is the smallest real stream. Guarded:
+            # powershell.exe is not confirmed in this PE; if absent the
+            # ABSENT line is the evidence and the beep is skipped.
+            # The two lines use the bare `if exist X command` form (no
+            # paren block): the beep argument contains parentheses
+            # inside quotes, which cmd's block parser mangles.
+            # Then a FULL tasklist + immediate screenshot: /FI is
+            # systemically unusable in this PE (run 120: "cannot
+            # recognize the filter" on every /FI line), so only the
+            # full table is visible evidence of a spawn.
+            # The ABSENT check goes first so its line is on screen
+            # before the beep runs; the beep line follows and is a
+            # no-op when powershell.exe is absent.
+            type_text(qmp, "if not exist \"%WinDir%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" echo powershell.exe: ABSENT -- beep skipped")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            type_text(qmp, "if exist \"%WinDir%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" powershell -NoProfile -Command \"[console]::Beep(440,500)\"")
+            qmp.key_combo(["ret"])
+            time.sleep(12)
+            type_text(qmp, "tasklist")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            beep_shot = qmp.screendump(attempt_dir / "audio-after-beep.png")
+            if beep_shot:
+                shutil.copyfile(beep_shot, outdir / "audio-after-beep.png")
+                summary["screenshots"].append("audio-after-beep.png")
+                result["audio_after_beep_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"sndvol attempt failed: {exc!r}")
         # Content gates (builder-27): OCR the three outcome screenshots and

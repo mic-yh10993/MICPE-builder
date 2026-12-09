@@ -190,12 +190,28 @@ rem DeviceState and the Properties subkeys are on record (run 118 only
 rem showed the bare endpoint key header: an empty shell key).
 tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
 rem content-gates-repair-5 FIX-IME-5C: the find line above prints nothing
-rem when ctfmon is dead, so absence was invisible in the probe log. The
-rem /FI form prints its INFO line when absent -- the absence itself is
-rem evidence, and the same holds for audiodg below (run 119: audiodg
-rem never spawned, but the probe log never said so in words).
-tasklist /FI "IMAGENAME eq ctfmon.exe" >> "%LOG%" 2>&1
+rem when ctfmon is dead, so absence was invisible in the probe log.
+rem Content-gates-repair-6 FIX-IME-6B: the /FI form that was supposed to
+rem fix that is systemically unusable in this PE -- run 120 proved
+rem `tasklist /FI` prints "无法识别搜索/筛选器" on all four channels.
+rem The ctfmon check below is now the FULL tasklist table (the table
+rem itself is the visible evidence). The audiodg /FI line after it is
+rem NOT touched here -- it belongs to the audio worker's anchor.
+tasklist >> "%LOG%" 2>&1
+rem content-gates-repair-6 FIX-IME-6C: case-sensitivity experiment,
+rem LOG-ONLY -- never a pass/fail basis. If this PE's tasklist only
+rem rejects the UPPERCASE filter name, the lowercase form will print
+rem the ctfmon row (or the INFO line) instead of the filter error.
+tasklist /FI "imagename eq ctfmon.exe" >> "%LOG%" 2>&1
 tasklist /FI "IMAGENAME eq audiodg.exe" >> "%LOG%" 2>&1
+rem content-gates-repair-6 FIX-AUD-6B: /FI is systemically unusable in
+rem this PE (run 120: every /FI line printed "cannot recognize the
+rem filter"), and find prints nothing when a process is dead -- so a
+rem bare full-table dump is the only visible evidence of whether
+rem audiodg (or anything else) is actually resident. Keep the find
+rem lines: they are the cheap greps, this is the record. Cost: one
+rem full table (~30-60 lines) in the log + screen pager.
+tasklist >> "%LOG%" 2>&1
 tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
 tasklist | find "services" >> "%LOG%" 2>&1
 tasklist | find "svchost" >> "%LOG%" 2>&1
@@ -217,6 +233,13 @@ rem wevtutil.exe is NOT confirmed present in this PE (in install.wim,
 rem in no file list, 0 hits in build-118.log): guarded, and an ABSENT
 rem line makes a missing tool visible instead of silent.
 if exist "%WinDir%\System32\wevtutil.exe" (wevtutil qe Application /c:20 /f:text /q:"*[System[Provider[@Name='Microsoft-Windows-SideBySide'] and (EventID=33 or EventID=59)]]" >> "%LOG%" 2>&1) else (echo wevtutil.exe: ABSENT -- SideBySide event export skipped >> "%LOG%")
+rem content-gates-repair-6 FIX-WORD-3: run 120 proved wevtutil el lists
+rem channels but qe Application fails "system cannot find the file" --
+rem the Application channel has no backing file. List the .evtx files
+rem actually on disk so the next round knows which channels exist.
+rem Same guard style as the wevtutil line above; the quoted paths
+rem contain no parentheses, so the paren-block form is safe.
+if exist "%WinDir%\System32\winevt\Logs" (dir "%WinDir%\System32\winevt\Logs" >> "%LOG%" 2>&1) else (echo winevt\Logs: ABSENT -- no .evtx backing files >> "%LOG%")
 echo [END sidebyside-events] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written

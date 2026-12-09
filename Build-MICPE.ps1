@@ -145,7 +145,7 @@ Copy-Item -LiteralPath (Join-Path $config 'branding') -Destination (Join-Path $s
 $prepText = Get-Content -LiteralPath (Join-Path $system32 'prep.cmd') -Raw
 if ($prepText -notmatch 'ctfmon\.exe') { throw 'prep.cmd assertion failed: ctfmon.exe launch line missing' }
 if ($prepText -notmatch 'tasklist' -or $prepText -notmatch 'find /I "ctfmon') { throw 'prep.cmd assertion failed: ctfmon launch must be followed by a tasklist | find /I "ctfmon" liveness check (diag-ime.md §6 P0-3)' }
-if ($prepText -notmatch 'tasklist /FI "IMAGENAME eq ctfmon.exe"') { throw 'prep.cmd assertion failed: ctfmon survival evidence must use the /FI form too -- find prints nothing when ctfmon is dead, so absence would be invisible (content-gates-repair-5 FIX-IME-5A)' }
+if ($prepText -notmatch 'tasklist >> "%WinDir%\\Temp\\MICPE-startnet\.log"') { throw 'prep.cmd assertion failed: ctfmon survival evidence must dump the full tasklist table into MICPE-startnet.log -- /FI is systemically unusable in this PE (run 120: "无法识别搜索/筛选器" on all four channels), so the table itself is the visible evidence (content-gates-repair-6 FIX-IME-6B)' }
 if ($prepText -notmatch 'sc start AudioEndpointBuilder' -or $prepText -notmatch 'sc start Audiosrv') { throw 'prep.cmd assertion failed: audio services must be started explicitly (diag-audio-probe.md §1.8 R-A1)' }
 if ($prepText -notmatch 'input-probe\.cmd' -or $prepText -notmatch 'input-probe-show\.cmd') { throw 'prep.cmd assertion failed: input-probe hooks missing (diag-audio-probe.md §2.2)' }
 if ($prepText -match 'start\s+""\s+.*MICPE-Shell\.exe') { throw 'prep.cmd assertion failed: shell must NOT be launched detached (start "" ...) -- the shell itself is the last LaunchApps item' }

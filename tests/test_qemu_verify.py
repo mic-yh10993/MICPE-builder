@@ -159,5 +159,173 @@ class TestMergeAttemptFlags(unittest.TestCase):
         self.assertTrue(summary["explorer_changed"])
 
 
+class TestRepair6ImeVerifier(unittest.TestCase):
+    """Content-gates-repair-6 (IME worker): ChsIME activation-chain step,
+    full-table survival checks (run 120 proved /FI is systemically
+    unusable in this PE), and the startnet-log-2 re-type that captures
+    the +35s check. Source-level tests: the steps only execute inside
+    a QEMU run, so the tests assert the steps exist and are wired to
+    screenshots + result flags."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verifier_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_chsime_run_step_present(self):
+        """FIX-IME-6A: ChsIME.exe is run directly after ctfmon, with a
+        +5s run screenshot and an immediate full-tasklist screenshot."""
+        src = self.verifier_src
+        # NOTE: the verifier source holds these paths as Python string
+        # literals, so the file text has doubled backslashes.
+        self.assertIn('"%windir%\\\\system32\\\\inputmethod\\\\chs\\\\chsime.exe"', src)
+        self.assertIn("ime-chsime-run.png", src)
+        self.assertIn("ime-chsime-tasklist.png", src)
+        self.assertIn('result["ime_chsime_run_frame"] = True', src)
+        self.assertIn('result["ime_chsime_tasklist_frame"] = True', src)
+
+    def test_chsime_run_comes_before_ime_cmd_exit(self):
+        """The ChsIME run must happen in the same cmd session as the
+        ctfmon run, before the `exit` that closes it."""
+        src = self.verifier_src
+        run_at = src.index("ime-chsime-run.png")
+        exit_at = src.index('type_text(qmp, "exit")', run_at)
+        self.assertGreater(exit_at, run_at)
+
+    def test_ctfmon_check_uses_full_tasklist_not_fi(self):
+        """FIX-IME-6B: in the IME block (ctfmon run shot to cmd exit)
+        no /FI check remains; the survival check is a bare tasklist
+        with an immediate screenshot."""
+        src = self.verifier_src
+        start = src.index("ime-ctfmon-run.png")
+        end = src.index('type_text(qmp, "exit")', start)
+        block = src[start:end]
+        self.assertNotIn('tasklist /FI', block)
+        self.assertIn('type_text(qmp, "tasklist")', block)
+        self.assertIn("ime-ctfmon-alive.png", block)
+
+    def test_startnet_log2_retype_step_present(self):
+        """FIX-IME-6D: after the probe segment the verifier re-types
+        the startnet log so the +35s lines enter an artifact."""
+        src = self.verifier_src
+        # NOTE: doubled backslashes -- the file text is a Python literal.
+        self.assertIn('"type %windir%\\\\temp\\\\micpe-startnet.log"', src)
+        self.assertIn("startnet-log-2.png", src)
+        self.assertIn('result["startnet_log2_frame"] = True', src)
+
+    def test_startnet_log2_comes_after_probe_close_wait(self):
+        """The re-type must run after the probe console has closed,
+        otherwise the +35s lines may not be written yet and the
+        console would still cover the screen."""
+        src = self.verifier_src
+        wait_at = src.index("_wait_probe_console_closed(qmp, attempt_dir)")
+        log2_at = src.index("startnet-log-2.png")
+        self.assertGreater(log2_at, wait_at)
+
+    def test_prep_cmd_full_table_checks_no_fi(self):
+        """FIX-IME-6B: prep.cmd has no /FI ctfmon check left; both
+        checkpoints dump the full table, and the find lines the
+        build assertion requires are still in place."""
+        # No /FI *command* line remains (the repair-6 comments still
+        # mention /FI by name, so this is a line-based check, not a
+        # substring check over the whole file).
+        cmd_lines = [ln.strip() for ln in self.prep_src.splitlines()
+                     if ln.strip().startswith("tasklist")]
+        self.assertFalse(any(ln.startswith("tasklist /FI") for ln in cmd_lines),
+                         f"stale /FI command lines in prep.cmd: {cmd_lines}")
+        self.assertIn('tasklist >> "%WinDir%\\Temp\\MICPE-startnet.log"',
+                      self.prep_src)
+        self.assertIn('tasklist | find /I "ctfmon.exe"', self.prep_src)
+
+    def test_build_assertion_requires_full_table(self):
+        """The Build-MICPE.ps1 prep.cmd assertion must match the new
+        evidence form, not the dead /FI form (repair-5 line 148)."""
+        self.assertIn('tasklist >> "%WinDir%\\\\Temp\\\\MICPE-startnet\\.log"',
+                      self.build_src)
+        self.assertNotIn('tasklist /FI "IMAGENAME eq ctfmon.exe"',
+                         self.build_src)
+
+    def test_input_probe_lowercase_fi_experiment_log_only(self):
+        """FIX-IME-6C: the lowercase /FI line is present exactly once
+        in input-probe §10, the uppercase ctfmon /FI is gone, and the
+        find lines are untouched."""
+        src = self.probe_src
+        self.assertEqual(src.count('tasklist /FI "imagename eq ctfmon.exe"'), 1)
+        self.assertNotIn('tasklist /FI "IMAGENAME eq ctfmon.exe"', src)
+        self.assertIn('tasklist | find /I "ctfmon"', src)
+        self.assertIn('tasklist | find /I "ChsIME"', src)
+
+
+class TestContentGatesRepair6(unittest.TestCase):
+    """Repair-6 audio + Word forensics: beep-triggered audiodg spawn,
+    winevt .evtx inventory, Excel control experiment. These steps are
+    QMP-typed sequences inside run_attempt, so the check is that the
+    step text exists in the verifier source and sits in the right
+    order (beep -> full tasklist -> screenshot; winword -> excel)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_beep_command_present(self):
+        """The exact beep command and its screenshot must exist."""
+        self.assertIn("powershell -NoProfile -Command", self.src)
+        self.assertIn("Beep(440,500)", self.src)
+        self.assertIn("audio-after-beep.png", self.src)
+
+    def test_beep_guarded_by_if_exist(self):
+        """powershell.exe is not confirmed in this PE: the beep must
+        be guarded, and the absent case must log a visible line."""
+        self.assertLess(self.src.index("WindowsPowerShell"),
+                        self.src.index("Beep(440,500)"))
+        self.assertIn("powershell.exe: ABSENT", self.src)
+
+    def test_beep_before_full_tasklist_screenshot(self):
+        """Order: beep, then a FULL tasklist (not /FI -- run 120
+        proved /FI unusable), then the audio-after-beep screenshot."""
+        beep = self.src.index("Beep(440,500)")
+        shot = self.src.index("audio-after-beep.png")
+        self.assertLess(beep, shot)
+        self.assertIn('type_text(qmp, "tasklist")', self.src[beep:shot])
+
+    def test_winevt_dir_step_present(self):
+        """winevt Logs listing + screenshot, after the channel list
+        (sidebyside-logs) and before the event export."""
+        self.assertIn("winevt-logs.png", self.src)
+        self.assertIn("winevt", self.src)
+        self.assertLess(self.src.index("sidebyside-logs.png"),
+                        self.src.index("winevt-logs.png"))
+
+    def test_excel_control_present(self):
+        """Excel control launch + screenshot, after the winword launch."""
+        self.assertIn("excel-control.png", self.src)
+        self.assertLess(self.src.index('for ch in "winword"'),
+                        self.src.index("excel-control.png"))
+
+    def test_excel_control_waits_five_seconds(self):
+        """The control frame is shot 5s after launching Excel."""
+        launch = self.src.index('for ch in "excel"')
+        shot = self.src.index("excel-control.png")
+        self.assertIn("time.sleep(5)", self.src[launch:shot])
+
+    def test_probe_full_tasklist_in_audio_section(self):
+        """Probe §10 keeps its find lines and gains a bare full-table
+        tasklist dump (the only visible evidence when /FI is dead
+        and find prints nothing)."""
+        audio = self.probe.index("--- 10 audio endpoints")
+        end = self.probe.index("[END audio-endpoints-startnet]")
+        self.assertIn('tasklist >> "%LOG%" 2>&1', self.probe[audio:end])
+
+    def test_probe_winevt_dir_in_sidebyside_section(self):
+        """Probe §11 lists the .evtx files actually on disk."""
+        sec = self.probe.index("--- 11 SideBySide events")
+        end = self.probe.index("[END sidebyside-events]")
+        self.assertIn('dir "%WinDir%\\System32\\winevt\\Logs"',
+                      self.probe[sec:end])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -46,11 +46,16 @@ if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\MsCtfM
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
 rem content-gates-repair-5 FIX-IME-5A: visible ctfmon survival evidence.
 rem Run 119 proved "tasklist | find" prints NOTHING when ctfmon is dead,
-rem so absence was invisible until a human read a screenshot. The /FI
-rem form prints "INFO: No tasks are running which match the specified
-rem criteria." when absent -- absence itself becomes a log line. Two
-rem checkpoints: +5s (same wait as before) and ~+35s after input-probe
-rem returns, so the death window is bracketed instead of a single point.
+rem so absence was invisible until a human read a screenshot.
+rem Content-gates-repair-6 FIX-IME-6B: the /FI form that was supposed to
+rem fix that is systemically unusable in this PE -- run 120 proved
+rem `tasklist /FI` prints "无法识别搜索/筛选器" on all four channels
+rem (prep +5s/+35s, probe §10, verifier), so the /FI lines are replaced
+rem by a dump of the FULL tasklist table into the startnet log: the
+rem table itself is the visible evidence (ctfmon line present = alive,
+rem whole table present with no ctfmon line = dead). Two checkpoints:
+rem +5s (same wait as before) and ~+35s after input-probe returns, so
+rem the death window is bracketed instead of a single point.
 rem Dependency presence is logged first: if a direct-chain DLL is missing
 rem the loader popup (or its absence) is on record, not guessed offline.
 if exist "%WinDir%\System32\MsCtfMonitor.dll" (echo ctfmon-dep MsCtfMonitor.dll: PRESENT >> "%WinDir%\Temp\MICPE-startnet.log") else (echo ctfmon-dep MsCtfMonitor.dll: ABSENT >> "%WinDir%\Temp\MICPE-startnet.log")
@@ -65,7 +70,9 @@ rem does not). Log-only: a dead ctfmon must not block the startup chain.
 ping -n 6 127.0.0.1 >nul 2>&1
 tasklist | find /I "ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 echo ctfmon +5s check done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
-tasklist /FI "IMAGENAME eq ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem content-gates-repair-6 FIX-IME-6B: full tasklist table, not /FI (see
+rem FIX-IME-5A note above -- /FI is unusable in this PE).
+tasklist >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 rem Audio: start the endpoint builder before the audio service (Audiosrv
 rem depends on AudioEndpointBuilder). No sc query here: sc.exe prints
 rem nothing in this PE (run 111 audio.png, run 108 probe-page-03 §4),
@@ -95,7 +102,8 @@ rem (~+35s, after input-probe returns). Together with the +5s check above
 rem this brackets the death window: alive at +5s but dead here means it
 rem died in between; dead at both means it never survived startup.
 echo ctfmon +35s check done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
-tasklist /FI "IMAGENAME eq ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem content-gates-repair-6 FIX-IME-6B: full tasklist table, not /FI.
+tasklist >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 tasklist | find /I "ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if not exist "%WinDir%\System32\MICPE\MICPE-Shell\MICPE-Shell.exe" (
   echo MICPE-Shell.exe missing; dropping to cmd for diagnosis >> "%WinDir%\Temp\MICPE-startnet.log"
