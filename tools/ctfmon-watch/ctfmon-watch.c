@@ -78,7 +78,6 @@
  * compile. If cl.exe fails, build.yml throws and the build stops --
  * the image must never ship a §19 that can only report ABSENT.
  */
-#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <tlhelp32.h>
 #include <stdio.h>
