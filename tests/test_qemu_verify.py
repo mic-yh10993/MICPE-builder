@@ -195,11 +195,14 @@ class TestRepair6ImeVerifier(unittest.TestCase):
         self.assertGreater(exit_at, run_at)
 
     def test_ctfmon_check_uses_full_tasklist_not_fi(self):
-        """FIX-IME-6B: in the IME block (ctfmon run shot to cmd exit)
-        no /FI check remains; the survival check is a bare tasklist
-        with an immediate screenshot."""
+        """FIX-IME-6B: in the IME block (ctfmon probe precheck to cmd
+        exit) no /FI check remains; the survival check is a bare
+        tasklist with an immediate screenshot. Repair-7 replaced the
+        old direct-run screenshot (ime-ctfmon-run.png) with the
+        exit-code probe, so the block is anchored on the precheck
+        frame now."""
         src = self.verifier_src
-        start = src.index("ime-ctfmon-run.png")
+        start = src.index("ime-ctfmon-precheck.png")
         end = src.index('type_text(qmp, "exit")', start)
         block = src[start:end]
         self.assertNotIn('tasklist /FI', block)
@@ -220,8 +223,8 @@ class TestRepair6ImeVerifier(unittest.TestCase):
         otherwise the +35s lines may not be written yet and the
         console would still cover the screen."""
         src = self.verifier_src
-        wait_at = src.index("_wait_probe_console_closed(qmp, attempt_dir)")
-        log2_at = src.index("startnet-log-2.png")
+        wait_at = src.index("probe console close wait before interactions returned")
+        log2_at = src.index("startnet-log-2.png", wait_at)
         self.assertGreater(log2_at, wait_at)
 
     def test_prep_cmd_full_table_checks_no_fi(self):
@@ -247,13 +250,18 @@ class TestRepair6ImeVerifier(unittest.TestCase):
         self.assertNotIn('tasklist /FI "IMAGENAME eq ctfmon.exe"',
                          self.build_src)
 
-    def test_input_probe_lowercase_fi_experiment_log_only(self):
-        """FIX-IME-6C: the lowercase /FI line is present exactly once
-        in input-probe §10, the uppercase ctfmon /FI is gone, and the
-        find lines are untouched."""
+    def test_input_probe_lowercase_fi_experiment_concluded(self):
+        """Repair-7 W-7: FIX-IME-6C is concluded, not pending. Run 121
+        probe p.48/68 (eyeballed) shows lowercase /FI failing
+        identically to uppercase, so both /FI lines are deleted and
+        only the conclusion comment remains; the find lines and both
+        full tables are untouched."""
         src = self.probe_src
-        self.assertEqual(src.count('tasklist /FI "imagename eq ctfmon.exe"'), 1)
-        self.assertNotIn('tasklist /FI "IMAGENAME eq ctfmon.exe"', src)
+        cmd_lines = [ln.strip() for ln in src.splitlines()
+                     if ln.strip().startswith("tasklist")]
+        self.assertFalse(any(ln.startswith("tasklist /FI") for ln in cmd_lines),
+                         f"stale /FI command lines in input-probe.cmd: {cmd_lines}")
+        self.assertIn("FIX-IME-6C concluded", src)
         self.assertIn('tasklist | find /I "ctfmon"', src)
         self.assertIn('tasklist | find /I "ChsIME"', src)
 
@@ -325,6 +333,212 @@ class TestContentGatesRepair6(unittest.TestCase):
         end = self.probe.index("[END sidebyside-events]")
         self.assertIn('dir "%WinDir%\\System32\\winevt\\Logs"',
                       self.probe[sec:end])
+
+
+class TestRepair7ImeVerifier(unittest.TestCase):
+    """Content-gates-repair-7 (IME worker-a): ctfmon start /wait exit-code
+    probe with a wmic watchdog, ChsIME -Embedding variant, prep.cmd
+    verdict lines + regsvr32 exit codes, and the Preload / delay-import
+    readback coverage. Source-level tests: the steps only execute inside
+    a QEMU run, so the tests assert the steps exist, are ordered, and
+    only use characters type_text can actually type."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verifier_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_watchdog_uses_wmic_and_no_taskkill(self):
+        """R7-IME-4: the watchdog kills via wmic process ... call
+        terminate; the verifier contains no taskkill anywhere (that
+        binary is not in this image -- a typed taskkill would be a
+        dead command)."""
+        src = self.verifier_src
+        self.assertIn("wmic process where name='ctfmon.exe' call terminate", src)
+        self.assertNotIn("taskkill", src)
+
+    def test_start_wait_order_and_three_screenshots(self):
+        """R7-IME-4: start /wait sits between the two %TIME% echoes and
+        the CTFMON-EXIT echo, with all three exit-code frames and their
+        result flags in place."""
+        src = self.verifier_src
+        echo1 = src.index('type_text(qmp, "echo %TIME%")')
+        wait = src.index('type_text(qmp, "start /wait ctfmon.exe")', echo1)
+        exit_echo = src.index('type_text(qmp, "echo CTFMON-EXIT=%errorlevel%")', wait)
+        self.assertLess(echo1, wait)
+        self.assertLess(wait, exit_echo)
+        for name in ("ime-ctfmon-exitcode-wait.png", "ime-ctfmon-exitcode.png",
+                     "ime-ctfmon-exitcode-2.png"):
+            self.assertIn(name, src)
+        for flag in ("ime_ctfmon_exitcode_wait_frame", "ime_ctfmon_exitcode_frame",
+                     "ime_ctfmon_exitcode2_frame"):
+            self.assertIn(f'result["{flag}"] = True', src)
+        self.assertIn("watchdog fallback used", src)
+
+    def test_chsime_embedding_variant_present(self):
+        """R7-IME-4 §3.4: the ChsIME -Embedding variant runs in the same
+        cmd session before `exit`, with its own exit-code frames."""
+        src = self.verifier_src
+        # NOTE: the verifier source holds this path as a Python string
+        # literal, so the file text has doubled backslashes.
+        self.assertIn('"start /wait %windir%\\\\system32\\\\inputmethod\\\\chs\\\\chsime.exe -Embedding"', src)
+        self.assertIn("wmic process where name='ChsIME.exe' call terminate", src)
+        self.assertIn("echo CHSIME-EXIT=%errorlevel%", src)
+        self.assertIn("ime-chsime-exitcode.png", src)
+        self.assertIn("ime-chsime-exitcode-2.png", src)
+        exit_at = src.index('type_text(qmp, "exit")', src.index("ime-chsime-exitcode.png"))
+        self.assertLess(src.index("ime-chsime-exitcode.png"), exit_at)
+
+    def test_probe_commands_only_use_typable_chars(self):
+        """R7-IME-8: every type_text line in the probe block (precheck
+        through the exit-code echo) uses only characters type_text can
+        send -- _TYPE_MAP keys plus plain letters/digits. No comma, no
+        >, no < anywhere in the typed commands."""
+        import re
+        src = self.verifier_src
+        # Anchor on the probe comment so the precheck tasklist (typed
+        # BEFORE its screenshot line) is inside the block too.
+        start = src.index("start /wait exit-code")
+        end = src.index("ime-ctfmon-exitcode-2.png", start)
+        block = src[start:end]
+        typed = re.findall(r'type_text\(qmp, "((?:[^"\\]|\\.)*)"\)', block)
+        self.assertGreater(len(typed), 5, f"probe block has too few typed lines: {typed}")
+        type_map = qemu_verify._TYPE_MAP
+        for lit in typed:
+            cmd = lit.encode("utf-8").decode("unicode_escape")
+            for ch in cmd:
+                self.assertTrue(ch in type_map or ch.isalnum(),
+                                f"untypable char {ch!r} in probe command {cmd!r}")
+            self.assertNotIn(",", cmd)
+            self.assertNotIn(">", cmd)
+            self.assertNotIn("<", cmd)
+
+    def test_prep_verdict_and_regsvr32_exit_lines(self):
+        """R7-IME-1/2: prep.cmd writes a one-line CTFMON-ALIVE/DEAD
+        verdict after each full-table dump, and records both regsvr32
+        exit codes immediately after their regsvr32 lines."""
+        src = self.prep_src
+        # Count the verdict COMMAND lines (the R3 comment also names
+        # CTFMON-ALIVE/DEAD, so a whole-file substring count is 3).
+        alive = [ln for ln in src.splitlines() if "echo CTFMON-ALIVE" in ln]
+        dead = [ln for ln in src.splitlines() if "echo CTFMON-DEAD" in ln]
+        self.assertEqual(len(alive), 2)
+        self.assertEqual(len(dead), 2)
+        self.assertIn("echo regsvr32 Msutb.dll exit=%errorlevel%", src)
+        self.assertIn("echo regsvr32 MsCtfMonitor.dll exit=%errorlevel%", src)
+        self.assertLess(src.index("regsvr32.exe\" /S \"%WinDir%\\System32\\Msutb.dll\""),
+                        src.index("echo regsvr32 Msutb.dll exit=%errorlevel%"))
+        self.assertIn("sc start TextInputManagementService", src)
+        self.assertLess(src.index("sc start TextInputManagementService"),
+                        src.index('start "" "%WinDir%\\System32\\ctfmon.exe"'))
+
+    def test_build_ime_readback_and_required_coverage(self):
+        """R7-IME-5/6: $imeChecks asserts Preload 1 + HiddenDummyLayouts,
+        and $required asserts the delay-import targets + WMIC."""
+        src = self.build_src
+        self.assertIn("Keyboard Layout\\Preload'; Name = '1'; Expected = '00000804'", src)
+        self.assertIn("Software\\Microsoft\\CTF\\HiddenDummyLayouts'; Name = '00000804'", src)
+        for entry in ("'\\Windows\\System32\\imm32.dll'",
+                      "'\\Windows\\System32\\wtsapi32.dll'",
+                      "'\\Windows\\System32\\winsta.dll'",
+                      "'\\Windows\\System32\\wbem\\WMIC.exe'"):
+            self.assertIn(entry, src)
+
+
+class TestRepair7AudioWord(unittest.TestCase):
+    """Content-gates-repair-7 (audio worker-b + Word worker-c): comma /
+    semicolon / brace _TYPE_MAP entries, the beep four-beat, the COM
+    probes (P-COM-1/2/3/4), the charmap SxS control, the /FI purge, and
+    the probe-console-close wait fix."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.hives_src = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.wow64_src = (REPO / "config" / "wow64-files.txt").read_text()
+
+    def test_type_map_comma_semicolon_braces(self):
+        """R-A1/R-A3: the QMP qcodes for comma, semicolon and braces."""
+        self.assertEqual(qemu_verify._TYPE_MAP[","], "comma")
+        self.assertEqual(qemu_verify._TYPE_MAP[";"], "semicolon")
+        self.assertEqual(qemu_verify._TYPE_MAP["{"], "brace_left")
+        self.assertEqual(qemu_verify._TYPE_MAP["}"], "brace_right")
+
+    def test_beep_four_beats_in_order(self):
+        """R-A2: guard -> console (2s) -> after (12s, no tasklist yet)
+        -> full tasklist -> find audiodg, each with its own frame; the
+        beep command itself is unchanged."""
+        src = self.src
+        self.assertIn("Beep(440,500)", src)
+        beats = ["beep-guard.png", "beep-console.png", "beep-after.png",
+                 "audio-after-beep.png", "audio-after-beep-find.png"]
+        for name in beats:
+            self.assertIn(name, src)
+        idx = [src.index(n) for n in beats]
+        self.assertEqual(idx, sorted(idx))
+        for flag in ("beep_guard_frame", "beep_console_frame", "beep_after_frame",
+                     "audio_after_beep_frame", "audio_after_beep_find_frame"):
+            self.assertIn(f'result["{flag}"] = True', src)
+        self.assertIn('type_text(qmp, "tasklist | find \\"audiodg\\"")', src)
+
+    def test_com_probes_present_and_guarded(self):
+        """R-A3: P-COM-1 reg queries both CLSIDs, P-COM-3 cross-checks
+        the AudioSrv host with tasklist /m, P-COM-4 queries the Render
+        tree + the AudioVolume APO CLSID + audioeng.dll, and P-COM-2
+        instantiates the enumerator from a guarded PowerShell line."""
+        src = self.src
+        self.assertIn("{BCDE0395-E52F-467C-8E3D-C4579291692E}", src)
+        self.assertIn("{294935CE-F637-4E7C-A41B-AB255460B862}", src)
+        self.assertIn("audio-com-clsid.png", src)
+        self.assertIn('type_text(qmp, "tasklist /m audiosrv.dll")', src)
+        self.assertIn("audio-audiosrv-host.png", src)
+        self.assertIn("{06587E71-F043-403A-BF49-CB591BA6E103}", src)
+        self.assertIn("audio-apo-clsid.png", src)
+        self.assertIn("GetTypeFromCLSID('{BCDE0395-E52F-467C-8E3D-C4579291692E}')", src)
+        self.assertIn("audio-com-enumerator.png", src)
+        pcom2 = src.index("GetTypeFromCLSID", src.index("audio-after-beep-find.png"))
+        self.assertIn("if exist", src[max(0, pcom2 - 400):pcom2])
+
+    def test_mmdeviceenumerator_copied_and_read_back(self):
+        """R-A4: the MMDeviceEnumerator CLSID is copied -Critical in
+        Edit-MICPEHives.ps1 and asserted from the shipped SOFTWARE
+        hive in Build-MICPE.ps1."""
+        self.assertIn("Classes\\CLSID\\{BCDE0395-E52F-467C-8E3D-C4579291692E}", self.hives_src)
+        self.assertIn("-Critical -VerifySubkeys @('InProcServer32')", self.hives_src)
+        self.assertIn("{BCDE0395-E52F-467C-8E3D-C4579291692E}", self.build_src)
+        self.assertIn("MMDevAPI.dll", self.build_src)
+
+    def test_charmap_control_block(self):
+        """W-1/W-2: charmap + getuname land in wow64-files.txt, and the
+        verifier runs the control before sxstrace with its own frames
+        and no new content gate."""
+        self.assertIn("/Windows/SysWOW64/charmap.exe", self.wow64_src)
+        self.assertIn("/Windows/SysWOW64/getuname.dll", self.wow64_src)
+        self.assertIn("sxs-control-charmap.png", self.src)
+        self.assertIn("sxs-control-charmap-tasklist.png", self.src)
+        self.assertLess(self.src.index("sxs-control-charmap.png"),
+                        self.src.index("sxstrace trace"))
+        self.assertIn('"X:\\\\Windows\\\\SysWOW64\\\\charmap.exe"', self.src)
+
+    def test_no_fi_typed_lines_in_verifier(self):
+        """R-A5/W-3~W-5: no type_text line in the verifier still uses
+        /FI (comments may still mention it by name); the three audio
+        screenshots keep their full-table checks."""
+        typed_fi = [ln for ln in self.src.splitlines()
+                    if "type_text(qmp," in ln and "tasklist /FI" in ln]
+        self.assertEqual(typed_fi, [])
+        for name in ("audio-ctfmon.png", "audio-audiodg-tasklist.png", "audio.png"):
+            self.assertIn(name, self.src)
+
+    def test_probe_close_wait_gap_and_return_logged(self):
+        """Repair-7 §3.3: the confirming clean-still frame is taken
+        more than one 8s pager dwell after the first, and both call
+        sites log the returned count instead of ignoring it."""
+        self.assertIn("time.sleep(10 if clean_still == 1 else 6)", self.src)
+        self.assertIn("probe console close wait after PROBE-END returned", self.src)
+        self.assertIn("probe console close wait before interactions returned", self.src)
 
 
 if __name__ == "__main__":

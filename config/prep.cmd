@@ -39,10 +39,19 @@ rem present in this PE (not in any file list), so a missing regsvr32 or
 rem DLL must be visible in the startnet log, never silent. Log-only:
 rem a failed registration must not block the startup chain.
 if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\Msutb.dll" "%WinDir%\System32\regsvr32.exe" /S "%WinDir%\System32\Msutb.dll" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo regsvr32 Msutb.dll exit=%errorlevel% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\MsCtfMonitor.dll" "%WinDir%\System32\regsvr32.exe" /S "%WinDir%\System32\MsCtfMonitor.dll" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo regsvr32 MsCtfMonitor.dll exit=%errorlevel% >> "%WinDir%\Temp\MICPE-startnet.log"
 if not exist "%WinDir%\System32\regsvr32.exe" echo regsvr32.exe: ABSENT -- Msutb/MsCtfMonitor COM self-registration SKIPPED >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\Msutb.dll" echo Msutb.dll: ABSENT -- regsvr32 Msutb.dll SKIPPED >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\MsCtfMonitor.dll" echo MsCtfMonitor.dll: ABSENT -- regsvr32 MsCtfMonitor.dll SKIPPED >> "%WinDir%\Temp\MICPE-startnet.log"
+rem content-gates-repair-7 R7-IME-3 (H1 control): start the Text Input
+rem Management Service BEFORE ctfmon, so the TF_InitSystem handshake
+rem cannot race a service that has not come up yet. sc.exe prints
+rem nothing usable in this PE, so this line produces no readable
+rem evidence of its own -- the verdict comes from the R1 CTFMON-ALIVE /
+rem CTFMON-DEAD lines and the R4 exit-code probe.
+if exist "%WinDir%\System32\sc.exe" sc start TextInputManagementService >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
 rem content-gates-repair-5 FIX-IME-5A: visible ctfmon survival evidence.
 rem Run 119 proved "tasklist | find" prints NOTHING when ctfmon is dead,
@@ -73,6 +82,12 @@ echo ctfmon +5s check done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem content-gates-repair-6 FIX-IME-6B: full tasklist table, not /FI (see
 rem FIX-IME-5A note above -- /FI is unusable in this PE).
 tasklist >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem content-gates-repair-7 R7-IME-1: one-line verdict AFTER the full
+rem table, so it sits at the log tail and survives in the last frame
+rem (run 121: the +5s/+35s check-done markers were pushed out of frame
+rem by the tables above them). find hit = ALIVE, miss = DEAD; a DEAD
+rem line is valid negative evidence, not a failure of this line.
+tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-ALIVE %TIME% >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-DEAD %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem Audio: start the endpoint builder before the audio service (Audiosrv
 rem depends on AudioEndpointBuilder). No sc query here: sc.exe prints
 rem nothing in this PE (run 111 audio.png, run 108 probe-page-03 §4),
@@ -101,10 +116,17 @@ rem content-gates-repair-5 FIX-IME-5B: second ctfmon survival checkpoint
 rem (~+35s, after input-probe returns). Together with the +5s check above
 rem this brackets the death window: alive at +5s but dead here means it
 rem died in between; dead at both means it never survived startup.
-echo ctfmon +35s check done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem content-gates-repair-6 FIX-IME-6B: full tasklist table, not /FI.
 tasklist >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 tasklist | find /I "ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem content-gates-repair-7 R7-IME-1: verdict after the table (same tail
+rem reason as the +5s check above).
+tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-ALIVE %TIME% >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-DEAD %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+rem content-gates-repair-7 W-8: the +35s marker used to be echoed BEFORE
+rem the table dump, so the 25-40 line table pushed it out of the last
+rem frame (run 121 startnet-log-2.png). It now goes after the table,
+rem second-to-last in the log, so it is in frame with `prep done`.
+echo ctfmon +35s check done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 if not exist "%WinDir%\System32\MICPE\MICPE-Shell\MICPE-Shell.exe" (
   echo MICPE-Shell.exe missing; dropping to cmd for diagnosis >> "%WinDir%\Temp\MICPE-startnet.log"
   echo MICPE-Shell.exe missing; dropping to cmd for diagnosis

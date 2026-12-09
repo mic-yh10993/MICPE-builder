@@ -854,6 +854,21 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     Copy-InstallKey 'SOFTWARE' 'Classes\CLSID\{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}' $m 'Classes\CLSID\{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}' -Critical -VerifySubkeys @('InProcServer32')
     Copy-InstallKey 'SOFTWARE' 'Classes\CLSID\{3318360C-1AFC-4D09-A86B-9F9CB6DCEB9C}' $m 'Classes\CLSID\{3318360C-1AFC-4D09-A86B-9F9CB6DCEB9C}' -Critical -VerifySubkeys @('InProcServer32')
     Copy-InstallKey 'SOFTWARE' 'Classes\CLSID\{540D8A8B-1C3F-4E32-8132-530F6A502090}' $m 'Classes\CLSID\{540D8A8B-1C3F-4E32-8132-530F6A502090}' -Critical -VerifySubkeys @('InProcServer32')
+    # content-gates-repair-7 R-A4: MMDeviceEnumerator COM registration
+    # (worker-b §1.4 L1). Classes\CLSID was only ever copied key by key
+    # (the 4 IME CLSIDs above); MMDeviceEnumerator
+    # {BCDE0395-E52F-467C-8E3D-C4579291692E} was never copied (repo-wide
+    # grep: zero hits). Factory SOFTWARE has it (InProcServer32 =
+    # %SystemRoot%\System32\MMDevApi.dll, ThreadingModel Both, verified
+    # offline via regipy); the shipped sample SOFTWARE also carries it
+    # from the base image, so this copy is idempotent today and guards
+    # against a future base that drops it. Without it every COM audio
+    # client (sndvol, all WASAPI clients) fails at CoCreateInstance with
+    # REGDB_E_CLASSNOTREG -- no stream, audiodg never spawns. -Critical
+    # readback verifies it landed with its InProcServer32 (see
+    # Assert-CopiedKey); Build-MICPE.ps1 asserts the same from the
+    # shipped hive.
+    Copy-InstallKey 'SOFTWARE' 'Classes\CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}' $m 'Classes\CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}' -Critical -VerifySubkeys @('InProcServer32')
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IME' $m 'Microsoft\IME'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\IMETC' $m 'Microsoft\IMETC'
     Copy-InstallKey 'SOFTWARE' 'Microsoft\InputMethod' $m 'Microsoft\InputMethod'

@@ -198,12 +198,8 @@ rem The ctfmon check below is now the FULL tasklist table (the table
 rem itself is the visible evidence). The audiodg /FI line after it is
 rem NOT touched here -- it belongs to the audio worker's anchor.
 tasklist >> "%LOG%" 2>&1
-rem content-gates-repair-6 FIX-IME-6C: case-sensitivity experiment,
-rem LOG-ONLY -- never a pass/fail basis. If this PE's tasklist only
-rem rejects the UPPERCASE filter name, the lowercase form will print
-rem the ctfmon row (or the INFO line) instead of the filter error.
-tasklist /FI "imagename eq ctfmon.exe" >> "%LOG%" 2>&1
-tasklist /FI "IMAGENAME eq audiodg.exe" >> "%LOG%" 2>&1
+rem content-gates-repair-7 W-7: FIX-IME-6C concluded (run 121 probe
+rem p.48/68, eyeballed): lowercase /FI fails identically -- "无法识别搜索筛选器。" -- case is not the cause. /FI is unusable on all channels; full tables above/below are the evidence. The two /FI lines are deleted, not kept as an experiment.
 rem content-gates-repair-6 FIX-AUD-6B: /FI is systemically unusable in
 rem this PE (run 120: every /FI line printed "cannot recognize the
 rem filter"), and find prints nothing when a process is dead -- so a

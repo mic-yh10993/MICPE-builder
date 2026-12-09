@@ -140,6 +140,18 @@ _TYPE_MAP = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot",
              "*": "shift-8", "(": "shift-9", ")": "shift-0",
              "@": "shift-2", "'": "apostrophe",
              "[": "bracket_left", "]": "bracket_right",
+             # Comma (QMP qcode "comma"): run 121 proved the missing
+             # entry fatal -- the comma in the beep call was never typed
+             # (qmp-transcript.txt's only error), the guest got a
+             # single-arg call, which has no .NET overload and threw,
+             # so no stream was ever sent (content-gates-repair-7 R-A1).
+             ",": "comma",
+             # Semicolon + braces (QMP qcodes "semicolon", "brace_left",
+             # "brace_right"): the P-COM-2 PowerShell probe types a
+             # GetTypeFromCLSID('{...}') call with a braced GUID
+             # (content-gates-repair-7 R-A3). Verified QMP qcode names,
+             # same family as bracket_left / bracket_right above.
+             ";": "semicolon", "{": "brace_left", "}": "brace_right",
              # Backslash (QMP qcode "backslash"): reg query paths and the
              # sxstrace log path need it (diag-audio-probe.md §1.8 R-A2,
              # diag-word-sxs.md §4.4). Without this entry the raw "\\" was
@@ -435,7 +447,19 @@ def _wait_probe_console_closed(qmp, attempt_dir, timeout_s=300):
             clean_still = 0
             log("probe close check: no PROBE text but frame not still; waiting")
         if clean_still < 2:
-            time.sleep(6)
+            # Content-gates-repair-7: the confirming frame must be more
+            # than one pager dwell AFTER the first clean-still frame.
+            # The pager advances a page every 8s (input-probe-show.cmd
+            # :nextpage, ping -n 9), but the old code re-checked after
+            # only 6s, so two frames inside a single 8s dwell counted as
+            # "clean+still" while the pager was still paging -- run 121
+            # startnet-log-2.png shows the PROBE-PAGE 53/67 pager window
+            # still behind the re-type cmd after this wait returned.
+            # A 10s gap (+ screendump/OCR time) forces the pager to turn
+            # a page in between, so a still-paging console cannot pass.
+            time.sleep(10 if clean_still == 1 else 6)
+    if clean_still < 2:
+        log(f"WARNING: probe display console may still be open (only {clean_still}/2 clean-still frames in {timeout_s}s); later screenshots may show the pager behind new windows -- read them with that in mind")
     log(f"probe display console close check: {clean_still}/2 clean-still frames (probe_end_seen={probe_end_seen})")
     return clean_still
 
@@ -656,7 +680,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 if probe_end_seen:
                     log("probe PROBE-END seen; waiting 15s for the display console to close")
                     time.sleep(15)
-                    _wait_probe_console_closed(qmp, attempt_dir)
+                    closed = _wait_probe_console_closed(qmp, attempt_dir)
+                    log(f"probe console close wait after PROBE-END returned {closed}/2")
             except Exception as exc:  # noqa: BLE001
                 log(f"probe page capture failed: {exc!r}")
         result["probe_pages"] = probe_pages
@@ -664,7 +689,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # probe loop above only runs on the first attempt, so the second
         # attempt would otherwise interact while the pager still covers
         # the desktop (run 114 BIOS). Cheap when already clean (2 frames).
-        _wait_probe_console_closed(qmp, attempt_dir)
+        # Content-gates-repair-7: the return value used to be ignored --
+        # a 0/2 timeout passed silently and the steps below ran with the
+        # pager still open (run 121 startnet-log-2.png). Log it.
+        closed = _wait_probe_console_closed(qmp, attempt_dir)
+        log(f"probe console close wait before interactions returned {closed}/2")
         # Content-gates-repair-4: the desktop reference above is stale --
         # desktop-settled.png was shot before the probe console closed, so
         # it shows the console, not the desktop. Re-shoot it now, while
@@ -891,6 +920,40 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
             time.sleep(5)
+            # Content-gates-repair-7 W-2: charmap SxS control experiment
+            # (worker-c §2.2). Word/Excel/PowerPoint/MSO all depend on
+            # Common-Controls 6.0.1.0 with optional="yes", so their 14001
+            # cannot prove the x86 SxS infrastructure itself is broken.
+            # charmap.exe is 32-bit with an EMBEDDED manifest depending
+            # on CC 6.0.0.0 with NO optional flag (required). Main
+            # verdict is the WINDOW screenshot: a Character Map grid =
+            # x86 SxS activation works (A); the same 14001 dialog as
+            # Word = x86 SxS infrastructure itself broken (B); anything
+            # else = contaminated, no verdict (C). The tasklist find is
+            # auxiliary only -- a dead process prints nothing.
+            # Focus note: charmap opens a window and steals focus from
+            # this cmd, so the typed lines below it (sxstrace) would go
+            # to charmap instead. Alt+F4 closes the charmap window (or
+            # its 14001 dialog) and returns focus to this cmd before
+            # the tasklist line.
+            type_text(qmp, "X:\\Windows\\SysWOW64\\charmap.exe")
+            qmp.key_combo(["ret"])
+            time.sleep(8)
+            charmap_shot = qmp.screendump(attempt_dir / "sxs-control-charmap.png")
+            if charmap_shot:
+                shutil.copyfile(charmap_shot, outdir / "sxs-control-charmap.png")
+                summary["screenshots"].append("sxs-control-charmap.png")
+                result["sxs_control_charmap_frame"] = True
+            qmp.key_combo(["alt", "f4"])
+            time.sleep(2)
+            type_text(qmp, "tasklist | find /i \"charmap\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            charmap_list = qmp.screendump(attempt_dir / "sxs-control-charmap-tasklist.png")
+            if charmap_list:
+                shutil.copyfile(charmap_list, outdir / "sxs-control-charmap-tasklist.png")
+                summary["screenshots"].append("sxs-control-charmap-tasklist.png")
+                result["sxs_control_charmap_tasklist_frame"] = True
             type_text(qmp, "sxstrace trace -logfile:x:\\sxstrace.etl")
             qmp.key_combo(["ret"])
             time.sleep(4)
@@ -1060,14 +1123,90 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
             time.sleep(5)
-            type_text(qmp, "ctfmon.exe")
+            # Content-gates-repair-7 R7-IME-4: start /wait exit-code
+            # probe (worker-a §3.2). The old direct run only proved
+            # "loads, no popup"; the exit code is the one cheap fact
+            # that separates the hypotheses (H1 service race vs H2 TIP
+            # activation vs H4 DWM-off crash vs H5 DLL-init failure --
+            # branch table worker-a §3.3). Time is the first verdict,
+            # the number the second: ~10s return = the watchdog killed
+            # it = it was alive; early return = it died on its own and
+            # %errorlevel% is the true cause. No kill-by-name tool /
+            # timeout anywhere (neither binary is in this image); the
+            # watchdog kills via wmic process ... call terminate. WQL
+            # quotes -- double quotes would close the outer cmd /c "...".
+            # No comma, no ">" in any probe line (both untypeable).
+            # Precheck first: a ctfmon already running would hand the
+            # new instance's work over and exit 0 at once, voiding the
+            # reading (single-instance trap, worker-a §3.2).
+            type_text(qmp, "tasklist")
             qmp.key_combo(["ret"])
-            time.sleep(5)
-            ctfmon_run = qmp.screendump(attempt_dir / "ime-ctfmon-run.png")
-            if ctfmon_run:
-                shutil.copyfile(ctfmon_run, outdir / "ime-ctfmon-run.png")
-                summary["screenshots"].append("ime-ctfmon-run.png")
-                result["ime_ctfmon_run_frame"] = True
+            time.sleep(4)
+            ctfmon_pre = qmp.screendump(attempt_dir / "ime-ctfmon-precheck.png")
+            if ctfmon_pre:
+                shutil.copyfile(ctfmon_pre, outdir / "ime-ctfmon-precheck.png")
+                summary["screenshots"].append("ime-ctfmon-precheck.png")
+                result["ime_ctfmon_precheck_frame"] = True
+            type_text(qmp, "start /min cmd /c \"ping -n 11 127.0.0.1 & wmic process where name='ctfmon.exe' call terminate\"")
+            qmp.key_combo(["ret"])
+            type_text(qmp, "echo %TIME%")
+            qmp.key_combo(["ret"])
+            type_text(qmp, "start /wait ctfmon.exe")
+            qmp.key_combo(["ret"])
+            time.sleep(14)
+            exit_wait = qmp.screendump(attempt_dir / "ime-ctfmon-exitcode-wait.png")
+            if exit_wait:
+                shutil.copyfile(exit_wait, outdir / "ime-ctfmon-exitcode-wait.png")
+                summary["screenshots"].append("ime-ctfmon-exitcode-wait.png")
+                result["ime_ctfmon_exitcode_wait_frame"] = True
+            time.sleep(3)
+            exit_shot = qmp.screendump(attempt_dir / "ime-ctfmon-exitcode.png")
+            if exit_shot:
+                shutil.copyfile(exit_shot, outdir / "ime-ctfmon-exitcode.png")
+                summary["screenshots"].append("ime-ctfmon-exitcode.png")
+                result["ime_ctfmon_exitcode_frame"] = True
+            type_text(qmp, "echo %TIME%")
+            qmp.key_combo(["ret"])
+            type_text(qmp, "echo CTFMON-EXIT=%errorlevel%")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            exit2_shot = qmp.screendump(attempt_dir / "ime-ctfmon-exitcode-2.png")
+            if exit2_shot:
+                shutil.copyfile(exit2_shot, outdir / "ime-ctfmon-exitcode-2.png")
+                summary["screenshots"].append("ime-ctfmon-exitcode-2.png")
+                result["ime_ctfmon_exitcode2_frame"] = True
+            # Watchdog fallback (worker-a §3.5): if the prompt never
+            # came back (the watchdog failed to kill a live ctfmon),
+            # the two echo lines above went into the void. Detect it by
+            # OCR: no CTFMON-EXIT text on the frame means the cmd is
+            # still blocked in start /wait. Open a second cmd, kill
+            # ctfmon with the same wmic line, wait, switch back with
+            # Alt+Tab, and re-type the echo lines. OCR miss on a
+            # returned prompt only re-runs a harmless no-op kill plus
+            # a second printing of the same exit code.
+            exit2_text = ocr_text(outdir / "ime-ctfmon-exitcode-2.png", "eng") or ""
+            if "CTFMON-EXIT" not in exit2_text:
+                log("ctfmon exit-code probe: watchdog fallback used")
+                qmp.key_combo(["meta_l", "r"])
+                time.sleep(3)
+                for ch in "cmd":
+                    qmp.key_combo([ch])
+                    time.sleep(0.4)
+                qmp.key_combo(["ret"])
+                time.sleep(5)
+                type_text(qmp, "wmic process where name='ctfmon.exe' call terminate")
+                qmp.key_combo(["ret"])
+                time.sleep(5)
+                qmp.key_combo(["alt", "tab"])
+                time.sleep(2)
+                type_text(qmp, "echo %TIME%")
+                qmp.key_combo(["ret"])
+                type_text(qmp, "echo CTFMON-EXIT=%errorlevel%")
+                qmp.key_combo(["ret"])
+                time.sleep(2)
+                exit2b = qmp.screendump(attempt_dir / "ime-ctfmon-exitcode-2.png")
+                if exit2b:
+                    shutil.copyfile(exit2b, outdir / "ime-ctfmon-exitcode-2.png")
             type_text(qmp, "tasklist")
             qmp.key_combo(["ret"])
             time.sleep(4)
@@ -1102,6 +1241,35 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(chsime_list, outdir / "ime-chsime-tasklist.png")
                 summary["screenshots"].append("ime-chsime-tasklist.png")
                 result["ime_chsime_tasklist_frame"] = True
+            # Content-gates-repair-7 R7-IME-4 (worker-a §3.4): ChsIME
+            # -Embedding variant. A bare direct run exits at once even
+            # when healthy (a local server with no client), so it proves
+            # nothing about the COM server side. -Embedding is the exact
+            # argument COM passes when activating the TIP local server:
+            # ~10s return (watchdog kill) = it can stay resident as a
+            # server; <2s return 0 = it refuses service itself.
+            type_text(qmp, "start /min cmd /c \"ping -n 11 127.0.0.1 & wmic process where name='ChsIME.exe' call terminate\"")
+            qmp.key_combo(["ret"])
+            type_text(qmp, "echo %TIME%")
+            qmp.key_combo(["ret"])
+            type_text(qmp, "start /wait %windir%\\system32\\inputmethod\\chs\\chsime.exe -Embedding")
+            qmp.key_combo(["ret"])
+            time.sleep(14)
+            chsime_exit = qmp.screendump(attempt_dir / "ime-chsime-exitcode.png")
+            if chsime_exit:
+                shutil.copyfile(chsime_exit, outdir / "ime-chsime-exitcode.png")
+                summary["screenshots"].append("ime-chsime-exitcode.png")
+                result["ime_chsime_exitcode_frame"] = True
+            type_text(qmp, "echo %TIME%")
+            qmp.key_combo(["ret"])
+            type_text(qmp, "echo CHSIME-EXIT=%errorlevel%")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            chsime_exit2 = qmp.screendump(attempt_dir / "ime-chsime-exitcode-2.png")
+            if chsime_exit2:
+                shutil.copyfile(chsime_exit2, outdir / "ime-chsime-exitcode-2.png")
+                summary["screenshots"].append("ime-chsime-exitcode-2.png")
+                result["ime_chsime_exitcode2_frame"] = True
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)
@@ -1202,13 +1370,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             type_text(qmp, "reg query hklm\\system\\currentcontrolset\\enum\\pci")
             qmp.key_combo(["ret"])
             time.sleep(4)
-            type_text(qmp, "tasklist /FI \"IMAGENAME eq ctfmon.exe\"")
+            # content-gates-repair-7 R-A5/W-3: full tasklist, not /FI.
+            type_text(qmp, "tasklist")
             qmp.key_combo(["ret"])
             time.sleep(4)
-            # content-gates-repair-5 FIX-IME-5E: /FI form, not find --
-            # run 118/119 proved find prints nothing when ctfmon is
-            # dead, so the screenshot could not tell "checked and dead"
-            # from "never checked". The INFO line does.
+            # content-gates-repair-7 R-A5/W-6: the old FIX-IME-5E note
+            # claimed an INFO line makes the absence visible. This PE's
+            # tasklist never prints an INFO line -- /FI is systemically
+            # unusable here (run 120/121: "无法识别搜索/筛选器" on every
+            # /FI line, lowercase included); the full table is the only
+            # visible evidence.
             ctfmon_shot = qmp.screendump(attempt_dir / "audio-ctfmon.png")
             if ctfmon_shot:
                 shutil.copyfile(ctfmon_shot, outdir / "audio-ctfmon.png")
@@ -1258,14 +1429,76 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(audiosrv_shot, outdir / "audio-audiosrv.png")
                 summary["screenshots"].append("audio-audiosrv.png")
                 result["audio_audiosrv_frame"] = True
+            # Content-gates-repair-7 R-A3 P-COM-1: MMDeviceEnumerator COM
+            # registration on record (worker-b §1.4 L1 -- the most
+            # suspicious new breakpoint). Edit-MICPEHives.ps1 only ever
+            # copied 4 IME CLSIDs; this CLSID was never copied (repo
+            # grep: zero hits), so if it is absent every COM audio
+            # client fails at CoCreateInstance with REGDB_E_CLASSNOTREG
+            # -- one root cause for sndvol exiting at once AND audiodg
+            # never spawning. Expected output (factory SOFTWARE, verified
+            # offline via regipy): (Default) = "MMDeviceEnumerator
+            # class", InProcServer32 = %SystemRoot%\System32\MMDevApi.dll,
+            # ThreadingModel = Both. IPolicyConfig
+            # {294935CE-F637-4E7C-A41B-AB255460B862} (the SetDefaultEndpoint
+            # side) is queried in the same frame; factory value:
+            # InProcServer32 = X:\Windows\System32\AudioSes.dll,
+            # ThreadingModel = Both. Branch table: key missing / "unable
+            # to find" = L1 confirmed, registration is the fix; key
+            # present but InProcServer32 missing = same failure shape;
+            # key + server present = L1 excluded, move to P-COM-2/3/4.
+            type_text(qmp, "reg query hklm\\software\\classes\\clsid\\{BCDE0395-E52F-467C-8E3D-C4579291692E}")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "reg query hklm\\software\\classes\\clsid\\{294935CE-F637-4E7C-A41B-AB255460B862}")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            com_clsid = qmp.screendump(attempt_dir / "audio-com-clsid.png")
+            if com_clsid:
+                shutil.copyfile(com_clsid, outdir / "audio-com-clsid.png")
+                summary["screenshots"].append("audio-com-clsid.png")
+                result["audio_com_clsid_frame"] = True
+            # Content-gates-repair-7 R-A3 P-COM-4: APO registration for
+            # the Render endpoint. probe §10 already shows the endpoint
+            # FxProperties complete, but that only proves the endpoint
+            # key exists -- not that each APO CLSID it names is
+            # registered or its DLL is in the image (an APO that fails
+            # to load can make audiodg exit as soon as a stream starts).
+            # The /s dump below puts the FxProperties CLSIDs on screen;
+            # the AudioVolume APO {06587E71-F043-403A-BF49-CB591BA6E103}
+            # is then checked explicitly (factory: InProcServer32 =
+            # %SystemRoot%\System32\audioeng.dll, ThreadingModel Both;
+            # it is the one APO the build asserts via -Critical copy),
+            # plus an if-exist check that its DLL is actually in the
+            # image. Other FxProperties CLSIDs on the frame are read by
+            # hand against the same reg query pattern next round.
+            type_text(qmp, "reg query hklm\\software\\microsoft\\windows\\currentversion\\mmdevices\\audio\\render /s")
+            qmp.key_combo(["ret"])
+            time.sleep(6)
+            render_shot = qmp.screendump(attempt_dir / "audio-mmdevices-render.png")
+            if render_shot:
+                shutil.copyfile(render_shot, outdir / "audio-mmdevices-render.png")
+                summary["screenshots"].append("audio-mmdevices-render.png")
+                result["audio_mmdevices_render_frame"] = True
+            type_text(qmp, "reg query hklm\\software\\classes\\clsid\\{06587E71-F043-403A-BF49-CB591BA6E103}")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "if exist \"%WinDir%\\System32\\audioeng.dll\" (echo audioeng.dll: PRESENT) else (echo audioeng.dll: ABSENT)")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            apo_shot = qmp.screendump(attempt_dir / "audio-apo-clsid.png")
+            if apo_shot:
+                shutil.copyfile(apo_shot, outdir / "audio-apo-clsid.png")
+                summary["screenshots"].append("audio-apo-clsid.png")
+                result["audio_apo_clsid_frame"] = True
             # Content-gates-repair-5 FIX-AUD-5B: run audiodg.exe directly.
             # Run 119 proved the endpoint is now active (DeviceState=0x1,
             # FxProperties complete) yet audiodg never spawns -- the
             # breakpoint moved to the spawn itself. A direct run shows a
             # loader popup if a dependency is missing; the +5s frame is
             # decisive (prompt back = it exited; still waiting = alive),
-            # the /FI check after is secondary (it may queue behind a
-            # resident audiodg in the same console -- harmless).
+            # the full-table check after is secondary (it may queue behind
+            # a resident audiodg in the same console -- harmless).
             type_text(qmp, "audiodg.exe")
             qmp.key_combo(["ret"])
             time.sleep(5)
@@ -1274,7 +1507,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(audiodg_run, outdir / "audio-audiodg-run.png")
                 summary["screenshots"].append("audio-audiodg-run.png")
                 result["audio_audiodg_run_frame"] = True
-            type_text(qmp, "tasklist /FI \"IMAGENAME eq audiodg.exe\"")
+            # content-gates-repair-7 R-A5/W-4: full tasklist, not /FI.
+            type_text(qmp, "tasklist")
             qmp.key_combo(["ret"])
             time.sleep(4)
             audiodg_alive = qmp.screendump(attempt_dir / "audio-audiodg-tasklist.png")
@@ -1284,9 +1518,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 result["audio_audiodg_tasklist_frame"] = True
             # audiodg check LAST, immediately before the screenshot (run
             # 115: it scrolled off-screen and was never captured).
-            # Repair-5: /FI form -- find prints nothing when dead, the
-            # INFO line makes the absence visible.
-            type_text(qmp, "tasklist /FI \"IMAGENAME eq audiodg.exe\"")
+            # Content-gates-repair-7 R-A5/W-5 + W-6: full tasklist, not
+            # /FI -- the old Repair-5 note claimed an INFO line makes
+            # the absence visible; this PE's tasklist never prints one
+            # (see the W-6 note at the ctfmon check above).
+            type_text(qmp, "tasklist")
             qmp.key_combo(["ret"])
             time.sleep(4)
             audio_shot = qmp.screendump(attempt_dir / "audio.png")
@@ -1294,6 +1530,24 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(audio_shot, outdir / "audio.png")
                 summary["screenshots"].append("audio.png")
                 result["audio_frame"] = True
+            # Content-gates-repair-7 R-A3 P-COM-3: AudioSrv host cross-
+            # check (worker-b §1.4 L3). tasklist /svc only proves SCM
+            # hung the service under some svchost PID, not that
+            # audiosrv.dll is actually loaded in it (sc.exe prints
+            # nothing usable here, so /svc is the best evidence so far
+            # -- and it is weak). tasklist /m audiosrv.dll lists every
+            # process with the DLL loaded: a svchost.exe line here =
+            # AudioSrv is really hosted and running; no line at all =
+            # the service never actually started despite the /svc
+            # mapping, and the spawn path is dead above audiodg.
+            type_text(qmp, "tasklist /m audiosrv.dll")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            host_shot = qmp.screendump(attempt_dir / "audio-audiosrv-host.png")
+            if host_shot:
+                shutil.copyfile(host_shot, outdir / "audio-audiosrv-host.png")
+                summary["screenshots"].append("audio-audiosrv-host.png")
+                result["audio_audiosrv_host_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"netaudio attempt failed: {exc!r}")
         # sndvol from cmd. Do NOT trust the errorlevel: sndvol.exe is a GUI
@@ -1332,23 +1586,48 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # AudioSrv spawns audiodg only when a stream starts. A
             # console beep is the smallest real stream. Guarded:
             # powershell.exe is not confirmed in this PE; if absent the
-            # ABSENT line is the evidence and the beep is skipped.
+            # ABSENT line is the evidence and the beep is skipped (a
+            # skip is NOT a failure -- the cmd probes above are the
+            # evidence in that case).
             # The two lines use the bare `if exist X command` form (no
             # paren block): the beep argument contains parentheses
             # inside quotes, which cmd's block parser mangles.
-            # Then a FULL tasklist + immediate screenshot: /FI is
-            # systemically unusable in this PE (run 120: "cannot
-            # recognize the filter" on every /FI line), so only the
-            # full table is visible evidence of a spawn.
-            # The ABSENT check goes first so its line is on screen
-            # before the beep runs; the beep line follows and is a
-            # no-op when powershell.exe is absent.
+            # Content-gates-repair-7 R-A1/R-A2: run 121's beep evidence
+            # is VOID -- the comma in the beep call was never typed
+            # (QMP rejected ","; the guest got a single-arg call, which
+            # has no .NET overload and threw, so no stream was ever sent).
+            # The comma is now in _TYPE_MAP ("comma") and the beep runs
+            # in four beats, each with its own frame: B1 guard, B2 the
+            # command on screen within 2s (comma visible, PowerShell
+            # banner up, no red error), B3 after 12s with NO tasklist
+            # yet (no overload error, prompt back), B4 full tasklist +
+            # a find for audiodg (spawn positive needs the full table
+            # AND the find -- either alone can miss it: the table can
+            # scroll the line off, the find prints nothing if audiodg
+            # already exited). The old single-shot order hid all of
+            # this behind one scrolled-off table.
             type_text(qmp, "if not exist \"%WinDir%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" echo powershell.exe: ABSENT -- beep skipped")
             qmp.key_combo(["ret"])
             time.sleep(2)
+            guard_shot = qmp.screendump(attempt_dir / "beep-guard.png")
+            if guard_shot:
+                shutil.copyfile(guard_shot, outdir / "beep-guard.png")
+                summary["screenshots"].append("beep-guard.png")
+                result["beep_guard_frame"] = True
             type_text(qmp, "if exist \"%WinDir%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" powershell -NoProfile -Command \"[console]::Beep(440,500)\"")
             qmp.key_combo(["ret"])
-            time.sleep(12)
+            time.sleep(2)
+            console_shot = qmp.screendump(attempt_dir / "beep-console.png")
+            if console_shot:
+                shutil.copyfile(console_shot, outdir / "beep-console.png")
+                summary["screenshots"].append("beep-console.png")
+                result["beep_console_frame"] = True
+            time.sleep(10)
+            after_shot = qmp.screendump(attempt_dir / "beep-after.png")
+            if after_shot:
+                shutil.copyfile(after_shot, outdir / "beep-after.png")
+                summary["screenshots"].append("beep-after.png")
+                result["beep_after_frame"] = True
             type_text(qmp, "tasklist")
             qmp.key_combo(["ret"])
             time.sleep(4)
@@ -1357,6 +1636,34 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 shutil.copyfile(beep_shot, outdir / "audio-after-beep.png")
                 summary["screenshots"].append("audio-after-beep.png")
                 result["audio_after_beep_frame"] = True
+            type_text(qmp, "tasklist | find \"audiodg\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            beep_find = qmp.screendump(attempt_dir / "audio-after-beep-find.png")
+            if beep_find:
+                shutil.copyfile(beep_find, outdir / "audio-after-beep-find.png")
+                summary["screenshots"].append("audio-after-beep-find.png")
+                result["audio_after_beep_find_frame"] = True
+            # Content-gates-repair-7 R-A3 P-COM-2: instantiate the
+            # MMDeviceEnumerator COM class from PowerShell -- the exact
+            # L1 failure point, exercised instead of inferred from reg
+            # query output. CreateInstance on an unregistered CLSID
+            # throws "Retrieving the COM class factory ... failed ...
+            # 80040154" (REGDB_E_CLASSNOTREG); success prints the
+            # enumerator object. Guarded like the beep (PowerShell may
+            # be ABSENT; the if-exist makes it a no-op then, and the
+            # ABSENT line from the beep guard is the record). The
+            # one-liner uses no $ variables (untypable) and no
+            # semicolons; the braced GUID needs the "brace_left" /
+            # "brace_right" _TYPE_MAP entries added this round.
+            type_text(qmp, "if exist \"%WinDir%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" powershell -NoProfile -Command \"[Activator]::CreateInstance([System.Runtime.InteropServices.Marshal]::GetTypeFromCLSID('{BCDE0395-E52F-467C-8E3D-C4579291692E}'))\"")
+            qmp.key_combo(["ret"])
+            time.sleep(12)
+            enum_shot = qmp.screendump(attempt_dir / "audio-com-enumerator.png")
+            if enum_shot:
+                shutil.copyfile(enum_shot, outdir / "audio-com-enumerator.png")
+                summary["screenshots"].append("audio-com-enumerator.png")
+                result["audio_com_enumerator_frame"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"sndvol attempt failed: {exc!r}")
         # Content gates (builder-27): OCR the three outcome screenshots and

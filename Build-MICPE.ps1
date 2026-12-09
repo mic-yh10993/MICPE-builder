@@ -521,7 +521,14 @@ $mpc = Join-Path $config 'mpc-manager.reg'
 $imeChecks = @(
     @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Software\Microsoft\InputMethod\Settings\CHS'; Name = 'Default Mode'; Expected = 0 },
     @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Software\Microsoft\CTF\Assemblies\0x00000804\{34745C63-B2F0-4784-8B67-5E12C8701A31}'; Name = 'Default'; Expected = '{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}' },
-    @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Software\Microsoft\CTF\TIP\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LanguageProfile\0x00000804\{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'; Name = 'Enable'; Expected = 1 }
+    @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Software\Microsoft\CTF\TIP\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LanguageProfile\0x00000804\{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'; Name = 'Enable'; Expected = 1 },
+    # content-gates-repair-7 R7-IME-5: Preload + HiddenDummyLayouts were
+    # never asserted (worker-a §2: both values are in the image today,
+    # via the build write and the base DEFAULT respectively, so this is
+    # readback coverage against a future base swap silently dropping
+    # them, not a missing-key fix). Preload is what the tray shows.
+    @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Keyboard Layout\Preload'; Name = '1'; Expected = '00000804' },
+    @{ HiveFile = 'DEFAULT'; Mount = 'MICPE_VERIFY_DEFAULT'; Path = 'Software\Microsoft\CTF\HiddenDummyLayouts'; Name = '00000804'; Expected = '00000804' }
     # content-gates-repair-4 FIX-IME-3: the two SYSTEM\Software\Microsoft\
     # CTF entries that used to follow here are DELETED with the dead keys
     # themselves (Edit-MICPEHives.ps1 SYSTEM block). HKLM\SYSTEM has no
@@ -565,6 +572,23 @@ try {
         Log "IME readback: SOFTWARE\Classes\CLSID\$($entry.Clsid)\InProcServer32 = $server (expected $($entry.Dll))"
         if (-not $server -or "$server" -notmatch [regex]::Escape($entry.Dll)) { throw "IME readback mismatch: SOFTWARE\Classes\CLSID\$($entry.Clsid)\InProcServer32 = $server, expected $($entry.Dll)" }
     }
+    # content-gates-repair-7 R-A4: MMDeviceEnumerator COM registration
+    # readback (worker-b §1.4 L1). The factory SOFTWARE hive HAS
+    # Classes\CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E} (InProcServer32
+    # = %SystemRoot%\System32\MMDevApi.dll, ThreadingModel Both -- verified
+    # offline via regipy against the factory hive AND the shipped
+    # sample SOFTWARE, which already carries it from the base image), but
+    # no build step ever copied or asserted it (repo-wide grep: zero
+    # hits), so a base swap could silently drop it and every COM audio
+    # client would fail at CoCreateInstance with REGDB_E_CLASSNOTREG --
+    # the exact run-118 TIP-CLSID failure shape. Edit-MICPEHives.ps1 now
+    # copies it -Critical; this proves it landed with its InProcServer32.
+    $mmdEnum = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('MICPE_VERIFY_SOFTWARE\Classes\CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InProcServer32')
+    if (-not $mmdEnum) { throw 'Audio readback failed: SOFTWARE\Classes\CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InProcServer32 missing (MMDeviceEnumerator unregistered)' }
+    $mmdServer = $mmdEnum.GetValue('')
+    $mmdEnum.Dispose()
+    Log "Audio readback: SOFTWARE\Classes\CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InProcServer32 = $mmdServer (expected MMDevAPI.dll)"
+    if (-not $mmdServer -or "$mmdServer" -notmatch [regex]::Escape('MMDevAPI.dll')) { throw "Audio readback mismatch: MMDeviceEnumerator InProcServer32 = $mmdServer, expected MMDevAPI.dll" }
     # Text Input Management Service readback (diag-ime.md §6 P0-2): run 111
     # shipped InputService.dll with the MiniNT patch but no service key at
     # all, so ctfmon could never start. At least one of the two historical
@@ -716,6 +740,15 @@ $required = @(
     '\Windows\System32\MsCtfMonitor.dll',
     '\Windows\System32\InputService.dll',
     '\Windows\System32\TabSvc.dll',
+    # content-gates-repair-7 R7-IME-6: delay-import targets of
+    # MsCtfMonitor.dll / msutb.dll (worker-a §1.3) plus WMIC.exe, the
+    # R4 watchdog's kill tool. dwmapi.dll + msctf.dll were already
+    # asserted above; all four were present but unasserted, so a
+    # regression would have shipped silently.
+    '\Windows\System32\imm32.dll',
+    '\Windows\System32\wtsapi32.dll',
+    '\Windows\System32\winsta.dll',
+    '\Windows\System32\wbem\WMIC.exe',
     '\Windows\System32\sc.exe',
     '\Windows\System32\tasklist.exe',
     # Audio stack (diag-audio-probe.md §1.8 R-A3): run 108 verified all

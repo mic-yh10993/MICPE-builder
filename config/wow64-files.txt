@@ -116,6 +116,18 @@
 /Windows/SysWOW64/query.dll
 /Windows/SysWOW64/windows.storage.dll
 /Windows/SysWOW64/twinapi.appcore.dll
+# content-gates-repair-7 W-1: 32-bit SxS control experiment (worker-c
+# §2.2). charmap.exe is 32-bit with an EMBEDDED manifest depending on
+# Microsoft.Windows.Common-Controls 6.0.0.0 with NO optional="yes"
+# (i.e. required) -- unlike the four Office PEs, whose CC 6.0.1.0
+# dependency is optional="yes" and therefore cannot prove the x86 SxS
+# infrastructure itself is broken. getuname.dll is charmap's load-time
+# import (no delay imports) and must ship with it. Both from install.wim.
+# Not needed to run Office; diagnostic only. Imports contain neither
+# gdiplus.dll nor comdlg32.dll, so no interference with the WOW64
+# bisect's known bluescreen trigger pairs.
+/Windows/SysWOW64/charmap.exe
+/Windows/SysWOW64/getuname.dll
 # VC++ runtimes MSO.dll/WINWORD.EXE link against. Inbox on Win11; if
 # install.wim lacks any of them Build-MICPE.ps1 falls back to the official
 # vc_redist.x86.exe download.
