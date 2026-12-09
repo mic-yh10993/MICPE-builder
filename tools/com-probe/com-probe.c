@@ -105,36 +105,39 @@ static const ProbeEntry kEntries[] = {
  * is only a reading aid for the screenshot. */
 static const char *HrName(HRESULT hr)
 {
-    switch (hr) {
-    case S_OK:                     return "S_OK";
-    case S_FALSE:                  return "S_FALSE";
-    case REGDB_E_CLASSNOTREG:      return "REGDB_E_CLASSNOTREG";
-    case CLASS_E_NOAGGREGATION:    return "CLASS_E_NOAGGREGATION";
-    case CLASS_E_CLASSNOTAVAILABLE:return "CLASS_E_CLASSNOTAVAILABLE";
-    case E_NOINTERFACE:            return "E_NOINTERFACE";
-    case E_POINTER:                return "E_POINTER";
-    case E_OUTOFMEMORY:            return "E_OUTOFMEMORY";
-    case E_INVALIDARG:             return "E_INVALIDARG";
-    case E_ACCESSDENIED:           return "E_ACCESSDENIED";
-    case CO_E_NOTINITIALIZED:      return "CO_E_NOTINITIALIZED";
-    case CO_E_SERVER_EXEC_FAILURE: return "CO_E_SERVER_EXEC_FAILURE";
-    case CO_E_CLASS_CREATE_FAILED: return "CO_E_CLASS_CREATE_FAILED";
-    case RPC_E_SERVERFAULT:        return "RPC_E_SERVERFAULT";
-    case RPC_E_DISCONNECTED:       return "RPC_E_DISCONNECTED";
-    case HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND):
-                                   return "ERROR_MOD_NOT_FOUND";
-    case HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND):
-                                   return "ERROR_PROC_NOT_FOUND";
-    case HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND):
-                                   return "ERROR_FILE_NOT_FOUND";
-    case HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE):
-                                   return "RPC_S_SERVER_UNAVAILABLE";
-    case HRESULT_FROM_WIN32(ERROR_BAD_EXE_FORMAT):
-                                   return "ERROR_BAD_EXE_FORMAT";
-    case HRESULT_FROM_WIN32(ERROR_DLL_INIT_FAILED):
-                                   return "ERROR_DLL_INIT_FAILED";
-    default:                       return "UNKNOWN";
-    }
+    /* NOTE (repair-13 fixup, run 48296881484): the Win32 cases MUST NOT
+     * be switch/case labels -- HRESULT_FROM_WIN32() expands to a
+     * conditional expression, not an integer constant, so MSVC rejects
+     * it as a case label (C2051 "case expression not constant").
+     * Plain if/else keeps the exact same mapping. */
+    if (hr == S_OK)                      return "S_OK";
+    if (hr == S_FALSE)                   return "S_FALSE";
+    if (hr == REGDB_E_CLASSNOTREG)       return "REGDB_E_CLASSNOTREG";
+    if (hr == CLASS_E_NOAGGREGATION)     return "CLASS_E_NOAGGREGATION";
+    if (hr == CLASS_E_CLASSNOTAVAILABLE) return "CLASS_E_CLASSNOTAVAILABLE";
+    if (hr == E_NOINTERFACE)             return "E_NOINTERFACE";
+    if (hr == E_POINTER)                 return "E_POINTER";
+    if (hr == E_OUTOFMEMORY)             return "E_OUTOFMEMORY";
+    if (hr == E_INVALIDARG)              return "E_INVALIDARG";
+    if (hr == E_ACCESSDENIED)            return "E_ACCESSDENIED";
+    if (hr == CO_E_NOTINITIALIZED)       return "CO_E_NOTINITIALIZED";
+    if (hr == CO_E_SERVER_EXEC_FAILURE)  return "CO_E_SERVER_EXEC_FAILURE";
+    if (hr == CO_E_CLASS_CREATE_FAILED)  return "CO_E_CLASS_CREATE_FAILED";
+    if (hr == RPC_E_SERVERFAULT)         return "RPC_E_SERVERFAULT";
+    if (hr == RPC_E_DISCONNECTED)        return "RPC_E_DISCONNECTED";
+    if (hr == HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND))
+                                         return "ERROR_MOD_NOT_FOUND";
+    if (hr == HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND))
+                                         return "ERROR_PROC_NOT_FOUND";
+    if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+                                         return "ERROR_FILE_NOT_FOUND";
+    if (hr == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE))
+                                         return "RPC_S_SERVER_UNAVAILABLE";
+    if (hr == HRESULT_FROM_WIN32(ERROR_BAD_EXE_FORMAT))
+                                         return "ERROR_BAD_EXE_FORMAT";
+    if (hr == HRESULT_FROM_WIN32(ERROR_DLL_INIT_FAILED))
+                                         return "ERROR_DLL_INIT_FAILED";
+    return "UNKNOWN";
 }
 
 /* One line per entry, identical on stdout and in the file:
