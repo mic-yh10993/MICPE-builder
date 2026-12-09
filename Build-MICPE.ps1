@@ -243,6 +243,17 @@ Get-Content -LiteralPath (Join-Path $config 'audio-files.txt') |
 Get-Content -LiteralPath (Join-Path $config 'tools-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
+# content-gates-repair-10: the P0 shared catalog for the x86 SxS
+# assemblies (report-a-sxs.md §2/§5, repair-9 NOTES.md fact 1). Run 126
+# proved the IsolatedSxSAssemblies + SMI store repair is NOT enough:
+# 9 values + SMI x86 half landed and read back, Word still reports the
+# identical 14001. The next experiment is this ONE file, extracted from
+# install.wim (the only .cat whose member list contains the x86 P0
+# files: comctl32.dll 6.0/5.82, sxsoa.dll, sxsoaps.dll). The expansion
+# below drops it with a "Skipped" line if install.wim does not have it,
+# and the hard assertion below fails the build instead of shipping
+# without it -- the log-only WARNING era for this file is over.
+$want.Add('/Windows/WinSxS/Catalogs/f83d251ceb64f90409dd5c2e357adbb74b05f7cd53d522622fe90fc735ac2b5c.cat')
 $sourcePaths = @($want | Select-Object -Unique | Where-Object { -not (Test-InBase $_) })
 # wimlib extract fails hard on a missing path; keep only paths present in install.wim.
 $installPaths = & $wimlib dir $InstallWim "$installIndex"
@@ -718,6 +729,16 @@ try {
     # that renames an assembly fails loudly here instead of shipping
     # a partial store. The SMI gate is the x86 settings-2011 subtree
     # (sxs.dll reads SMI\WinSxS Settings at activation).
+    # Content-gates-repair-10 correction (diag-round10-offline.md
+    # §1.3): this block stays count-based ON PURPOSE. The per-value
+    # byte-for-byte proof already happens inside
+    # Copy-InstallIsolatedSxSAssembliesX86 (Edit-MICPEHives.ps1,
+    # type + length + all bytes per value, build-126.log 9/9
+    # passed); re-comparing the same hive files here would only
+    # re-prove the copy. The byte gate that was actually missing
+    # lives on the FINAL boot.wim below ("final-wim readback"):
+    # SOFTWARE re-extracted from the shipped boot.wim, SHA256
+    # against the Appendix A expectation table.
     $isoKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('MICPE_VERIFY_SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide\IsolatedSxSAssemblies')
     if (-not $isoKey) { throw 'SxS readback failed: SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide\IsolatedSxSAssemblies missing' }
     $isoNames = @($isoKey.GetValueNames())
@@ -965,22 +986,156 @@ Log 'SxS assertion passed: x86 SxS assembly files + manifests landed in final bo
 # in install.wim, and NO .cat in the run-122 shipped image mentions
 # any x86 P0 assembly (the only common-controls catalog there is the
 # amd64 one). SystemCompatible itself has no catalog member anywhere
-# (manifest-only assembly, no files). Log-only WARNING, not a hard
-# assertion: the catalog file is not extracted by this round
-# (registry/config/probe scope), and a hard throw would fail every
-# build until a file decision is made. If the IsolatedSxSAssemblies
-# + SMI repair in this round does not clear 14001 in CI, extracting
-# this one .cat is the next experiment (report-a-sxs.md §5).
+# (manifest-only assembly, no files).
+# Content-gates-repair-10: the file IS extracted by this round (see
+# the $want.Add above), so the check is now a HARD assertion, not a
+# log-only WARNING -- a build that silently ships without it would
+# void the single-file experiment. If install.wim ever changes and
+# the hash is gone, the extraction "Skipped" line above names it and
+# this throw names it again; re-run the .cat content scan then.
 $p0Catalog = '\Windows\WinSxS\Catalogs\f83d251ceb64f90409dd5c2e357adbb74b05f7cd53d522622fe90fc735ac2b5c.cat'
 $finalCatalogs = @($finalPaths | Where-Object { $_ -match 'WinSxS\\Catalogs\\' })
 Log "SxS catalog check: final boot.wim WinSxS\Catalogs entries ($($finalCatalogs.Count))"
 if (Test-InFinal $p0Catalog) {
     Log "SxS catalog check: P0 catalog landed: $p0Catalog"
 } else {
-    Log "SxS catalog check WARNING: P0 catalog missing from final boot.wim: $p0Catalog (log-only; see report-a-sxs.md §2/§5 -- if 14001 survives this round, this file is the next experiment)"
+    throw "boot.wim SxS catalog assertion failed, missing: $p0Catalog (content-gates-repair-10 single-file experiment -- the file is extracted from install.wim above; if install.wim changed, re-run the .cat content scan in report-a-sxs.md §2)"
 }
 if (-not ($installPaths -match 'f83d251ceb64f90409dd5c2e357adbb74b05f7cd53d522622fe90fc735ac2b5c')) {
     Log 'SxS catalog check WARNING: P0 catalog hash not found in install.wim listing (install.wim changed? the hash above is pinned to the 22621.1 install.wim -- re-run the .cat content scan before trusting this check)'
+}
+# --- content-gates-repair-10 (diag-round10-offline.md §1.5): final-wim
+# byte-for-byte readback. The copy function already byte-verifies each
+# value at copy time (Edit-MICPEHives.ps1) and the verify-block readback
+# above only counts pattern matches -- neither re-mounts the FINAL
+# boot.wim. This gate closes that last link: SOFTWARE is re-extracted
+# from the shipped boot.wim, mounted, and the 9 IsolatedSxSAssemblies
+# values are compared as raw type + SHA256 of raw bytes against the
+# Appendix A expectation table (install.wim SOFTWARE original bytes;
+# CORRECTION to A report §1.1, diag §1.2: values are 144-157 bytes of
+# plain-ASCII display names, NOT 256 bytes of hex -- regipy misread
+# them as 128 bytes hex-encoded. Never cite regipy len()/value for
+# hive bytes again; vk DataLength / RegQueryValueEx are the source).
+# Raw P/Invoke RegQueryValueEx, not .NET GetValue (DriverDatabase
+# lesson: GetValue returns null for non-standard types). Failure is a
+# BUILD failure, never log-only: a weak gate equals no gate.
+# SMI: all 6 x86 settings subtrees (2011/2013/2014/2016/2017/2019 --
+# the A-report diff) must exist in the final hive AND every Settings
+# value must equal the install source byte-for-byte (values read from
+# the install hive, never hand-written expectations). Subkey hash
+# suffixes differ per year, so match by prefix
+# x86_microsoft-windows-settings-<year>_* -- never reuse 2011's hash.
+# (Observation, diag §1.5 scope: install.wim also has a settings-2020
+# subtree; the A-report diff named 6, so the gate asserts those 6.)
+$micpeReadbackCode = @'
+using System;
+using System.Runtime.InteropServices;
+public static class MicpeReadbackRaw {
+  [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Auto)]
+  static extern int RegQueryValueEx(IntPtr hKey, string lpValueName, IntPtr lpReserved, out uint lpType, byte[] lpData, ref uint lpcbData);
+  public static int QueryValueRaw(IntPtr hKey, string name, out uint type, out byte[] data) {
+    type = 0; data = null;
+    uint size = 0;
+    int rc = RegQueryValueEx(hKey, name, IntPtr.Zero, out type, null, ref size);
+    if (rc != 0 && rc != 234) { return rc; }
+    if (size == 0) { data = new byte[0]; return 0; }
+    data = new byte[size];
+    rc = RegQueryValueEx(hKey, name, IntPtr.Zero, out type, data, ref size);
+    if (rc != 0) { return rc; }
+    if (size != data.Length) { Array.Resize(ref data, (int)size); }
+    return 0;
+  }
+}
+'@
+Add-Type -TypeDefinition $micpeReadbackCode -ErrorAction Stop
+$isoExpected = @{
+    'x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_5.82.22621.1_en-us_83fcc40dad3439fa' = '04bf927b89bcaeb159283df4fa1537a54f5b4af35b3406ddcc5fc2ef3bcbf721'
+    'x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_5.82.22621.1_zh-cn_e3832e7b9456140c' = '3d9e2cda16702d35599b2c8cd7a1db36d5874d7cc116e05dee51f334470c09ab'
+    'x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.22621.1_en-us_be9d8279dc1819e3' = '53d8bea69bd9d9a0c69f71888d1fac2f7f3160322211a32ef6431448fcf45eae'
+    'x86_microsoft.windows.i..utomation.proxystub_6595b64144ccf1df_1.0.22621.1_none_5271b680f5cb008c' = 'fb9c1f6196ec75fba2a0144572eb0f5fe08173f3952af3f9d7d582e45f35b966'
+    'x86_microsoft.windows.isolationautomation_6595b64144ccf1df_1.0.22621.1_none_a8fa654d96c0e678' = '2d18d2d489cfe2329ae853d83b793004d58f62ba625edf5fab64cae38ad2ef5b'
+    'x86_microsoft.windows.systemcompatible_6595b64144ccf1df_6.0.22621.1_none_b02e7c786c08d5fd' = '6cc8a39a832fbff8273796de9ce51002096e899609d18760bd903e505d2a8714'
+    'x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.22621.1485_zh-cn_e4535c699bc5c9a4' = '1baf55661f31ec0393c3e8210f203983c6e33345119b1db62e694e766f9008aa'
+    'x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.22621.608_none_42d541138da2ebd2' = '3b1af32e419bb874c2cc2d6fd44a7fb7c07b6cdb3f675950999ba13aa1902b95'
+    'x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.22621.2361_none_6ec005ac87ff2149' = 'dcd29f950cb59ca726fdb5256de533926c6b8aa6466b6983f91a603705ef1768'
+}
+$finalHiveTmp = Join-Path $work 'final-readback'
+if (Test-Path -LiteralPath $finalHiveTmp) { Remove-Item -LiteralPath $finalHiveTmp -Recurse -Force }
+New-Item -ItemType Directory -Force $finalHiveTmp | Out-Null
+Invoke-BuildTool $wimlib @('extract', $wim, '1', '/Windows/System32/config/SOFTWARE', "--dest-dir=$finalHiveTmp", '--no-acls', '--quiet')
+$finalSoftware = Join-Path $finalHiveTmp 'SOFTWARE'
+$installSoftwareFinal = Join-Path $installHiveFolder 'SOFTWARE'
+$finalItem = Get-Item -LiteralPath $finalSoftware
+if ($finalItem.IsReadOnly) { $finalItem.IsReadOnly = $false }
+$finalLoaded = @()
+try {
+    & reg.exe load "HKLM\MICPE_FINAL_SOFTWARE" $finalSoftware | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "final-wim readback failed: reg.exe load MICPE_FINAL_SOFTWARE failed with $LASTEXITCODE" }
+    $finalLoaded += 'MICPE_FINAL_SOFTWARE'
+    & reg.exe load "HKLM\MICPE_FINAL_INSTALL_SOFTWARE" $installSoftwareFinal | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "final-wim readback failed: reg.exe load MICPE_FINAL_INSTALL_SOFTWARE failed with $LASTEXITCODE" }
+    $finalLoaded += 'MICPE_FINAL_INSTALL_SOFTWARE'
+    $finalIsoKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('MICPE_FINAL_SOFTWARE\Microsoft\Windows\CurrentVersion\SideBySide\IsolatedSxSAssemblies')
+    if (-not $finalIsoKey) { throw 'final-wim readback failed: IsolatedSxSAssemblies missing from shipped SOFTWARE (final boot.wim)' }
+    $finalIsoHandle = $finalIsoKey.Handle.DangerousGetHandle()
+    foreach ($name in $isoExpected.Keys) {
+        [uint32]$t = 0; [byte[]]$d = $null
+        $rc = [MicpeReadbackRaw]::QueryValueRaw($finalIsoHandle, $name, [ref]$t, [ref]$d)
+        if ($rc -ne 0) { throw "final-wim readback failed: IsolatedSxSAssemblies [$name] unreadable in final boot.wim (rc=$rc)" }
+        $sha = ([System.Security.Cryptography.SHA256]::Create().ComputeHash($d) | ForEach-Object { $_.ToString('x2') }) -join ''
+        if ($t -ne 3 -or $sha -ne $isoExpected[$name]) { throw "final-wim readback MISMATCH: IsolatedSxSAssemblies [$name] type=$t bytes=$($d.Length) sha256=$sha expected=$($isoExpected[$name])" }
+        Log "final-wim readback: IsolatedSxSAssemblies [$name] byte-identical (type=$t bytes=$($d.Length) sha256=$sha)"
+    }
+    $finalIsoKey.Dispose()
+    $smiBaseFinal = 'MICPE_FINAL_SOFTWARE\Microsoft\Windows\CurrentVersion\SMI\WinSxS Settings'
+    $smiBaseInstall = 'MICPE_FINAL_INSTALL_SOFTWARE\Microsoft\Windows\CurrentVersion\SMI\WinSxS Settings'
+    foreach ($y in @('2011', '2013', '2014', '2016', '2017', '2019')) {
+        $smiFinalParent = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($smiBaseFinal)
+        $smiInstallParent = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($smiBaseInstall)
+        if (-not $smiFinalParent) { throw 'final-wim readback failed: SMI\WinSxS Settings missing from shipped SOFTWARE (final boot.wim)' }
+        if (-not $smiInstallParent) { throw 'final-wim readback failed: SMI\WinSxS Settings missing from install SOFTWARE' }
+        $finalSubs = @($smiFinalParent.GetSubKeyNames() | Where-Object { $_ -like "x86_microsoft-windows-settings-$y_*" })
+        $installSubs = @($smiInstallParent.GetSubKeyNames() | Where-Object { $_ -like "x86_microsoft-windows-settings-$y_*" })
+        $smiFinalParent.Dispose()
+        $smiInstallParent.Dispose()
+        if ($finalSubs.Count -ne 1) { throw "final-wim readback failed: SMI x86 settings-$y subtrees in final boot.wim: $($finalSubs.Count) (expected exactly 1)" }
+        if ($installSubs.Count -ne 1) { throw "final-wim readback failed: SMI x86 settings-$y subtrees in install.wim: $($installSubs.Count) (expected exactly 1)" }
+        $finalSub = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$smiBaseFinal\$($finalSubs[0])")
+        $installSub = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$smiBaseInstall\$($installSubs[0])")
+        $finalHandle = $finalSub.Handle.DangerousGetHandle()
+        $installHandle = $installSub.Handle.DangerousGetHandle()
+        $installNames = @($installSub.GetValueNames())
+        $finalNames = @($finalSub.GetValueNames())
+        $missingVals = @($installNames | Where-Object { $finalNames -notcontains $_ })
+        if ($missingVals.Count -gt 0) { throw "final-wim readback failed: SMI x86 settings-$y values missing from final boot.wim: $($missingVals -join ', ')" }
+        $extraVals = @($finalNames | Where-Object { $installNames -notcontains $_ })
+        if ($extraVals.Count -gt 0) { throw "final-wim readback failed: SMI x86 settings-$y unexpected extra values in final boot.wim: $($extraVals -join ', ')" }
+        foreach ($v in $installNames) {
+            [uint32]$st = 0; [byte[]]$sd = $null
+            $rc = [MicpeReadbackRaw]::QueryValueRaw($installHandle, $v, [ref]$st, [ref]$sd)
+            if ($rc -ne 0) { throw "final-wim readback failed: cannot re-read install SMI settings-$y [$v] (rc=$rc)" }
+            [uint32]$dt = 0; [byte[]]$dd = $null
+            $rc = [MicpeReadbackRaw]::QueryValueRaw($finalHandle, $v, [ref]$dt, [ref]$dd)
+            if ($rc -ne 0) { throw "final-wim readback failed: cannot re-read final SMI settings-$y [$v] (rc=$rc)" }
+            $vSame = ($st -eq $dt) -and ($sd.Length -eq $dd.Length) -and ([System.BitConverter]::ToString($sd) -eq [System.BitConverter]::ToString($dd))
+            if (-not $vSame) { throw "final-wim readback MISMATCH: SMI x86 settings-$y [$v] (install type=$st bytes=$($sd.Length), final type=$dt bytes=$($dd.Length))" }
+        }
+        $installSub.Dispose()
+        $finalSub.Dispose()
+        Log "final-wim readback: SMI x86 settings-$y byte-identical ($($installNames.Count) value(s))"
+    }
+    Log 'final-wim readback passed: IsolatedSxSAssemblies 9 values (SHA256) + SMI x86 settings 2011/2013/2014/2016/2017/2019 byte-identical in final boot.wim'
+} finally {
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    foreach ($mount in $finalLoaded) {
+        foreach ($attempt in 1..5) {
+            & reg.exe unload "HKLM\$mount" | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 2
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        }
+    }
+    Remove-Item -LiteralPath $finalHiveTmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 $system32Sxs = Test-InFinal '\Windows\System32\sxs.dll'
 Log "SxS loader amd64 (base image, log-only): System32\sxs.dll present=$system32Sxs"

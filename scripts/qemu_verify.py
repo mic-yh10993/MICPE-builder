@@ -303,7 +303,7 @@ def ocr_text(path, langs, crop=None):
         return None
 
 
-def content_gates(outdir):
+def content_gates(frames_dir):
     """Content assertions for the three builder-27 fixes, OCRed from the
     screenshots. Each gate must FAIL on the builder-26 bad screenshots:
     IME committed text is Latin-only, Office shows the "cannot run on
@@ -317,9 +317,12 @@ def content_gates(outdir):
     (diag-ime.md §6 P1-2) and the SxS dialog false-passed office_word
     (diag-word-sxs.md §4.4). ime_candidate (candidate window) and
     ime_chinese (committed Chinese text) must BOTH be True for IME to pass.
+    frames_dir is the attempt dir (repair-10 single-write: frames live
+    only there, no outdir-root copies); gate_proof passes a flat
+    fixture dir, which works the same way.
     """
     gates = {}
-    committed = outdir / "ime-committed.png"
+    committed = frames_dir / "ime-committed.png"
     ime_crop = None
     try:
         from PIL import Image
@@ -348,7 +351,7 @@ def content_gates(outdir):
     gates["ime_candidate"] = False
     gates["ime_candidate_ocr_text"] = ""
     gates["ime_candidate_diff_pct"] = None
-    cand_path = outdir / "ime-candidate.png"
+    cand_path = frames_dir / "ime-candidate.png"
     if cand_path.exists() and committed.exists():
         try:
             from PIL import Image
@@ -376,7 +379,14 @@ def content_gates(outdir):
             gates["ime_candidate"] = bool(cand_has_cjk) and diff_pct is not None and diff_pct >= 0.5
         except Exception as exc:  # noqa: BLE001
             log(f"ime candidate gate failed: {exc!r}")
-    office_text = ocr_text(outdir / "office.png", "eng+chi_sim")
+    # Repair-10: the settled frame is the gate frame -- run 126's
+    # verdict was read from it (the root office.png WAS the settled
+    # copy); the 25s office.png is kept as the before/after pair.
+    # Fixture dirs without a settled frame fall back to office.png.
+    office_path = frames_dir / "office-settled.png"
+    if not office_path.exists():
+        office_path = frames_dir / "office.png"
+    office_text = ocr_text(office_path, "eng+chi_sim")
     office_text_low = (office_text or "").lower()
     # The SxS failure dialog ("并行配置不正确", run 111) and any sxstrace
     # mention must not count as Word opening (diag-word-sxs.md §4.4).
@@ -385,7 +395,7 @@ def content_gates(outdir):
                             and "并行配置不正确" not in (office_text or "")
                             and "sxstrace" not in office_text_low)
     gates["office_ocr_text"] = (office_text or "")[:300]
-    sndvol_text = ocr_text(outdir / "sndvol.png", "chi_sim+eng")
+    sndvol_text = ocr_text(frames_dir / "sndvol.png", "chi_sim+eng")
     sndvol_low = (sndvol_text or "").lower()
     gates["sndvol_window"] = any(w in (sndvol_text or "") or w in sndvol_low
                                  for w in ("音量", "扬声器", "volume", "speaker"))
@@ -600,7 +610,7 @@ def _check_attempt_cap(attempt_deadline, stage, reserve_s=300):
         raise _AttemptTimeout(stage)
 
 
-def _unverified_content_gates(stage, outdir):
+def _unverified_content_gates(stage, frames_dir):
     """Content-gate verdicts for an attempt ended on the hard cap.
 
     The gates were never OCRed, so they are None (unverified) -- NOT
@@ -608,12 +618,14 @@ def _unverified_content_gates(stage, outdir):
     evidence frames already exist is recorded so the coordinator can
     still read them by hand from the artifacts. main() treats None
     as falsy, so an unverified run still fails the pass branch, as
-    it must: unverified is never a pass."""
+    it must: unverified is never a pass. frames_dir is the attempt
+    dir (repair-10 single-write)."""
     frames = {
-        "ime_committed": (outdir / "ime-committed.png").exists(),
-        "ime_candidate": (outdir / "ime-candidate.png").exists(),
-        "office": (outdir / "office.png").exists(),
-        "sndvol": (outdir / "sndvol.png").exists(),
+        "ime_committed": (frames_dir / "ime-committed.png").exists(),
+        "ime_candidate": (frames_dir / "ime-candidate.png").exists(),
+        "office": ((frames_dir / "office-settled.png").exists()
+                   or (frames_dir / "office.png").exists()),
+        "sndvol": (frames_dir / "sndvol.png").exists(),
     }
     return {"ime_chinese": None, "ime_candidate": None,
             "office_word": None, "sndvol_window": None,
@@ -622,12 +634,33 @@ def _unverified_content_gates(stage, outdir):
             "frames_present": frames}
 
 
-def refresh_clean_desktop_reference(qmp, attempt_dir, outdir, desktop_png):
+def _save_frame(shot, frame_name, attempt_name, summary, result=None,
+                result_key=None):
+    """Record a screendump that already lives in the attempt dir.
+
+    Content-gates-repair-10: frames used to be copied to the outdir
+    root as well, so every frame existed twice in the artifact (root
+    + uefi/ or bios/) under the same basename -- the run-126 artifact
+    unzip warned about the duplicate name. Single-write now: the
+    attempt dir is the only copy, summary lists attempt-scoped names
+    ("uefi/office.png"), and content_gates() reads from the attempt
+    dir. Returns True when the shot exists. The publish job reads
+    qemu-verify/uefi/<name>.png (bios/ fallback) instead of the root.
+    """
+    if not shot:
+        return False
+    summary["screenshots"].append(f"{attempt_name}/{frame_name}")
+    if result is not None and result_key:
+        result[result_key] = True
+    return True
+
+
+def refresh_clean_desktop_reference(qmp, attempt_dir, desktop_png):
     """Re-shoot the desktop reference after the probe console has closed.
 
-    Run 118 root cause: desktop-settled.png (and outdir/desktop.png) was
-    shot BEFORE the input-probe console paged/closed, so the reference
-    itself shows the probe console covering the desktop. A clean desktop
+    Run 118 root cause: desktop-settled.png was shot BEFORE the
+    input-probe console paged/closed, so the reference itself shows
+    the probe console covering the desktop. A clean desktop
     then differs from that reference by 49-63% and any later diff-based
     check false-accepts -- the forced This PC double-click accepted on
     both firmwares with no window open. The reference must therefore be
@@ -648,9 +681,11 @@ def refresh_clean_desktop_reference(qmp, attempt_dir, outdir, desktop_png):
             log("pre-probe desktop reference was contaminated (probe console open when shot); clean reference replaces it")
     except Exception as exc:  # noqa: BLE001
         log(f"clean desktop reference compare failed: {exc!r}")
-    desktop_final = outdir / "desktop.png"
-    shutil.copyfile(clean_shot, desktop_final)
-    return desktop_final
+    # Repair-10: single-write -- the clean frame lives in the attempt
+    # dir only. The old outdir/desktop.png root copy duplicated the
+    # attempt frame in the artifact under the same basename; callers
+    # use the returned attempt path as the reference from here on.
+    return clean_shot
 
 
 def prepare_desktop_for_double_click(qmp, attempt_dir, desktop_png, deadline=None):
@@ -799,9 +834,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 result["error"] = "desktop candidate not reached before attempt timeout"
             log(f"attempt {name}: {result['error']}")
             return result
-        desktop_final = outdir / "desktop.png"
-        shutil.copyfile(desktop_png, desktop_final)
-        summary["screenshots"].append("desktop.png")
+        # Repair-10: single-write -- the desktop candidate frame
+        # already lives in the attempt dir (frame-XXX.png); no root
+        # copy. summary records the attempt-scoped name.
+        summary["screenshots"].append(f"{name}/{desktop_png.name}")
         log("desktop candidate reached; settling")
         # Repair-9 stage check: settling is the first stage after the
         # boot loop, and run 125 burned its time exactly here (desktop
@@ -811,8 +847,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         time.sleep(15)
         settled = qmp.screendump(attempt_dir / "desktop-settled.png")
         if settled:
-            shutil.copyfile(settled, desktop_final)
-            desktop_png = desktop_final
+            # Repair-10: single-write -- the settled frame is the
+            # reference from here on; it already lives in the
+            # attempt dir, no root copy.
+            summary["screenshots"].append(f"{name}/desktop-settled.png")
+            desktop_png = settled
         # Input-probe screenshot channel (diag-audio-probe.md §2.2, §2.4).
         # QMP keyboard/mouse input is dead in the guest below win32k and the
         # prep console is not visible during boot, so the probe log is paged
@@ -847,13 +886,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                     pidx += 1
                     pshot = qmp.screendump(attempt_dir / f"probe-page-{pidx:02d}.png")
                     if pshot:
-                        out_probe = outdir / f"probe-page-{pidx:02d}.png"
-                        shutil.copyfile(pshot, out_probe)
-                        summary["screenshots"].append(f"probe-page-{pidx:02d}.png")
-                        text = ocr_text(out_probe, "eng")
+                        # Repair-10: single-write -- OCR the attempt
+                        # frame directly, no root copy.
+                        summary["screenshots"].append(f"{name}/probe-page-{pidx:02d}.png")
+                        text = ocr_text(pshot, "eng")
                         if text and ("PROBE-PAGE" in text or "PROBE-END" in text
                                      or "BEGIN input-probe" in text):
-                            probe_pages.append({"file": out_probe.name, "text": text[:2000]})
+                            probe_pages.append({"file": pshot.name, "text": text[:2000]})
                             if "PROBE-END" in text:
                                 probe_end_seen = True
                                 break
@@ -900,7 +939,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # every comparison below. Without this, a clean desktop scores
         # 49-63% against the reference and every diff-based check
         # false-accepts (run 118 This PC double-click, both firmwares).
-        desktop_png = refresh_clean_desktop_reference(qmp, attempt_dir, outdir, desktop_png)
+        desktop_png = refresh_clean_desktop_reference(qmp, attempt_dir, desktop_png)
         # Content-gates-repair-6 FIX-IME-6D: re-type the startnet log now
         # that the probe console has closed. The +35s ctfmon check is
         # written to MICPE-startnet.log only after input-probe returns,
@@ -924,9 +963,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         time.sleep(4)
         log2_shot = qmp.screendump(attempt_dir / "startnet-log-2.png")
         if log2_shot:
-            shutil.copyfile(log2_shot, outdir / "startnet-log-2.png")
-            summary["screenshots"].append("startnet-log-2.png")
-            result["startnet_log2_frame"] = True
+            _save_frame(log2_shot, "startnet-log-2.png", name, summary, result, "startnet_log2_frame")
         type_text(qmp, "exit")
         qmp.key_combo(["ret"])
         time.sleep(2)
@@ -951,8 +988,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             if diff2 > diff:
                 shot, diff = shot2, diff2
         if shot:
-            shutil.copyfile(shot, outdir / "start.png")
-            summary["screenshots"].append("start.png")
+            _save_frame(shot, "start.png", name, summary)
         result["start_changed"] = diff >= 2
         result["start_diff_pct"] = diff
         # File window. A shot only counts as an explorer window when it differs
@@ -1037,8 +1073,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                     else:
                         log("explorer confirm re-shoot did not score as a file window; keeping the original accepted frame")
         if eshot:
-            shutil.copyfile(eshot, outdir / "explorer.png")
-            summary["screenshots"].append("explorer.png")
+            _save_frame(eshot, "explorer.png", name, summary)
         result["explorer_changed"] = accepted
         result["explorer_diff_pct"] = ediff
         # Forced This PC double-click (content-gates-repair-3, hardened in
@@ -1118,8 +1153,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             if not dok and initial_accepted:
                 log("this-pc double-click initial accept OVERTURNED by 30s re-shoot; marking as failed")
             if dbl:
-                shutil.copyfile(dbl, outdir / "thispc-dblclick.png")
-                summary["screenshots"].append("thispc-dblclick.png")
+                _save_frame(dbl, "thispc-dblclick.png", name, summary)
             result["thispc_dblclick"] = {"accepted": bool(dok), "diff_desktop": dd, "diff_start": ds,
                                          "initial_accepted": initial_accepted,
                                          "reshoot_accepted": bool(dok2),
@@ -1148,9 +1182,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(3)
             ime_shot = qmp.screendump(attempt_dir / "ime-search.png")
             if ime_shot:
-                shutil.copyfile(ime_shot, outdir / "ime.png")
-                summary["screenshots"].append("ime.png")
-                result["ime_frame"] = True
+                _save_frame(ime_shot, "ime.png", name, summary, result, "ime_frame")
             qmp.key_combo(["esc"])
             time.sleep(2)
         except Exception as exc:  # noqa: BLE001
@@ -1207,9 +1239,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(8)
             charmap_shot = qmp.screendump(attempt_dir / "sxs-control-charmap.png")
             if charmap_shot:
-                shutil.copyfile(charmap_shot, outdir / "sxs-control-charmap.png")
-                summary["screenshots"].append("sxs-control-charmap.png")
-                result["sxs_control_charmap_frame"] = True
+                _save_frame(charmap_shot, "sxs-control-charmap.png", name, summary, result, "sxs_control_charmap_frame")
             qmp.key_combo(["alt", "f4"])
             time.sleep(2)
             qmp.key_combo(["meta_l", "r"])
@@ -1224,9 +1254,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(4)
             charmap_list = qmp.screendump(attempt_dir / "sxs-control-charmap-tasklist.png")
             if charmap_list:
-                shutil.copyfile(charmap_list, outdir / "sxs-control-charmap-tasklist.png")
-                summary["screenshots"].append("sxs-control-charmap-tasklist.png")
-                result["sxs_control_charmap_tasklist_frame"] = True
+                _save_frame(charmap_list, "sxs-control-charmap-tasklist.png", name, summary, result, "sxs_control_charmap_tasklist_frame")
             type_text(qmp, "sxstrace trace -logfile:x:\\sxstrace.etl")
             qmp.key_combo(["ret"])
             time.sleep(4)
@@ -1239,13 +1267,24 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(25)
             office_shot = qmp.screendump(attempt_dir / "office.png")
             if office_shot:
-                shutil.copyfile(office_shot, outdir / "office.png")
-                summary["screenshots"].append("office.png")
-                result["office_frame"] = True
+                _save_frame(office_shot, "office.png", name, summary, result, "office_frame")
             time.sleep(15)
             office_settled = qmp.screendump(attempt_dir / "office-settled.png")
             if office_settled:
-                shutil.copyfile(office_settled, outdir / "office.png")
+                # Repair-10: single-write -- the settled frame is the
+                # gate frame (content_gates prefers office-settled.png
+                # over office.png); the 25s frame stays as office.png.
+                _save_frame(office_settled, "office-settled.png", name, summary)
+            # Repair-10: close the Word dialog NOW (Enter = OK on the
+            # SxS 14001 dialog; harmless in a real Word window -- one
+            # paragraph). Run 126 proved an unclosed control dialog
+            # covers the IME/sndvol/audio frames that follow; the
+            # settled shot above is already taken, so closing here
+            # cannot lose the evidence. Confirm with a frame.
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            office_closed = qmp.screendump(attempt_dir / "office-closed.png")
+            _save_frame(office_closed, "office-closed.png", name, summary)
             # sxstrace stop + parse + show: which assembly reference (if any)
             # failed to resolve. A fresh cmd via Run, so focus is certain.
             qmp.key_combo(["meta_l", "r"])
@@ -1266,9 +1305,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(4)
             sxs_shot = qmp.screendump(attempt_dir / "sxstrace.png")
             if sxs_shot:
-                shutil.copyfile(sxs_shot, outdir / "sxstrace.png")
-                summary["screenshots"].append("sxstrace.png")
-                result["sxstrace_frame"] = True
+                _save_frame(sxs_shot, "sxstrace.png", name, summary, result, "sxstrace_frame")
             # Content-gates-repair-3: the type above only shows the tail
             # of sxstrace.txt (run 115: cmd.exe/conhost.exe amd64 entries
             # only -- winword's failed reference never appeared). Filter
@@ -1280,17 +1317,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(4)
             sxs_find = qmp.screendump(attempt_dir / "sxstrace-find-winword.png")
             if sxs_find:
-                shutil.copyfile(sxs_find, outdir / "sxstrace-find-winword.png")
-                summary["screenshots"].append("sxstrace-find-winword.png")
-                result["sxstrace_find_winword_frame"] = True
+                _save_frame(sxs_find, "sxstrace-find-winword.png", name, summary, result, "sxstrace_find_winword_frame")
             type_text(qmp, "find /i \"common-controls\" x:\\sxstrace.txt")
             qmp.key_combo(["ret"])
             time.sleep(4)
             sxs_find2 = qmp.screendump(attempt_dir / "sxstrace-find-cc.png")
             if sxs_find2:
-                shutil.copyfile(sxs_find2, outdir / "sxstrace-find-cc.png")
-                summary["screenshots"].append("sxstrace-find-cc.png")
-                result["sxstrace_find_cc_frame"] = True
+                _save_frame(sxs_find2, "sxstrace-find-cc.png", name, summary, result, "sxstrace_find_cc_frame")
             # SideBySide event log (word-sxs-forensic §5 choice 2): the
             # 14001 dialog points at the Application log, and sxstrace
             # never recorded winword (32-bit processes are invisible to
@@ -1317,9 +1350,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(4)
             sxs_logs = qmp.screendump(attempt_dir / "sidebyside-logs.png")
             if sxs_logs:
-                shutil.copyfile(sxs_logs, outdir / "sidebyside-logs.png")
-                summary["screenshots"].append("sidebyside-logs.png")
-                result["sidebyside_logs_frame"] = True
+                _save_frame(sxs_logs, "sidebyside-logs.png", name, summary, result, "sidebyside_logs_frame")
             # Content-gates-repair-6 FIX-WORD-3: run 120 proved wevtutil
             # el lists channels but qe Application fails "system cannot
             # find the file" -- the Application channel has no backing
@@ -1333,17 +1364,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(4)
             winevt_shot = qmp.screendump(attempt_dir / "winevt-logs.png")
             if winevt_shot:
-                shutil.copyfile(winevt_shot, outdir / "winevt-logs.png")
-                summary["screenshots"].append("winevt-logs.png")
-                result["winevt_logs_frame"] = True
+                _save_frame(winevt_shot, "winevt-logs.png", name, summary, result, "winevt_logs_frame")
             type_text(qmp, "wevtutil qe Application /c:10 /f:text /q:\"*[System[Provider[@Name='Microsoft-Windows-SideBySide'] and (EventID=33 or EventID=59)]]\"")
             qmp.key_combo(["ret"])
             time.sleep(6)
             sxs_evt = qmp.screendump(attempt_dir / "sidebyside-events.png")
             if sxs_evt:
-                shutil.copyfile(sxs_evt, outdir / "sidebyside-events.png")
-                summary["screenshots"].append("sidebyside-events.png")
-                result["sidebyside_events_frame"] = True
+                _save_frame(sxs_evt, "sidebyside-events.png", name, summary, result, "sidebyside_events_frame")
             # Content-gates-repair-6 FIX-WORD-4: Excel control
             # experiment -- excel.exe is also 32-bit, from the same
             # Office install. If it fails with the same SxS dialog, the
@@ -1361,9 +1388,20 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(5)
             excel_shot = qmp.screendump(attempt_dir / "excel-control.png")
             if excel_shot:
-                shutil.copyfile(excel_shot, outdir / "excel-control.png")
-                summary["screenshots"].append("excel-control.png")
-                result["excel_control_frame"] = True
+                _save_frame(excel_shot, "excel-control.png", name, summary, result, "excel_control_frame")
+            # Repair-10: close the Excel dialog NOW (Enter = OK on the
+            # 0xc0000135 dialog; harmless in a real Excel window --
+            # one cell down). Run 126 proved this exact dialog stayed
+            # open from 7:39 and covered the IME (7:43), sndvol
+            # (7:48) and audio COM enum (7:51) frames. The control
+            # shot above is already taken, so closing here cannot
+            # lose the evidence. Confirm with a frame. No Alt+F4:
+            # with the dialog already closed it could land on the
+            # desktop/shell.
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            excel_closed = qmp.screendump(attempt_dir / "excel-control-closed.png")
+            _save_frame(excel_closed, "excel-control-closed.png", name, summary)
         except Exception as exc:  # noqa: BLE001
             log(f"office launch attempt failed: {exc!r}")
         # IME shell evidence: open Notepad, type pinyin, capture the
@@ -1437,9 +1475,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(4)
             ctfmon_pre = qmp.screendump(attempt_dir / "ime-ctfmon-precheck.png")
             if ctfmon_pre:
-                shutil.copyfile(ctfmon_pre, outdir / "ime-ctfmon-precheck.png")
-                summary["screenshots"].append("ime-ctfmon-precheck.png")
-                result["ime_ctfmon_precheck_frame"] = True
+                _save_frame(ctfmon_pre, "ime-ctfmon-precheck.png", name, summary, result, "ime_ctfmon_precheck_frame")
             type_text(qmp, "start /min cmd /c \"ping -n 11 127.0.0.1 & %windir%\\System32\\wbem\\wmic.exe process where name='ctfmon.exe' call terminate\"")
             qmp.key_combo(["ret"])
             type_text(qmp, "echo %TIME%")
@@ -1449,15 +1485,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(14)
             exit_wait = qmp.screendump(attempt_dir / "ime-ctfmon-exitcode-wait.png")
             if exit_wait:
-                shutil.copyfile(exit_wait, outdir / "ime-ctfmon-exitcode-wait.png")
-                summary["screenshots"].append("ime-ctfmon-exitcode-wait.png")
-                result["ime_ctfmon_exitcode_wait_frame"] = True
+                _save_frame(exit_wait, "ime-ctfmon-exitcode-wait.png", name, summary, result, "ime_ctfmon_exitcode_wait_frame")
             time.sleep(3)
             exit_shot = qmp.screendump(attempt_dir / "ime-ctfmon-exitcode.png")
             if exit_shot:
-                shutil.copyfile(exit_shot, outdir / "ime-ctfmon-exitcode.png")
-                summary["screenshots"].append("ime-ctfmon-exitcode.png")
-                result["ime_ctfmon_exitcode_frame"] = True
+                _save_frame(exit_shot, "ime-ctfmon-exitcode.png", name, summary, result, "ime_ctfmon_exitcode_frame")
             type_text(qmp, "echo %TIME%")
             qmp.key_combo(["ret"])
             type_text(qmp, "echo CTFMON-EXIT=%errorlevel%")
@@ -1465,9 +1497,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(2)
             exit2_shot = qmp.screendump(attempt_dir / "ime-ctfmon-exitcode-2.png")
             if exit2_shot:
-                shutil.copyfile(exit2_shot, outdir / "ime-ctfmon-exitcode-2.png")
-                summary["screenshots"].append("ime-ctfmon-exitcode-2.png")
-                result["ime_ctfmon_exitcode2_frame"] = True
+                _save_frame(exit2_shot, "ime-ctfmon-exitcode-2.png", name, summary, result, "ime_ctfmon_exitcode2_frame")
             # Watchdog fallback (worker-a §3.5): if the prompt never
             # came back (the watchdog failed to kill a live ctfmon),
             # the two echo lines above went into the void. Detect it by
@@ -1478,7 +1508,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # back with Alt+Tab, and re-type the echo lines. OCR miss
             # on a returned prompt only re-runs a harmless no-op kill
             # plus a second printing of the same exit code.
-            exit2_text = ocr_text(outdir / "ime-ctfmon-exitcode-2.png", "eng") or ""
+            exit2_text = ocr_text(attempt_dir / "ime-ctfmon-exitcode-2.png", "eng") or ""
             if "CTFMON-EXIT" not in exit2_text:
                 log("ctfmon exit-code probe: watchdog fallback used")
                 qmp.key_combo(["meta_l", "r"])
@@ -1499,16 +1529,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 qmp.key_combo(["ret"])
                 time.sleep(2)
                 exit2b = qmp.screendump(attempt_dir / "ime-ctfmon-exitcode-2.png")
-                if exit2b:
-                    shutil.copyfile(exit2b, outdir / "ime-ctfmon-exitcode-2.png")
+                # Repair-10: single-write -- the retry shot overwrites
+                # the attempt frame in place; no root copy.
             type_text(qmp, "tasklist")
             qmp.key_combo(["ret"])
             time.sleep(4)
             ctfmon_alive = qmp.screendump(attempt_dir / "ime-ctfmon-alive.png")
             if ctfmon_alive:
-                shutil.copyfile(ctfmon_alive, outdir / "ime-ctfmon-alive.png")
-                summary["screenshots"].append("ime-ctfmon-alive.png")
-                result["ime_ctfmon_alive_frame"] = True
+                _save_frame(ctfmon_alive, "ime-ctfmon-alive.png", name, summary, result, "ime_ctfmon_alive_frame")
             # Content-gates-repair-6 FIX-IME-6A: ChsIME.exe activation
             # chain. The TIP CLSID has only LocalServer32, pointing at
             # %WinDir%\System32\InputMethod\CHS\ChsIME.exe -- Microsoft
@@ -1524,17 +1552,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(5)
             chsime_run = qmp.screendump(attempt_dir / "ime-chsime-run.png")
             if chsime_run:
-                shutil.copyfile(chsime_run, outdir / "ime-chsime-run.png")
-                summary["screenshots"].append("ime-chsime-run.png")
-                result["ime_chsime_run_frame"] = True
+                _save_frame(chsime_run, "ime-chsime-run.png", name, summary, result, "ime_chsime_run_frame")
             type_text(qmp, "tasklist")
             qmp.key_combo(["ret"])
             time.sleep(4)
             chsime_list = qmp.screendump(attempt_dir / "ime-chsime-tasklist.png")
             if chsime_list:
-                shutil.copyfile(chsime_list, outdir / "ime-chsime-tasklist.png")
-                summary["screenshots"].append("ime-chsime-tasklist.png")
-                result["ime_chsime_tasklist_frame"] = True
+                _save_frame(chsime_list, "ime-chsime-tasklist.png", name, summary, result, "ime_chsime_tasklist_frame")
             # Content-gates-repair-7 R7-IME-4 (worker-a §3.4): ChsIME
             # -Embedding variant. A bare direct run exits at once even
             # when healthy (a local server with no client), so it proves
@@ -1569,9 +1593,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(14)
             chsime_exit = qmp.screendump(attempt_dir / "ime-chsime-exitcode.png")
             if chsime_exit:
-                shutil.copyfile(chsime_exit, outdir / "ime-chsime-exitcode.png")
-                summary["screenshots"].append("ime-chsime-exitcode.png")
-                result["ime_chsime_exitcode_frame"] = True
+                _save_frame(chsime_exit, "ime-chsime-exitcode.png", name, summary, result, "ime_chsime_exitcode_frame")
             type_text(qmp, "echo %TIME%")
             qmp.key_combo(["ret"])
             type_text(qmp, "echo CHSIME-EXIT=%errorlevel%")
@@ -1579,9 +1601,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(2)
             chsime_exit2 = qmp.screendump(attempt_dir / "ime-chsime-exitcode-2.png")
             if chsime_exit2:
-                shutil.copyfile(chsime_exit2, outdir / "ime-chsime-exitcode-2.png")
-                summary["screenshots"].append("ime-chsime-exitcode-2.png")
-                result["ime_chsime_exitcode2_frame"] = True
+                _save_frame(chsime_exit2, "ime-chsime-exitcode-2.png", name, summary, result, "ime_chsime_exitcode2_frame")
             # Content-gates-repair-8 R8-IME-2: run 122 lost the
             # CHSIME-EXIT line -- the echo above was typed while
             # start /wait was still blocked, so it only executed on
@@ -1600,9 +1620,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(2)
             chsime_exit3 = qmp.screendump(attempt_dir / "ime-chsime-exitcode-3.png")
             if chsime_exit3:
-                shutil.copyfile(chsime_exit3, outdir / "ime-chsime-exitcode-3.png")
-                summary["screenshots"].append("ime-chsime-exitcode-3.png")
-                result["ime_chsime_exitcode3_frame"] = True
+                _save_frame(chsime_exit3, "ime-chsime-exitcode-3.png", name, summary, result, "ime_chsime_exitcode3_frame")
             # Watchdog fallback, mirroring the ctfmon probe above:
             # if the -3 frame has no CHSIME-EXIT text, the prompt
             # never came back (the watchdog failed to kill a live
@@ -1613,7 +1631,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # re-type the echo. An OCR miss on a returned prompt only
             # re-runs a harmless no-op kill plus a second printing of
             # the same exit code.
-            chsime_exit3_text = ocr_text(outdir / "ime-chsime-exitcode-3.png", "eng") or ""
+            chsime_exit3_text = ocr_text(attempt_dir / "ime-chsime-exitcode-3.png", "eng") or ""
             if "CHSIME-EXIT" not in chsime_exit3_text:
                 log("chsime exit-code probe: watchdog fallback used")
                 qmp.key_combo(["meta_l", "r"])
@@ -1634,8 +1652,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
                 qmp.key_combo(["ret"])
                 time.sleep(2)
                 chsime_exit3b = qmp.screendump(attempt_dir / "ime-chsime-exitcode-3.png")
-                if chsime_exit3b:
-                    shutil.copyfile(chsime_exit3b, outdir / "ime-chsime-exitcode-3.png")
+                # Repair-10: single-write -- the retry shot overwrites
+                # the attempt frame in place; no root copy.
             # Content-gates-repair-9 R9-IME-2: file the exit code, not
             # just a screenshot of it. The -3 echo above is a screen
             # line; one scrolled frame and the number is gone (run 122
@@ -1663,9 +1681,20 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(2)
             chsime_verdict = qmp.screendump(attempt_dir / "ime-chsime-verdict.png")
             if chsime_verdict:
-                shutil.copyfile(chsime_verdict, outdir / "ime-chsime-verdict.png")
-                summary["screenshots"].append("ime-chsime-verdict.png")
-                result["ime_chsime_verdict_frame"] = True
+                _save_frame(chsime_verdict, "ime-chsime-verdict.png", name, summary, result, "ime_chsime_verdict_frame")
+            # Repair-10 / diag §2.5-2.6: CHSIME-EXIT=0 is re-qualified
+            # (a LocalServer TIP with no activation request exits 0
+            # cleanly -- possibly normal), so the TIP verdict is no
+            # longer the exit code but §16's COM-activation HRESULT.
+            # Type the §16 verdict file back here for its own frame;
+            # MISSING lines print too (the probe's MISSING row answers
+            # on this frame if the file was never written).
+            type_text(qmp, "type %WinDir%\\Temp\\ime-com-activation.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            ime_act = qmp.screendump(attempt_dir / "ime-com-activation.png")
+            if ime_act:
+                _save_frame(ime_act, "ime-com-activation.png", name, summary, result, "ime_com_activation_frame")
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)
@@ -1682,16 +1711,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(3)
             cand_shot = qmp.screendump(attempt_dir / "ime-candidate.png")
             if cand_shot:
-                shutil.copyfile(cand_shot, outdir / "ime-candidate.png")
-                summary["screenshots"].append("ime-candidate.png")
-                result["ime_candidate_frame"] = True
+                _save_frame(cand_shot, "ime-candidate.png", name, summary, result, "ime_candidate_frame")
             qmp.key_combo(["spc"])
             time.sleep(2)
             commit_shot = qmp.screendump(attempt_dir / "ime-committed.png")
             if commit_shot:
-                shutil.copyfile(commit_shot, outdir / "ime-committed.png")
-                summary["screenshots"].append("ime-committed.png")
-                result["ime_committed_frame"] = True
+                _save_frame(commit_shot, "ime-committed.png", name, summary, result, "ime_committed_frame")
             qmp.key_combo(["ctrl", "a"])
             time.sleep(1)
             qmp.key_combo(["delete"])
@@ -1704,16 +1729,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(3)
             cand2 = qmp.screendump(attempt_dir / "ime-candidate-shift.png")
             if cand2:
-                shutil.copyfile(cand2, outdir / "ime-candidate-shift.png")
-                summary["screenshots"].append("ime-candidate-shift.png")
-                result["ime_candidate_shift_frame"] = True
+                _save_frame(cand2, "ime-candidate-shift.png", name, summary, result, "ime_candidate_shift_frame")
             qmp.key_combo(["spc"])
             time.sleep(2)
             commit2 = qmp.screendump(attempt_dir / "ime-committed-shift.png")
             if commit2:
-                shutil.copyfile(commit2, outdir / "ime-committed-shift.png")
-                summary["screenshots"].append("ime-committed-shift.png")
-                result["ime_committed_shift_frame"] = True
+                _save_frame(commit2, "ime-committed-shift.png", name, summary, result, "ime_committed_shift_frame")
         except Exception as exc:  # noqa: BLE001
             log(f"ime notepad attempt failed: {exc!r}")
         # Network + audio evidence. All lowercase (see type_text): the old
@@ -1741,9 +1762,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(12)
             net_shot = qmp.screendump(attempt_dir / "netaudio.png")
             if net_shot:
-                shutil.copyfile(net_shot, outdir / "netaudio.png")
-                summary["screenshots"].append("netaudio.png")
-                result["netaudio_frame"] = True
+                _save_frame(net_shot, "netaudio.png", name, summary, result, "netaudio_frame")
             type_text(qmp, "cls")
             qmp.key_combo(["ret"])
             time.sleep(2)
@@ -1764,9 +1783,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # problem code never seen). Screenshot immediately.
             hdaudio_shot = qmp.screendump(attempt_dir / "audio-hdaudio.png")
             if hdaudio_shot:
-                shutil.copyfile(hdaudio_shot, outdir / "audio-hdaudio.png")
-                summary["screenshots"].append("audio-hdaudio.png")
-                result["audio_hdaudio_frame"] = True
+                _save_frame(hdaudio_shot, "audio-hdaudio.png", name, summary, result, "audio_hdaudio_frame")
             type_text(qmp, "reg query hklm\\system\\currentcontrolset\\enum\\pci")
             qmp.key_combo(["ret"])
             time.sleep(4)
@@ -1782,9 +1799,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # visible evidence.
             ctfmon_shot = qmp.screendump(attempt_dir / "audio-ctfmon.png")
             if ctfmon_shot:
-                shutil.copyfile(ctfmon_shot, outdir / "audio-ctfmon.png")
-                summary["screenshots"].append("audio-ctfmon.png")
-                result["audio_ctfmon_frame"] = True
+                _save_frame(ctfmon_shot, "audio-ctfmon.png", name, summary, result, "audio_ctfmon_frame")
             type_text(qmp, "pnputil /enum-devices /class media")
             qmp.key_combo(["ret"])
             time.sleep(6)
@@ -1792,9 +1807,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             # HDAUDIO query above (run 118: pnputil media list never seen).
             pnputil_shot = qmp.screendump(attempt_dir / "audio-pnputil.png")
             if pnputil_shot:
-                shutil.copyfile(pnputil_shot, outdir / "audio-pnputil.png")
-                summary["screenshots"].append("audio-pnputil.png")
-                result["audio_pnputil_frame"] = True
+                _save_frame(pnputil_shot, "audio-pnputil.png", name, summary, result, "audio_pnputil_frame")
             # SCM / svchost liveness: sc query prints nothing in this PE,
             # so the evidence is the process list itself -- services.exe
             # plus one svchost line per hosted group (TextInputManagement
@@ -1826,9 +1839,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(4)
             audiosrv_shot = qmp.screendump(attempt_dir / "audio-audiosrv.png")
             if audiosrv_shot:
-                shutil.copyfile(audiosrv_shot, outdir / "audio-audiosrv.png")
-                summary["screenshots"].append("audio-audiosrv.png")
-                result["audio_audiosrv_frame"] = True
+                _save_frame(audiosrv_shot, "audio-audiosrv.png", name, summary, result, "audio_audiosrv_frame")
             # Content-gates-repair-7 R-A3 P-COM-1: MMDeviceEnumerator COM
             # registration on record (worker-b §1.4 L1 -- the most
             # suspicious new breakpoint). Edit-MICPEHives.ps1 only ever
@@ -1855,9 +1866,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(4)
             com_clsid = qmp.screendump(attempt_dir / "audio-com-clsid.png")
             if com_clsid:
-                shutil.copyfile(com_clsid, outdir / "audio-com-clsid.png")
-                summary["screenshots"].append("audio-com-clsid.png")
-                result["audio_com_clsid_frame"] = True
+                _save_frame(com_clsid, "audio-com-clsid.png", name, summary, result, "audio_com_clsid_frame")
             # Content-gates-repair-7 R-A3 P-COM-4: APO registration for
             # the Render endpoint. probe §10 already shows the endpoint
             # FxProperties complete, but that only proves the endpoint
@@ -1877,9 +1886,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(6)
             render_shot = qmp.screendump(attempt_dir / "audio-mmdevices-render.png")
             if render_shot:
-                shutil.copyfile(render_shot, outdir / "audio-mmdevices-render.png")
-                summary["screenshots"].append("audio-mmdevices-render.png")
-                result["audio_mmdevices_render_frame"] = True
+                _save_frame(render_shot, "audio-mmdevices-render.png", name, summary, result, "audio_mmdevices_render_frame")
             type_text(qmp, "reg query hklm\\software\\classes\\clsid\\{06587E71-F043-403A-BF49-CB591BA6E103}")
             qmp.key_combo(["ret"])
             time.sleep(4)
@@ -1888,9 +1895,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(4)
             apo_shot = qmp.screendump(attempt_dir / "audio-apo-clsid.png")
             if apo_shot:
-                shutil.copyfile(apo_shot, outdir / "audio-apo-clsid.png")
-                summary["screenshots"].append("audio-apo-clsid.png")
-                result["audio_apo_clsid_frame"] = True
+                _save_frame(apo_shot, "audio-apo-clsid.png", name, summary, result, "audio_apo_clsid_frame")
             # Content-gates-repair-5 FIX-AUD-5B: run audiodg.exe directly.
             # Run 119 proved the endpoint is now active (DeviceState=0x1,
             # FxProperties complete) yet audiodg never spawns -- the
@@ -1904,18 +1909,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(5)
             audiodg_run = qmp.screendump(attempt_dir / "audio-audiodg-run.png")
             if audiodg_run:
-                shutil.copyfile(audiodg_run, outdir / "audio-audiodg-run.png")
-                summary["screenshots"].append("audio-audiodg-run.png")
-                result["audio_audiodg_run_frame"] = True
+                _save_frame(audiodg_run, "audio-audiodg-run.png", name, summary, result, "audio_audiodg_run_frame")
             # content-gates-repair-7 R-A5/W-4: full tasklist, not /FI.
             type_text(qmp, "tasklist")
             qmp.key_combo(["ret"])
             time.sleep(4)
             audiodg_alive = qmp.screendump(attempt_dir / "audio-audiodg-tasklist.png")
             if audiodg_alive:
-                shutil.copyfile(audiodg_alive, outdir / "audio-audiodg-tasklist.png")
-                summary["screenshots"].append("audio-audiodg-tasklist.png")
-                result["audio_audiodg_tasklist_frame"] = True
+                _save_frame(audiodg_alive, "audio-audiodg-tasklist.png", name, summary, result, "audio_audiodg_tasklist_frame")
             # audiodg check LAST, immediately before the screenshot (run
             # 115: it scrolled off-screen and was never captured).
             # Content-gates-repair-7 R-A5/W-5 + W-6: full tasklist, not
@@ -1927,9 +1928,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(4)
             audio_shot = qmp.screendump(attempt_dir / "audio.png")
             if audio_shot:
-                shutil.copyfile(audio_shot, outdir / "audio.png")
-                summary["screenshots"].append("audio.png")
-                result["audio_frame"] = True
+                _save_frame(audio_shot, "audio.png", name, summary, result, "audio_frame")
             # Content-gates-repair-7 R-A3 P-COM-3: AudioSrv host cross-
             # check (worker-b §1.4 L3). tasklist /svc only proves SCM
             # hung the service under some svchost PID, not that
@@ -1945,9 +1944,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(4)
             host_shot = qmp.screendump(attempt_dir / "audio-audiosrv-host.png")
             if host_shot:
-                shutil.copyfile(host_shot, outdir / "audio-audiosrv-host.png")
-                summary["screenshots"].append("audio-audiosrv-host.png")
-                result["audio_audiosrv_host_frame"] = True
+                _save_frame(host_shot, "audio-audiosrv-host.png", name, summary, result, "audio_audiosrv_host_frame")
         except Exception as exc:  # noqa: BLE001
             log(f"netaudio attempt failed: {exc!r}")
         # sndvol from cmd. Do NOT trust the errorlevel: sndvol.exe is a GUI
@@ -1971,17 +1968,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(8)
             vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
             if vol_shot:
-                shutil.copyfile(vol_shot, outdir / "sndvol.png")
-                summary["screenshots"].append("sndvol.png")
-                result["sndvol_frame"] = True
+                _save_frame(vol_shot, "sndvol.png", name, summary, result, "sndvol_frame")
             type_text(qmp, "tasklist | find \"sndvol\"")
             qmp.key_combo(["ret"])
             time.sleep(4)
             vol_shot2 = qmp.screendump(attempt_dir / "sndvol-tasklist.png")
             if vol_shot2:
-                shutil.copyfile(vol_shot2, outdir / "sndvol-tasklist.png")
-                summary["screenshots"].append("sndvol-tasklist.png")
-                result["sndvol_tasklist_frame"] = True
+                _save_frame(vol_shot2, "sndvol-tasklist.png", name, summary, result, "sndvol_tasklist_frame")
             # Content-gates-repair-6 FIX-AUD-6A: actually trigger an
             # audio stream. Run 120 proved audiodg.exe loads and exits
             # cleanly on a direct run, AudioSrv is hosted, and the
@@ -2033,9 +2026,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(2)
             guard_shot = qmp.screendump(attempt_dir / "beep-guard.png")
             if guard_shot:
-                shutil.copyfile(guard_shot, outdir / "beep-guard.png")
-                summary["screenshots"].append("beep-guard.png")
-                result["beep_guard_frame"] = True
+                _save_frame(guard_shot, "beep-guard.png", name, summary, result, "beep_guard_frame")
             type_text(qmp, "if exist \"%WinDir%\\Temp\\bel.txt\" type \"%WinDir%\\Temp\\bel.txt\"")
             qmp.key_combo(["ret"])
             time.sleep(2)
@@ -2044,31 +2035,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(2)
             console_shot = qmp.screendump(attempt_dir / "beep-console.png")
             if console_shot:
-                shutil.copyfile(console_shot, outdir / "beep-console.png")
-                summary["screenshots"].append("beep-console.png")
-                result["beep_console_frame"] = True
+                _save_frame(console_shot, "beep-console.png", name, summary, result, "beep_console_frame")
             time.sleep(10)
             after_shot = qmp.screendump(attempt_dir / "beep-after.png")
             if after_shot:
-                shutil.copyfile(after_shot, outdir / "beep-after.png")
-                summary["screenshots"].append("beep-after.png")
-                result["beep_after_frame"] = True
+                _save_frame(after_shot, "beep-after.png", name, summary, result, "beep_after_frame")
             type_text(qmp, "tasklist")
             qmp.key_combo(["ret"])
             time.sleep(4)
             beep_shot = qmp.screendump(attempt_dir / "audio-after-beep.png")
             if beep_shot:
-                shutil.copyfile(beep_shot, outdir / "audio-after-beep.png")
-                summary["screenshots"].append("audio-after-beep.png")
-                result["audio_after_beep_frame"] = True
+                _save_frame(beep_shot, "audio-after-beep.png", name, summary, result, "audio_after_beep_frame")
             type_text(qmp, "tasklist | find \"audiodg\"")
             qmp.key_combo(["ret"])
             time.sleep(4)
             beep_find = qmp.screendump(attempt_dir / "audio-after-beep-find.png")
             if beep_find:
-                shutil.copyfile(beep_find, outdir / "audio-after-beep-find.png")
-                summary["screenshots"].append("audio-after-beep-find.png")
-                result["audio_after_beep_find_frame"] = True
+                _save_frame(beep_find, "audio-after-beep-find.png", name, summary, result, "audio_after_beep_find_frame")
             # Content-gates-repair-7 R-A3 P-COM-2: instantiate the
             # MMDeviceEnumerator COM class from PowerShell -- the exact
             # L1 failure point, exercised instead of inferred from reg
@@ -2097,9 +2080,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(12)
             enum_shot = qmp.screendump(attempt_dir / "audio-com-enumerator.png")
             if enum_shot:
-                shutil.copyfile(enum_shot, outdir / "audio-com-enumerator.png")
-                summary["screenshots"].append("audio-com-enumerator.png")
-                result["audio_com_enumerator_frame"] = True
+                _save_frame(enum_shot, "audio-com-enumerator.png", name, summary, result, "audio_com_enumerator_frame")
             # Content-gates-repair-9 (worker-c): P-COM-2 NATIVE -- the
             # PowerShell line above stays dormant (powershell.exe is
             # ABSENT), but the same CoCreateInstance is now exercised
@@ -2126,9 +2107,22 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
             time.sleep(4)
             enum_native_shot = qmp.screendump(attempt_dir / "audio-com-enumerator-native.png")
             if enum_native_shot:
-                shutil.copyfile(enum_native_shot, outdir / "audio-com-enumerator-native.png")
-                summary["screenshots"].append("audio-com-enumerator-native.png")
-                result["audio_com_enumerator_native_frame"] = True
+                _save_frame(enum_native_shot, "audio-com-enumerator-native.png", name, summary, result, "audio_com_enumerator_native_frame")
+            # Content-gates-repair-10: MMDevAPI DllGetClassObject path
+            # (probe §15). Type the verdict file back for a dedicated
+            # frame: regsvr32 exit code (DLL load + DllRegisterServer)
+            # + FSO control + the same 429, all in one place. The
+            # braced CLSID never goes through QMP typing -- it lives
+            # inside the .vbs file.
+            type_text(qmp, "if exist \"%WinDir%\\Temp\\audio-mmdevapi-probe.txt\" type \"%WinDir%\\Temp\\audio-mmdevapi-probe.txt\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "if not exist \"%WinDir%\\Temp\\audio-mmdevapi-probe.txt\" echo audio-mmdevapi-probe.txt: MISSING -- MMDevAPI probe produced no verdict file")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            mmdevapi_shot = qmp.screendump(attempt_dir / "audio-mmdevapi-dll.png")
+            if mmdevapi_shot:
+                _save_frame(mmdevapi_shot, "audio-mmdevapi-dll.png", name, summary, result, "audio_mmdevapi_dll_frame")
         except Exception as exc:  # noqa: BLE001
             log(f"sndvol attempt failed: {exc!r}")
         # Content gates (builder-27): OCR the three outcome screenshots and
@@ -2140,7 +2134,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         # gates unverified instead of failed).
         _check_attempt_cap(attempt_deadline, "content-gates", reserve_s=0)
         try:
-            result["content_gates"] = content_gates(outdir)
+            result["content_gates"] = content_gates(attempt_dir)
         except Exception as exc:  # noqa: BLE001
             log(f"content gates failed to run: {exc!r}")
             result["content_gates"] = {"ime_chinese": False, "ime_candidate": False,
@@ -2159,7 +2153,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary):
         result["attempt_timeout_stage"] = exc.stage
         result["error"] = (f"attempt hard cap reached before {exc.stage}; "
                            "remaining stages skipped, gates not re-probed")
-        result["content_gates"] = _unverified_content_gates(exc.stage, outdir)
+        result["content_gates"] = _unverified_content_gates(exc.stage, attempt_dir)
         log(f"attempt {name} ended cleanly on the hard cap before {exc.stage}; "
             f"summary will record the timeout stage and unverified gates")
         return result

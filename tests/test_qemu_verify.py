@@ -94,32 +94,27 @@ class FakeQmp:
 
 class TestRefreshCleanDesktopReference(unittest.TestCase):
     def test_refresh_replaces_contaminated_reference(self):
+        """Repair-10 single-write: the clean re-shoot lives in the
+        attempt dir only (no outdir/desktop.png root copy); the
+        function returns the attempt path as the new reference."""
         with tempfile.TemporaryDirectory(prefix="refresh-ref-") as tmp:
             tmp = Path(tmp)
             attempt_dir = tmp / "uefi"
-            outdir = tmp / "out"
-            outdir.mkdir()
-            old_ref = outdir / "desktop.png"
-            shutil.copyfile(FIX / "desktop-settled.png", old_ref)
+            old_ref = FIX / "desktop-settled.png"
             new_ref = qemu_verify.refresh_clean_desktop_reference(
-                FakeQmp(FIX / "desktop-clean.png"), attempt_dir, outdir, old_ref)
-            self.assertEqual(new_ref, old_ref)
-            self.assertEqual((outdir / "desktop.png").read_bytes(),
+                FakeQmp(FIX / "desktop-clean.png"), attempt_dir, old_ref)
+            self.assertEqual(new_ref, attempt_dir / "desktop-clean.png")
+            self.assertEqual(new_ref.read_bytes(),
                              (FIX / "desktop-clean.png").read_bytes())
-            self.assertTrue((attempt_dir / "desktop-clean.png").is_file())
+            self.assertFalse((tmp / "desktop.png").exists())
 
     def test_refresh_keeps_old_reference_on_screendump_failure(self):
         with tempfile.TemporaryDirectory(prefix="refresh-ref-") as tmp:
             tmp = Path(tmp)
-            outdir = tmp / "out"
-            outdir.mkdir()
-            old_ref = outdir / "desktop.png"
-            shutil.copyfile(FIX / "desktop-settled.png", old_ref)
+            old_ref = FIX / "desktop-settled.png"
             new_ref = qemu_verify.refresh_clean_desktop_reference(
-                FakeQmp(None), tmp / "uefi", outdir, old_ref)
+                FakeQmp(None), tmp / "uefi", old_ref)
             self.assertEqual(new_ref, old_ref)
-            self.assertEqual(old_ref.read_bytes(),
-                             (FIX / "desktop-settled.png").read_bytes())
 
 
 class TestMergeAttemptFlags(unittest.TestCase):
@@ -183,8 +178,10 @@ class TestRepair6ImeVerifier(unittest.TestCase):
         self.assertIn('"%windir%\\\\system32\\\\inputmethod\\\\chs\\\\chsime.exe"', src)
         self.assertIn("ime-chsime-run.png", src)
         self.assertIn("ime-chsime-tasklist.png", src)
-        self.assertIn('result["ime_chsime_run_frame"] = True', src)
-        self.assertIn('result["ime_chsime_tasklist_frame"] = True', src)
+        # Repair-10 single-write: frames are recorded via _save_frame,
+        # not a root copy + result assignment.
+        self.assertIn('_save_frame(chsime_run, "ime-chsime-run.png", name, summary, result, "ime_chsime_run_frame")', src)
+        self.assertIn('_save_frame(chsime_list, "ime-chsime-tasklist.png", name, summary, result, "ime_chsime_tasklist_frame")', src)
 
     def test_chsime_run_comes_before_ime_cmd_exit(self):
         """The ChsIME run must happen in the same cmd session as the
@@ -216,7 +213,7 @@ class TestRepair6ImeVerifier(unittest.TestCase):
         # NOTE: doubled backslashes -- the file text is a Python literal.
         self.assertIn('"type %windir%\\\\temp\\\\micpe-startnet.log"', src)
         self.assertIn("startnet-log-2.png", src)
-        self.assertIn('result["startnet_log2_frame"] = True', src)
+        self.assertIn('_save_frame(log2_shot, "startnet-log-2.png", name, summary, result, "startnet_log2_frame")', src)
 
     def test_startnet_log2_comes_after_probe_close_wait(self):
         """The re-type must run after the probe console has closed,
@@ -390,7 +387,8 @@ class TestRepair7ImeVerifier(unittest.TestCase):
             self.assertIn(name, src)
         for flag in ("ime_ctfmon_exitcode_wait_frame", "ime_ctfmon_exitcode_frame",
                      "ime_ctfmon_exitcode2_frame"):
-            self.assertIn(f'result["{flag}"] = True', src)
+            # Repair-10 single-write: the flag is the _save_frame tail.
+            self.assertIn(f', result, "{flag}")', src)
         self.assertIn("watchdog fallback used", src)
 
     def test_chsime_embedding_variant_present(self):
@@ -510,7 +508,8 @@ class TestRepair7AudioWord(unittest.TestCase):
         self.assertEqual(idx, sorted(idx))
         for flag in ("beep_guard_frame", "beep_console_frame", "beep_after_frame",
                      "audio_after_beep_frame", "audio_after_beep_find_frame"):
-            self.assertIn(f'result["{flag}"] = True', src)
+            # Repair-10 single-write: the flag is the _save_frame tail.
+            self.assertIn(f', result, "{flag}")', src)
         self.assertIn('type_text(qmp, "tasklist | find \\"audiodg\\"")', src)
 
     def test_com_probes_present_and_guarded(self):
@@ -659,9 +658,8 @@ class TestRepair8ImeExitcodes(unittest.TestCase):
         exit_at = src.index('type_text(qmp, "exit")', shot2)
         self.assertLess(shot2, shot3)
         self.assertLess(shot3, exit_at)
-        self.assertIn('result["ime_chsime_exitcode3_frame"] = True', src)
-        self.assertIn('summary["screenshots"].append("ime-chsime-exitcode-3.png")',
-                      src)
+        # Repair-10 single-write: the -3 frame is recorded via _save_frame.
+        self.assertIn('_save_frame(chsime_exit3, "ime-chsime-exitcode-3.png", name, summary, result, "ime_chsime_exitcode3_frame")', src)
         reprint = src.index(
             'type_text(qmp, "echo CHSIME-EXIT=%errorlevel%")', shot2)
         self.assertLess(shot2, reprint)
@@ -677,7 +675,7 @@ class TestRepair8ImeExitcodes(unittest.TestCase):
         from a second cmd, switches back, and re-prints -- mirroring
         the ctfmon fallback."""
         src = self.verifier_src
-        self.assertIn('ocr_text(outdir / "ime-chsime-exitcode-3.png", "eng")',
+        self.assertIn('ocr_text(attempt_dir / "ime-chsime-exitcode-3.png", "eng")',
                       src)
         self.assertIn('if "CHSIME-EXIT" not in chsime_exit3_text:', src)
         self.assertIn("chsime exit-code probe: watchdog fallback used", src)
@@ -777,9 +775,8 @@ class TestRepair9ImeWmicPath(unittest.TestCase):
         self.assertLess(write, readback)
         self.assertLess(readback, verdict)
         self.assertLess(verdict, exit_at)
-        self.assertIn('result["ime_chsime_verdict_frame"] = True', src)
-        self.assertIn('summary["screenshots"].append("ime-chsime-verdict.png")',
-                      src)
+        # Repair-10 single-write: the verdict frame is recorded via _save_frame.
+        self.assertIn('_save_frame(chsime_verdict, "ime-chsime-verdict.png", name, summary, result, "ime_chsime_verdict_frame")', src)
         # The write sits after the fallback block, not inside it:
         # one filing point covers both the watchdog and the
         # fallback path.
@@ -1198,7 +1195,7 @@ class TestRepair9ValidatorDblclick(unittest.TestCase):
         tail = src[handler:handler + 1200]
         self.assertIn('result["attempt_timeout"] = True', tail)
         self.assertIn('result["attempt_timeout_stage"] = exc.stage', tail)
-        self.assertIn('result["content_gates"] = _unverified_content_gates(exc.stage, outdir)', tail)
+        self.assertIn('result["content_gates"] = _unverified_content_gates(exc.stage, attempt_dir)', tail)
         self.assertIn("return result", tail)
 
     def test_unverified_gates_are_none_not_false(self):
@@ -1462,7 +1459,8 @@ class TestRepair9AudioNativeCom(unittest.TestCase):
         lives in the .vbs file, never in a typed line)."""
         src = self.src
         self.assertIn("audio-com-enumerator-native.png", src)
-        self.assertIn('result["audio_com_enumerator_native_frame"] = True', src)
+        # Repair-10 single-write: the native frame is recorded via _save_frame.
+        self.assertIn('_save_frame(enum_native_shot, "audio-com-enumerator-native.png", name, summary, result, "audio_com_enumerator_native_frame")', src)
         self.assertIn('type_text(qmp, "if exist \\"%WinDir%\\\\Temp\\\\audio-com-enum.txt\\" type \\"%WinDir%\\\\Temp\\\\audio-com-enum.txt\\"")', src)
         self.assertIn('type_text(qmp, "if not exist \\"%WinDir%\\\\Temp\\\\audio-com-enum.txt\\" echo audio-com-enum.txt: MISSING -- native COM enum produced no verdict file")', src)
         # Order by the screendump lines (the bare filename also occurs
@@ -1493,6 +1491,548 @@ class TestRepair9AudioNativeCom(unittest.TestCase):
                     continue  # shifted by type_text
                 self.assertTrue(ch.islower() or ch.isdigit() or ch in qemu_verify._TYPE_MAP,
                                 f"untypable char {ch!r} in {ln!r}")
+
+class TestRepair10SxsCatalog(unittest.TestCase):
+    """Content-gates-repair-10 (Word/SxS): the single-file catalog
+    experiment (report-a-sxs.md §2/§5, repair-9 NOTES.md fact 1).
+    Run 126 proved the IsolatedSxSAssemblies + SMI store repair is
+    NOT enough -- 9 values + SMI x86 half landed and read back, Word
+    still reports the identical 14001. The next experiment adds
+    exactly one file, WinSxS\\Catalogs\\f83d25….cat, and the build
+    must fail loudly if it does not land."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_p0_catalog_extracted(self):
+        """The catalog path is in the extraction list ($want)."""
+        self.assertIn(
+            "$want.Add('/Windows/WinSxS/Catalogs/f83d251ceb64f90409dd5c2e357adbb74b05f7cd53d522622fe90fc735ac2b5c.cat')",
+            self.build_src)
+
+    def test_p0_catalog_hard_asserted_not_log_only(self):
+        """The catalog check is a hard throw now, not the repair-9
+        log-only WARNING: a build that ships without the file would
+        void the single-file experiment."""
+        self.assertIn(
+            "boot.wim SxS catalog assertion failed, missing: $p0Catalog",
+            self.build_src)
+        self.assertNotIn(
+            "SxS catalog check WARNING: P0 catalog missing from final boot.wim",
+            self.build_src)
+
+    def test_no_other_winsxs_file_added(self):
+        """Only the one .cat is added: exactly one $want.Add line
+        mentions Catalogs, and no config/*.txt file list mentions
+        Catalogs at all. (The hash itself appears 4 times in the
+        build script -- $want.Add with forward slashes, the
+        $p0Catalog assertion with backslashes, the install-side
+        check, and a comment -- those are references, not extra
+        extractions; the old count-2 assertion miscounted because
+        the two path spellings differ.)"""
+        src = self.build_src
+        adds = [ln for ln in src.splitlines()
+                if "$want.Add(" in ln and "Catalogs" in ln]
+        self.assertEqual(len(adds), 1, adds)
+        cfg = REPO / "config"
+        hits = [p.name for p in sorted(cfg.glob("*.txt"))
+                if "Catalogs" in p.read_text()]
+        self.assertEqual(hits, [], f"Catalogs in config file lists: {hits}")
+
+
+class TestRepair10SxsByteReadback(unittest.TestCase):
+    """Content-gates-repair-10 (Word/SxS): the FINAL-WIM readback
+    gate (§1.5 of diag-round10-offline.md). The repair-9 verify
+    block only counted pattern matches, and the copy function
+    already byte-verifies against its own source hive -- so this
+    gate reads the SHIPPED boot.wim again from scratch: wimlib
+    extracts Windows\\System32\\config\\SOFTWARE from the final
+    $wim, reg.exe loads it as MICPE_FINAL_SOFTWARE, and every
+    IsolatedSxSAssemblies value is compared by raw type + SHA256
+    of the raw bytes (P/Invoke RegQueryValueEx -- the DriverDatabase
+    run-37 lesson: .NET GetValue returns null for non-standard
+    value types, so a null read-back cannot tell "empty" from
+    "unrepresentable"). The SMI x86 subtrees get the same treatment
+    against the install hive. A 63-char typo in the diag's Appendix
+    A (isolationautomation hash, one hex digit short) was caught
+    here and corrected against the install.wim SOFTWARE bytes --
+    see test_expected_table below."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    @staticmethod
+    def _expected_table(build_src):
+        """The $isoExpected hashtable as (name, sha256) pairs."""
+        import re
+        m = re.search(r"\$isoExpected = @\{(.+?)\n\}", build_src, re.S)
+        assert m, "$isoExpected table not found"
+        return re.findall(r"'([^']+)'\s*=\s*'([0-9a-f]+)'", m.group(1))
+
+    def test_readback_uses_raw_pinvoke_not_getvalue(self):
+        """The final-wim comparison reads through RegQueryValueEx
+        (MicpeReadbackRaw), never .NET GetValue on the values."""
+        src = self.build_src
+        self.assertIn("MicpeReadbackRaw", src)
+        self.assertIn("RegQueryValueEx", src)
+        self.assertIn("[MicpeReadbackRaw]::QueryValueRaw($finalIsoHandle, $name",
+                      src)
+
+    def test_expected_table_has_nine_values_with_64_hex_hashes(self):
+        """Exactly 9 IsolatedSxSAssemblies values, every SHA256 a
+        full 64 hex digits. The isolationautomation hash is the
+        CORRECTED one (2d18d2d489cfe2329ae85... -- the diag Appendix
+        A printed 63 chars, dropping the '9' after 'cfe232';
+        verified against the raw payload bytes in the install.wim
+        SOFTWARE hive, whose 9 payloads hash to these 9 values)."""
+        rows = self._expected_table(self.build_src)
+        self.assertEqual(len(rows), 9, rows)
+        for name, sha in rows:
+            self.assertEqual(len(sha), 64, f"{name}: {sha}")
+        by_name = dict(rows)
+        self.assertEqual(
+            by_name["x86_microsoft.windows.isolationautomation_6595b64144ccf1df_1.0.22621.1_none_a8fa654d96c0e678"],
+            "2d18d2d489cfe2329ae853d83b793004d58f62ba625edf5fab64cae38ad2ef5b")
+        self.assertEqual(
+            by_name["x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.22621.2361_none_6ec005ac87ff2149"],
+            "dcd29f950cb59ca726fdb5256de533926c6b8aa6466b6983f91a603705ef1768")
+
+    def test_readback_extracts_software_from_final_wim(self):
+        """The gate re-reads the FINAL boot.wim (wimlib extract of
+        its SOFTWARE to a final-readback temp dir) and mounts it
+        beside the install SOFTWARE -- it never re-checks the
+        intermediate hive files the copy function already verified."""
+        src = self.build_src
+        self.assertIn("'final-readback'", src)
+        self.assertIn("Invoke-BuildTool $wimlib @('extract', $wim, '1', '/Windows/System32/config/SOFTWARE'",
+                      src)
+        self.assertIn("MICPE_FINAL_SOFTWARE", src)
+        self.assertIn("MICPE_FINAL_INSTALL_SOFTWARE", src)
+        self.assertIn("final-wim readback passed: IsolatedSxSAssemblies 9 values (SHA256)",
+                      src)
+
+    def test_readback_checks_type_and_sha_per_value(self):
+        """Each value must be REG_BINARY (type 3) with the expected
+        SHA256; a mismatch throws naming the value, its type, byte
+        count and both hashes."""
+        src = self.build_src
+        self.assertIn("if ($t -ne 3 -or $sha -ne $isoExpected[$name])",
+                      src)
+        self.assertIn("final-wim readback MISMATCH: IsolatedSxSAssemblies [$name] type=$t bytes=",
+                      src)
+        self.assertIn("final-wim readback failed: IsolatedSxSAssemblies [$name] unreadable in final boot.wim",
+                      src)
+
+    def test_readback_asserts_smi_six_years_byte_identical(self):
+        """SMI x86 settings subtrees for 2011/2013/2014/2016/2017/
+        2019: exactly one subtree per year on EACH side, same value
+        names, every value byte-identical (type + length + all
+        bytes) via the same raw reader; missing, extra, or
+        differing values all throw."""
+        src = self.build_src
+        self.assertIn("foreach ($y in @('2011', '2013', '2014', '2016', '2017', '2019'))",
+                      src)
+        self.assertIn('$_ -like "x86_microsoft-windows-settings-$y_*"', src)
+        self.assertIn("final-wim readback failed: SMI x86 settings-$y values missing from final boot.wim",
+                      src)
+        self.assertIn("final-wim readback failed: SMI x86 settings-$y unexpected extra values in final boot.wim",
+                      src)
+        self.assertIn("final-wim readback MISMATCH: SMI x86 settings-$y [$v]",
+                      src)
+        self.assertIn("final-wim readback: SMI x86 settings-$y byte-identical",
+                      src)
+
+
+class TestRepair10ImeSnapshots(unittest.TestCase):
+    """Content-gates-repair-10 (IME): stop proving death -- record
+    what ctfmon does after starting. input-probe §10 gains four
+    timed snapshots (full tasklist table + ctfmon/ChsIME find lines
+    each, stamped with %TIME% so they align with prep.cmd's "+5s
+    check done %TIME%"). Full tables only, never /FI (repair-6
+    FIX-IME-6B: /FI is systemically unusable in this PE)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_four_snapshots_in_order_with_time_stamps(self):
+        """SNAP-0/+5/+10/+20 in that order, each with a %TIME% stamp,
+        inside section 10 (after the ctfmon find lines, before the
+        startnet-log type that ends the section)."""
+        src = self.probe_src
+        marks = ["[CTFMON-SNAPSHOT +0s]", "[CTFMON-SNAPSHOT +5s]",
+                 "[CTFMON-SNAPSHOT +10s]", "[CTFMON-SNAPSHOT +20s]"]
+        for m in marks:
+            self.assertIn(m, src)
+        idx = [src.index(m) for m in marks]
+        self.assertEqual(idx, sorted(idx))
+        sec10 = src.index("--- 10 audio endpoints")
+        sec11 = src.index("--- 11 SideBySide events")
+        for m in marks:
+            self.assertLess(sec10, src.index(m))
+            self.assertLess(src.index(m), sec11)
+        for m in marks:
+            line = [ln for ln in src.splitlines() if m in ln][0]
+            self.assertIn("%TIME%", line)
+
+    def test_each_snapshot_has_full_table_and_finds(self):
+        """Every snapshot dumps the full tasklist table plus the
+        ctfmon and ChsIME find lines (ChsIME appearing = TIP load
+        attempt); the section uses no /FI command line."""
+        src = self.probe_src
+        start = src.index("[CTFMON-SNAPSHOT +0s]")
+        end = src.index("[END ctfmon-snapshots]", start)
+        sec = src[start:end]
+        self.assertEqual(sec.count('tasklist >> "%LOG%" 2>&1'), 4)
+        self.assertEqual(sec.count('tasklist | find /I "ctfmon"'), 4)
+        self.assertEqual(sec.count('tasklist | find /I "ChsIME"'), 4)
+        cmd_lines = [ln.strip() for ln in sec.splitlines()
+                     if ln.strip().startswith("tasklist")]
+        self.assertFalse(any(" /FI" in ln for ln in cmd_lines),
+                         f"stale /FI in ctfmon snapshots: {cmd_lines}")
+
+    def test_snapshot_waits_are_ping_not_sleep(self):
+        """Waits are ping -n (the probe's only clock): 5s + 5s + 10s
+        between the four snapshots."""
+        src = self.probe_src
+        start = src.index("[CTFMON-SNAPSHOT +0s]")
+        end = src.index("[END ctfmon-snapshots]", start)
+        sec = src[start:end]
+        self.assertEqual(sec.count("ping -n 6 127.0.0.1 >nul 2>&1"), 2)
+        self.assertIn("ping -n 11 127.0.0.1 >nul 2>&1", sec)
+
+
+class TestRepair10ImeComActivation(unittest.TestCase):
+    """Content-gates-repair-10 (IME, diag §2.5-2.6): ChsIME exit 0
+    is re-qualified -- a LocalServer TIP with no activation request
+    exits 0 cleanly, which may be NORMAL. The TIP verdict is now
+    COM activation itself: input-probe §16 JScripts ActiveXObject
+    on the 3 ctfmon CLSIDs + the TIP CLSID and records each raw
+    HRESULT (decimal + hex + description). VBScript would report
+    429 and hide the HRESULT; PowerShell is ABSENT in this PE, so
+    JScript is the only script host that preserves it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    @staticmethod
+    def _js16_lines(probe):
+        out = []
+        for ln in probe.splitlines():
+            s = ln.strip()
+            if s.startswith("echo ") and (s.endswith('>> "%JS16%"') or s.endswith('> "%JS16%"')):
+                body = s[len("echo "):]
+                body = body[:body.rindex(">")].rstrip()
+                if body.endswith(">"):
+                    body = body[:-1].rstrip()
+                out.append(body)
+        return out
+
+    def test_section_16_after_15_before_end(self):
+        """Section 16 sits after section 15 and before [END
+        input-probe]; it guards on jscript.dll + cscript.exe and
+        types the verdict file back (MISSING line, never
+        success)."""
+        probe = self.probe
+        self.assertLess(probe.index("--- 15 MMDevAPI DllGetClassObject"),
+                        probe.index("--- 16 IME COM activation"))
+        self.assertLess(probe.index("--- 16 IME COM activation"),
+                        probe.index("echo [END input-probe] %DATE% %TIME%"))
+        start = probe.index("--- 16 IME COM activation")
+        end = probe.index("[END ime-com-activation-probe]", start)
+        sec = probe[start:end]
+        self.assertIn('cscript //E:JScript //nologo "%JS16%" "%IMEACT%"', sec)
+        self.assertIn("ime-com-activation.txt: MISSING -- IME COM activation produced no verdict file", sec)
+        self.assertIn('if exist "%IMEACT%" type "%IMEACT%" >> "%LOG%" 2>&1', sec)
+
+    def test_js16_tries_four_clsids_with_raw_hresult(self):
+        """All four CLSIDs from diag §2.6.1/§2.5: the three ctfmon
+        CLSIDs (MsCtfMonitor task handler first) and the TIP
+        LocalServer; each reports e.number + toString(16) hex +
+        description, with an FSO control first."""
+        js = "\n".join(self._js16_lines(self.probe))
+        self.assertIn('new ActiveXObject("{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}")', js)
+        self.assertIn('new ActiveXObject("{3318360C-1AFC-4D09-A86B-9F9CB6DCEB9C}")', js)
+        self.assertIn('new ActiveXObject("{540D8A8B-1C3F-4E32-8132-530F6A502090}")', js)
+        self.assertIn('new ActiveXObject("{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}")', js)
+        for tag in ("MSCTFMON-TASK", "CLASSIC-LANGBAR", "LANGBAR", "TIP-CHSIME"):
+            self.assertIn(f"{tag}-OK", js)
+            self.assertIn(f"{tag}-ERR", js)
+        self.assertEqual(js.count("k.WriteLine(e.number);"), 5)  # FSO + 4 CLSIDs
+        self.assertEqual(js.count("k.WriteLine(e.number.toString(16));"), 5)
+
+    def test_js16_echo_lines_have_no_cmd_metacharacters(self):
+        """Same echo-line rules as §14/§15: no & | % < > in the
+        echoed JScript text (the CLSID braces are fine in file
+        content -- they never go through QMP typing)."""
+        lines = self._js16_lines(self.probe)
+        self.assertGreater(len(lines), 20)
+        for ln in lines:
+            for ch in ("&", "|", "%", "<", ">"):
+                self.assertNotIn(ch, ln, f"cmd metachar in js16 line: {ln!r}")
+
+    def test_verifier_ime_com_activation_readback_frame(self):
+        """The verifier types the §16 verdict file back for a
+        dedicated frame right after the chsime-verdict frame and
+        before the probe console exits."""
+        src = self.src
+        self.assertIn("ime-com-activation.png", src)
+        self.assertIn('_save_frame(ime_act, "ime-com-activation.png", name, summary, result, "ime_com_activation_frame")', src)
+        self.assertIn('type_text(qmp, "type %WinDir%\\\\Temp\\\\ime-com-activation.txt")', src)
+        verdict = src.index('screendump(attempt_dir / "ime-chsime-verdict.png")')
+        act = src.index('screendump(attempt_dir / "ime-com-activation.png")')
+        self.assertLess(verdict, act)
+
+class TestRepair10AudioMmdevapi(unittest.TestCase):
+    """Content-gates-repair-10 (audio): localise the break one step
+    further down the DllGetClassObject path. Repair-9 proved the
+    breakpoint is inside COM activation (VBScript CoCreate of the
+    MMDeviceEnumerator CLSID fails 429 while FSO creation in the same
+    script succeeds). Probe §15 adds two instruments: regsvr32 /s
+    MMDevAPI.dll (DLL load + DllRegisterServer) and a second VBScript
+    with an explicit FSO control + the same 429. Offline evidence for
+    the import check: objdump on the run-123 MMDevAPI.dll copy
+    (PE32+ amd64) shows exactly two non-api-ms static imports,
+    msvcp_win.dll + ntdll.dll, 37 api-ms forwarders, PLUS delay
+    imports AudioSes.DLL, OLEAUT32, RPCRT4, DEVOBJ.dll, PROPSYS.dll
+    and apiset forwarders (diag §3.2 correction of the first
+    draft's "no delay-load real DLLs" claim); the DLL exports
+    DllGetClassObject, DllRegisterServer and DllCanUnloadNow."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    @staticmethod
+    def _vbs2_echo_lines(probe):
+        lines = []
+        for ln in probe.splitlines():
+            s = ln.strip()
+            if s.startswith("echo ") and (s.endswith('>> "%VBS2%"') or s.endswith('> "%VBS2%"')):
+                lines.append(s)
+        return lines
+
+    @classmethod
+    def _vbs2_text(cls, probe):
+        out = []
+        for s in cls._vbs2_echo_lines(probe):
+            body = s[len("echo "):]
+            body = body[:body.rindex(">")].rstrip()
+            if body.endswith(">"):
+                body = body[:-1].rstrip()
+            out.append(body)
+        return "\n".join(out)
+
+    def test_probe_section_15_after_14_before_end(self):
+        """Section 15 sits after section 14 and before [END
+        input-probe]; it records MMDevAPI.dll + msvcp_win.dll +
+        regsvr32.exe presence, runs regsvr32 /s guarded both ways,
+        and types the verdict file back (MISSING line, never
+        success)."""
+        probe = self.probe
+        self.assertLess(probe.index("--- 14 native COM enum"),
+                        probe.index("--- 15 MMDevAPI DllGetClassObject"))
+        self.assertLess(probe.index("--- 15 MMDevAPI DllGetClassObject"),
+                        probe.index("echo [END input-probe] %DATE% %TIME%"))
+        start = probe.index("--- 15 MMDevAPI DllGetClassObject")
+        end = probe.index("[END audio-mmdevapi-probe]", start)
+        sec = probe[start:end]
+        self.assertIn("MMDevAPI.dll: PRESENT", sec)
+        self.assertIn("msvcp_win.dll: PRESENT", sec)
+        self.assertIn("msvcp_win.dll: ABSENT -- MMDevAPI.dll static import missing", sec)
+        self.assertIn("regsvr32.exe: PRESENT", sec)
+        self.assertIn('regsvr32.exe" /S "%WinDir%\\System32\\MMDevAPI.dll"', sec)
+        self.assertIn("regsvr32 MMDevAPI.dll exit=%errorlevel%", sec)
+        self.assertIn("audio-mmdevapi-probe.txt: MISSING -- MMDevAPI probe produced no verdict file", sec)
+        self.assertIn('if exist "%MMD%" type "%MMD%" >> "%LOG%" 2>&1', sec)
+
+    def test_vbs2_control_and_enum(self):
+        """The second VBScript re-proves general COM with an FSO
+        control in the same run, then CoCreates the same CLSID;
+        the regsvr32 line is written to the verdict file BEFORE the
+        script runs, so the script must APPEND (OpenTextFile 8),
+        not overwrite with CreateTextFile."""
+        vbs = self._vbs2_text(self.probe)
+        self.assertIn('CreateObject("Scripting.FileSystemObject")', vbs)
+        self.assertIn("FSO-OK", vbs)
+        self.assertIn('CreateObject("{BCDE0395-E52F-467C-8E3D-C4579291692E}")', vbs)
+        self.assertIn("CREATE-ENUM-ERR", vbs)
+        self.assertIn("OpenTextFile(WScript.Arguments(0), 8, True)", vbs)
+        self.assertNotIn("CreateTextFile(WScript.Arguments(0), True)", vbs)
+        self.assertIn("[BEGIN audio-mmdevapi]", vbs)
+        self.assertIn("[END audio-mmdevapi]", vbs)
+
+    def test_vbs2_echo_lines_have_no_cmd_metacharacters(self):
+        """Same echo-line rules as section 14: no & | % < > in the
+        echoed script text (the CLSID braces are fine in file
+        content -- they never go through QMP typing)."""
+        vbs = self._vbs2_text(self.probe)
+        self.assertGreater(len(vbs.splitlines()), 10)
+        for ln in vbs.splitlines():
+            self.assertNotIn("&", ln, f"cmd metachar in vbs2 line: {ln!r}")
+            self.assertNotIn("|", ln, f"cmd metachar in vbs2 line: {ln!r}")
+            self.assertNotIn("%", ln, f"cmd metachar in vbs2 line: {ln!r}")
+            self.assertNotIn("<", ln, f"cmd metachar in vbs2 line: {ln!r}")
+            self.assertNotIn(">", ln, f"cmd metachar in vbs2 line: {ln!r}")
+
+    def test_vbs2_prints_hex_error(self):
+        """The VBScript segment prints Hex(Err.Number) beside the
+        decimal in both ERR branches -- 429 alone cannot name the
+        HRESULT, the hex form is the first step toward it."""
+        vbs = self._vbs2_text(self.probe)
+        self.assertIn("Hex(Err.Number)", vbs)
+        self.assertEqual(vbs.count("Hex(Err.Number)"), 2)
+
+    def test_jscript_raw_hresult_segment(self):
+        """Segment C (diag §3.5 step 2, PowerShell form replaced --
+        powershell.exe is ABSENT in this PE): a JScript that
+        ActiveXObjects the same CLSID and writes e.number (decimal)
+        + e.number.toString(16) (hex) + description, appending to
+        the SAME verdict file as the VBScript segment. jscript.dll
+        presence is guarded; the echo lines carry no cmd
+        metacharacters (no & | % < > -- hence toString(16) on the
+        negative number, never a >>> shift)."""
+        probe = self.probe
+        start = probe.index("--- 15 MMDevAPI DllGetClassObject")
+        end = probe.index("[END audio-mmdevapi-probe]", start)
+        sec = probe[start:end]
+        self.assertIn('set "JS=%WinDir%\\Temp\\audio-mmdevapi.js"', sec)
+        self.assertIn('cscript //E:JScript //nologo "%JS%" "%MMD%"', sec)
+        self.assertIn('jscript.dll: ABSENT -- JScript engine missing, raw HRESULT segment skipped', sec)
+        js_lines = []
+        for ln in probe.splitlines():
+            s = ln.strip()
+            if s.startswith("echo ") and (s.endswith('>> "%JS%"') or s.endswith('> "%JS%"')):
+                body = s[len("echo "):]
+                body = body[:body.rindex(">")].rstrip()
+                if body.endswith(">"):
+                    body = body[:-1].rstrip()
+                js_lines.append(body)
+        js = "\n".join(js_lines)
+        self.assertGreater(len(js_lines), 10)
+        self.assertIn('new ActiveXObject("{BCDE0395-E52F-467C-8E3D-C4579291692E}")', js)
+        self.assertIn("h.WriteLine(e.number);", js)
+        self.assertIn("h.WriteLine(e.number.toString(16));", js)
+        self.assertIn("OpenTextFile(WScript.Arguments(0), 8, true)", js)
+        self.assertNotIn("CreateTextFile", js)
+        for ln in js.splitlines():
+            for ch in ("&", "|", "%", "<", ">"):
+                self.assertNotIn(ch, ln, f"cmd metachar in js line: {ln!r}")
+
+    def test_verifier_mmdevapi_readback_frame(self):
+        """The verifier types the §15 verdict file back for a
+        dedicated frame after the §14 native frame; the typed lines
+        are QMP-typeable (no braces -- the CLSID lives in the .vbs
+        file)."""
+        src = self.src
+        self.assertIn("audio-mmdevapi-dll.png", src)
+        self.assertIn('_save_frame(mmdevapi_shot, "audio-mmdevapi-dll.png", name, summary, result, "audio_mmdevapi_dll_frame")', src)
+        self.assertIn('type_text(qmp, "if exist \\"%WinDir%\\\\Temp\\\\audio-mmdevapi-probe.txt\\" type \\"%WinDir%\\\\Temp\\\\audio-mmdevapi-probe.txt\\"")', src)
+        native = src.index("audio-com-enumerator-native.png")
+        mmd = src.index("audio-mmdevapi-dll.png")
+        self.assertLess(native, mmd)
+
+
+class TestRepair10VerifierHygiene(unittest.TestCase):
+    """Content-gates-repair-10 (verifier hygiene): control dialogs
+    are closed right after their frame, and frames are single-write
+    (attempt dir only) -- run 126's Excel 0xc0000135 dialog stayed
+    open from 7:39 and covered the IME/sndvol/audio frames, and the
+    run-126 artifact unzip warned about a duplicate basename
+    (root + uefi/ copies of the same frame)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.workflow = (REPO / ".github" / "workflows" / "build.yml").read_text()
+
+    def test_excel_dialog_closed_after_frame(self):
+        """Enter (OK on the 0xc0000135 dialog) right after the Excel
+        control shot, then a confirm frame -- before the IME stage.
+        No Alt+F4: with the dialog already closed it could land on
+        the desktop/shell."""
+        src = self.src
+        shot = src.index('screendump(attempt_dir / "excel-control.png")')
+        close = src.index('qmp.key_combo(["ret"])', shot)
+        closed = src.index("excel-control-closed.png", shot)
+        ime = src.index('"ime-notepad"', shot)
+        self.assertLess(shot, close)
+        self.assertLess(close, closed)
+        self.assertLess(closed, ime)
+        tail = src[shot:closed]
+        self.assertNotIn('["alt", "f4"]', tail)
+
+    def test_word_dialog_closed_after_settled_frame(self):
+        """Enter right after the settled Word shot, then a confirm
+        frame -- before the sxstrace stoptrace block (the trace START
+        command runs before winword, so it cannot anchor the close)."""
+        src = self.src
+        settled = src.index('screendump(attempt_dir / "office-settled.png")')
+        close = src.index('qmp.key_combo(["ret"])', settled)
+        closed = src.index("office-closed.png", settled)
+        sxs = src.index("sxstrace stoptrace", settled)
+        self.assertLess(settled, close)
+        self.assertLess(close, closed)
+        self.assertLess(closed, sxs)
+
+    def test_no_root_png_copies_remain(self):
+        """No frame is copied to the outdir root any more: the only
+        outdir writes are summary.json and probe-pages.txt (not
+        frames), and the only copyfile calls left are the
+        probe-close-prev frame (attempt dir to attempt dir) and the
+        OVMF vars file (not a frame)."""
+        src = self.src
+        self.assertNotIn('outdir / "', src.replace('(outdir / "summary.json")', "").replace('(outdir / "probe-pages.txt")', ""))
+        copies = [ln.strip() for ln in src.splitlines()
+                  if "shutil.copyfile(" in ln]
+        self.assertEqual(len(copies), 2)
+        self.assertTrue(any("prev_copy" in ln for ln in copies))
+        self.assertTrue(any("vars_copy" in ln for ln in copies))
+
+    def test_frames_recorded_attempt_scoped(self):
+        """summary["screenshots"] entries carry the attempt prefix
+        (uefi/... or bios/...), so the artifact has one copy of each
+        frame under one unambiguous path."""
+        src = self.src
+        self.assertIn('summary["screenshots"].append(f"{attempt_name}/{frame_name}")',
+                      src)
+
+    def test_content_gates_read_attempt_dir(self):
+        """Gates OCR from the attempt dir (not the outdir root), and
+        the Office gate prefers the settled frame -- run 126's
+        verdict was read from it."""
+        src = self.src
+        self.assertIn("result[\"content_gates\"] = content_gates(attempt_dir)",
+                      src)
+        self.assertIn("result[\"content_gates\"] = _unverified_content_gates(exc.stage, attempt_dir)",
+                      src)
+        self.assertIn('office_path = frames_dir / "office-settled.png"',
+                      src)
+
+    def test_publish_reads_attempt_dirs(self):
+        """The publish job copies release screenshots from
+        qemu-verify/uefi/*.png (bios/ fallback), with desktop ->
+        desktop-clean.png and office -> office-settled.png."""
+        wf = self.workflow
+        self.assertIn('qemu-verify/${a}/${want}', wf)
+        self.assertIn('want="desktop-clean.png"', wf)
+        self.assertIn('want="office-settled.png"', wf)
+        self.assertNotIn('qemu-verify/${f}.png', wf)
+
+    def test_unverified_gates_see_settled_office(self):
+        """An attempt that timed out after the settled Word shot
+        still records the office frame as present."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "office-settled.png").write_bytes(b"fake")
+            gates = qemu_verify._unverified_content_gates("sndvol", attempt)
+        self.assertTrue(gates["frames_present"]["office"])
+
 
 if __name__ == "__main__":
     unittest.main()

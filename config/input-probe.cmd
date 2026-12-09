@@ -213,6 +213,48 @@ tasklist >> "%LOG%" 2>&1
 tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
 tasklist | find "services" >> "%LOG%" 2>&1
 tasklist | find "svchost" >> "%LOG%" 2>&1
+rem content-gates-repair-10: ctfmon TIMED snapshots. Stop proving death
+rem (run 126: ChsIME exits 0, ctfmon 255 is its own self-exit, the
+rem watchdog never actually fired) -- instead record WHAT ctfmon does
+rem after starting: a full tasklist table + ctfmon/ChsIME find lines
+rem at four points, each stamped with %TIME% so the coordinator can
+rem align them with prep.cmd's "+5s check done %TIME%" line. Offsets
+rem are probe-relative (this section runs ~+8s after prep.cmd starts
+rem ctfmon): SNAP-0 ~ctfmon+8s, SNAP-5 ~+13s, SNAP-10 ~+18s,
+rem SNAP-20 ~+28s; prep.cmd's +35s check brackets the far end. The
+rem questions each snapshot answers: is ctfmon still listed, did
+rem ChsIME.exe ever appear (TIP load attempt), and what else
+rem started/stopped between snapshots. RE-QUALIFICATION (diag §2.5):
+rem ChsIME exit 0 is no longer read as a fault -- a LocalServer TIP
+rem with no activation request arriving exits 0 cleanly, which may be
+rem NORMAL. The ChsIME find lines below are therefore only an
+rem OBSERVATION of whether the TIP was ever launched, NOT the TIP
+rem verdict; the verdict is §16's COM-activation HRESULT
+rem (TIP-CHSIME-OK/ERR). Full tables, never /FI (see FIX-IME-6B
+rem above). Cost: ~20s of ping waits + 4 tables in the log (~8 extra
+rem probe pages); the probe budget note at the top of this file is
+rem diagnostic, not a startup gate -- prep.cmd's shell start waits
+rem for this probe either way.
+echo [CTFMON-SNAPSHOT +0s] %DATE% %TIME% >> "%LOG%" 2>&1
+tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
+tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
+tasklist >> "%LOG%" 2>&1
+ping -n 6 127.0.0.1 >nul 2>&1
+echo [CTFMON-SNAPSHOT +5s] %DATE% %TIME% >> "%LOG%" 2>&1
+tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
+tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
+tasklist >> "%LOG%" 2>&1
+ping -n 6 127.0.0.1 >nul 2>&1
+echo [CTFMON-SNAPSHOT +10s] %DATE% %TIME% >> "%LOG%" 2>&1
+tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
+tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
+tasklist >> "%LOG%" 2>&1
+ping -n 11 127.0.0.1 >nul 2>&1
+echo [CTFMON-SNAPSHOT +20s] %DATE% %TIME% >> "%LOG%" 2>&1
+tasklist | find /I "ctfmon" >> "%LOG%" 2>&1
+tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
+tasklist >> "%LOG%" 2>&1
+echo [END ctfmon-snapshots] >> "%LOG%" 2>&1
 type "%WinDir%\Temp\MICPE-startnet.log" >> "%LOG%" 2>&1
 echo [END audio-endpoints-startnet] >> "%LOG%"
 echo --- 11 SideBySide events, Application log (content-gates-repair-4 Word diagnosis) --- >> "%LOG%"
@@ -376,6 +418,216 @@ if not exist "%WinDir%\System32\cscript.exe" echo cscript.exe: ABSENT -- native 
 if exist "%ENUM%" type "%ENUM%" >> "%LOG%" 2>&1
 if not exist "%ENUM%" echo audio-com-enum.txt: MISSING -- native COM enum produced no verdict file >> "%LOG%"
 echo [END audio-com-enum-probe] >> "%LOG%"
+echo --- 15 MMDevAPI DllGetClassObject path, segmented probe, no PowerShell (content-gates-repair-10) --- >> "%LOG%"
+echo [BEGIN audio-mmdevapi-probe] >> "%LOG%"
+rem Repair-9 C proved the breakpoint is INSIDE COM activation: VBScript
+rem CoCreate of the MMDeviceEnumerator CLSID string fails 429, while the
+rem same script's Scripting.FileSystemObject creation succeeds -- general
+rem COM works, this class does not. This section is the SEGMENTED probe
+rem (diag-round10-offline.md §3.5): three segments that separate load
+rem failure from object-construction failure, because VBScript's 429
+rem masks the raw HRESULT (do not re-run the §14 probe: 429 is known).
+rem Segment A -- LOAD: regsvr32 /s MMDevAPI.dll loads the DLL and calls
+rem DllRegisterServer; its exit code IS the HRESULT. Exit 0 = the DLL
+rem LOADS and its registration entry point runs, so the break is past
+rem load -- inside DllGetClassObject / the class factory, or in object
+rem construction after load (RPC to AudioEndpointBuilder, apiset
+rem target). Non-zero = the DLL itself fails to load (a missing
+rem import); the msvcp_win.dll presence line below then decides it.
+rem CORRECTION to the first draft of this section (diag §3.2):
+rem MMDevAPI.dll HAS delay imports -- AudioSes.DLL, OLEAUT32, RPCRT4,
+rem DEVOBJ.dll, PROPSYS.dll (named DLLs, all in System32 per the
+rem run-123 System32 listing) plus apiset forwarders (ext-ms-win-audiocore-pal-*,
+rem api-ms-win-devices-*, ext-ms-win-session-winsta) whose hosts are
+rem resolved through the apisets schema, NOT yet verified (§3.4c).
+rem Static imports are msvcp_win.dll + ntdll.dll + api-ms only.
+rem Segment B -- ACTIVATION (VBScript): FSO control + the same
+rem CreateObject, now also printing Hex(Err.Number) beside the decimal.
+rem FSO-OK + CREATE-ENUM-ERR 429 in the SAME script run re-proves
+rem general COM works while this class fails, so a 429 here cannot be
+rem blamed on the scripting host. VBScript maps most CoCreate failures
+rem to 429, so this segment alone cannot name the HRESULT.
+rem Segment C -- ACTIVATION (JScript, raw HRESULT): JScript's
+rem ActiveXObject throws an Error whose .number IS the raw HRESULT
+rem (VBScript hides it behind 429). cscript //E:JScript runs it;
+rem jscript.dll was verified present in micpe-image-123. The three
+rem codes the diag names: 0x80040154 unregistered / 0x8007007E module
+rem not found / 0x800706BA RPC server unavailable -- each points at a
+rem different breakpoint. Branch table: A=0 + C=0x800706BA = enumerator
+rem object construction cannot reach AudioEndpointBuilder's RPC
+rem (most likely, diag §3.5.1); A=0 + C=0x80040154 = registration
+rem (contradicts the hive evidence -- recheck); A non-zero =
+rem load failure (read the regsvr32 HRESULT + the msvcp_win line).
+rem PowerShell [Activator]::CreateInstance (diag §3.5 step 2) is NOT
+rem used: powershell.exe is ABSENT in this PE (established since run
+rem 122); JScript is the script host that preserves the raw HRESULT.
+rem Re-registering is idempotent: DllRegisterServer rewrites the same
+rem keys the image already carries (verified in the shipped SOFTWARE
+rem hive, Build-MICPE.ps1 audio readback). Same echo-line rules as §14:
+rem bare lines, no cmd metacharacters in the script text; the JScript
+rem segment additionally avoids & | % and any < > (hex comes from
+rem .toString(16) on the negative number, giving "-80040154" form --
+rem no >>> shift, which would need > in an echo line).
+set "VBS2=%WinDir%\Temp\audio-mmdevapi.vbs"
+set "MMD=%WinDir%\Temp\audio-mmdevapi-probe.txt"
+if exist "%WinDir%\System32\MMDevAPI.dll" (echo MMDevAPI.dll: PRESENT) else (echo MMDevAPI.dll: ABSENT -- DllGetClassObject path has no DLL) >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\msvcp_win.dll" (echo msvcp_win.dll: PRESENT) else (echo msvcp_win.dll: ABSENT -- MMDevAPI.dll static import missing) >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\regsvr32.exe" (echo regsvr32.exe: PRESENT) else (echo regsvr32.exe: ABSENT -- DllRegisterServer path untestable) >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\MMDevAPI.dll" "%WinDir%\System32\regsvr32.exe" /S "%WinDir%\System32\MMDevAPI.dll" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\MMDevAPI.dll" echo regsvr32 MMDevAPI.dll exit=%errorlevel% >> "%LOG%"
+if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\MMDevAPI.dll" echo regsvr32 MMDevAPI.dll exit=%errorlevel% >> "%MMD%"
+if not exist "%WinDir%\System32\regsvr32.exe" echo regsvr32 MMDevAPI.dll: SKIPPED -- regsvr32.exe ABSENT >> "%LOG%"
+if not exist "%WinDir%\System32\MMDevAPI.dll" echo regsvr32 MMDevAPI.dll: SKIPPED -- MMDevAPI.dll ABSENT >> "%LOG%"
+echo On Error Resume Next > "%VBS2%"
+echo Dim fso2, g >> "%VBS2%"
+echo Set fso2 = CreateObject("Scripting.FileSystemObject") >> "%VBS2%"
+echo Set g = fso2.OpenTextFile(WScript.Arguments(0), 8, True) >> "%VBS2%"
+rem OpenTextFile append (8), not CreateTextFile: the regsvr32 exit line
+rem above is already in %MMD% when this script runs, and must survive.
+echo g.WriteLine "[BEGIN audio-mmdevapi]" >> "%VBS2%"
+echo If Err.Number = 0 Then >> "%VBS2%"
+echo g.WriteLine "FSO-OK" >> "%VBS2%"
+echo Else >> "%VBS2%"
+echo g.WriteLine "FSO-ERR" >> "%VBS2%"
+echo g.WriteLine Err.Number >> "%VBS2%"
+echo g.WriteLine Hex(Err.Number) >> "%VBS2%"
+echo Err.Clear >> "%VBS2%"
+echo End If >> "%VBS2%"
+echo Dim devEnum2 >> "%VBS2%"
+echo Set devEnum2 = CreateObject("{BCDE0395-E52F-467C-8E3D-C4579291692E}") >> "%VBS2%"
+echo If Err.Number = 0 Then >> "%VBS2%"
+echo g.WriteLine "CREATE-ENUM-OK" >> "%VBS2%"
+echo Else >> "%VBS2%"
+echo g.WriteLine "CREATE-ENUM-ERR" >> "%VBS2%"
+echo g.WriteLine Err.Number >> "%VBS2%"
+echo g.WriteLine Hex(Err.Number) >> "%VBS2%"
+echo g.WriteLine Err.Description >> "%VBS2%"
+echo Err.Clear >> "%VBS2%"
+echo End If >> "%VBS2%"
+echo g.WriteLine "[END audio-mmdevapi]" >> "%VBS2%"
+echo g.Close >> "%VBS2%"
+if not exist "%WinDir%\System32\vbscript.dll" echo vbscript.dll: ABSENT -- VBScript engine missing, cscript cannot run >> "%LOG%"
+if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%VBS2%" "%MMD%" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\cscript.exe" echo cscript audio-mmdevapi exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\cscript.exe" echo cscript.exe: ABSENT -- MMDevAPI COM control skipped >> "%LOG%"
+rem Segment C -- JScript raw HRESULT (diag §3.5 step 2, PowerShell
+rem form replaced: powershell.exe is ABSENT in this PE). JScript's
+rem ActiveXObject throws an Error whose .number IS the raw HRESULT,
+rem unlike VBScript's 429. Same verdict file, appended after the
+rem VBScript segment; same echo-line rules (no & | % < > -- note the
+rem hex line uses .toString(16) on the negative number, "-80040154"
+rem form, so no >>> shift and no > anywhere in the echoed text).
+set "JS=%WinDir%\Temp\audio-mmdevapi.js"
+echo var fso3 = new ActiveXObject("Scripting.FileSystemObject"); > "%JS%"
+echo var h = fso3.OpenTextFile(WScript.Arguments(0), 8, true); >> "%JS%"
+echo h.WriteLine("[BEGIN audio-mmdevapi-js]"); >> "%JS%"
+echo try { >> "%JS%"
+echo var e2 = new ActiveXObject("{BCDE0395-E52F-467C-8E3D-C4579291692E}"); >> "%JS%"
+echo h.WriteLine("CREATE-ENUM-OK"); >> "%JS%"
+echo } catch(e) { >> "%JS%"
+echo h.WriteLine("CREATE-ENUM-ERR"); >> "%JS%"
+echo h.WriteLine(e.number); >> "%JS%"
+echo h.WriteLine(e.number.toString(16)); >> "%JS%"
+echo h.WriteLine(e.description); >> "%JS%"
+echo } >> "%JS%"
+echo h.WriteLine("[END audio-mmdevapi-js]"); >> "%JS%"
+echo h.Close(); >> "%JS%"
+if not exist "%WinDir%\System32\jscript.dll" echo jscript.dll: ABSENT -- JScript engine missing, raw HRESULT segment skipped >> "%LOG%"
+if exist "%WinDir%\System32\cscript.exe" if exist "%WinDir%\System32\jscript.dll" cscript //E:JScript //nologo "%JS%" "%MMD%" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\cscript.exe" if exist "%WinDir%\System32\jscript.dll" echo cscript audio-mmdevapi-js exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\jscript.dll" echo audio-mmdevapi-js: SKIPPED -- jscript.dll ABSENT >> "%LOG%"
+if exist "%MMD%" type "%MMD%" >> "%LOG%" 2>&1
+if not exist "%MMD%" echo audio-mmdevapi-probe.txt: MISSING -- MMDevAPI probe produced no verdict file >> "%LOG%"
+echo [END audio-mmdevapi-probe] >> "%LOG%"
+echo --- 16 IME COM activation, JScript raw HRESULT, no PowerShell (content-gates-repair-10) --- >> "%LOG%"
+echo [BEGIN ime-com-activation-probe] >> "%LOG%"
+rem Repair-10 / diag-round10-offline.md §2.5-2.6: ChsIME exit 0 is
+rem RE-QUALIFIED -- a LocalServer TIP with no activation request
+rem arriving exits 0 cleanly, which may be NORMAL behaviour, not a
+rem fault. "Direct-start ChsIME, is it in tasklist" is therefore NO
+rem LONGER the TIP-alive criterion (run 126's CHSIME-EXIT=0 proves
+rem nothing either way). Test COM activation itself instead: JScript
+rem ActiveXObject on the 4 CLSIDs below, each reporting its raw
+rem HRESULT (.number decimal + .toString(16) hex + description).
+rem The 3 ctfmon CLSIDs (diag §2.6.1 -- DoMsCtfMonitor instantiates
+rem {01575CFE...} first): {01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}
+rem MsCtfMonitor task handler, {3318360C-1AFC-4D09-A86B-9F9CB6DCEB9C}
+rem ClassicLangBar, {540D8A8B-1C3F-4E32-8132-530F6A502090} Language
+rem bar. The TIP: {81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E} LocalServer32
+rem = ChsIME.exe -- CoCreate here is the real activation path ctfmon
+rem uses (not a bare command-line start). Branch table: TIP
+rem 0x80040154 REGDB_E_CLASSNOTREG = registration problem (but the
+rem hive evidence says the key is present -- recheck); TIP OK = the
+rem TIP CAN activate, and any later exit is TIP internal init, not
+rem activation; ctfmon CLSID 0x8007007E = its DLL fails to load
+rem (contradicts the offline file-chain evidence -- recheck).
+rem FSO control first: general COM works in this script run. NOTE:
+rem creating the language-bar objects in-process may show UI (the
+rem language bar); the probe runs at boot in the probe console, so
+rem any popup is visible evidence in the probe pages, not a silent
+rem failure. PowerShell [Activator]::CreateInstance is NOT used:
+rem powershell.exe is ABSENT in this PE; JScript preserves the raw
+rem HRESULT where VBScript would report 429. Same echo-line rules
+rem as §15 segment C (no & | % < >).
+set "JS16=%WinDir%\Temp\ime-com-activation.js"
+set "IMEACT=%WinDir%\Temp\ime-com-activation.txt"
+echo var fso4 = new ActiveXObject("Scripting.FileSystemObject"); > "%JS16%"
+echo var k = fso4.CreateTextFile(WScript.Arguments(0), true); >> "%JS16%"
+echo k.WriteLine("[BEGIN ime-com-activation]"); >> "%JS16%"
+echo try { >> "%JS16%"
+echo var f0 = new ActiveXObject("Scripting.FileSystemObject"); >> "%JS16%"
+echo k.WriteLine("FSO-OK"); >> "%JS16%"
+echo } catch(e) { >> "%JS16%"
+echo k.WriteLine("FSO-ERR"); >> "%JS16%"
+echo k.WriteLine(e.number); >> "%JS16%"
+echo k.WriteLine(e.number.toString(16)); >> "%JS16%"
+echo k.WriteLine(e.description); >> "%JS16%"
+echo } >> "%JS16%"
+echo try { >> "%JS16%"
+echo var o1 = new ActiveXObject("{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}"); >> "%JS16%"
+echo k.WriteLine("MSCTFMON-TASK-OK"); >> "%JS16%"
+echo } catch(e) { >> "%JS16%"
+echo k.WriteLine("MSCTFMON-TASK-ERR"); >> "%JS16%"
+echo k.WriteLine(e.number); >> "%JS16%"
+echo k.WriteLine(e.number.toString(16)); >> "%JS16%"
+echo k.WriteLine(e.description); >> "%JS16%"
+echo } >> "%JS16%"
+echo try { >> "%JS16%"
+echo var o2 = new ActiveXObject("{3318360C-1AFC-4D09-A86B-9F9CB6DCEB9C}"); >> "%JS16%"
+echo k.WriteLine("CLASSIC-LANGBAR-OK"); >> "%JS16%"
+echo } catch(e) { >> "%JS16%"
+echo k.WriteLine("CLASSIC-LANGBAR-ERR"); >> "%JS16%"
+echo k.WriteLine(e.number); >> "%JS16%"
+echo k.WriteLine(e.number.toString(16)); >> "%JS16%"
+echo k.WriteLine(e.description); >> "%JS16%"
+echo } >> "%JS16%"
+echo try { >> "%JS16%"
+echo var o3 = new ActiveXObject("{540D8A8B-1C3F-4E32-8132-530F6A502090}"); >> "%JS16%"
+echo k.WriteLine("LANGBAR-OK"); >> "%JS16%"
+echo } catch(e) { >> "%JS16%"
+echo k.WriteLine("LANGBAR-ERR"); >> "%JS16%"
+echo k.WriteLine(e.number); >> "%JS16%"
+echo k.WriteLine(e.number.toString(16)); >> "%JS16%"
+echo k.WriteLine(e.description); >> "%JS16%"
+echo } >> "%JS16%"
+echo try { >> "%JS16%"
+echo var o4 = new ActiveXObject("{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}"); >> "%JS16%"
+echo k.WriteLine("TIP-CHSIME-OK"); >> "%JS16%"
+echo } catch(e) { >> "%JS16%"
+echo k.WriteLine("TIP-CHSIME-ERR"); >> "%JS16%"
+echo k.WriteLine(e.number); >> "%JS16%"
+echo k.WriteLine(e.number.toString(16)); >> "%JS16%"
+echo k.WriteLine(e.description); >> "%JS16%"
+echo } >> "%JS16%"
+echo k.WriteLine("[END ime-com-activation]"); >> "%JS16%"
+echo k.Close(); >> "%JS16%"
+if not exist "%WinDir%\System32\jscript.dll" echo jscript.dll: ABSENT -- JScript engine missing, IME COM activation skipped >> "%LOG%"
+if exist "%WinDir%\System32\cscript.exe" if exist "%WinDir%\System32\jscript.dll" cscript //E:JScript //nologo "%JS16%" "%IMEACT%" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\cscript.exe" if exist "%WinDir%\System32\jscript.dll" echo cscript ime-com-activation exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\cscript.exe" echo cscript.exe: ABSENT -- IME COM activation skipped >> "%LOG%"
+if exist "%IMEACT%" type "%IMEACT%" >> "%LOG%" 2>&1
+if not exist "%IMEACT%" echo ime-com-activation.txt: MISSING -- IME COM activation produced no verdict file >> "%LOG%"
+echo [END ime-com-activation-probe] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
 rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main

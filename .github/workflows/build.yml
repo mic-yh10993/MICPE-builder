@@ -254,8 +254,25 @@ jobs:
           tag="micpe-builder-${GITHUB_RUN_NUMBER}"
           mkdir -p release
           cp image/boot.wim image/MICPE.iso image/build.log image/SHA256SUMS.txt release/
+          # Repair-10 single-write: frames live only in the attempt
+          # dirs (qemu-verify/uefi/*.png, bios/ fallback); the old
+          # qemu-verify/<name>.png root copies are gone. desktop maps
+          # to the clean reference (desktop-clean.png), office to the
+          # settled frame (office-settled.png, the gate frame).
           for f in desktop start explorer ime office ime-candidate ime-committed ime-candidate-shift ime-committed-shift netaudio audio sndvol; do
-            if [ -f "qemu-verify/${f}.png" ]; then cp "qemu-verify/${f}.png" "release/qemu-${f}.png"; fi
+            want="$f.png"
+            if [ "$f" = "desktop" ]; then want="desktop-clean.png"; fi
+            if [ "$f" = "office" ]; then want="office-settled.png"; fi
+            src=""
+            for a in uefi bios; do
+              if [ -f "qemu-verify/${a}/${want}" ]; then src="qemu-verify/${a}/${want}"; break; fi
+            done
+            if [ "$f" = "office" ] && [ -z "$src" ]; then
+              for a in uefi bios; do
+                if [ -f "qemu-verify/${a}/office.png" ]; then src="qemu-verify/${a}/office.png"; break; fi
+              done
+            fi
+            if [ -n "$src" ]; then cp "$src" "release/qemu-${f}.png"; fi
           done
           cp qemu-verify/summary.json release/qemu-summary.json
           ls -l release
