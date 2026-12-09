@@ -876,10 +876,20 @@ Log "boot.wim file assertions passed ($($required.Count) paths)"
 # above, and SysWOW64\sxs.dll (the SxS loader itself, in
 # wow64-files.txt) was never asserted anywhere. This block closes
 # that gap with BUILD-TIME evidence only: it asserts, against the
-# final boot.wim listing, exactly the x86 common-controls entries the
-# extraction list already contains (no fabricated paths, no policy
-# route -- the x86 policy assembly does not exist in install.wim;
-# run 122 log: both x86 policy wildcards matched nothing).
+# final boot.wim listing, exactly the x86 SxS entries the extraction
+# list already contains (no fabricated paths, no policy route -- the
+# x86 policy assembly does not exist in install.wim; run 122 log:
+# both x86 policy wildcards matched nothing).
+# (worker-d) The set is the full WimBuilder2 SysWOW64_Basic chain,
+# not common-controls alone: worker-d proved sxs.dll resolves
+# Microsoft.Windows.SystemCompatible on every activation (its own
+# string: "SXS.DLL: assembly Microsoft.Windows.SystemCompatible is
+# not found!"), and SystemCompatible requires IsolationAutomation,
+# which requires its ProxyStub -- all three were absent in run 122,
+# as were the 5.82 common-controls and en-us/zh-cn resources
+# assemblies. GdiPlus is NOT in the set on purpose: it is
+# optional="yes" in SystemCompatible, and its SysWOW64 file is a
+# proven 0xC000021A bluescreen trigger (see wow64-files.txt).
 $finalSet = @{}
 foreach ($p in $finalPaths) { $finalSet[$p.ToLowerInvariant()] = $true }
 function Test-InFinal([string]$wimPath) {
@@ -890,15 +900,26 @@ function Test-InFinal([string]$wimPath) {
     foreach ($f in $finalPaths) { if ($f.ToLowerInvariant().StartsWith($lower + '\')) { return $true } }
     return $false
 }
-$sxsExpected = @($sourcePaths | Where-Object { $_ -match 'WinSxS.*x86_microsoft\.windows\.common-controls' })
-Log "SxS x86 common-controls entries expected in final boot.wim ($($sxsExpected.Count)):"
+# (worker-d) install.wim presence of the SystemCompatible chain, so
+# the log answers whether the source even has these assemblies before
+# the hard assertion below can blame the extraction.
+$sxsChainInstall = @($installPaths | Where-Object { $_ -match 'isolationautomation|systemcompatible' })
+Log "SxS chain in install.wim: isolationautomation/systemcompatible paths ($($sxsChainInstall.Count))"
+$sxsExpected = @($sourcePaths | Where-Object { $_ -match 'WinSxS.*x86_microsoft\.windows\.(common-controls|isolationautomation|i\.\.utomation\.proxystub|systemcompatible|c\.\.-controls\.resources)' })
+Log "SxS x86 Win32-assembly entries expected in final boot.wim ($($sxsExpected.Count)):"
 foreach ($p in $sxsExpected) { Log "  SxS expected: $($p.Replace('/', '\'))" }
 $sxsMissing = @($sxsExpected | Where-Object { -not (Test-InFinal $_) })
-if ($sxsMissing.Count -gt 0) { throw "boot.wim SxS assertion failed, x86 common-controls entries missing from final boot.wim: $($sxsMissing -join ', ')" }
+if ($sxsMissing.Count -gt 0) { throw "boot.wim SxS assertion failed, x86 SxS assembly entries missing from final boot.wim: $($sxsMissing -join ', ')" }
 # sxs.dll is the SxS loader for 32-bit processes (SysWOW64 copy);
 # extracted via wow64-files.txt but never asserted until now.
 if (-not (Test-InFinal '\Windows\SysWOW64\sxs.dll')) { throw 'boot.wim SxS assertion failed, missing: \Windows\SysWOW64\sxs.dll' }
-Log 'SxS assertion passed: x86 common-controls assembly files + manifest landed in final boot.wim; SysWOW64\sxs.dll present'
+# (worker-d) the SxS store helper and the activation tracer ship next
+# to the loader; both are in wow64-files.txt, neither is a bluescreen
+# trigger. sxstrace.exe is what charmap's own failure text tells the
+# user to run, so a PE without it cannot even diagnose the next 14001.
+if (-not (Test-InFinal '\Windows\SysWOW64\sxsstore.dll')) { throw 'boot.wim SxS assertion failed, missing: \Windows\SysWOW64\sxsstore.dll' }
+if (-not (Test-InFinal '\Windows\SysWOW64\sxstrace.exe')) { throw 'boot.wim SxS assertion failed, missing: \Windows\SysWOW64\sxstrace.exe' }
+Log 'SxS assertion passed: x86 SxS assembly files + manifests landed in final boot.wim; SysWOW64\sxs.dll, sxsstore.dll, sxstrace.exe present'
 # WinSxS catalog files: the .cat that signs the assembly. Run 122's
 # install.wim listing contains NO WinSxS\Catalogs entry at all (0 hits
 # in build-122.log), so a name-matched catalog cannot be required

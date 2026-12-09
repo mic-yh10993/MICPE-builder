@@ -724,12 +724,12 @@ class TestRepair8SxsBeepValidator(unittest.TestCase):
         self.assertIn("'\\Windows\\Temp\\bel.txt'", self.build_src)
 
     def test_build_sxs_assertions(self):
-        """The SxS block asserts the x86 common-controls entries from
+        """The SxS block asserts the x86 Win32-assembly entries from
         the extraction list, SysWOW64\\sxs.dll, and the catalog check
         against the final boot.wim listing; nothing is fabricated."""
         src = self.build_src
-        self.assertIn("SxS x86 common-controls entries expected", src)
-        self.assertIn("WinSxS.*x86_microsoft\\.windows\\.common-controls", src)
+        self.assertIn("SxS x86 Win32-assembly entries expected", src)
+        self.assertIn("WinSxS.*x86_microsoft\\.windows\\.(common-controls|isolationautomation|i\\.\\.utomation\\.proxystub|systemcompatible|c\\.\\.-controls\\.resources)", src)
         self.assertIn("'\\Windows\\SysWOW64\\sxs.dll'", src)
         self.assertIn("SxS catalog check", src)
         self.assertIn("boot.wim SxS assertion failed", src)
@@ -795,6 +795,94 @@ class TestRepair8SxsBeepValidator(unittest.TestCase):
         self.assertLess(block, alt)
         self.assertLess(alt, fresh)
         self.assertLess(fresh, task)
+
+
+class TestRepair8Wb2Sxs(unittest.TestCase):
+    """Content-gates-repair-8 (worker-d): WimBuilder2 SysWOW64_Basic
+    parity for the 32-bit SxS activation chain. Run 122 proved the
+    chain broken with only the 6.0 common-controls assembly in place:
+    sxs.dll itself carries "SXS.DLL: assembly
+    Microsoft.Windows.SystemCompatible is not found!", and the
+    SystemCompatible assembly requires IsolationAutomation, which
+    requires its ProxyStub. GdiPlus stays out entirely: it is
+    optional="yes" in SystemCompatible, and SysWOW64\\gdiplus.dll /
+    comdlg32.dll are the proven 0xC000021A bluescreen triggers.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.wow64 = (REPO / "config" / "wow64-files.txt").read_text()
+        cls.hives_src = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    @staticmethod
+    def _active_lines(text):
+        return [ln.strip() for ln in text.splitlines()
+                if ln.strip() and not ln.strip().startswith("#")]
+
+    def test_wow64_files_has_sxs_chain(self):
+        """The extraction list gains the SystemCompatible chain
+        (IsolationAutomation + ProxyStub + SystemCompatible manifest),
+        the 5.82 common-controls assembly, the en-us/zh-cn resources
+        assemblies, and the SxS store helper + tracer in SysWOW64."""
+        active = self._active_lines(self.wow64)
+        joined = "\n".join(active)
+        for entry in [
+            "/Windows/SysWOW64/sxsstore.dll",
+            "/Windows/SysWOW64/sxstrace.exe",
+            "/Windows/WinSxS/x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.*_none_*",
+            "/Windows/WinSxS/Manifests/x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.*_none_*.manifest",
+            "/Windows/WinSxS/x86_microsoft.windows.isolationautomation_6595b64144ccf1df_1.0.*_none_*",
+            "/Windows/WinSxS/Manifests/x86_microsoft.windows.isolationautomation_6595b64144ccf1df_1.0.*_none_*.manifest",
+            "/Windows/WinSxS/x86_microsoft.windows.i..utomation.proxystub_6595b64144ccf1df_1.0.*_none_*",
+            "/Windows/WinSxS/Manifests/x86_microsoft.windows.i..utomation.proxystub_6595b64144ccf1df_1.0.*_none_*.manifest",
+            "/Windows/WinSxS/Manifests/x86_microsoft.windows.systemcompatible_6595b64144ccf1df_6.0.*_none_*.manifest",
+            "/Windows/WinSxS/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_5.82.*_en-us_*",
+            "/Windows/WinSxS/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.*_zh-cn_*",
+            "/Windows/WinSxS/Manifests/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.*_en-us_*.manifest",
+        ]:
+            self.assertIn(entry, joined)
+
+    def test_wow64_files_has_no_forbidden_file(self):
+        """No active (non-comment) entry adds any GdiPlus or comdlg32
+        file anywhere: no SysWOW64 copy, no WinSxS assembly, no wow64
+        systemcopy. The names may appear only in comments explaining
+        why they are left out."""
+        active = self._active_lines(self.wow64)
+        joined = "\n".join(active).lower()
+        self.assertNotIn("gdiplus", joined)
+        self.assertNotIn("comdlg32", joined)
+
+    def test_winners_copies_full_sxs_set_via_raw_copy(self):
+        """The Winners copy covers the whole SxS set (not just
+        common-controls), still through P/Invoke raw-byte
+        Copy-KeyRecursive with an Assert-CopiedKey read-back per key,
+        and it does not copy any GdiPlus Winners key."""
+        src = self.hives_src
+        self.assertIn("function Copy-InstallWinnersX86SxS", src)
+        self.assertNotIn("function Copy-InstallWinnersX86CommonControls", src)
+        self.assertIn("Copy-InstallWinnersX86SxS $m", src)
+        for pattern in [
+            "'x86_microsoft.windows.common-controls_*'",
+            "'x86_microsoft.windows.c..-controls.resources_*_en-us_*'",
+            "'x86_microsoft.windows.c..-controls.resources_*_zh-cn_*'",
+            "'x86_microsoft.windows.isolationautomation_*'",
+            "'x86_microsoft.windows.i..utomation.proxystub_*'",
+            "'x86_microsoft.windows.systemcompatible_*'",
+        ]:
+            self.assertIn(pattern, src)
+        self.assertIn("Copy-KeyRecursive $child", src)
+        self.assertIn("Assert-CopiedKey -DestMountName $destMountName", src)
+        self.assertNotIn("x86_microsoft.windows.gdiplus", src)
+
+    def test_build_asserts_sxs_store_and_tracer(self):
+        """The build-time SxS block asserts the store helper and the
+        tracer next to the loader, and logs the chain's presence in
+        install.wim before the hard assertion."""
+        src = self.build_src
+        self.assertIn("'\\Windows\\SysWOW64\\sxsstore.dll'", src)
+        self.assertIn("'\\Windows\\SysWOW64\\sxstrace.exe'", src)
+        self.assertIn("SxS chain in install.wim", src)
 
 
 if __name__ == "__main__":

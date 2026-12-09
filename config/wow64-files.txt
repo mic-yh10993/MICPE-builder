@@ -49,6 +49,13 @@
 /Windows/SysWOW64/shcore.dll
 /Windows/SysWOW64/comctl32.dll
 /Windows/SysWOW64/sxs.dll
+# content-gates-repair-8 (worker-d): SxS store + trace. sxsstore.dll is
+# the SxS store helper WimBuilder2 ships next to sxs.dll (SysWOW64_Basic
+# main.bat); sxstrace.exe is the activation tracer charmap's own failure
+# text points at ("请使用命令行 sxstrace.exe 工具"). Neither is in the
+# WOW64-bisect bluescreen trigger sets (gdiplus/comdlg32 pairs only).
+/Windows/SysWOW64/sxsstore.dll
+/Windows/SysWOW64/sxstrace.exe
 /Windows/SysWOW64/propSys.dll
 /Windows/SysWOW64/version.dll
 /Windows/SysWOW64/wininet.dll
@@ -147,3 +154,33 @@
 /Windows/WinSxS/x86_policy.6.0.microsoft.windows.common-controls_6595b64144ccf1df_6.0.*_none_*
 /Windows/WinSxS/Manifests/x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.*_none_*.manifest
 /Windows/WinSxS/Manifests/x86_policy.6.0.microsoft.windows.common-controls_6595b64144ccf1df_6.0.*_none_*.manifest
+# content-gates-repair-8 (worker-d): WimBuilder2 SysWOW64_Basic parity
+# for the 32-bit SxS activation chain (see report-d-wb2-sxs.md). Run 122
+# proved the chain broken with ONLY the 6.0 common-controls assembly in
+# place: sxs.dll itself carries the string "SXS.DLL: assembly
+# Microsoft.Windows.SystemCompatible is not found!", and the
+# SystemCompatible assembly (manifest-only, no directory in install.wim)
+# requires IsolationAutomation, which requires its ProxyStub -- all three
+# were absent from the finished boot.wim, as were their Winners keys.
+# 5.82 common-controls + en-us/zh-cn resources complete the store the
+# Winners keys already advertise (5.82.22621.608 wins, but no 5.82
+# assembly shipped). Deliberately NOT added: x86 GdiPlus assembly,
+# wow64 GdiPlus systemcopy, SysWOW64\gdiplus.dll, SysWOW64\comdlg32.dll
+# -- GdiPlus is optional="yes" in SystemCompatible, so the chain works
+# without any GdiPlus file, and the two SysWOW64 files are the proven
+# 0xC000021A bluescreen triggers. See the report for the full reasoning.
+/Windows/WinSxS/x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.*_none_*
+/Windows/WinSxS/Manifests/x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.*_none_*.manifest
+/Windows/WinSxS/x86_microsoft.windows.isolationautomation_6595b64144ccf1df_1.0.*_none_*
+/Windows/WinSxS/Manifests/x86_microsoft.windows.isolationautomation_6595b64144ccf1df_1.0.*_none_*.manifest
+/Windows/WinSxS/x86_microsoft.windows.i..utomation.proxystub_6595b64144ccf1df_1.0.*_none_*
+/Windows/WinSxS/Manifests/x86_microsoft.windows.i..utomation.proxystub_6595b64144ccf1df_1.0.*_none_*.manifest
+/Windows/WinSxS/Manifests/x86_microsoft.windows.systemcompatible_6595b64144ccf1df_6.0.*_none_*.manifest
+/Windows/WinSxS/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_5.82.*_en-us_*
+/Windows/WinSxS/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_5.82.*_zh-cn_*
+/Windows/WinSxS/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.*_en-us_*
+/Windows/WinSxS/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.*_zh-cn_*
+/Windows/WinSxS/Manifests/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_5.82.*_en-us_*.manifest
+/Windows/WinSxS/Manifests/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_5.82.*_zh-cn_*.manifest
+/Windows/WinSxS/Manifests/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.*_en-us_*.manifest
+/Windows/WinSxS/Manifests/x86_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.*_zh-cn_*.manifest

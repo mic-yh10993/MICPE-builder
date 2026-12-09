@@ -666,10 +666,31 @@ function Copy-InstallValue {
     }
 }
 
-# Copy the SideBySide Winners keys for the x86 common-controls SxS assembly
-# only (MSO.DLL's manifest depends on it); the whole Winners tree is far
-# bigger than Office needs.
-function Copy-InstallWinnersX86CommonControls {
+# Copy the SideBySide Winners keys for the x86 SxS assemblies the 32-bit
+# activation chain needs (content-gates-repair-8 worker-d, WimBuilder2
+# SysWOW64_Basic parity). Run 122 shipped ONLY the common-controls key,
+# but sxs.dll resolves Microsoft.Windows.SystemCompatible on every
+# activation, and SystemCompatible requires IsolationAutomation, which
+# requires its ProxyStub -- their Winners keys were all absent, as were
+# the 5.82 common-controls and en-us/zh-cn resources keys the store
+# already advertises. The whole Winners tree is still far bigger than
+# Office needs, so only these patterns are copied.
+# Deliberately NOT copied: x86 GdiPlus / wow64 GdiPlus systemcopy
+# Winners keys (GdiPlus is optional="yes" in SystemCompatible; the
+# GdiPlus files stay out of the image entirely -- see wow64-files.txt);
+# x86 servicingstack Winners keys (already present from the base image);
+# x86 ...-isolationlayer (no such key exists in install.wim -- the
+# WimBuilder2 pattern matches nothing on Win11 23H2; only the wow64
+# variant exists, and it is not on the x86 activation path).
+# Copy path: the same P/Invoke raw-byte Copy-KeyRecursive as before
+# (run 37 proved .NET value reads silently empty unrepresentable
+# types), plus an Assert-CopiedKey read-back per copied key that
+# verifies its version subkeys landed. No reg.exe whole-tree copy:
+# run 32 proved reg.exe import cannot write the base hive's denied
+# keys (no REG_OPTION_BACKUP_RESTORE), so it cannot replace the
+# primary path; reg.exe stays only as the per-key fallback inside
+# Copy-InstallKey, which the Winners copy does not use.
+function Copy-InstallWinnersX86SxS {
     param([string]$DestMount)
     if (-not $InstallHiveFolder) { return }
     $file = Join-Path $InstallHiveFolder 'SOFTWARE'
@@ -687,19 +708,32 @@ function Copy-InstallWinnersX86CommonControls {
         # Log every matching subkey name BEFORE copying (diag-word-sxs.md
         # §4.3): run 111 copied only 1 unversioned key, and the log must
         # show whether install.wim's SOFTWARE even has versioned keys.
-        $matchedSubs = @($winners.GetSubKeyNames() | Where-Object { $_ -like 'x86_microsoft.windows.common-controls_*' })
-        Write-Host "SxS Winners x86 common-controls enumerated: $($matchedSubs -join ', ')"
+        $sxsPatterns = @(
+            'x86_microsoft.windows.common-controls_*',
+            'x86_microsoft.windows.c..-controls.resources_*_en-us_*',
+            'x86_microsoft.windows.c..-controls.resources_*_zh-cn_*',
+            'x86_microsoft.windows.isolationautomation_*',
+            'x86_microsoft.windows.i..utomation.proxystub_*',
+            'x86_microsoft.windows.systemcompatible_*'
+        )
+        $matchedSubs = @($winners.GetSubKeyNames() | Where-Object {
+            $name = $_
+            ($sxsPatterns | Where-Object { $name -like $_ }).Count -gt 0
+        })
+        Write-Host "SxS Winners x86 SxS assemblies enumerated: $($matchedSubs -join ', ')"
         try {
             foreach ($sub in $matchedSubs) {
                 $child = Open-SourceKey "$winnersPath\$sub"
                 if (-not $child) { throw "copy: SxS Winners source key $winnersPath\$sub enumerated but cannot be opened" }
+                $versionSubs = @($child.GetSubKeyNames())
                 Copy-KeyRecursive $child "$winnersPath\$sub" "$destMountName\Microsoft\Windows\CurrentVersion\SideBySide\Winners\$sub"
                 $child.Dispose()
                 $copied++
                 Write-Host "copied SxS Winners key $sub"
+                Assert-CopiedKey -DestMountName $destMountName -DestKey "Microsoft\Windows\CurrentVersion\SideBySide\Winners\$sub" -VerifySubkeys $versionSubs -SourceKey "$winnersPath\$sub"
             }
         } finally { $winners.Dispose() }
-        Write-Host "SxS Winners x86 common-controls keys copied: $copied"
+        Write-Host "SxS Winners x86 SxS assembly keys copied: $copied"
     } finally {
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
         foreach ($attempt in 1..5) {
@@ -918,13 +952,15 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     New-ItemProperty -Path $mtcuvc -Name 'EnableMtcUvc' -Value 0 -PropertyType DWord -Force | Out-Null
     # WOW64 registry: 32-bit COM registration (Classes\WOW6432Node) and
     # 32-bit application settings (WOW6432Node), plus the SxS Winners keys
-    # for the x86 common-controls assembly MSO.DLL's manifest depends on.
+    # for the x86 SxS assemblies the 32-bit activation chain needs
+    # (common-controls, SystemCompatible, IsolationAutomation, ProxyStub,
+    # resources -- see Copy-InstallWinnersX86SxS).
     # Critical: run 47810870672 denied a WOW6432Node CLSID and a WCN key
     # mid-copy; 32-bit Office COM registration must be complete, not partial.
     # Readback verifies both denied descendants landed (see Assert-CopiedKey).
     Copy-InstallKey 'SOFTWARE' 'Classes\WOW6432Node' $m 'Classes\WOW6432Node' -Critical -VerifySubkeys @('CLSID\{0000030B-0000-0000-C000-000000000046}')
     Copy-InstallKey 'SOFTWARE' 'WOW6432Node' $m 'WOW6432Node' -Critical -VerifySubkeys @('Microsoft\Device Association Framework\InboxProviders\WCN')
-    Copy-InstallWinnersX86CommonControls $m
+    Copy-InstallWinnersX86SxS $m
 }
 
 Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
