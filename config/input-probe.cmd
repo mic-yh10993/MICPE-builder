@@ -1063,6 +1063,26 @@ rem to System32 by Build-MICPE.ps1, which throws if it is missing --
 rem so ABSENT here means the image was built without it, never a
 rem silent skip. Stdout is appended to the log AND the file is typed
 rem back, so the lines survive even if the file write itself fails.
+rem Repair-17 B: the watch now also takes the 0-4.2s exit-path
+rem forensics run 136 made necessary (msctf +79ms, ole32/InputService
+rem +172ms, dwmapi NEVER, exit 255 at 4204ms -- the framework loads,
+rem so the death is AFTER load, not before it): thread timeline
+rem (CTFWATCH-THREADS, 100ms snapshots; CTFWATCH-THREAD-EXIT MAIN
+rem if the main thread signals while the process still lives),
+rem window establishment (CTFWATCH-WINDOW per class via
+rem EnumThreadWindows -- message-only windows included -- with
+rem VISIBLE/HIDDEN), TIP spawn (CTFWATCH-CHILD for any child of the
+rem replayed ctfmon plus ChsIME.exe under any parent, ppid printed
+rem so a leftover ChsIME from prep reads apart from a fresh spawn),
+rem in-proc TIP DLLs (CTFWATCH-MODULE-EXTRA for any module outside
+rem the watch list), the last module list before death
+rem (CTFWATCH-FINAL-MODULES), and the exit line now carries
+rem MAIN-THREAD-CODE / THREADS-FINAL / WINDOWS / CHILDREN. The step
+rem record is a module/window/thread timeline, not a call trace --
+rem the watch stays an outside observer (no injection, no debugger),
+rem so a step it cannot see is reported as unlocated, never guessed.
+rem No wiring change: the new lines flow through the same stdout +
+rem verdict-file type-back as the module lines.
 rem The replay costs at most 30s (the watch's own cap) and only when
 rem prep's ctfmon is dead; a live ctfmon skips it in ~1s.
 set "CTFWATCH=%WinDir%\Temp\ctfmon-watch.txt"

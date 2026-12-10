@@ -49,6 +49,48 @@
  * always 0 by design (a dead ctfmon is data, not a probe failure);
  * the verdict lives in the CTFWATCH lines.
  *
+ * Repair-17 B: run 136 (head b9defd3) moved the death point. The
+ * replay ran clean: CTFWATCH-CREATEPROCESS-OK pid=2056, msctf.dll
+ * FIRST-SEEN +79ms, ole32/InputService +172ms, dwmapi.dll NEVER,
+ * CTFWATCH-EXIT 255 LIFETIME 4204ms. The framework LOADS -- the
+ * round-13 "died before loading msctf" verdict is dead, and the
+ * death is AFTER load, ~4.2s in. So this round the watch also takes the
+ * exit-path forensics inside that 0-4.2s window, all from outside
+ * the process (no injection, no debugger -- what it cannot see is
+ * reported as unlocated, never guessed):
+ *   - thread timeline: a thread snapshot every 2nd poll (100ms),
+ *     CTFWATCH-THREADS on every count change, plus
+ *     CTFWATCH-THREAD-EXIT MAIN if the main thread signals while
+ *     the process is still alive (main returned first -- decisive
+ *     when it fires; when it never fires, main-return and
+ *     ExitProcess-from-another-thread stay indistinguishable).
+ *   - window establishment: EnumThreadWindows per ctfmon thread
+ *     every 4th poll (200ms), one CTFWATCH-WINDOW line per class
+ *     first seen, with VISIBLE/HIDDEN. EnumThreadWindows covers
+ *     message-only windows, so a hidden CTF window counts -- a
+ *     process that dies with zero windows never got its message
+ *     loop / language-bar window up.
+ *   - TIP spawn: a process snapshot every 4th poll, one
+ *     CTFWATCH-CHILD line for any child of the replayed ctfmon
+ *     plus ChsIME.exe under any parent, ppid printed -- a ChsIME
+ *     line whose ppid is NOT the replay pid is a leftover from
+ *     prep's instance, not a fresh spawn.
+ *   - in-proc TIP DLLs: any module outside the watch list is a
+ *     CTFWATCH-MODULE-EXTRA first-seen line (cap 16).
+ *   - the last module list before death: CTFWATCH-FINAL-MODULES
+ *     (a module that was loaded and then unloaded before exit
+ *     still shows here, where first-seen alone would hide it).
+ *   - exit path: the CTFWATCH-EXIT line now carries
+ *     MAIN-THREAD-CODE (GetExitCodeThread on the main thread:
+ *     255, STILL-ACTIVE, or ERR), THREADS-FINAL (-1 when no
+ *     thread snapshot ever succeeded), WINDOWS (classes seen),
+ *     CHILDREN. Exit code 255's source is still only half
+ *     observable: a main-thread code of 255 with no
+ *     THREAD-EXIT-MAIN line is consistent with both "WinMain
+ *     returned 255" and "another thread called ExitProcess(255)".
+ *     The step record is a module/window/thread timeline, not a
+ *     call trace.
+ *
  * Guards:
  *   - If a ctfmon.exe is ALREADY listed when the watch starts (the
  *     prep.cmd instance survived), the watch prints
@@ -67,7 +109,9 @@
  *
  * Build (CI, windows-latest runner with MSVC; see .github/workflows/
  * build.yml "Compile ctfmon watch"): cl.exe /nologo /O2 /W4 /EHsc
- * ctfmon-watch.c -- no extra libs (kernel32 only), no SDK headers
+ * ctfmon-watch.c -- user32.lib comes from the #pragma comment(lib)
+ * below (EnumThreadWindows / GetClassNameA / IsWindowVisible;
+ * com-probe.c precedent), no other extra libs, no SDK headers
  * beyond windows.h / tlhelp32.h. No switch/case on computed values
  * anywhere in this file (repair-13 C2051 lesson: HRESULT_FROM_WIN32
  * is not a constant expression -- not used here at all).
@@ -83,6 +127,13 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
+
+/* user32.lib: EnumThreadWindows / GetClassNameA / IsWindowVisible
+ * (repair-17 B window scan). com-probe.c precedent: explicit
+ * #pragma, no build.yml change -- the default cl.exe link would
+ * pull user32 in anyway, but the pragma names the dependency
+ * instead of relying on it. */
+#pragma comment(lib, "user32.lib")
 
 /* Watched modules, in the order they are expected to appear:
  * loader-time statics first (KERNEL32 sanity control, then the
@@ -120,6 +171,47 @@ static void Emit(const char *fmt, ...)
     }
 }
 
+/* Repair-17 B window scan: file-scope because EnumThreadWindows
+ * takes only one LPARAM and the callback runs inside the scan.
+ * g_winNow is set by the poll loop before each scan so the
+ * first-seen time is the scan time, not callback time. Class
+ * names are truncated to 63 chars (window class names are short;
+ * a hostile one must not overflow the record). g_winTotal counts
+ * distinct HWNDs ever enumerated, even past the class cap. */
+#define kMaxWinClasses 8
+static char g_winClasses[kMaxWinClasses][64];
+static int g_winCount = 0;
+static int g_winTotal = 0;
+static ULONGLONG g_winNow = 0;
+
+static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
+{
+    char cls[64];
+    int vis;
+    int i;
+    (void)lParam;
+    if (GetClassNameA(hwnd, cls, (int)sizeof(cls)) == 0) {
+        snprintf(cls, sizeof(cls), "(unnamed)");
+    }
+    vis = IsWindowVisible(hwnd) ? 1 : 0;
+    ++g_winTotal;
+    for (i = 0; i < g_winCount; ++i) {
+        if (strcmp(g_winClasses[i], cls) == 0) {
+            return TRUE;
+        }
+    }
+    if (g_winCount < kMaxWinClasses) {
+        strncpy(g_winClasses[g_winCount], cls,
+                sizeof(g_winClasses[0]) - 1);
+        g_winClasses[g_winCount][sizeof(g_winClasses[0]) - 1] = '\0';
+        ++g_winCount;
+        Emit("CTFWATCH-WINDOW %s hwnd=0x%p FIRST-SEEN +%llums %s",
+             cls, (void *)hwnd, (unsigned long long)g_winNow,
+             vis ? "VISIBLE" : "HIDDEN");
+    }
+    return TRUE;
+}
+
 int main(void)
 {
     char winDir[MAX_PATH];
@@ -137,6 +229,29 @@ int main(void)
     int snapshotErrs = 0;
     int stillAlive = 0;
     int launched = 0;
+    /* Repair-17 B exit-path state. lastThreadCount -1 = no thread
+     * snapshot ever succeeded; threadIds holds every TID ever
+     * seen (cap 32 -- ctfmon is a small process). lastMods is the
+     * module list from the last successful snapshot, rebuilt each
+     * poll, so the verdict can show what was loaded at death. */
+    int pollIdx = 0;
+    int mainThreadExited = 0;
+    ULONGLONG mainThreadExitMs = 0;
+    char mainThreadCodeStr[32];
+    int lastThreadCount = -1;
+    DWORD threadIds[32];
+    int threadIdCount = 0;
+    int childCount = 0;
+    DWORD childPids[8];
+    int extraCount = 0;
+    char extraNames[16][64];
+    char lastMods[1024];
+
+    memset(mainThreadCodeStr, 0, sizeof(mainThreadCodeStr));
+    memset(threadIds, 0, sizeof(threadIds));
+    memset(childPids, 0, sizeof(childPids));
+    memset(extraNames, 0, sizeof(extraNames));
+    memset(lastMods, 0, sizeof(lastMods));
 
     memset(seen, 0, sizeof(seen));
     memset(firstMs, 0, sizeof(firstMs));
@@ -221,7 +336,12 @@ int main(void)
     /* Poll loop: liveness first (a dead process has no modules to
      * enumerate), then one module snapshot per poll. 50ms is finer
      * than any plausible ctfmon lifetime (history: it dies within
-     * ~5s of start, usually much faster); the 30s cap bounds §19. */
+     * ~5s of start, usually much faster); the 30s cap bounds §19.
+     * Repair-17 B: the same tick also watches the main thread
+     * (every poll), the thread list (every 2nd poll, 100ms) and
+     * windows + children (every 4th poll, 200ms) -- the coarser
+     * scans cost a snapshot each, and 200ms is still 20x finer
+     * than the 4.2s window they have to cover. */
     for (;;) {
         ULONGLONG now = GetTickCount64();
         ULONGLONG elapsed = now - t0;
@@ -240,6 +360,102 @@ int main(void)
             }
             break;
         }
+        /* Main-thread liveness: the process handle is still
+         * unsignalled here, so a signalled main thread means the
+         * main thread returned while the process lived on. */
+        if (!mainThreadExited &&
+            WaitForSingleObject(pi.hThread, 0) == WAIT_OBJECT_0) {
+            mainThreadExited = 1;
+            mainThreadExitMs = GetTickCount64() - t0;
+            Emit("CTFWATCH-THREAD-EXIT MAIN +%llums -- main thread signalled while process still alive",
+                 (unsigned long long)mainThreadExitMs);
+        }
+        /* Thread timeline, every 2nd poll. A snapshot failure is
+         * a poll failure like a module-snapshot failure. */
+        if ((pollIdx % 2) == 0) {
+            HANDLE thSnap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            if (thSnap == INVALID_HANDLE_VALUE) {
+                ++snapshotErrs;
+            } else {
+                THREADENTRY32 te;
+                int count = 0;
+                te.dwSize = sizeof(te);
+                if (Thread32First(thSnap, &te)) {
+                    do {
+                        int k;
+                        if (te.th32OwnerProcessID == pi.dwProcessId) {
+                            ++count;
+                            for (k = 0; k < threadIdCount; ++k) {
+                                if (threadIds[k] == te.th32ThreadID) {
+                                    break;
+                                }
+                            }
+                            if (k == threadIdCount && threadIdCount < 32) {
+                                threadIds[threadIdCount++] = te.th32ThreadID;
+                            }
+                        }
+                    } while (Thread32Next(thSnap, &te));
+                }
+                CloseHandle(thSnap);
+                if (count != lastThreadCount) {
+                    if (lastThreadCount < 0) {
+                        Emit("CTFWATCH-THREADS %d FIRST-SEEN +%llums",
+                             count,
+                             (unsigned long long)(GetTickCount64() - t0));
+                    } else {
+                        Emit("CTFWATCH-THREADS %d +%llums (was %d)",
+                             count,
+                             (unsigned long long)(GetTickCount64() - t0),
+                             lastThreadCount);
+                    }
+                    lastThreadCount = count;
+                }
+            }
+        }
+        /* Windows + children, every 4th poll. */
+        if ((pollIdx % 4) == 0) {
+            int t;
+            g_winNow = GetTickCount64() - t0;
+            for (t = 0; t < threadIdCount; ++t) {
+                EnumThreadWindows(threadIds[t], EnumWndProc, 0);
+            }
+            {
+                HANDLE prSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+                if (prSnap == INVALID_HANDLE_VALUE) {
+                    ++snapshotErrs;
+                } else {
+                    PROCESSENTRY32 pe2;
+                    pe2.dwSize = sizeof(pe2);
+                    if (Process32First(prSnap, &pe2)) {
+                        do {
+                            if (pe2.th32ProcessID != pi.dwProcessId &&
+                                (pe2.th32ParentProcessID == pi.dwProcessId ||
+                                 _stricmp(pe2.szExeFile, "ChsIME.exe") == 0)) {
+                                int c;
+                                int known = 0;
+                                for (c = 0; c < childCount; ++c) {
+                                    if (childPids[c] == pe2.th32ProcessID) {
+                                        known = 1;
+                                        break;
+                                    }
+                                }
+                                if (!known && childCount < 8) {
+                                    ULONGLONG nowMs = GetTickCount64() - t0;
+                                    childPids[childCount] = pe2.th32ProcessID;
+                                    ++childCount;
+                                    Emit("CTFWATCH-CHILD %s pid=%lu ppid=%lu FIRST-SEEN +%llums",
+                                         pe2.szExeFile,
+                                         (unsigned long)pe2.th32ProcessID,
+                                         (unsigned long)pe2.th32ParentProcessID,
+                                         (unsigned long long)nowMs);
+                                }
+                            }
+                        } while (Process32Next(prSnap, &pe2));
+                    }
+                    CloseHandle(prSnap);
+                }
+            }
+        }
         modSnap = CreateToolhelp32Snapshot(
             TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pi.dwProcessId);
         if (modSnap == INVALID_HANDLE_VALUE) {
@@ -247,18 +463,68 @@ int main(void)
         } else {
             me.dwSize = sizeof(me);
             if (Module32First(modSnap, &me)) {
+                size_t mpos = 0;
+                int modsTrunc = 0;
                 do {
+                    int inWatch = 0;
                     for (i = 0; i < kWatchCount; ++i) {
                         if (!seen[i] &&
                             _stricmp(me.szModule, kWatch[i]) == 0) {
                             seen[i] = 1;
                             firstMs[i] = GetTickCount64() - t0;
                         }
+                        if (_stricmp(me.szModule, kWatch[i]) == 0) {
+                            inWatch = 1;
+                        }
+                    }
+                    /* Repair-17 B: a module outside the watch list
+                     * is a first-seen line of its own -- an in-proc
+                     * TIP DLL would show up here. */
+                    if (!inWatch) {
+                        int e;
+                        int known = 0;
+                        for (e = 0; e < extraCount; ++e) {
+                            if (_stricmp(extraNames[e], me.szModule) == 0) {
+                                known = 1;
+                                break;
+                            }
+                        }
+                        if (!known && extraCount < 16) {
+                            strncpy(extraNames[extraCount], me.szModule,
+                                    sizeof(extraNames[0]) - 1);
+                            extraNames[extraCount][sizeof(extraNames[0]) - 1] = '\0';
+                            ++extraCount;
+                            Emit("CTFWATCH-MODULE-EXTRA %s FIRST-SEEN +%llums",
+                                 me.szModule,
+                                 (unsigned long long)(GetTickCount64() - t0));
+                        }
+                    }
+                    /* Rebuild the last-seen module list for the
+                     * CTFWATCH-FINAL-MODULES verdict line. */
+                    {
+                        size_t len = strlen(me.szModule);
+                        if (mpos > 0 && mpos + 1 < sizeof(lastMods)) {
+                            lastMods[mpos++] = ',';
+                            lastMods[mpos] = '\0';
+                        }
+                        if (mpos + len < sizeof(lastMods)) {
+                            memcpy(lastMods + mpos, me.szModule, len);
+                            mpos += len;
+                            lastMods[mpos] = '\0';
+                        } else {
+                            modsTrunc = 1;
+                        }
                     }
                 } while (Module32Next(modSnap, &me));
+                if (modsTrunc && mpos + 4 < sizeof(lastMods)) {
+                    memcpy(lastMods + mpos, ",...", 4);
+                    mpos += 4;
+                    lastMods[mpos] = '\0';
+                }
             }
             CloseHandle(modSnap);
         }
+        ++pollIdx;
         Sleep(kPollMs);
     }
 
@@ -319,13 +585,42 @@ int main(void)
             Emit("CTFWATCH-ORDER (none)");
         }
     }
+    /* Repair-17 B: main-thread exit code, read while the handles
+     * are still open. STILL-ACTIVE here means the main thread was
+     * alive at the verdict (the STILL-ALIVE case, or a process
+     * that died from another thread / outside). ERR means the
+     * query itself failed. */
+    {
+        DWORD mtCode = 0;
+        if (GetExitCodeThread(pi.hThread, &mtCode)) {
+            if (mtCode == STILL_ACTIVE) {
+                snprintf(mainThreadCodeStr, sizeof(mainThreadCodeStr),
+                         "STILL-ACTIVE");
+            } else {
+                snprintf(mainThreadCodeStr, sizeof(mainThreadCodeStr),
+                         "%lu", (unsigned long)mtCode);
+            }
+        } else {
+            snprintf(mainThreadCodeStr, sizeof(mainThreadCodeStr), "ERR");
+        }
+    }
     if (stillAlive) {
-        Emit("CTFWATCH-EXIT STILL-ALIVE LIFETIME %llums -- left running (success case, not killed)",
-             (unsigned long long)(exitTick - t0));
+        Emit("CTFWATCH-EXIT STILL-ALIVE LIFETIME %llums MAIN-THREAD-CODE=%s THREADS-FINAL=%d WINDOWS=%d CHILDREN=%d -- left running (success case, not killed)",
+             (unsigned long long)(exitTick - t0), mainThreadCodeStr,
+             lastThreadCount, g_winCount, childCount);
     } else {
-        Emit("CTFWATCH-EXIT %lu LIFETIME %llums",
+        Emit("CTFWATCH-EXIT %lu LIFETIME %llums MAIN-THREAD-CODE=%s THREADS-FINAL=%d WINDOWS=%d CHILDREN=%d",
              (unsigned long)exitCode,
-             (unsigned long long)(exitTick - t0));
+             (unsigned long long)(exitTick - t0), mainThreadCodeStr,
+             lastThreadCount, g_winCount, childCount);
+    }
+    /* Repair-17 B: the module list from the last live tick -- a
+     * module loaded and then unloaded before exit still shows
+     * here, where first-seen alone would hide it. */
+    if (lastMods[0] != '\0') {
+        Emit("CTFWATCH-FINAL-MODULES %s", lastMods);
+    } else {
+        Emit("CTFWATCH-FINAL-MODULES (none)");
     }
     if (snapshotErrs > 0) {
         Emit("CTFWATCH-SNAPSHOT-ERR polls-failed=%d", snapshotErrs);
