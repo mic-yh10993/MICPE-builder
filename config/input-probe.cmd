@@ -1438,10 +1438,26 @@ if exist "%WinDir%\System32\dlg-watch.exe" echo dlg-watch.exe exit=%errorlevel% 
 if not exist "%WinDir%\System32\dlg-watch.exe" echo dlg-watch.exe: ABSENT -- native blank-dialog census not in image, dialog identity unproven >> "%LOG%"
 if exist "%DLGWATCH%" type "%DLGWATCH%" >> "%LOG%" 2>&1
 if not exist "%DLGWATCH%" echo dlg-watch.txt: MISSING -- native blank-dialog census produced no verdict file >> "%LOG%"
-if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" "%WinDir%\System32\wbem\wmic.exe" process where name='WINWORD.EXE' call terminate >> "%LOG%" 2>&1
+rem Repair-25: run 146 froze the probe here -- the screen sat
+rem identical for 8 minutes, desktop never appeared. wmic ...
+rem call terminate is the only unbounded step in the whole
+rem probe: WMI connect in this PE can hang indefinitely, and
+rem a hung wmic blocked the synchronous `call input-probe.cmd`
+rem in prep.cmd:183, so the shell never started and no gate
+rem ran. The terminate now runs in its own minimized window:
+rem the command is written to %WinDir%\Temp\wmic-term-word.cmd
+rem and started with `start /min`; start returns at once, so
+rem the probe never waits on WMI. The tasklist verify below
+rem still bounds the outcome -- Word gone after two detached
+rem attempts is WINWORD-GONE, still listed is a loud
+rem CLEANUP-FAIL, never a silent leftover, never a hang.
+set "WMICTERM=%WinDir%\Temp\wmic-term-word.cmd"
+if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" echo "%WinDir%\System32\wbem\wmic.exe" process where name='WINWORD.EXE' call terminate ^>^> "%LOG%" 2^>^&1 > "%WMICTERM%"
+if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" echo dlg-watch-word: WMIC-DETACHED -- first terminate started in its own window, probe does not wait on WMI connect >> "%LOG%"
+if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" start "wmic-term-word" /min "%WMICTERM%"
 if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" ping -n 6 127.0.0.1 >nul 2>&1
 tasklist | find /I "WINWORD.EXE" >nul && echo dlg-watch-word: WINWORD-STILL-LISTED -- WINWORD.EXE listed after first wmic terminate, retrying >> "%LOG%"
-tasklist | find /I "WINWORD.EXE" >nul && "%WinDir%\System32\wbem\wmic.exe" process where name='WINWORD.EXE' call terminate >> "%LOG%" 2>&1
+tasklist | find /I "WINWORD.EXE" >nul && start "wmic-term-word" /min "%WMICTERM%"
 tasklist | find /I "WINWORD.EXE" >nul && ping -n 6 127.0.0.1 >nul 2>&1
 tasklist | find /I "WINWORD.EXE" >nul && echo dlg-watch-word: CLEANUP-FAIL -- WINWORD.EXE still listed after second wmic terminate, leftover Word may cover office-stage frames >> "%LOG%"
 tasklist | find /I "WINWORD.EXE" >nul || echo dlg-watch-word: WINWORD-GONE -- no WINWORD.EXE listed, office stage starts clean >> "%LOG%"

@@ -6258,6 +6258,44 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
         self.assertIn("echo [BEGIN sndvol-watch]", src)
         self.assertIn("echo [BEGIN ldr-snaps-sndvol]", src)
 
+    def test_probe_section23_wmic_terminate_is_detached(self):
+        """Repair-25: run 146 froze the probe on the §23 wmic
+        terminate -- the only unbounded step in the probe (WMI
+        connect can hang; everything else is ping-bounded or
+        instant), and the freeze blocked prep.cmd's synchronous
+        call, so the shell never started and no gate ran. Both
+        terminate calls now run in their own minimized window
+        (start /min on a small .cmd file); the probe never waits
+        on WMI. The tasklist verify + retry + CLEANUP-FAIL/GONE
+        lines are untouched, and the terminate command text
+        itself is unchanged (still full-path wmic, still
+        `call terminate`)."""
+        src = self.probe
+        # The terminate command is written to a temp .cmd file
+        # (caret-escaped redirects become literal text in it)
+        # and started detached, twice (first attempt + retry).
+        self.assertIn(
+            'call terminate ^>^> "%LOG%" 2^>^&1 > "%WMICTERM%"', src)
+        self.assertIn(
+            'wmic.exe" process where name=\'WINWORD.EXE\' call terminate',
+            src)
+        self.assertEqual(
+            src.count('start "wmic-term-word" /min "%WMICTERM%"'), 2,
+            "first attempt + retry both start the detached terminate")
+        # No foreground (inline) wmic terminate survives: the
+        # probe must never block on WMI connect.
+        self.assertNotIn('call terminate >> "%LOG%" 2>&1', src)
+        # The temp file is written before the first start, and
+        # the detached launch is logged.
+        self.assertLess(src.index('> "%WMICTERM%"'),
+                        src.index('start "wmic-term-word"'))
+        self.assertIn("WMIC-DETACHED", src)
+        # The bounding verify is untouched: still-listed retries,
+        # still-listed after two attempts is a loud CLEANUP-FAIL.
+        self.assertIn("WINWORD-STILL-LISTED", src)
+        self.assertIn("CLEANUP-FAIL", src)
+        self.assertIn("WINWORD-GONE", src)
+
     def test_dlg_watch_source_is_census_only(self):
         """The instrument launches nothing, kills nothing and
         touches no window (no CreateProcess / TerminateProcess /
