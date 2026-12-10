@@ -1763,6 +1763,76 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             if not result["error"]:
                 result["error"] = "desktop candidate not reached before attempt timeout"
             log(f"attempt {name}: {result['error']}")
+            # Content-gates-repair-20 D: run 141 BIOS -- this is
+            # exactly why repair-17's tail capture "didn't work".
+            # The repair-17 tail lives AFTER this gate (in the
+            # `if not capture_probe_pages:` branch below), so it
+            # only ever runs when the desktop candidate fires. Run
+            # 141 BIOS never got there: the pager console covered
+            # the desktop for the whole 12-min boot window
+            # (frames 060/078 show taskbar + This PC + clock under
+            # the console), desktop_candidate() never fired twice
+            # in a row, and this early return fired -- the tail
+            # never ran AND the boot loop's own recorded pages
+            # were silently discarded, because the only
+            # probe-pages.txt write-out also sits after this gate.
+            # (Run 136's 1-page file is not a repair-17 failure:
+            # run 136 head b9defd3 predates the repair-17 merge
+            # 2c07572, so it ran the old boot-loop-only code.)
+            # Fix: on this path the BIOS-only leg runs the SAME
+            # bounded tail capture (probe_tail_deadline: 12-min
+            # budget, attempt_deadline minus the 20-min reserve --
+            # after a 12-min boot loop that leaves at most ~8 min,
+            # still inside the 40-min attempt cap), and the
+            # boot-loop + tail pages are written out here, so a
+            # BIOS attempt that never reaches the desktop still
+            # produces probe-pages.txt. Guards: only when the boot
+            # loop actually saw the pager (probe_seen -- a boot
+            # stuck before the shell has nothing to page through,
+            # and the tail would only burn time screenshotting
+            # boot text), only on the BIOS-only leg, and only
+            # while QEMU is still alive. A UEFI early return
+            # just writes out whatever the boot loop caught.
+            # Keep in step with the tail copy in the
+            # `if not capture_probe_pages:` branch below (budget,
+            # ~3s cadence, PROBE-END break, dedup recorder).
+            if not capture_probe_pages and probe_seen and proc.poll() is None:
+                tail_deadline = probe_tail_deadline(time.time(), attempt_deadline)
+                log(f"probe tail capture (no desktop candidate): bounded to "
+                    f"{max(0.0, tail_deadline - time.time()):.0f}s "
+                    f"(budget {PROBE_TAIL_BUDGET_SECONDS // 60} min, "
+                    f"interaction reserve "
+                    f"{PROBE_TAIL_INTERACTION_RESERVE_SECONDS // 60} min)")
+                tail_end_seen = False
+                tidx = 0
+                while time.time() < tail_deadline:
+                    tidx += 1
+                    tshot = qmp.screendump(attempt_dir / f"probe-tail-{tidx:02d}.png")
+                    if tshot:
+                        summary["screenshots"].append(f"{name}/probe-tail-{tidx:02d}.png")
+                        ttext = ocr_text(tshot, "eng")
+                        if ttext:
+                            record_probe_page(probe_pages, seen_probe_pages,
+                                              tshot.name, ttext)
+                            if "PROBE-END" in ttext:
+                                tail_end_seen = True
+                                break
+                    # Same ~3s poll as the long loop (sleep(2) +
+                    # ~1.3s screendump+OCR): under the 5s dwell, so
+                    # no page is skipped.
+                    time.sleep(2)
+                if tail_end_seen:
+                    log("probe tail capture: PROBE-END seen")
+                else:
+                    log(f"probe tail capture ended without PROBE-END "
+                        f"({len(probe_pages)} distinct pages recorded); "
+                        f"the pager may still be paging -- read later frames with that in mind")
+            if probe_pages and not summary.get("probe_pages_captured"):
+                (outdir / "probe-pages.txt").write_text(
+                    "\n\n".join(f"=== {p['file']} ===\n{p['text']}" for p in probe_pages))
+                log(f"probe pages OCRed: {len(probe_pages)} pages (boot loop + bounded tail capture, no desktop candidate)")
+                summary["probe_pages_captured"] = True
+            result["probe_pages"] = probe_pages
             return result
         # Repair-10: single-write -- the desktop candidate frame
         # already lives in the attempt dir (frame-XXX.png); no root
@@ -1849,6 +1919,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # truncates it instead of eating the interactions.
             # Pages captured here are written out by the block
             # below together with the boot-loop pages.
+            # Repair-20 D: the same bounded tail runs on the
+            # no-desktop-candidate early return above -- keep the
+            # two copies in step (budget, ~3s cadence, PROBE-END
+            # break, dedup recorder).
             tail_deadline = probe_tail_deadline(time.time(), attempt_deadline)
             log(f"probe tail capture: bounded to "
                 f"{max(0.0, tail_deadline - time.time()):.0f}s "
