@@ -580,6 +580,28 @@ def probe_ime_verdicts(attempt_dir):
         "ime_ctfmon_watch_children": [],
         "ime_ctfmon_watch_extra_modules": [],
         "ime_ctfmon_watch_final_modules": [],
+        # Repair-20 B: §19 WerFault lead. Run 141 (head a0873cb)
+        # has WerFault.exe pid=1660 ppid=2020 (the replayed
+        # ctfmon) first seen at +891ms, together with a second
+        # ctfmon.exe pid=1804 -- the shape of a crash being
+        # reported, not a clean self-exit. The watch now records
+        # WerFault's lifetime and reads the WER ReportQueue /
+        # ReportArchive for the fault module name. All diagnostic,
+        # never a pass/fail gate; None/False/[] mean "no such
+        # line parsed", ABSENT means the WER directory itself is
+        # missing in the PE, UNKNOWN means %ProgramData% could
+        # not be located at all.
+        "ime_ctfmon_werfault_present": False,
+        "ime_ctfmon_werfault_pid": None,
+        "ime_ctfmon_werfault_first_seen_ms": None,
+        "ime_ctfmon_werfault_last_seen_ms": None,
+        "ime_ctfmon_werfault_present_at_death": False,
+        "ime_ctfmon_wer_queue": None,
+        "ime_ctfmon_wer_archive": None,
+        "ime_ctfmon_wer_queue_entries": [],
+        "ime_ctfmon_wer_archive_entries": [],
+        "ime_ctfmon_wer_fault_lines": [],
+        "ime_ctfmon_wer_noreport_entries": [],
         "ime_probe_verdicts_present": False,
         "ime_probe_verdicts_source": "missing",
         "ime_probe_verdicts_reason": None,
@@ -705,6 +727,53 @@ def probe_ime_verdicts(attempt_dir):
                     if rest != "(none)":
                         verdicts["ime_ctfmon_watch_final_modules"] = [
                             m for m in rest.split(",") if m]
+                elif s.startswith("CTFWATCH-WERFAULT "):
+                    # Repair-20 B: WerFault lifetime. NOT-SEEN has
+                    # no pid= and leaves every field at default.
+                    m = re.search(
+                        r"CTFWATCH-WERFAULT pid=(\d+) FIRST-SEEN \+(\d+)ms "
+                        r"LAST-SEEN \+(\d+)ms PRESENT-AT-DEATH=(\d)", s)
+                    if m:
+                        verdicts["ime_ctfmon_werfault_present"] = True
+                        verdicts["ime_ctfmon_werfault_pid"] = int(m.group(1))
+                        verdicts["ime_ctfmon_werfault_first_seen_ms"] = int(m.group(2))
+                        verdicts["ime_ctfmon_werfault_last_seen_ms"] = int(m.group(3))
+                        verdicts["ime_ctfmon_werfault_present_at_death"] = m.group(4) == "1"
+                elif s.startswith("CTFWATCH-WER-QUEUE-ENTRY ") and len(parts) >= 2:
+                    name = parts[1]
+                    if name not in verdicts["ime_ctfmon_wer_queue_entries"]:
+                        verdicts["ime_ctfmon_wer_queue_entries"].append(name)
+                elif s.startswith("CTFWATCH-WER-ARCHIVE-ENTRY ") and len(parts) >= 2:
+                    name = parts[1]
+                    if name not in verdicts["ime_ctfmon_wer_archive_entries"]:
+                        verdicts["ime_ctfmon_wer_archive_entries"].append(name)
+                elif s.startswith("CTFWATCH-WER-QUEUE-FAULT "):
+                    verdicts["ime_ctfmon_wer_fault_lines"].append(
+                        "queue:" + s[len("CTFWATCH-WER-QUEUE-FAULT "):])
+                elif s.startswith("CTFWATCH-WER-ARCHIVE-FAULT "):
+                    verdicts["ime_ctfmon_wer_fault_lines"].append(
+                        "archive:" + s[len("CTFWATCH-WER-ARCHIVE-FAULT "):])
+                elif s.startswith("CTFWATCH-WER-QUEUE-NOREPORT ") and len(parts) >= 2:
+                    name = "queue:" + parts[1]
+                    if name not in verdicts["ime_ctfmon_wer_noreport_entries"]:
+                        verdicts["ime_ctfmon_wer_noreport_entries"].append(name)
+                elif s.startswith("CTFWATCH-WER-ARCHIVE-NOREPORT ") and len(parts) >= 2:
+                    name = "archive:" + parts[1]
+                    if name not in verdicts["ime_ctfmon_wer_noreport_entries"]:
+                        verdicts["ime_ctfmon_wer_noreport_entries"].append(name)
+                elif s.startswith("CTFWATCH-WER-QUEUE "):
+                    # Trailing space: ENTRY/FAULT/NOREPORT lines
+                    # have "-" after QUEUE, so they cannot match.
+                    m = re.search(r"CTFWATCH-WER-QUEUE (ABSENT|PRESENT|NOT-A-DIR|LIST-FAIL)", s)
+                    if m:
+                        verdicts["ime_ctfmon_wer_queue"] = m.group(1)
+                elif s.startswith("CTFWATCH-WER-ARCHIVE "):
+                    m = re.search(r"CTFWATCH-WER-ARCHIVE (ABSENT|PRESENT|NOT-A-DIR|LIST-FAIL)", s)
+                    if m:
+                        verdicts["ime_ctfmon_wer_archive"] = m.group(1)
+                elif s.startswith("CTFWATCH-WER-PROGRAMDATA-UNKNOWN"):
+                    verdicts["ime_ctfmon_wer_queue"] = "UNKNOWN"
+                    verdicts["ime_ctfmon_wer_archive"] = "UNKNOWN"
                 elif s.startswith("CTFWATCH-EXIT"):
                     m = re.search(r"CTFWATCH-EXIT (\S+) LIFETIME (\d+)ms", s)
                     if m:
@@ -733,7 +802,12 @@ def probe_ime_verdicts(attempt_dir):
             f"threads_final={verdicts['ime_ctfmon_watch_threads_final']} "
             f"windows={verdicts['ime_ctfmon_watch_windows']} "
             f"children={verdicts['ime_ctfmon_watch_children']} "
-            f"extra_modules={verdicts['ime_ctfmon_watch_extra_modules']}")
+            f"extra_modules={verdicts['ime_ctfmon_watch_extra_modules']} "
+            f"werfault_present={verdicts['ime_ctfmon_werfault_present']} "
+            f"werfault_pid={verdicts['ime_ctfmon_werfault_pid']} "
+            f"wer_queue={verdicts['ime_ctfmon_wer_queue']} "
+            f"wer_archive={verdicts['ime_ctfmon_wer_archive']} "
+            f"wer_fault_lines={verdicts['ime_ctfmon_wer_fault_lines']}")
     except Exception as exc:  # noqa: BLE001
         log(f"ime probe verdicts failed to parse: {exc!r}")
     # Repair-13 D: say WHERE the verdicts came from -- or why the
@@ -2757,6 +2831,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # exit-path lines survived -- window establishment
                 # / TIP spawn is the forensics this round is after.
                 log("ctfmon watch frame: exit-path lines (window/child) visible")
+            elif "CTFWATCH-WERFAULT" in watch_text or "CTFWATCH-WER-QUEUE" in watch_text:
+                # Repair-20 B: module/window/child lines OCR-missed
+                # but the WerFault lead survived -- WerFault lifetime
+                # / WER queue-archive is the forensics this round
+                # is after.
+                log("ctfmon watch frame: WerFault/WER lines visible")
             elif "CTFWATCH-SKIPPED-ALREADY-ALIVE" in watch_text:
                 log("ctfmon watch frame: replay skipped, prep ctfmon still alive")
             elif "CTFWATCH" in watch_text:

@@ -91,6 +91,59 @@
  *     The step record is a module/window/thread timeline, not a
  *     call trace.
  *
+ * Repair-20 B: run 141 (head a0873cb) moved the question again.
+ * The replay ran clean to the framework (every watched module
+ * FIRST-SEEN +110ms except dwmapi.dll NEVER, final module list
+ * complete) and died exit 255 at 4360ms -- but at +891ms TWO
+ * children of the replay appeared in the same 200ms child scan:
+ * a second ctfmon.exe pid=1804 and WerFault.exe pid=1660, both
+ * ppid=2020. A WerFault whose parent is the replayed ctfmon is
+ * the shape of a crash being reported, not of a clean self-exit:
+ * the faulting process is what launches WerFault. This round
+ * the watch therefore follows the WerFault lead, still from
+ * outside the process:
+ *   - WerFault lifetime: WerFault.exe is now watched under ANY
+ *     parent (same precedent as ChsIME.exe -- the faulting
+ *     process might be the second ctfmon, not the replay), with
+ *     first-seen / last-seen ticks and a PRESENT-AT-DEATH flag
+ *     from one final process snapshot after the replay dies
+ *     (CTFWATCH-WERFAULT; NOT-SEEN when no WerFault ever
+ *     appeared). First WerFault seen wins; further ones still
+ *     appear as CTFWATCH-CHILD lines.
+ *   - WER report queue/archive: after the replay dies the watch
+ *     lists %ProgramData%\Microsoft\Windows\WER\ReportQueue and
+ *     ReportArchive and, for each entry (cap 4 per directory),
+ *     reads Report.wer for Fault / Exception Code lines
+ *     (CTFWATCH-WER-QUEUE-FAULT / -ARCHIVE-FAULT). A missing
+ *     directory is a CTFWATCH-WER-QUEUE ABSENT line with the
+ *     GetLastError code -- WER never ran, or no queue exists in
+ *     this PE, is evidence, never a silent skip. Report.wer is
+ *     read as ANSI text (its known on-disk form); a NOFAULT line
+ *     means no Fault / Exception Code substring in the first
+ *     200 lines, not "no crash".
+ *   - NOT done (deliberate): reading WerFault's command line
+ *     out of its PEB. Its -p pid would only repeat the ppid the
+ *     CHILD line already prints, and it needs
+ *     NtQueryInformationProcess + PEB reads (winternl.h layout,
+ *     PROCESS_VM_READ, racing a short-lived WerFault) -- high
+ *     first-compile risk in CI for a datum that still would not
+ *     name the faulting module. Only the WER report names it.
+ *     Also not done: a module-unload diff -- the final module
+ *     list already proves nothing was permanently unloaded by
+ *     death (run 141: complete), and a failed snapshot poll
+ *     (run 141 had polls-failed=1) would print false GONE
+ *     lines. The fault window is already bracketed by the
+ *     +891ms WerFault first-seen and the final module list.
+ *   - The WER check uses only kernel32 file APIs
+ *     (GetEnvironmentVariableA / GetFileAttributesA /
+ *     FindFirstFileA / FindNextFileA / FindClose) and stdio
+ *     (fopen / fgets) -- no new library pragma: kernel32 is
+ *     default-linked, unlike the user32.lib pragma below.
+ *     Guard paths (SKIPPED / ABSENT / CREATEPROCESS-FAIL, goto
+ *     done) never reach the WER check: with no replay there is
+ *     no fault to attribute, and a stale queue from prep's
+ *     ctfmon would misattribute.
+ *
  * Guards:
  *   - If a ctfmon.exe is ALREADY listed when the watch starts (the
  *     prep.cmd instance survived), the watch prints
@@ -212,6 +265,103 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
     return TRUE;
 }
 
+/* Repair-20 B: one WER directory (ReportQueue or ReportArchive).
+ * tag is "QUEUE" or "ARCHIVE" (a string literal from the caller).
+ * Every outcome is a line -- a missing directory is evidence that
+ * WER never ran or has no queue here, never a silent skip. At
+ * most 4 entries are named per directory (the count line still
+ * carries the true total); each entry's Report.wer is scanned
+ * for Fault / Exception Code lines (cap 4 lines, first 200
+ * lines of the file, ANSI read). An entry whose Report.wer is
+ * missing or unreadable gets a NOREPORT line, never silence:
+ * "report not written yet" and "no report at all" must read
+ * apart. A Report.wer with no Fault substring gets NOFAULT. */
+static void EmitWerDir(const char *tag, const char *dirPath)
+{
+    DWORD attrs = GetFileAttributesA(dirPath);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        Emit("CTFWATCH-WER-%s ABSENT err=%lu", tag,
+             (unsigned long)GetLastError());
+        return;
+    }
+    if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        Emit("CTFWATCH-WER-%s NOT-A-DIR", tag);
+        return;
+    }
+    {
+        char search[MAX_PATH];
+        WIN32_FIND_DATAA fd;
+        HANDLE h;
+        int total = 0;
+        char names[4][MAX_PATH];
+        int nameCount = 0;
+        int n;
+        snprintf(search, sizeof(search), "%s\\*", dirPath);
+        h = FindFirstFileA(search, &fd);
+        if (h == INVALID_HANDLE_VALUE) {
+            Emit("CTFWATCH-WER-%s LIST-FAIL err=%lu", tag,
+                 (unsigned long)GetLastError());
+            return;
+        }
+        do {
+            if (strcmp(fd.cFileName, ".") == 0 ||
+                strcmp(fd.cFileName, "..") == 0) {
+                continue;
+            }
+            ++total;
+            if (nameCount < 4) {
+                strncpy(names[nameCount], fd.cFileName,
+                        sizeof(names[0]) - 1);
+                names[nameCount][sizeof(names[0]) - 1] = '\0';
+                ++nameCount;
+            }
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+        Emit("CTFWATCH-WER-%s PRESENT ENTRIES=%d", tag, total);
+        for (n = 0; n < nameCount; ++n) {
+            char werPath[MAX_PATH];
+            DWORD wattrs;
+            Emit("CTFWATCH-WER-%s-ENTRY %s", tag, names[n]);
+            snprintf(werPath, sizeof(werPath), "%s\\%s\\Report.wer",
+                     dirPath, names[n]);
+            wattrs = GetFileAttributesA(werPath);
+            if (wattrs == INVALID_FILE_ATTRIBUTES) {
+                Emit("CTFWATCH-WER-%s-NOREPORT %s", tag, names[n]);
+            } else {
+                FILE *f = fopen(werPath, "r");
+                if (f == NULL) {
+                    Emit("CTFWATCH-WER-%s-NOREPORT %s", tag, names[n]);
+                } else {
+                    int faultLines = 0;
+                    int scanned = 0;
+                    char line[512];
+                    while (faultLines < 4 && scanned < 200 &&
+                           fgets(line, sizeof(line), f) != NULL) {
+                        size_t ll;
+                        ++scanned;
+                        ll = strlen(line);
+                        while (ll > 0 &&
+                               (line[ll - 1] == '\n' ||
+                                line[ll - 1] == '\r')) {
+                            line[--ll] = '\0';
+                        }
+                        if (strstr(line, "Fault") != NULL ||
+                            strstr(line, "Exception Code") != NULL) {
+                            ++faultLines;
+                            Emit("CTFWATCH-WER-%s-FAULT %s %.200s",
+                                 tag, names[n], line);
+                        }
+                    }
+                    fclose(f);
+                    if (faultLines == 0) {
+                        Emit("CTFWATCH-WER-%s-NOFAULT %s", tag, names[n]);
+                    }
+                }
+            }
+        }
+    }
+}
+
 int main(void)
 {
     char winDir[MAX_PATH];
@@ -246,7 +396,15 @@ int main(void)
     int extraCount = 0;
     char extraNames[16][64];
     char lastMods[1024];
+    /* Repair-20 B: WerFault forensics. werPid 0 = none seen yet;
+     * first WerFault seen wins (further ones still appear as
+     * CTFWATCH-CHILD lines). werLastMs is refreshed on every
+     * child scan that still lists the pid. */
+    DWORD werPid = 0;
+    ULONGLONG werFirstMs = 0;
+    ULONGLONG werLastMs = 0;
 
+    memset(winDir, 0, sizeof(winDir));
     memset(mainThreadCodeStr, 0, sizeof(mainThreadCodeStr));
     memset(threadIds, 0, sizeof(threadIds));
     memset(childPids, 0, sizeof(childPids));
@@ -428,9 +586,17 @@ int main(void)
                     pe2.dwSize = sizeof(pe2);
                     if (Process32First(prSnap, &pe2)) {
                         do {
+                            /* Repair-20 B: refresh the WerFault
+                             * last-seen tick whenever this scan
+                             * still lists it, new or already known. */
+                            if (werPid != 0 &&
+                                pe2.th32ProcessID == werPid) {
+                                werLastMs = GetTickCount64() - t0;
+                            }
                             if (pe2.th32ProcessID != pi.dwProcessId &&
                                 (pe2.th32ParentProcessID == pi.dwProcessId ||
-                                 _stricmp(pe2.szExeFile, "ChsIME.exe") == 0)) {
+                                 _stricmp(pe2.szExeFile, "ChsIME.exe") == 0 ||
+                                 _stricmp(pe2.szExeFile, "WerFault.exe") == 0)) {
                                 int c;
                                 int known = 0;
                                 for (c = 0; c < childCount; ++c) {
@@ -443,6 +609,14 @@ int main(void)
                                     ULONGLONG nowMs = GetTickCount64() - t0;
                                     childPids[childCount] = pe2.th32ProcessID;
                                     ++childCount;
+                                    /* Repair-20 B: first WerFault
+                                     * seen wins. */
+                                    if (werPid == 0 &&
+                                        _stricmp(pe2.szExeFile, "WerFault.exe") == 0) {
+                                        werPid = pe2.th32ProcessID;
+                                        werFirstMs = nowMs;
+                                        werLastMs = nowMs;
+                                    }
                                     Emit("CTFWATCH-CHILD %s pid=%lu ppid=%lu FIRST-SEEN +%llums",
                                          pe2.szExeFile,
                                          (unsigned long)pe2.th32ProcessID,
@@ -624,6 +798,67 @@ int main(void)
     }
     if (snapshotErrs > 0) {
         Emit("CTFWATCH-SNAPSHOT-ERR polls-failed=%d", snapshotErrs);
+    }
+    /* Repair-20 B: WerFault lifetime + WER report queue/archive.
+     * Runs after the replay dies (or hits the cap), so a WerFault
+     * seen at +891ms has had the rest of the lifetime to write
+     * its report. A still-present WerFault means the report may
+     * be incomplete -- read PRESENT-AT-DEATH together with the
+     * QUEUE/ARCHIVE lines, never alone. */
+    if (werPid != 0) {
+        int werPresentAtDeath = 0;
+        HANDLE prSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (prSnap == INVALID_HANDLE_VALUE) {
+            Emit("CTFWATCH-WERFAULT-CHECK-FAIL err=%lu -- final presence snapshot failed, PRESENT-AT-DEATH unknown",
+                 (unsigned long)GetLastError());
+        } else {
+            PROCESSENTRY32 pe3;
+            pe3.dwSize = sizeof(pe3);
+            if (Process32First(prSnap, &pe3)) {
+                do {
+                    if (pe3.th32ProcessID == werPid) {
+                        werPresentAtDeath = 1;
+                        break;
+                    }
+                } while (Process32Next(prSnap, &pe3));
+            }
+            CloseHandle(prSnap);
+        }
+        Emit("CTFWATCH-WERFAULT pid=%lu FIRST-SEEN +%llums LAST-SEEN +%llums PRESENT-AT-DEATH=%d",
+             (unsigned long)werPid,
+             (unsigned long long)werFirstMs,
+             (unsigned long long)werLastMs, werPresentAtDeath);
+    } else {
+        Emit("CTFWATCH-WERFAULT NOT-SEEN");
+    }
+    {
+        char progData[MAX_PATH];
+        DWORD envLen = GetEnvironmentVariableA("ProgramData", progData,
+                                               MAX_PATH);
+        if (envLen == 0 || envLen >= (DWORD)MAX_PATH) {
+            /* %ProgramData% unset or too long for the buffer: fall
+             * back to the system-drive ProgramData (winDir is
+             * memset to zero above, so winDir[0] is a safe test
+             * even when GetWindowsDirectoryA failed). */
+            if (winDir[0] != '\0') {
+                snprintf(progData, sizeof(progData), "%c:\\ProgramData",
+                         winDir[0]);
+            } else {
+                progData[0] = '\0';
+            }
+        }
+        if (progData[0] == '\0') {
+            Emit("CTFWATCH-WER-PROGRAMDATA-UNKNOWN -- cannot locate %%ProgramData%%, WER queue/archive untestable");
+        } else {
+            char queuePath[MAX_PATH];
+            char archPath[MAX_PATH];
+            snprintf(queuePath, sizeof(queuePath),
+                     "%s\\Microsoft\\Windows\\WER\\ReportQueue", progData);
+            snprintf(archPath, sizeof(archPath),
+                     "%s\\Microsoft\\Windows\\WER\\ReportArchive", progData);
+            EmitWerDir("QUEUE", queuePath);
+            EmitWerDir("ARCHIVE", archPath);
+        }
     }
     if (!seen[0]) {
         Emit("CTFWATCH-ENUM-FAIL KERNEL32.dll never seen -- module enumeration broken, all NEVER lines on this run are void");

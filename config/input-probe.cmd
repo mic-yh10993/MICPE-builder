@@ -1091,6 +1091,30 @@ rem the watch stays an outside observer (no injection, no debugger),
 rem so a step it cannot see is reported as unlocated, never guessed.
 rem No wiring change: the new lines flow through the same stdout +
 rem verdict-file type-back as the module lines.
+rem Repair-20 B: run 141 (head a0873cb) has the replay dying exit 255
+rem at 4360ms with the framework loaded -- but at +891ms TWO children
+rem of the replay appeared in the same 200ms child scan: a second
+rem ctfmon.exe pid=1804 and WerFault.exe pid=1660, both ppid=2020. A
+rem WerFault whose parent is the replayed ctfmon is the shape of a
+rem crash being reported, not of a clean self-exit. The watch now
+rem follows that lead: WerFault.exe is watched under ANY parent
+rem (same precedent as ChsIME.exe -- the faulting process might be
+rem the second ctfmon, not the replay), with first-seen / last-seen
+rem ticks and a PRESENT-AT-DEATH flag (CTFWATCH-WERFAULT; NOT-SEEN
+rem when no WerFault ever appeared), and after the replay dies it
+rem lists %ProgramData%\Microsoft\Windows\WER\ReportQueue and
+rem ReportArchive and reads each entry's Report.wer for Fault /
+rem Exception Code lines (CTFWATCH-WER-QUEUE-FAULT /
+rem CTFWATCH-WER-ARCHIVE-FAULT). A missing directory is a
+rem CTFWATCH-WER-QUEUE ABSENT line with the error code -- WER never
+rem ran, or no queue exists in this PE, is evidence, never a silent
+rem skip. Deliberately NOT done: reading WerFault's command line
+rem out of its PEB (its -p pid would only repeat the ppid the CHILD
+rem line already prints, for NtQueryInformationProcess + PEB-read
+rem risk in CI's first compile); and no module-unload diff (the
+rem final module list already proves nothing was permanently
+rem unloaded by death). No wiring change: the new lines flow
+rem through the same stdout + verdict-file type-back.
 rem The replay costs at most 30s (the watch's own cap) and only when
 rem prep's ctfmon is dead; a live ctfmon skips it in ~1s.
 set "CTFWATCH=%WinDir%\Temp\ctfmon-watch.txt"
