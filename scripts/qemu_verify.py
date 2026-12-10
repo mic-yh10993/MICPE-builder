@@ -1115,6 +1115,41 @@ def merge_attempt_flags(summary, result):
 ATTEMPT_BUDGET_SECONDS = 40 * 60
 
 
+# Content-gates-repair-17 D (BIOS probe tail capture): the BIOS-only
+# leg still skips the long probe loop (repair-13 C, see the
+# `if not capture_probe_pages:` branch in run_attempt), but it runs
+# a BOUNDED tail capture instead. Why it is needed: run 136 BIOS
+# probe-pages.txt holds ONE page and no ctfmon-watch (§19) evidence
+# -- the boot loop alone can never reach §19. It ends at the 2nd
+# desktop-candidate frame, when the pager is only at ~page 16/98
+# (run 132 BIOS frame-016), while §19 pages at ~95/98, ~7 min of
+# paging later. The budget below is sized from that arithmetic:
+# 98 pages x 5s dwell is ~8.2 min of paging from page 1 (~7 min
+# from page ~16), so a 12-min budget covers the whole tail even
+# with screendump+OCR overhead per shot, and PROBE-END still ends
+# it early. The interaction reserve is the guard that keeps
+# repair-13 C's budget reason intact: the tail never runs past
+# attempt_deadline minus 20 min (the interaction suite costs
+# ~15-25 min, run 125), so a slow boot truncates the tail instead
+# of eating the interactions. The 40-min attempt cap itself is
+# NOT raised, and the split-job structure is untouched.
+PROBE_TAIL_BUDGET_SECONDS = 12 * 60
+PROBE_TAIL_INTERACTION_RESERVE_SECONDS = 20 * 60
+
+
+def probe_tail_deadline(now, attempt_deadline,
+                        budget_s=PROBE_TAIL_BUDGET_SECONDS,
+                        reserve_s=PROBE_TAIL_INTERACTION_RESERVE_SECONDS):
+    """Deadline for the BIOS-only probe tail capture.
+
+    min(now + budget, attempt_deadline - reserve): the tail gets at
+    most the budget, and never eats the interaction reserve. A
+    slow boot can push the result to (or before) `now`, in which
+    case the tail loop body never runs and only the boot-loop pages
+    are written out. Pure function, unit-tested directly."""
+    return min(now + budget_s, attempt_deadline - reserve_s)
+
+
 class _AttemptTimeout(Exception):
     """Raised at a stage entry when the per-attempt hard cap is hit.
 
@@ -1658,15 +1693,67 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # page capture is skipped.
             log("probe page capture skipped (firmware-only run); "
                 "the UEFI job captures the probe pages")
+            # Content-gates-repair-17 D: the long loop stays skipped,
+            # but the boot loop alone can never reach §19 -- it ends
+            # at the 2nd desktop-candidate frame, when the pager is
+            # only at ~page 16/98, while ctfmon-watch (§19) pages at
+            # ~95/98, ~7 min of paging later. The boot loop's yield
+            # is capped at ONE distinct page on top of that: once
+            # the first PROBE frame is seen the poll drops to ~2s,
+            # so the 2nd candidate lands inside the same 5s pager
+            # dwell and the dedup drops it -- exactly the 1 line
+            # run 136 BIOS probe-pages.txt got. So this leg runs a
+            # BOUNDED tail capture instead: the same ~3s poll /
+            # dedup recorder as the long loop, capped by
+            # probe_tail_deadline() (12-min budget, never past
+            # attempt_deadline minus the 20-min interaction
+            # reserve). PROBE-END still ends it early; a slow boot
+            # truncates it instead of eating the interactions.
+            # Pages captured here are written out by the block
+            # below together with the boot-loop pages.
+            tail_deadline = probe_tail_deadline(time.time(), attempt_deadline)
+            log(f"probe tail capture: bounded to "
+                f"{max(0.0, tail_deadline - time.time()):.0f}s "
+                f"(budget {PROBE_TAIL_BUDGET_SECONDS // 60} min, "
+                f"interaction reserve "
+                f"{PROBE_TAIL_INTERACTION_RESERVE_SECONDS // 60} min)")
+            tail_end_seen = False
+            tidx = 0
+            while time.time() < tail_deadline:
+                tidx += 1
+                tshot = qmp.screendump(attempt_dir / f"probe-tail-{tidx:02d}.png")
+                if tshot:
+                    # Repair-10: single-write -- OCR the attempt
+                    # frame directly, no root copy.
+                    summary["screenshots"].append(f"{name}/probe-tail-{tidx:02d}.png")
+                    ttext = ocr_text(tshot, "eng")
+                    if ttext:
+                        record_probe_page(probe_pages, seen_probe_pages,
+                                          tshot.name, ttext)
+                        if "PROBE-END" in ttext:
+                            tail_end_seen = True
+                            break
+                # Same ~3s poll as the long loop (sleep(2) +
+                # ~1.3s screendump+OCR): under the 5s dwell, so
+                # no page is skipped.
+                time.sleep(2)
+            if tail_end_seen:
+                log("probe tail capture: PROBE-END seen")
+            else:
+                log(f"probe tail capture ended without PROBE-END "
+                    f"({len(probe_pages)} distinct pages recorded); "
+                    f"the pager may still be paging -- read later frames with that in mind")
             # Repair-14 E: the long loop is still skipped, but the
             # boot loop above may already have captured the first
             # pager pages for free -- write those out instead of
             # dropping them (a BIOS-only job previously produced
-            # zero probe pages at all).
+            # zero probe pages at all). Repair-17 D: the tail
+            # capture above appends to the same list, so this
+            # writes boot-loop + tail pages together.
             if probe_pages and not summary.get("probe_pages_captured"):
                 (outdir / "probe-pages.txt").write_text(
                     "\n\n".join(f"=== {p['file']} ===\n{p['text']}" for p in probe_pages))
-                log(f"probe pages OCRed: {len(probe_pages)} pages (boot loop only)")
+                log(f"probe pages OCRed: {len(probe_pages)} pages (boot loop + bounded tail capture)")
                 summary["probe_pages_captured"] = True
         elif not summary.get("probe_pages_captured"):
             try:

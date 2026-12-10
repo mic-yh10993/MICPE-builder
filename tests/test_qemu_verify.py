@@ -2579,7 +2579,8 @@ class TestRepair12ValidatorTime(unittest.TestCase):
                         # post-settle loop's own log line (ending
                         # pages") -- the BIOS branch added a second
                         # "probe pages OCRed" line BEFORE this one
-                        # ("... pages (boot loop only)"), and the bare
+                        # ("... pages (boot loop + bounded tail
+                        # capture)", repair-17 D), and the bare
                         # string would slice empty.
                         self.src.index('probe pages OCRed: {len(probe_pages)} pages")')]
         self.assertIn("time.sleep(2)", loop)
@@ -4430,8 +4431,9 @@ class TestRepair14ProbeCapture(unittest.TestCase):
                         # End anchor is the post-settle loop's own log
                         # line (ending pages"): the BIOS branch added
                         # a second "probe pages OCRed" line BEFORE
-                        # this one ("... pages (boot loop only)"), and
-                        # the bare string would slice empty.
+                        # this one ("... pages (boot loop + bounded
+                        # tail capture)", repair-17 D), and the bare
+                        # string would slice empty.
                         self.src.index('probe pages OCRed: {len(probe_pages)} pages")')]
         self.assertIn("record_probe_page(", loop)
         self.assertNotIn("probe_pages.append(", loop)
@@ -4441,8 +4443,10 @@ class TestRepair14ProbeCapture(unittest.TestCase):
         """The BIOS-only job still skips the long probe loop, but
         the boot loop's free early pages are written out instead of
         dropped (a BIOS-only job previously produced zero probe
-        pages at all)."""
-        self.assertIn("probe pages OCRed: {len(probe_pages)} pages (boot loop only)", self.src)
+        pages at all). Repair-17 D: the bounded tail capture
+        appends to the same list, so the write now covers
+        boot-loop + tail pages together."""
+        self.assertIn("probe pages OCRed: {len(probe_pages)} pages (boot loop + bounded tail capture)", self.src)
         self.assertIn('if probe_pages and not summary.get("probe_pages_captured"):',
                       self.src)
 
@@ -4962,6 +4966,136 @@ class TestRepair17CAudioSndvolWatch(unittest.TestCase):
         self.assertEqual(
             len(re.findall(r"static int ProcessPresent", self.c)), 1)
         self.assertNotIn("AudiodgPresent(&pid)", self.c)
+class TestRepair17ValidatorBiosProbeTail(unittest.TestCase):
+    """Content-gates-repair-17 (validator worker-D): BIOS probe
+    pages almost empty.
+
+    Run 136 BIOS probe-pages.txt holds ONE PROBE-PAGE line and no
+    ctfmon-watch (§19) evidence -- a validator gap, not a product
+    conclusion. Root cause, pinned here instead of re-diagnosed
+    every round:
+
+    1. The BIOS-only leg skips the long probe loop (repair-13 C:
+       `capture_probe = ns.firmware != "bios"`), so its
+       probe-pages.txt comes ONLY from the boot loop.
+    2. The boot loop ends at the 2nd desktop-candidate frame, when
+       the pager is only at ~page 16/98 (run 132 BIOS frame-016,
+       the first desktop candidate, already shows PROBE-PAGE
+       16/98). §19 pages at ~95/98, ~7 min of paging later -- the
+       boot loop is over long before the pager gets there.
+    3. The boot loop's yield is capped at ONE distinct page on top
+       of that: once the first PROBE frame is seen the poll drops
+       to ~2s, so the 2nd candidate lands inside the same 5s pager
+       dwell and the dedup drops it -- exactly the 1 line run 136
+       got. (The guest wait-for-shell does not save it: the shell
+       process starts ~80s before the desktop paints, so pages
+       1-16 are paged before any host frame can show the console.)
+
+    The fix keeps the long-loop skip (repair-13 C's budget reason
+    still holds: a BIOS leg must not spend ~9 min paging before
+    interactions) and adds a BOUNDED tail capture in the BIOS
+    branch: same ~3s poll / dedup recorder as the long loop, but
+    capped at a 12-min budget and never past attempt_deadline
+    minus a 20-min interaction reserve, so a slow boot truncates
+    the tail instead of eating the interactions. The 40-min
+    attempt cap is NOT raised and the split-job structure is
+    untouched. PROBE-END still ends the tail early."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_boot_loop_yields_one_distinct_page_in_same_dwell(self):
+        """The run-136 mechanism, reproduced on the recorder: the
+        boot loop's two desktop-candidate frames both show page
+        16/98 (the 2nd lands ~2-3s after the 1st, inside the 5s
+        dwell) -- the dedup records exactly ONE page. Had the 2nd
+        frame shown page 17, two pages would be recorded, so the
+        1-line file is the same-dwell case, not a lost OCR."""
+        pages, seen = [], set()
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "frame-016.png", "=== PROBE-PAGE 16/98 ===\ntext"))
+        self.assertFalse(qemu_verify.record_probe_page(
+            pages, seen, "frame-017.png", "=== PROBE-PAGE 16/98 ===\ntext"))
+        self.assertEqual(len(pages), 1)
+        pages2, seen2 = [], set()
+        qemu_verify.record_probe_page(
+            pages2, seen2, "frame-016.png", "=== PROBE-PAGE 16/98 ===\ntext")
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages2, seen2, "frame-017.png", "=== PROBE-PAGE 17/98 ===\ntext"))
+        self.assertEqual(len(pages2), 2)
+
+    def test_tail_deadline_normal_boot(self):
+        """Fast boot (desktop ~7.5 min in, run 131): the tail gets
+        its full 12-min budget -- attempt_deadline minus the 20-min
+        reserve is further away, so the budget binds."""
+        now = 1000.0
+        attempt_deadline = now + 40 * 60 - 7.5 * 60
+        self.assertEqual(
+            qemu_verify.probe_tail_deadline(now, attempt_deadline),
+            now + 12 * 60)
+
+    def test_tail_deadline_slow_boot_truncates(self):
+        """Slow boot (only 25 min left before the cap): the tail is
+        cut to attempt_deadline minus the 20-min reserve (5 min),
+        not the 12-min budget -- the interactions keep their
+        reserve instead of the tail eating it."""
+        now = 1000.0
+        attempt_deadline = now + 25 * 60
+        self.assertEqual(
+            qemu_verify.probe_tail_deadline(now, attempt_deadline),
+            now + 5 * 60)
+
+    def test_tail_deadline_no_time_left(self):
+        """Very slow boot (10 min left, less than the reserve):
+        the deadline is already behind `now`, so the tail loop
+        body never runs and only the boot-loop pages are written
+        out -- the attempt still proceeds to interactions."""
+        now = 1000.0
+        attempt_deadline = now + 10 * 60
+        self.assertLess(
+            qemu_verify.probe_tail_deadline(now, attempt_deadline), now)
+
+    def test_tail_budget_and_reserve_fit_inside_attempt_cap(self):
+        """12-min tail + 20-min interaction reserve = 32 min, under
+        the unchanged 40-min attempt cap: the two bounds cannot
+        combine to exceed the cap, and neither constant raises it."""
+        self.assertEqual(qemu_verify.PROBE_TAIL_BUDGET_SECONDS, 12 * 60)
+        self.assertEqual(qemu_verify.PROBE_TAIL_INTERACTION_RESERVE_SECONDS,
+                         20 * 60)
+        self.assertEqual(qemu_verify.ATTEMPT_BUDGET_SECONDS, 40 * 60)
+        self.assertLess(qemu_verify.PROBE_TAIL_BUDGET_SECONDS
+                        + qemu_verify.PROBE_TAIL_INTERACTION_RESERVE_SECONDS,
+                        qemu_verify.ATTEMPT_BUDGET_SECONDS)
+
+    def test_bios_branch_runs_bounded_tail_capture(self):
+        """Source-level wiring of the BIOS branch: the long-loop
+        skip string is still there (repair-13 C not reverted), the
+        tail loop polls at the long loop's ~3s cadence, records
+        through the same deduping recorder, breaks on PROBE-END,
+        and is bounded by probe_tail_deadline() -- not by the
+        25-min long-loop deadline and not unbounded."""
+        self.assertIn("probe page capture skipped (firmware-only run)",
+                      self.src)
+        branch = self.src[self.src.index("if not capture_probe_pages:"):
+                          self.src.index('elif not summary.get("probe_pages_captured"):')]
+        self.assertIn("tail_deadline = probe_tail_deadline(time.time(), attempt_deadline)",
+                      branch)
+        self.assertIn("probe-tail-", branch)
+        self.assertIn("record_probe_page(probe_pages, seen_probe_pages,",
+                      branch)
+        self.assertIn('if "PROBE-END" in ttext:', branch)
+        self.assertIn("time.sleep(2)", branch)
+        self.assertIn("probe tail capture: PROBE-END seen", branch)
+        self.assertNotIn("probe_deadline = min", branch)
+        self.assertNotIn("25 * 60", branch)
+
+    def test_tail_capture_logs_truncation_instead_of_silence(self):
+        """A tail that ends without PROBE-END says so in the log
+        with the distinct-page count -- a truncated capture must
+        not look like a complete one to the coordinator."""
+        self.assertIn("probe tail capture ended without PROBE-END",
+                      self.src)
 
 
 if __name__ == "__main__":
