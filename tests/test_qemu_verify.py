@@ -3674,6 +3674,236 @@ class TestRepair17BIMEWatch(unittest.TestCase):
         self.assertIn("exit-path lines (window/child) visible", self.src)
 
 
+class TestRepair20BIMEWerFault(unittest.TestCase):
+    """Content-gates-repair-20 (worker-B): follow the run-141
+    WerFault lead.
+
+    Run 141 (head a0873cb): the §19 replay dies exit 255 at
+    4360ms with the framework loaded, but at +891ms TWO children
+    of the replay appear in the same 200ms child scan: a second
+    ctfmon.exe pid=1804 and WerFault.exe pid=1660, both ppid=2020.
+    A WerFault whose parent is the replayed ctfmon is the shape
+    of a crash being reported, not a clean self-exit. This round
+    the watch tracks WerFault's lifetime (first-seen / last-seen
+    / PRESENT-AT-DEATH, NOT-SEEN when none ever appeared) and,
+    after the replay dies, lists the WER ReportQueue and
+    ReportArchive and reads each entry's Report.wer for Fault /
+    Exception Code lines -- the lines that name the faulting
+    module. A missing WER directory is an ABSENT line with the
+    error code, never a silent skip. The verifier parses the new
+    lines into ime_ctfmon_werfault_* / ime_ctfmon_wer_*
+    verdicts (diagnostic evidence, never a pass/fail gate).
+    Deliberately NOT done: reading WerFault's command line out
+    of its PEB (its -p pid would only repeat the ppid the CHILD
+    line already prints, for NtQueryInformationProcess +
+    PEB-read risk in CI's first compile), and no module-unload
+    diff (the final module list already proves nothing was
+    permanently unloaded by death). No DWM switch, no wow64
+    files, no SysWOW64 gdiplus/comdlg32 touched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.watch = (REPO / "tools" / "ctfmon-watch" / "ctfmon-watch.c").read_text()
+
+    def test_watch_source_werfault_forensics(self):
+        """The watch tracks WerFault.exe under any parent (same
+        precedent as ChsIME.exe) with first/last-seen ticks and a
+        PRESENT-AT-DEATH flag, and lists the WER ReportQueue /
+        ReportArchive with Report.wer Fault-line reads -- all with
+        kernel32 file APIs only, so the single user32.lib pragma
+        stays the only one. The rejected PEB command-line route
+        (NtQueryInformationProcess / ReadProcessMemory /
+        PROCESS_VM_READ / winternl.h) must not be in the code: the
+        header comment names it in prose, so the check runs on
+        the code after the header comment, not the whole file.
+        Repair-13 C2051 lesson still holds."""
+        for token in ("WerFault.exe", "CTFWATCH-WERFAULT",
+                      # The WER lines are emitted via EmitWerDir
+                      # with a "QUEUE"/"ARCHIVE" tag argument, so
+                      # the source holds the "CTFWATCH-WER-%s"
+                      # format plus the two tag literals -- the
+                      # literal line shapes are proven by the
+                      # parser test's synthetic serial below.
+                      "CTFWATCH-WER-%s", '"QUEUE"', '"ARCHIVE"',
+                      "Report.wer", "ReportQueue", "ReportArchive",
+                      "FindFirstFileA", "FindNextFileA", "FindClose",
+                      "GetEnvironmentVariableA", "GetFileAttributesA",
+                      "PRESENT-AT-DEATH", "NOT-SEEN",
+                      "PROGRAMDATA-UNKNOWN", "Fault"):
+            self.assertIn(token, self.watch)
+        # Exactly one lib pragma (user32.lib) in the code: the WER
+        # check uses kernel32 file APIs only, no new library. The
+        # header comment mentions "#pragma comment(lib)" in prose,
+        # so the count runs on the code after the header comment.
+        code = self.watch[self.watch.index("*/") + 2:]
+        self.assertEqual(code.count("#pragma comment(lib"), 1)
+        self.assertIn('#pragma comment(lib, "user32.lib")', code)
+        self.assertNotIn("switch", code)
+        self.assertNotIn("HRESULT_FROM_WIN32", code)
+        for token in ("NtQueryInformationProcess", "ReadProcessMemory",
+                      "PROCESS_VM_READ", "winternl.h"):
+            self.assertNotIn(token, code)
+
+    def test_probe_section_19_documents_werfault_forensics(self):
+        """§19's comment names the run-141 WerFault lead (second
+        ctfmon pid=1804 + WerFault pid=1660, both ppid=2020, at
+        +891ms; replay exit 255 at 4360ms), the WER queue/archive
+        read with its ABSENT-is-evidence rule, and the rejected
+        PEB route. Wiring is unchanged (same exe, same
+        type-back)."""
+        start = self.probe.index("[END com-probe]")
+        end = self.probe.index("[END input-probe]", start)
+        sec = self.probe[start:end]
+        for token in ("Repair-20 B", "CTFWATCH-WERFAULT",
+                      "CTFWATCH-WER-QUEUE", "CTFWATCH-WER-ARCHIVE-FAULT",
+                      "ReportQueue", "ReportArchive", "WerFault",
+                      "pid=1660", "pid=1804", "+891ms", "4360ms",
+                      "NOT-SEEN"):
+            self.assertIn(token, sec)
+
+    def _synthetic_watch_serial_141(self, wer="found"):
+        """Run-141-shaped watch block: replay pid=2020 dies exit
+        255 at 4360ms with the framework loaded; at +891ms a
+        second ctfmon.exe pid=1804 and (except in "notseen")
+        WerFault.exe pid=1660 appear as children of the replay.
+        wer selects the WER lines: "found" (report queued with a
+        fault-module line, archive absent), "notseen" (no WerFault
+        at all, both WER dirs absent), "none" (old-watch shape --
+        WerFault visible only as a CHILD line, no WER lines)."""
+        lines = [
+            "[BEGIN input-probe] 2026-12-10 07:00:00",
+            "[BEGIN ctfmon-watch]",
+            "CTFWATCH-CREATEPROCESS-OK pid=2020",
+            "CTFWATCH-MODULE KERNEL32.dll FIRST-SEEN +110ms",
+            "CTFWATCH-MODULE msctf.dll FIRST-SEEN +110ms",
+            "CTFWATCH-MODULE dwmapi.dll NEVER",
+            "CTFWATCH-THREADS 1 FIRST-SEEN +47ms",
+            "CTFWATCH-THREADS 9 +422ms (was 5)",
+            "CTFWATCH-WINDOW CicLoaderWndClass hwnd=0x0000000000010084 FIRST-SEEN +422ms HIDDEN",
+            "CTFWATCH-CHILD ChsIME.exe pid=1744 ppid=726 FIRST-SEEN +47ms",
+            "CTFWATCH-CHILD ctfmon.exe pid=1804 ppid=2020 FIRST-SEEN +891ms",
+        ]
+        if wer in ("found", "none"):
+            lines.append(
+                "CTFWATCH-CHILD WerFault.exe pid=1660 ppid=2020 FIRST-SEEN +891ms")
+        lines += [
+            "CTFWATCH-ORDER KERNEL32.dll,msctf.dll",
+            "CTFWATCH-EXIT 255 LIFETIME 4360ms MAIN-THREAD-CODE=255 THREADS-FINAL=9 WINDOWS=1 CHILDREN=3",
+            "CTFWATCH-FINAL-MODULES KERNEL32.dll,msctf.dll,InputService.dll",
+        ]
+        if wer == "found":
+            lines += [
+                "CTFWATCH-WERFAULT pid=1660 FIRST-SEEN +891ms LAST-SEEN +1100ms PRESENT-AT-DEATH=0",
+                "CTFWATCH-WER-QUEUE PRESENT ENTRIES=1",
+                "CTFWATCH-WER-QUEUE-ENTRY AppCrash_ctfmon.exe_abc123",
+                "CTFWATCH-WER-QUEUE-FAULT AppCrash_ctfmon.exe_abc123 Fault Module Name=msctf.dll",
+                "CTFWATCH-WER-ARCHIVE ABSENT err=2",
+            ]
+        elif wer == "notseen":
+            lines += [
+                "CTFWATCH-WERFAULT NOT-SEEN",
+                "CTFWATCH-WER-QUEUE ABSENT err=2",
+                "CTFWATCH-WER-ARCHIVE ABSENT err=2",
+            ]
+        lines += ["[END ctfmon-watch]",
+                  "[END input-probe] 2026-12-10 07:01:00"]
+        return "\n".join(lines) + "\n"
+
+    def test_verifier_parses_werfault_block(self):
+        """probe_ime_verdicts parses the §19 WerFault lines: the
+        WerFault pid + first/last-seen + present-at-death, the
+        queue/archive states, the queue entry name, and the
+        Report.wer fault line (kept with its queue: provenance).
+        Old keys still parse alongside (exit 255, lifetime
+        4360ms, the three children). A watch block does NOT set
+        ime_probe_verdicts_present -- that stays a §16/§17
+        statement."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(
+                self._synthetic_watch_serial_141("found"))
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertTrue(v["ime_ctfmon_watch_present"])
+        self.assertFalse(v["ime_probe_verdicts_present"])
+        self.assertEqual(v["ime_ctfmon_watch_exit_code"], "255")
+        self.assertEqual(v["ime_ctfmon_watch_lifetime_ms"], 4360)
+        self.assertEqual(v["ime_ctfmon_watch_threads_final"], 9)
+        self.assertEqual(v["ime_ctfmon_watch_windows"], ["CicLoaderWndClass"])
+        self.assertEqual(v["ime_ctfmon_watch_children"],
+                         ["ChsIME.exe", "ctfmon.exe", "WerFault.exe"])
+        self.assertTrue(v["ime_ctfmon_werfault_present"])
+        self.assertEqual(v["ime_ctfmon_werfault_pid"], 1660)
+        self.assertEqual(v["ime_ctfmon_werfault_first_seen_ms"], 891)
+        self.assertEqual(v["ime_ctfmon_werfault_last_seen_ms"], 1100)
+        self.assertFalse(v["ime_ctfmon_werfault_present_at_death"])
+        self.assertEqual(v["ime_ctfmon_wer_queue"], "PRESENT")
+        self.assertEqual(v["ime_ctfmon_wer_archive"], "ABSENT")
+        self.assertEqual(v["ime_ctfmon_wer_queue_entries"],
+                         ["AppCrash_ctfmon.exe_abc123"])
+        self.assertEqual(v["ime_ctfmon_wer_archive_entries"], [])
+        self.assertEqual(v["ime_ctfmon_wer_fault_lines"],
+                         ["queue:AppCrash_ctfmon.exe_abc123 Fault Module Name=msctf.dll"])
+        self.assertEqual(v["ime_ctfmon_wer_noreport_entries"], [])
+
+    def test_verifier_werfault_not_seen(self):
+        """No WerFault at all: present=False with every WerFault
+        field at default, both WER dirs ABSENT (error 2 = not
+        found, i.e. WER never ran here) -- ABSENT is a verdict,
+        not a missing parse."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(
+                self._synthetic_watch_serial_141("notseen"))
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertFalse(v["ime_ctfmon_werfault_present"])
+        self.assertIsNone(v["ime_ctfmon_werfault_pid"])
+        self.assertIsNone(v["ime_ctfmon_werfault_first_seen_ms"])
+        self.assertIsNone(v["ime_ctfmon_werfault_last_seen_ms"])
+        self.assertFalse(v["ime_ctfmon_werfault_present_at_death"])
+        self.assertEqual(v["ime_ctfmon_wer_queue"], "ABSENT")
+        self.assertEqual(v["ime_ctfmon_wer_archive"], "ABSENT")
+        self.assertEqual(v["ime_ctfmon_wer_queue_entries"], [])
+        self.assertEqual(v["ime_ctfmon_wer_archive_entries"], [])
+        self.assertEqual(v["ime_ctfmon_wer_fault_lines"], [])
+        self.assertEqual(v["ime_ctfmon_wer_noreport_entries"], [])
+
+    def test_verifier_wer_fields_default_without_lines(self):
+        """Old-watch shape (WerFault visible only as a CHILD
+        line, no WER lines at all): every new key at its default
+        -- queue/archive None means "no such line parsed", never
+        a pass or a failure -- and probe_ime_verdicts never
+        raises."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(
+                self._synthetic_watch_serial_141("none"))
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertFalse(v["ime_ctfmon_werfault_present"])
+        self.assertIsNone(v["ime_ctfmon_werfault_pid"])
+        self.assertIsNone(v["ime_ctfmon_werfault_first_seen_ms"])
+        self.assertIsNone(v["ime_ctfmon_werfault_last_seen_ms"])
+        self.assertFalse(v["ime_ctfmon_werfault_present_at_death"])
+        self.assertIsNone(v["ime_ctfmon_wer_queue"])
+        self.assertIsNone(v["ime_ctfmon_wer_archive"])
+        self.assertEqual(v["ime_ctfmon_wer_queue_entries"], [])
+        self.assertEqual(v["ime_ctfmon_wer_archive_entries"], [])
+        self.assertEqual(v["ime_ctfmon_wer_fault_lines"], [])
+        self.assertEqual(v["ime_ctfmon_wer_noreport_entries"], [])
+        self.assertEqual(v["ime_ctfmon_watch_exit_code"], "255")
+        self.assertIn("WerFault.exe", v["ime_ctfmon_watch_children"])
+
+    def test_verifier_watch_frame_ocr_notes_werfault(self):
+        """The verifier's watch-frame OCR has a branch for the
+        WerFault/WER lines: module/window/child lines OCR-missed
+        but WerFault lines visible is logged as its own case, not
+        as unreadable."""
+        self.assertIn('"CTFWATCH-WERFAULT" in watch_text', self.src)
+        self.assertIn('"CTFWATCH-WER-QUEUE" in watch_text', self.src)
+        self.assertIn("ctfmon watch frame: WerFault/WER lines visible", self.src)
+
+
 class TestRepair14WordH1GdiplusShim(unittest.TestCase):
     """Content-gates-repair-14 (worker-a, H1): oart.dll gdiplus.dll
     forwarder shim for the Word/Excel 0xc0000135. Run 134 falsified
