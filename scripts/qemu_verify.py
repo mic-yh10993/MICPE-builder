@@ -675,6 +675,30 @@ def probe_ime_verdicts(attempt_dir):
         "ime_ctfmon_wer_encodings": {},
         "ime_ctfmon_wer_fault_modules": [],
         "ime_ctfmon_wer_nofault_entries": [],
+        # Repair-23 B: §19 debugger replay (ctfmon-dbg.exe).
+        # Report.wer is dead as a fault-module source (run 144:
+        # two queue entries, both UTF-16LE, both NOFAULT after a
+        # correct-encoding read) and a WerFault module snapshot
+        # cannot name the faulting module, so the fault module is
+        # taken straight from the exception event under
+        # DEBUG_PROCESS: code + fault address + module, per pid.
+        # All diagnostic, never a pass/fail gate; None/False/[]
+        # mean "no such line parsed". ime_ctfmon_dbg_exceptions
+        # holds one string per CTFDBG-EXCEPTION line (full line
+        # minus the prefix); ime_ctfmon_dbg_exception_modules is
+        # the deduped module list from those lines ("(none)" and
+        # "SNAPSHOT-FAIL" are not modules and are excluded).
+        # ime_ctfmon_dbg_no_exception is True only when the tool
+        # printed CTFDBG-NO-EXCEPTION: the replay exited with no
+        # non-breakpoint exception, i.e. a self-exit, not a fault.
+        "ime_ctfmon_dbg_present": False,
+        "ime_ctfmon_dbg_status": None,
+        "ime_ctfmon_dbg_exit_code": None,
+        "ime_ctfmon_dbg_lifetime_ms": None,
+        "ime_ctfmon_dbg_exceptions": [],
+        "ime_ctfmon_dbg_exception_modules": [],
+        "ime_ctfmon_dbg_no_exception": False,
+        "ime_ctfmon_dbg_loaded_count": None,
         "ime_probe_verdicts_present": False,
         "ime_probe_verdicts_source": "missing",
         "ime_probe_verdicts_reason": None,
@@ -899,6 +923,71 @@ def probe_ime_verdicts(attempt_dir):
                     m = re.search(r"CTFWATCH-THREADS (-?\d+)", s)
                     if m and verdicts["ime_ctfmon_watch_threads_final"] is None:
                         verdicts["ime_ctfmon_watch_threads_final"] = int(m.group(1))
+        # Repair-23 B: §19 debugger replay (ctfmon-dbg.exe). The
+        # block is [BEGIN ctfmon-dbg]...[END ctfmon-dbg] in the
+        # serial log (stdout + verdict-file type-back, same channel
+        # as the watch block). Lines are parsed only when the block
+        # is present; absence reads as present=False with the fields
+        # at their defaults, never as a pass or a failure -- and a
+        # dbg block does NOT set ime_probe_verdicts_present, which
+        # stays a §16/§17 statement. The EXIT line's hex code is
+        # kept as printed ("0x000000FF"); STILL-ALIVE / UNKNOWN
+        # read exit None, like the watch block.
+        block19dbg = _verdict_block(lines, "[BEGIN ctfmon-dbg]",
+                                    "[END ctfmon-dbg]")
+        if block19dbg is not None:
+            verdicts["ime_ctfmon_dbg_present"] = True
+            for ln in block19dbg:
+                s = ln.strip()
+                parts = s.split()
+                if s.startswith("CTFDBG-STATUS "):
+                    m = re.search(r"CTFDBG-STATUS (OK|TIMEOUT|LAUNCH-FAILED|ERROR)", s)
+                    if m:
+                        verdicts["ime_ctfmon_dbg_status"] = m.group(1)
+                elif s.startswith("CTFDBG-EXCEPTION "):
+                    # One string per exception, full line minus
+                    # the prefix; the module is the field after
+                    # "module=" (a DLL name, "(none)", or
+                    # "SNAPSHOT-FAIL" -- the last two are not
+                    # modules and stay out of the module list).
+                    verdicts["ime_ctfmon_dbg_exceptions"].append(
+                        s[len("CTFDBG-EXCEPTION "):])
+                    m = re.search(r" module=(\S+) offset=", s)
+                    if m:
+                        mod = m.group(1)
+                        if mod not in ("(none)", "SNAPSHOT-FAIL"):
+                            if mod not in verdicts["ime_ctfmon_dbg_exception_modules"]:
+                                verdicts["ime_ctfmon_dbg_exception_modules"].append(mod)
+                elif s.startswith("CTFDBG-NO-EXCEPTION"):
+                    verdicts["ime_ctfmon_dbg_no_exception"] = True
+                elif s.startswith("CTFDBG-LOADED-COUNT "):
+                    m = re.search(r"CTFDBG-LOADED-COUNT (\d+)", s)
+                    if m:
+                        verdicts["ime_ctfmon_dbg_loaded_count"] = int(m.group(1))
+                elif s.startswith("CTFDBG-EXIT "):
+                    # Trailing space: CTFDBG-EXIT-PROCESS lines
+                    # have "-" after EXIT, so they cannot match.
+                    # The code and the lifetime are searched
+                    # separately: the line carries a name token
+                    # between them ("CTFDBG-EXIT 0x... <NAME>
+                    # LIFETIME <n>ms").
+                    m = re.search(
+                        r"CTFDBG-EXIT (0x[0-9A-Fa-f]+|STILL-ALIVE|UNKNOWN)", s)
+                    if m:
+                        code = m.group(1)
+                        verdicts["ime_ctfmon_dbg_exit_code"] = (
+                            None if code in ("STILL-ALIVE", "UNKNOWN") else code)
+                    m = re.search(r"LIFETIME (\d+)ms", s)
+                    if m:
+                        verdicts["ime_ctfmon_dbg_lifetime_ms"] = int(m.group(1))
+        log(f"ctfmon dbg verdicts: present={verdicts['ime_ctfmon_dbg_present']} "
+            f"status={verdicts['ime_ctfmon_dbg_status']} "
+            f"exit={verdicts['ime_ctfmon_dbg_exit_code']} "
+            f"lifetime_ms={verdicts['ime_ctfmon_dbg_lifetime_ms']} "
+            f"exceptions={verdicts['ime_ctfmon_dbg_exceptions']} "
+            f"exception_modules={verdicts['ime_ctfmon_dbg_exception_modules']} "
+            f"no_exception={verdicts['ime_ctfmon_dbg_no_exception']} "
+            f"loaded_count={verdicts['ime_ctfmon_dbg_loaded_count']}")
         log(f"ime probe verdicts: tip={verdicts['ime_tip_activation']} "
             f"tip_vbs={verdicts['ime_tip_vbs']} "
             f"loaded_union={verdicts['ime_ctfmon_loaded_union']} "

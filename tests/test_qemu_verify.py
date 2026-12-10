@@ -6671,5 +6671,232 @@ class TestRepair21ValidatorDCharmapBiosDblclick(unittest.TestCase):
             block)
 
 
+class TestRepair23BIMEFaultModuleDebugger(unittest.TestCase):
+    """Content-gates-repair-23 (worker-B): ctfmon fault module by
+    debugger attach.
+
+    Run 144 (head 6857bbf): ctfmon still dies EXIT 255 (UEFI
+    4140ms, BIOS 6563ms) with the full CTF framework loaded, and no
+    fault module named. Report.wer is dead as a source -- two queue
+    entries, both UTF-16LE, both NOFAULT after a full
+    correct-encoding read -- so there is nothing left to read in
+    them. The WerFault module snapshot (route (a)) was rejected on
+    substance: WerFault's own modules (faultrep.dll and friends)
+    never include the faulting module, and WerFault sometimes lives
+    only ~600ms, so a snapshot would often miss it entirely. The
+    route taken is (b) debugger attach: tools/ctfmon-dbg/
+    ctfmon-dbg.c launches ctfmon under DEBUG_PROCESS, records every
+    exception event (code + fault address + first/second chance)
+    and resolves the fault address to a module by a ToolHelp32
+    snapshot taken while the debugger has the process frozen.
+    DEBUG_PROCESS (not DEBUG_ONLY_THIS_PROCESS): run 144 has a
+    second ctfmon.exe pid=504 ppid=1084 at +937ms next to WerFault
+    pid=892, so the faulting process may be the child, not the
+    replay. Zero non-breakpoint exceptions + exit 255 under the
+    debugger (CTFDBG-NO-EXCEPTION) is itself the verdict: a
+    self-exit, not a fault. The watch replay still runs first in
+    §19 and stays the WerFault/WER source -- WER does not run for
+    processes under a debugger. No product file is touched: this
+    round is a new probe instrument + wiring + diagnostic verdict
+    keys only.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dbg = (REPO / "tools" / "ctfmon-dbg" / "ctfmon-dbg.c").read_text()
+        cls.workflow = (REPO / ".github" / "workflows" / "build.yml").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_dbg_source_is_debugger_attach(self):
+        """The tool launches ctfmon under DEBUG_PROCESS (children
+        followed, pid on every event), consumes each pid's startup
+        breakpoint without counting it, records every other
+        exception with code + fault address + first/second chance
+        (dwFirstChance), resolves the address to a module by a
+        ToolHelp32 snapshot (modBaseAddr/modBaseSize), continues
+        every exception NOT_HANDLED, and emits the decisive
+        negative CTFDBG-NO-EXCEPTION. No switch/case on computed
+        values (repair-13 C2051 lesson), no extra library pragma
+        (kernel32 only), and only no-suffix ToolHelp32 names --
+        the suffixed forms do not exist, and the wrong spelling
+        of the debug-string event constant must not appear
+        anywhere in the file."""
+        c = self.dbg
+        self.assertIn("DEBUG_PROCESS", c)
+        self.assertNotIn("DEBUG_ONLY_THIS_PROCESS", c)
+        self.assertIn("EXCEPTION_DEBUG_EVENT", c)
+        self.assertIn("dwFirstChance", c)
+        self.assertIn("ExceptionAddress", c)
+        self.assertIn("MODULEENTRY32", c)
+        self.assertIn("modBaseAddr", c)
+        self.assertIn("modBaseSize", c)
+        self.assertIn("Module32First", c)
+        self.assertIn("Module32Next", c)
+        self.assertIn("PROCESSENTRY32", c)
+        self.assertIn("WaitForDebugEvent", c)
+        self.assertIn("ContinueDebugEvent", c)
+        self.assertIn("DBG_EXCEPTION_NOT_HANDLED", c)
+        self.assertIn("DebugActiveProcessStop", c)
+        self.assertIn("CTFDBG-EXCEPTION", c)
+        self.assertIn("CTFDBG-MODULES", c)
+        self.assertIn("CTFDBG-NO-EXCEPTION", c)
+        self.assertIn("CTFDBG-SKIPPED-ALREADY-ALIVE", c)
+        self.assertIsNone(re.search(r"\bswitch\s*\(", c),
+                          "no switch statement on computed values (repair-13 C2051)")
+        self.assertNotIn("#pragma comment", c)
+        self.assertNotIn("MODULEENTRY32A", c)
+        self.assertNotIn("PROCESSENTRY32A", c)
+        self.assertNotIn("OUTPUT_DEBUG_STRING_DEBUG_EVENT", c)
+
+    def test_dbg_header_names_rejected_werfault_snapshot(self):
+        """The header records why route (a) was rejected, so a
+        later round does not re-spend a CI run on it: WerFault's
+        own modules never include the faulting module, and its
+        ~600ms lifetime is a sampling hole."""
+        self.assertIn("faultrep.dll", self.dbg)
+        self.assertIn("never\n * include the faulting module", self.dbg)
+        self.assertIn("600ms", self.dbg)
+        self.assertIn("WER does not run for the debugged", self.dbg)
+
+    def test_build_yml_compiles_ctfmon_dbg(self):
+        """CI compiles tools/ctfmon-dbg/ctfmon-dbg.c with cl.exe
+        (x64, hard fail -- a compile failure stops the build,
+        never a silent ABSENT §19)."""
+        self.assertIn("Compile ctfmon-dbg", self.workflow)
+        self.assertIn("tools\\\\ctfmon-dbg\\\\ctfmon-dbg.c", self.workflow)
+        self.assertIn("tools\\\\ctfmon-dbg\\\\ctfmon-dbg.exe", self.workflow)
+        self.assertIn("ctfmon-dbg did not compile", self.workflow)
+
+    def test_build_ps1_stages_ctfmon_dbg(self):
+        """Build-MICPE.ps1 stages ctfmon-dbg.exe into System32
+        (throw when missing) and asserts it in the image file
+        list, next to the ctfmon-watch entries."""
+        self.assertIn("ctfmon-dbg.exe missing", self.build_src)
+        self.assertIn("'\\Windows\\System32\\ctfmon-dbg.exe'",
+                      self.build_src)
+
+    def test_probe_wires_ctfmon_dbg_in_section_19(self):
+        """§19 runs ctfmon-dbg.exe after the watch replay, with
+        the same guard/type-back shapes (tasklist guard, ABSENT
+        line, verdict-file type-back, MISSING line), and the watch
+        wiring is untouched."""
+        start = self.probe.index("--- 19 ctfmon watch replay")
+        end = self.probe.index("--- 20 loader-snaps", start)
+        sec = self.probe[start:end]
+        self.assertIn("Repair-23 B", sec)
+        self.assertIn("[BEGIN ctfmon-dbg]", sec)
+        self.assertIn("[END ctfmon-dbg]", sec)
+        self.assertIn('set "CTFDBG=%WinDir%\\Temp\\ctfmon-dbg.txt"', sec)
+        self.assertIn('"%WinDir%\\System32\\ctfmon-dbg.exe"', sec)
+        self.assertIn('type "%CTFDBG%"', sec)
+        self.assertIn("ctfmon-dbg.exe: ABSENT", sec)
+        self.assertIn("ctfmon-dbg.txt: MISSING", sec)
+        self.assertIn('"%WinDir%\\System32\\ctfmon-watch.exe"', sec)
+        self.assertIn('type "%CTFWATCH%"', sec)
+
+    def _synthetic_dbg_serial(self, exception=True):
+        """A run-144-shaped dbg block: replay pid=1084, one
+        ACCESS_VIOLATION first chance at +3100ms in msctf.dll,
+        the same fault delivered second chance, exit 0xFF at
+        4140ms. exception=False instead emits the decisive
+        negative: no exception, exit 255."""
+        if exception:
+            return (
+                "[BEGIN input-probe] 2026-12-10 07:00:00\n"
+                "[BEGIN ctfmon-dbg]\n"
+                "CTFDBG-CREATEPROCESS-OK pid=1084\n"
+                "CTFDBG-PROCESS pid=1084\n"
+                "CTFDBG-LOAD KERNEL32.dll pid=1084 base=0x00007FF800000000\n"
+                "CTFDBG-LOAD msctf.dll pid=1084 base=0x00007FF800100000\n"
+                "CTFDBG-EXCEPTION pid=1084 tid=2100 code=0xC0000005 ACCESS_VIOLATION addr=0x00007FF800101234 chance=1ST module=msctf.dll offset=0x1234 +3100ms\n"
+                "CTFDBG-MODULES pid=1084 KERNEL32.dll,MsCtfMonitor.dll,msutb.dll,USER32.dll,msctf.dll\n"
+                "CTFDBG-EXCEPTION pid=1084 tid=2100 code=0xC0000005 ACCESS_VIOLATION addr=0x00007FF800101234 chance=2ND module=msctf.dll offset=0x1234 +3105ms\n"
+                "CTFDBG-MODULES pid=1084 KERNEL32.dll,MsCtfMonitor.dll,msutb.dll,USER32.dll,msctf.dll\n"
+                "CTFDBG-EXIT-PROCESS pid=1084 code=0xC0000005\n"
+                "CTFDBG-STATUS OK\n"
+                "CTFDBG-EXIT 0xC0000005 ACCESS_VIOLATION LIFETIME 4140ms\n"
+                "CTFDBG-EXCEPTIONS 2\n"
+                "CTFDBG-LOADED-COUNT 24\n"
+                "[END ctfmon-dbg]\n"
+                "[END input-probe] 2026-12-10 07:01:00\n"
+            )
+        return (
+            "[BEGIN input-probe] 2026-12-10 07:00:00\n"
+            "[BEGIN ctfmon-dbg]\n"
+            "CTFDBG-CREATEPROCESS-OK pid=1084\n"
+            "CTFDBG-PROCESS pid=1084\n"
+            "CTFDBG-LOAD msctf.dll pid=1084 base=0x00007FF800100000\n"
+            "CTFDBG-EXIT-PROCESS pid=1084 code=0x000000FF\n"
+            "CTFDBG-STATUS OK\n"
+            "CTFDBG-EXIT 0x000000FF EXIT-255 LIFETIME 4140ms\n"
+            "CTFDBG-EXCEPTIONS 0\n"
+            "CTFDBG-LOADED-COUNT 24\n"
+            "CTFDBG-NO-EXCEPTION -- replay exited with no non-breakpoint exception under the debugger: death was a self-exit, not a fault\n"
+            "[END ctfmon-dbg]\n"
+            "[END input-probe] 2026-12-10 07:01:00\n"
+        )
+
+    def test_verifier_parses_ctfmon_dbg_exception(self):
+        """probe_ime_verdicts parses the §19 dbg block: status OK
+        + hex exit code + lifetime + both exception lines (1ST and
+        2ND, same fault) + the fault module msctf.dll deduped +
+        loaded count. The CTFDBG-EXIT-PROCESS line must not be
+        mistaken for the CTFDBG-EXIT verdict line. A dbg block
+        does NOT set ime_probe_verdicts_present."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(
+                self._synthetic_dbg_serial(exception=True))
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertTrue(v["ime_ctfmon_dbg_present"])
+        self.assertFalse(v["ime_probe_verdicts_present"])
+        self.assertEqual(v["ime_ctfmon_dbg_status"], "OK")
+        self.assertEqual(v["ime_ctfmon_dbg_exit_code"], "0xC0000005")
+        self.assertEqual(v["ime_ctfmon_dbg_lifetime_ms"], 4140)
+        self.assertEqual(len(v["ime_ctfmon_dbg_exceptions"]), 2)
+        self.assertIn("chance=1ST", v["ime_ctfmon_dbg_exceptions"][0])
+        self.assertIn("chance=2ND", v["ime_ctfmon_dbg_exceptions"][1])
+        self.assertEqual(v["ime_ctfmon_dbg_exception_modules"], ["msctf.dll"])
+        self.assertFalse(v["ime_ctfmon_dbg_no_exception"])
+        self.assertEqual(v["ime_ctfmon_dbg_loaded_count"], 24)
+
+    def test_verifier_parses_ctfmon_dbg_no_exception(self):
+        """The decisive negative parses: NO-EXCEPTION + exit
+        0x000000FF + zero exceptions + no_exception True."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(
+                self._synthetic_dbg_serial(exception=False))
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertTrue(v["ime_ctfmon_dbg_present"])
+        self.assertEqual(v["ime_ctfmon_dbg_status"], "OK")
+        self.assertEqual(v["ime_ctfmon_dbg_exit_code"], "0x000000FF")
+        self.assertEqual(v["ime_ctfmon_dbg_lifetime_ms"], 4140)
+        self.assertEqual(v["ime_ctfmon_dbg_exceptions"], [])
+        self.assertEqual(v["ime_ctfmon_dbg_exception_modules"], [])
+        self.assertTrue(v["ime_ctfmon_dbg_no_exception"])
+        self.assertEqual(v["ime_ctfmon_dbg_loaded_count"], 24)
+
+    def test_verifier_dbg_fields_default_without_block(self):
+        """No dbg block: present=False and every dbg field at its
+        default -- never a pass, never a failure, and
+        probe_ime_verdicts never raises."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(
+                "[BEGIN input-probe]\n[END input-probe]\n")
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertFalse(v["ime_ctfmon_dbg_present"])
+        self.assertIsNone(v["ime_ctfmon_dbg_status"])
+        self.assertIsNone(v["ime_ctfmon_dbg_exit_code"])
+        self.assertIsNone(v["ime_ctfmon_dbg_lifetime_ms"])
+        self.assertEqual(v["ime_ctfmon_dbg_exceptions"], [])
+        self.assertEqual(v["ime_ctfmon_dbg_exception_modules"], [])
+        self.assertFalse(v["ime_ctfmon_dbg_no_exception"])
+        self.assertIsNone(v["ime_ctfmon_dbg_loaded_count"])
+
+
 if __name__ == "__main__":
     unittest.main()
