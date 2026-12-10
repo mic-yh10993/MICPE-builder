@@ -724,14 +724,16 @@ try {
     if (-not $lsnr -or $lsnr -notcontains 'TextInputManagementService') { throw 'Svchost readback failed: LocalSystemNetworkRestricted does not list TextInputManagementService' }
     # content-gates-repair-17 A: loader-snaps IFEO readback. The
     # Edit-MICPEHives.ps1 SOFTWARE edit writes IFEO GlobalFlag=2
-    # (FLG_SHOW_LDR_SNAPS) for WINWORD.EXE and EXCEL.EXE; the loader
+    # (FLG_SHOW_LDR_SNAPS) for WINWORD.EXE and EXCEL.EXE -- plus
+    # SNDVOL.EXE since content-gates-repair-20 C (run 141 sndvol
+    # loader trace, input-probe.cmd section 22); the loader
     # only emits its DbgPrint trace when that value is in the hive
     # at process creation. A flag that never landed would make
     # ldr-snaps.exe report zero debug strings with no other
     # symptom, so this fails the build instead of shipping an
-    # image whose section 20 can only prove nothing. Both keys
-    # must exist with GlobalFlag exactly 2.
-    foreach ($ifeoExe in @('WINWORD.EXE', 'EXCEL.EXE')) {
+    # image whose section 20 / section 22 can only prove nothing.
+    # All three keys must exist with GlobalFlag exactly 2.
+    foreach ($ifeoExe in @('WINWORD.EXE', 'EXCEL.EXE', 'SNDVOL.EXE')) {
         $ifeoKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_VERIFY_SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\$ifeoExe")
         if (-not $ifeoKey) { throw "Loader-snaps readback failed: SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\$ifeoExe missing" }
         $ifeoFlag = $ifeoKey.GetValue('GlobalFlag')
