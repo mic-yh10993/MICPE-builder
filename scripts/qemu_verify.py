@@ -485,7 +485,8 @@ _SNAPSHOT_MARKS = ("+0s", "+5s", "+10s", "+20s")
 # Frames the verifier saves during interactions that prove the
 # §16/§17 probe sections ran -- the coordinator reads the
 # verdicts off these by eye when the serial channel is dead.
-_VERDICT_FRAME_EVIDENCE = ("ime-com-activation.png", "ime-tip-vbs.png")
+_VERDICT_FRAME_EVIDENCE = ("ime-com-activation.png", "ime-tip-vbs.png",
+                            "ldr-snaps-winword.png", "ldr-snaps-excel.png")
 
 
 def _probe_ran_evidence(attempt_dir):
@@ -688,6 +689,113 @@ def probe_ime_verdicts(attempt_dir):
                 f"{serial_note}; no evidence the probe ran "
                 "(no ime-com-activation.png / ime-tip-vbs.png / probe-pages.txt)")
     log(f"ime probe verdicts source={verdicts['ime_probe_verdicts_source']}")
+    return verdicts
+
+
+def parse_word_snaps_text(text):
+    """Parse one ldr-snaps verdict file as OCRed from its typed-back
+    frame (repair-17 A). Pure function over text -- no OCR, no disk --
+    so tests feed it synthetic OCR text directly. Returns a dict
+    with None values (never raises) when a line is absent or mangled:
+    a missing LDRSNAPS-EXIT is "no verdict", never a guessed exit
+    code. The FAIL/GDIPLUS lines are kept verbatim (capped) because
+    the missing DLL's name lives in them, not in any code."""
+    verdict = {"present": False, "exit": None, "exit_name": None,
+               "status": None, "debugstrings": None, "loaded_count": None,
+               "gdiplus_loaded": None, "fail_lines": [],
+               "gdiplus_lines": [], "zero_debug_strings": False}
+    if not text:
+        return verdict
+    for raw in text.splitlines():
+        # Parse the UPPERCASED line throughout: OCR case is unreliable
+        # and splitting the original-case line on an upper-case tag
+        # would raise IndexError on a lower-case tag. DLL names are
+        # case-insensitive, so upper-casing the kept FAIL/GDIPLUS
+        # lines loses nothing.
+        line = raw.strip().upper()
+        if "LDRSNAPS-" not in line:
+            continue
+        verdict["present"] = True
+        if "LDRSNAPS-EXIT " in line:
+            tail = line.split("LDRSNAPS-EXIT", 1)[1].strip()
+            # OCR may render 0xC0000135 with a letter O; accept only
+            # the strict hex form -- a mangled code is unproven.
+            m = re.match(r"^(0X[0-9A-F]+|UNKNOWN)\b", tail)
+            if m:
+                verdict["exit"] = m.group(1)
+        elif "LDRSNAPS-EXIT-NAME " in line:
+            tail = line.split("LDRSNAPS-EXIT-NAME", 1)[1].strip()
+            if tail:
+                verdict["exit_name"] = tail.split()[0]
+        elif "LDRSNAPS-STATUS " in line:
+            tail = line.split("LDRSNAPS-STATUS", 1)[1].strip()
+            if tail:
+                verdict["status"] = tail.split()[0]
+        elif "LDRSNAPS-DEBUGSTRINGS " in line:
+            tail = line.split("LDRSNAPS-DEBUGSTRINGS", 1)[1].strip()
+            if tail.split() and tail.split()[0].isdigit():
+                verdict["debugstrings"] = int(tail.split()[0])
+                verdict["zero_debug_strings"] = (verdict["debugstrings"] == 0)
+        elif "LDRSNAPS-LOADED-COUNT " in line:
+            tail = line.split("LDRSNAPS-LOADED-COUNT", 1)[1].strip()
+            if tail.split() and tail.split()[0].isdigit():
+                verdict["loaded_count"] = int(tail.split()[0])
+        elif "LDRSNAPS-GDIPLUS-LOADED " in line:
+            tail = line.split("LDRSNAPS-GDIPLUS-LOADED", 1)[1].strip()
+            if tail.split() and tail.split()[0] in ("YES", "NO"):
+                verdict["gdiplus_loaded"] = (tail.split()[0] == "YES")
+        elif "LDRSNAPS-FAIL-LINE " in line:
+            tail = line.split("LDRSNAPS-FAIL-LINE", 1)[1].strip()
+            if tail and len(verdict["fail_lines"]) < 10:
+                verdict["fail_lines"].append(tail)
+        elif "LDRSNAPS-GDIPLUS-LINE " in line:
+            tail = line.split("LDRSNAPS-GDIPLUS-LINE", 1)[1].strip()
+            if tail and len(verdict["gdiplus_lines"]) < 10:
+                verdict["gdiplus_lines"].append(tail)
+    return verdict
+
+
+def word_snaps_verdicts(frames_dir):
+    """Read the repair-17 A loader-snaps verdicts off the two typed-back
+    frames (ldr-snaps-winword.png, ldr-snaps-excel.png). Diagnostic
+    evidence only -- never a pass/fail gate; word_snaps_verdicts is
+    total (a missing frame reads as source "missing", a frame with no
+    LDRSNAPS block as "unreadable-by-verifier", never as a Word pass
+    or fail). The boot probe's §20 verdict for Word is ALSO in the
+    probe log (serial + pager); this is the verifier-stage copy, one
+    per target, so a Word that dies in the office stage is named
+    twice from independent launches."""
+    verdicts = {"word": parse_word_snaps_text(""),
+                "excel": parse_word_snaps_text(""),
+                "word_snaps_verdicts_source": "missing",
+                "word_snaps_verdicts_reason": None}
+    try:
+        frames_dir = Path(frames_dir)
+        word_path = frames_dir / "ldr-snaps-winword.png"
+        excel_path = frames_dir / "ldr-snaps-excel.png"
+        found = [p for p in (word_path, excel_path) if p.exists()]
+        if not found:
+            verdicts["word_snaps_verdicts_reason"] = (
+                "no ldr-snaps-winword.png / ldr-snaps-excel.png in attempt dir")
+            return verdicts
+        for key, path in (("word", word_path), ("excel", excel_path)):
+            if path.exists():
+                text = ocr_text(path, "eng")
+                verdicts[key] = parse_word_snaps_text(text or "")
+        if verdicts["word"]["present"] or verdicts["excel"]["present"]:
+            verdicts["word_snaps_verdicts_source"] = "frame-ocr"
+        else:
+            verdicts["word_snaps_verdicts_source"] = "unreadable-by-verifier"
+            verdicts["word_snaps_verdicts_reason"] = (
+                "ldr-snaps frames exist but no LDRSNAPS block OCRed from them; "
+                "read the frames by eye")
+        log(f"word snaps verdicts: source={verdicts['word_snaps_verdicts_source']} "
+            f"word_exit={verdicts['word']['exit']} "
+            f"word_gdiplus_loaded={verdicts['word']['gdiplus_loaded']} "
+            f"excel_exit={verdicts['excel']['exit']} "
+            f"excel_gdiplus_loaded={verdicts['excel']['gdiplus_loaded']}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"word snaps verdicts failed to parse: {exc!r}")
     return verdicts
 
 
@@ -1868,7 +1976,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # after the IME step) and its screenshot was pixel-identical to the
         # explorer frame, proving nothing.
         # Repair-9 stage check (300s reserve: charmap + sxstrace +
-        # winword 25s + 15s settle + wevtutil + excel).
+        # winword 25s + 15s settle + wevtutil + excel + repair-17 A
+        # ldr-snaps winword/excel, 35s each worst case).
         _check_attempt_cap(attempt_deadline, "office", reserve_s=300)
         try:
             # sxstrace evidence first (diag-word-sxs.md §4.4): start tracing
@@ -1933,6 +2042,31 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "sxstrace trace -logfile:x:\\sxstrace.etl")
             qmp.key_combo(["ret"])
             time.sleep(4)
+            # Content-gates-repair-17 A: loader-snaps Word capture.
+            # The IFEO flag (Edit-MICPEHives.ps1, GlobalFlag=2) makes
+            # the loader emit its DbgPrint trace, but DbgPrint output
+            # is discarded with no debugger attached -- ldr-snaps.exe
+            # IS the debugger: it launches winword under
+            # DEBUG_ONLY_THIS_PROCESS and writes the missing-DLL name
+            # to %WinDir%\Temp\ldr-snaps-winword.txt. ADDITIVE: the
+            # plain Run-dialog winword launch below is untouched, so
+            # the office gate flow cannot regress on this step
+            # (focus, dialog handling). The tool blocks this cmd
+            # until Word exits or its 30s cap, then detaches and
+            # leaves a healthy Word running -- the settled shots
+            # below still capture it. Worst case +35s against the
+            # stage reserve above; typical case (fast 0xc0000135)
+            # ~5s. The verdict file is typed back for its own frame;
+            # word_snaps_verdicts() OCRs it into summary.json.
+            type_text(qmp, "ldr-snaps.exe --timeout 30000 winword")
+            qmp.key_combo(["ret"])
+            time.sleep(35)
+            type_text(qmp, "type %WinDir%\\Temp\\ldr-snaps-winword.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            snaps_shot = qmp.screendump(attempt_dir / "ldr-snaps-winword.png")
+            if snaps_shot:
+                _save_frame(snaps_shot, "ldr-snaps-winword.png", name, summary, result, "ldr_snaps_winword_frame")
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
             for ch in "winword":
@@ -2046,6 +2180,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             sxs_evt = qmp.screendump(attempt_dir / "sidebyside-events.png")
             if sxs_evt:
                 _save_frame(sxs_evt, "sidebyside-events.png", name, summary, result, "sidebyside_events_frame")
+            # Content-gates-repair-17 A: loader-snaps Excel control
+            # (same capture as Word above, in the cmd already open
+            # for the wevtutil export -- the plain Run-dialog excel
+            # launch below is untouched, same additive rule).
+            type_text(qmp, "ldr-snaps.exe --timeout 30000 excel")
+            qmp.key_combo(["ret"])
+            time.sleep(35)
+            type_text(qmp, "type %WinDir%\\Temp\\ldr-snaps-excel.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            snaps_excel = qmp.screendump(attempt_dir / "ldr-snaps-excel.png")
+            if snaps_excel:
+                _save_frame(snaps_excel, "ldr-snaps-excel.png", name, summary, result, "ldr_snaps_excel_frame")
             # Content-gates-repair-6 FIX-WORD-4: Excel control
             # experiment -- excel.exe is also 32-bit, from the same
             # Office install. If it fails with the same SxS dialog, the
@@ -2920,6 +3067,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # UNREADABLE-BY-VERIFIER, not MISSING -- repair-13 D), so
         # this cannot break the gates verdict above.
         result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)
+        # Content-gates-repair-17 A: the loader-snaps verdicts
+        # (Word + Excel missing-DLL names, OCRed off the typed-back
+        # frames). Diagnostic evidence only, same rule as above --
+        # word_snaps_verdicts is total, so this cannot break the
+        # gates verdict either.
+        result["word_snaps_verdicts"] = word_snaps_verdicts(attempt_dir)
         return result
     except _AttemptTimeout as exc:
         # Repair-9: clean end on the per-attempt hard cap. This must
@@ -2937,6 +3090,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # Content-gates-repair-12 D: the boot probe already ran, so
         # its IME verdicts are readable even on a cap timeout.
         result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)
+        # Content-gates-repair-17 A: same for the loader-snaps
+        # verdicts (total function; a stage that never ran reads as
+        # "missing", never as a Word pass or fail).
+        result["word_snaps_verdicts"] = word_snaps_verdicts(attempt_dir)
         # Content-gates-repair-12 C: fold in any gates evaluated
         # incrementally before the cap hit (see _merge_partial_gates).
         _merge_partial_gates(result["content_gates"], partial_gates)

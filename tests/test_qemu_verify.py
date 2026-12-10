@@ -4279,5 +4279,266 @@ class TestRepair14ProbeCapture(unittest.TestCase):
         self.assertIn("ping -n 6 127.0.0.1 >nul 2>&1", show)
 
 
+class TestRepair17WordLoaderSnaps(unittest.TestCase):
+    """Content-gates-repair-17 (worker-a): loader-snaps capture for
+    the Word/Excel 0xc0000135. Run 136 still has Word/Excel/charmap
+    all at 0xc0000135 on both firmwares with the H1 shim staged
+    (Office16\\gdiplus.dll forwarder, 630 exports, SHA256 read
+    back), so the static chain (EXCEL.EXE -> oart.dll -> gdiplus.dll)
+    is known but what the LOADER does at runtime is not. The E2
+    "loader snaps" half-step never actually ran -- and could not
+    have: FLG_SHOW_LDR_SNAPS makes the loader emit DbgPrint, which
+    is DISCARDED with no debugger attached, and this PE has no
+    debugger, no DebugView and no gflags.exe. The capture is
+    therefore a native debugger-launcher (tools/ldr-snaps/
+    ldr-snaps.c): it launches the target with DEBUG_ONLY_THIS_PROCESS
+    and the kernel delivers the DbgPrint lines to it as
+    OUTPUT_DEBUG_STRING_DEBUG_EVENTs, which it writes to
+    %WinDir%\\Temp\\ldr-snaps-<target>.txt. The flag is set offline
+    (Edit-MICPEHives.ps1 IFEO GlobalFlag=2, read back by
+    Build-MICPE.ps1). No KnownDLL is touched by this round: if the
+    capture names gdiplus.dll, the removal is an evaluation for the
+    coordinator, not an implementation -- the SysWOW64 gdiplus.dll
+    ban (0xC000021A pair with ntdll.dll) is untouched.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.c_src = (REPO / "tools" / "ldr-snaps" / "ldr-snaps.c").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.workflow = (REPO / ".github" / "workflows" / "build.yml").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_ldr_snaps_c_is_a_debugger_capture(self):
+        """The tool launches the target under the Debug API and
+        collects loader output as debug-string events -- not via
+        gflags.exe (absent), DebugView/DBWIN (loader uses DbgPrint,
+        not OutputDebugString) or sxstrace (blind to 32-bit loads,
+        run 115). It records LOAD_DLL events as the control, detaches
+        on timeout instead of killing a healthy Word, and only
+        terminates under --kill-on-timeout (the boot probe call site).
+        No switch/case on computed values (repair-13 C2051 lesson)
+        and no registry deletion anywhere: KnownDLL removal is an
+        evaluation for the coordinator, not something this tool does.
+        """
+        c = self.c_src
+        self.assertIn("DEBUG_ONLY_THIS_PROCESS", c)
+        self.assertIn("OUTPUT_DEBUG_STRING_DEBUG_EVENT", c)
+        self.assertIn("ReadProcessMemory", c)
+        self.assertIn("ContinueDebugEvent", c)
+        self.assertIn("DebugActiveProcessStop", c)
+        self.assertIn("LOAD_DLL_DEBUG_EVENT", c)
+        self.assertIn("--kill-on-timeout", c)
+        self.assertIn("--timeout", c)
+        self.assertIn("LDRSNAPS-EXIT", c)
+        self.assertIn("LDRSNAPS-GDIPLUS-LOADED", c)
+        self.assertIn("LDRSNAPS-DEBUGSTRINGS", c)
+        self.assertIn("LDRSNAPS-FAIL-LINE", c)
+        self.assertIn("STATUS_DLL_NOT_FOUND", c)
+        self.assertIn("zero debug strings", c)
+        self.assertIsNone(re.search(r"\bswitch\s*\(", c),
+                          "no switch statement on computed values (repair-13 C2051)")
+        self.assertNotIn("RegDelete", c)
+        self.assertIn("TerminateProcess", c)
+        self.assertIn("killOnTimeout", c)
+
+    def test_ifeo_flag_in_hive_edit(self):
+        """The flag is written offline into the SOFTWARE hive for
+        exactly the two 0xc0000135 targets (charmap untouched -- one
+        variable), GlobalFlag=2 (FLG_SHOW_LDR_SNAPS)."""
+        self.assertIn("Image File Execution Options", self.hives)
+        self.assertIn("'WINWORD.EXE', 'EXCEL.EXE'", self.hives)
+        self.assertIn("'GlobalFlag' -Value 2", self.hives)
+
+    def test_build_stages_exe_asserts_it_and_reads_flag_back(self):
+        """Build-MICPE.ps1 stages ldr-snaps.exe (throw if missing,
+        like com-probe/ctfmon-watch), asserts it in the final image
+        file list, and reads both IFEO GlobalFlag values back with
+        an exact-2 expectation -- a flag that never landed fails the
+        build instead of shipping a zero-debug-strings run."""
+        self.assertIn("tools\\ldr-snaps\\ldr-snaps.exe", self.build_src)
+        self.assertIn("ldr-snaps.exe missing: compile tools/ldr-snaps/ldr-snaps.c",
+                      self.build_src)
+        self.assertIn("'\\Windows\\System32\\ldr-snaps.exe'", self.build_src)
+        self.assertIn("Loader-snaps readback", self.build_src)
+        self.assertIn("expected 2 (FLG_SHOW_LDR_SNAPS)", self.build_src)
+
+    def test_workflow_compiles_ldr_snaps_x64(self):
+        """CI compiles the tool (x64 -- it debugs the 32-bit Office
+        processes from outside) with the same hard-fail rule as the
+        COM probe: a compile failure stops the build, never skips."""
+        self.assertIn("Compile ldr-snaps (repair-17 A)", self.workflow)
+        self.assertIn("tools\\ldr-snaps\\ldr-snaps.c", self.workflow)
+        # build.yml passes the output via $out (same variable form as
+        # the com-probe/ctfmon-watch steps), not a literal path.
+        self.assertIn("$out = 'tools\\ldr-snaps\\ldr-snaps.exe'", self.workflow)
+        self.assertIn("ldr-snaps did not compile, build stops here",
+                      self.workflow)
+
+    def test_probe_section20_runs_word_under_snaps(self):
+        """input-probe.cmd §20 runs WINWORD.EXE under ldr-snaps at
+        boot (full path, no PATH dependence; --kill-on-timeout so a
+        Word that opens does not survive into shell startup), proves
+        the IFEO flag landed at runtime with a reg query, types the
+        verdict file back, and reports ABSENT/MISSING instead of
+        silently skipping -- and §20 sits before [END input-probe]
+        so the pager pages it."""
+        probe = self.probe
+        self.assertIn("--- 20 loader-snaps Word capture", probe)
+        self.assertIn("ldr-snaps.exe\" --timeout 30000 --kill-on-timeout",
+                      probe)
+        self.assertIn("Office2016\\Office16\\WINWORD.EXE", probe)
+        self.assertIn("ldr-snaps-winword.txt", probe)
+        self.assertIn("ldr-snaps.exe: ABSENT", probe)
+        self.assertIn("Image File Execution Options\\WINWORD.EXE\" /v GlobalFlag",
+                      probe)
+        # "[END input-probe]" also occurs in the header comment, so
+        # the real end marker is the LAST occurrence; §20 must sit
+        # before it (and its own [END ldr-snaps-word] likewise).
+        self.assertLess(probe.index("--- 20 loader-snaps Word capture"),
+                        probe.rindex("[END input-probe]"))
+        self.assertLess(probe.index("[END ldr-snaps-word]"),
+                        probe.rindex("[END input-probe]"))
+
+    def test_verifier_office_stage_runs_snaps_additively(self):
+        """The verifier runs ldr-snaps for Word (in the sxstrace cmd)
+        and Excel (in the wevtutil cmd), types each verdict file back
+        for its own frame -- and the plain Run-dialog winword/excel
+        launches are still there AFTER the snaps runs, so the office
+        gate flow cannot regress on this step."""
+        src = self.src
+        self.assertIn('"ldr-snaps.exe --timeout 30000 winword"', src)
+        self.assertIn('"ldr-snaps.exe --timeout 30000 excel"', src)
+        self.assertIn('"type %WinDir%\\\\Temp\\\\ldr-snaps-winword.txt"', src)
+        self.assertIn('"type %WinDir%\\\\Temp\\\\ldr-snaps-excel.txt"', src)
+        self.assertIn('"ldr-snaps-winword.png"', src)
+        self.assertIn('"ldr-snaps-excel.png"', src)
+        self.assertLess(src.index('"ldr-snaps.exe --timeout 30000 winword"'),
+                        src.index('for ch in "winword"'))
+        self.assertLess(src.index('"ldr-snaps.exe --timeout 30000 excel"'),
+                        src.index('for ch in "excel"'))
+        self.assertIn('result["word_snaps_verdicts"] = word_snaps_verdicts(attempt_dir)',
+                      src)
+        self.assertEqual(
+            src.count('result["word_snaps_verdicts"] = word_snaps_verdicts(attempt_dir)'),
+            2, "both return paths (normal + cap timeout) merge the verdicts")
+
+    def test_snaps_verdicts_never_change_any_gate(self):
+        """Diagnostic evidence only: no gate function reads the
+        snaps verdicts, and content_gates() is untouched."""
+        start = self.src.index("def gate_office(")
+        end = self.src.index("def _probe_ran_evidence(")
+        self.assertNotIn("word_snaps", self.src[start:end])
+        start = self.src.index("def content_gates(")
+        end = self.src.index("def _probe_ran_evidence(")
+        self.assertNotIn("word_snaps", self.src[start:end])
+
+    def test_parse_word_snaps_text_full_verdict(self):
+        """A complete OCRed verdict file parses to the exit code, the
+        exit name, the loader control lines and the gdiplus failure
+        line that names the missing DLL."""
+        text = (
+            "[BEGIN ldr-snaps]\n"
+            "LDRSNAPS-TARGET winword\n"
+            "LDRSNAPS-STATUS OK\n"
+            "LDRSNAPS-EXIT 0xC0000135\n"
+            "LDRSNAPS-EXIT-NAME STATUS_DLL_NOT_FOUND\n"
+            "LDRSNAPS-DEBUGSTRINGS 214\n"
+            "LDRSNAPS-LOADED-COUNT 57\n"
+            "LDRSNAPS-GDIPLUS-LOADED NO\n"
+            "LDRSNAPS-FAIL-LINE LDR: LdrpLoadDll - unable to load DLL gdiplus.dll\n"
+            "LDRSNAPS-GDIPLUS-LINE LDR: probing gdiplus.dll in Office16\n"
+            "[END ldr-snaps]\n")
+        v = qemu_verify.parse_word_snaps_text(text)
+        self.assertTrue(v["present"])
+        self.assertEqual(v["exit"], "0XC0000135")
+        self.assertEqual(v["exit_name"], "STATUS_DLL_NOT_FOUND")
+        self.assertEqual(v["status"], "OK")
+        self.assertEqual(v["debugstrings"], 214)
+        self.assertEqual(v["loaded_count"], 57)
+        self.assertIs(v["gdiplus_loaded"], False)
+        self.assertFalse(v["zero_debug_strings"])
+        self.assertEqual(len(v["fail_lines"]), 1)
+        self.assertIn("GDIPLUS.DLL", v["fail_lines"][0])
+        self.assertEqual(len(v["gdiplus_lines"]), 1)
+
+    def test_parse_word_snaps_text_zero_strings_is_unproven(self):
+        """Zero debug strings with a fast 0xc0000135 is the falsifier
+        for the capture itself -- parsed as zero_debug_strings, never
+        as 'no DLL is missing'."""
+        v = qemu_verify.parse_word_snaps_text(
+            "LDRSNAPS-STATUS OK\nLDRSNAPS-EXIT 0xC0000135\n"
+            "LDRSNAPS-EXIT-NAME STATUS_DLL_NOT_FOUND\n"
+            "LDRSNAPS-DEBUGSTRINGS 0\nLDRSNAPS-GDIPLUS-LOADED NO\n")
+        self.assertTrue(v["present"])
+        self.assertEqual(v["exit"], "0XC0000135")
+        self.assertTrue(v["zero_debug_strings"])
+        self.assertEqual(v["fail_lines"], [])
+
+    def test_parse_word_snaps_text_empty_and_mangled(self):
+        """Empty text is no verdict (never a guessed code); a mangled
+        exit code (letter O for 0) is unproven; lower-case OCR tags
+        still parse."""
+        v = qemu_verify.parse_word_snaps_text("")
+        self.assertFalse(v["present"])
+        self.assertIsNone(v["exit"])
+        self.assertIsNone(v["debugstrings"])
+        self.assertIsNone(v["gdiplus_loaded"])
+        v = qemu_verify.parse_word_snaps_text(
+            "LDRSNAPS-EXIT 0XC000O135\nLDRSNAPS-DEBUGSTRINGS 12\n")
+        self.assertTrue(v["present"])
+        self.assertIsNone(v["exit"])
+        self.assertEqual(v["debugstrings"], 12)
+        v = qemu_verify.parse_word_snaps_text(
+            "ldrsnaps-status timeout\nldrsnaps-exit unknown\n"
+            "ldrsnaps-gdiplus-loaded yes\n")
+        self.assertTrue(v["present"])
+        self.assertEqual(v["status"], "TIMEOUT")
+        self.assertEqual(v["exit"], "UNKNOWN")
+        self.assertIs(v["gdiplus_loaded"], True)
+
+    def test_word_snaps_verdicts_missing_frames(self):
+        """No frames at all reads as source 'missing', never raises,
+        never a Word pass or fail."""
+        with tempfile.TemporaryDirectory() as d:
+            v = qemu_verify.word_snaps_verdicts(Path(d))
+        self.assertEqual(v["word_snaps_verdicts_source"], "missing")
+        self.assertFalse(v["word"]["present"])
+        self.assertFalse(v["excel"]["present"])
+
+    def test_word_snaps_verdicts_reads_frames_via_ocr(self):
+        """Frames present + OCR text parse to source 'frame-ocr' with
+        per-target verdicts; frames present but no LDRSNAPS block
+        OCRed read as 'unreadable-by-verifier' (read by eye)."""
+        from unittest import mock
+
+        word_text = ("LDRSNAPS-STATUS OK\nLDRSNAPS-EXIT 0xC0000135\n"
+                     "LDRSNAPS-DEBUGSTRINGS 214\nLDRSNAPS-GDIPLUS-LOADED NO\n")
+        excel_text = ("LDRSNAPS-STATUS TIMEOUT\nLDRSNAPS-EXIT UNKNOWN\n"
+                      "LDRSNAPS-DEBUGSTRINGS 301\nLDRSNAPS-GDIPLUS-LOADED YES\n")
+        with tempfile.TemporaryDirectory() as d:
+            frames = Path(d)
+            (frames / "ldr-snaps-winword.png").write_bytes(b"fake")
+            (frames / "ldr-snaps-excel.png").write_bytes(b"fake")
+            with mock.patch.object(
+                    qemu_verify, "ocr_text",
+                    side_effect=[word_text, excel_text]):
+                v = qemu_verify.word_snaps_verdicts(frames)
+        self.assertEqual(v["word_snaps_verdicts_source"], "frame-ocr")
+        self.assertEqual(v["word"]["exit"], "0XC0000135")
+        self.assertIs(v["word"]["gdiplus_loaded"], False)
+        self.assertEqual(v["excel"]["status"], "TIMEOUT")
+        self.assertIs(v["excel"]["gdiplus_loaded"], True)
+        with tempfile.TemporaryDirectory() as d:
+            frames = Path(d)
+            (frames / "ldr-snaps-winword.png").write_bytes(b"fake")
+            with mock.patch.object(qemu_verify, "ocr_text", return_value=""):
+                v = qemu_verify.word_snaps_verdicts(frames)
+        self.assertEqual(v["word_snaps_verdicts_source"],
+                         "unreadable-by-verifier")
+
+
 if __name__ == "__main__":
     unittest.main()

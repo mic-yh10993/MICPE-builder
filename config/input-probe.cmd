@@ -1073,6 +1073,47 @@ tasklist | find /I "ctfmon.exe" >nul || if not exist "%WinDir%\System32\ctfmon-w
 if exist "%CTFWATCH%" type "%CTFWATCH%" >> "%LOG%" 2>&1
 if not exist "%CTFWATCH%" echo ctfmon-watch.txt: MISSING -- native ctfmon watch produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
 echo [END ctfmon-watch] >> "%LOG%"
+echo --- 20 loader-snaps Word capture, missing-DLL name (content-gates-repair-17 A) --- >> "%LOG%"
+echo [BEGIN ldr-snaps-word] >> "%LOG%"
+rem Repair-17 A: run 136 still has Word/Excel/charmap all at 0xc0000135
+rem on both firmwares with the H1 shim staged (Office16\gdiplus.dll
+rem forwarder, 630 exports, SHA256 read back) -- the static chain
+rem EXCEL.EXE -^> oart.dll -^> gdiplus.dll is known, but what the
+rem LOADER does at runtime is not: either it never reaches the
+rem app-dir shim (KnownDLL hypothesis -- gdiplus.dll IS a KnownDLL
+rem in the base PE SYSTEM hive, so the loader may short-circuit the
+rem search before the shim is ever probed) or it fails on a DIFFERENT
+rem DLL entirely. The IFEO GlobalFlag=2 (FLG_SHOW_LDR_SNAPS, written
+rem offline into the SOFTWARE hive by Edit-MICPEHives.ps1, read back
+rem by Build-MICPE.ps1) makes the loader emit its trace via DbgPrint
+rem -- but DbgPrint output is DISCARDED with no debugger attached,
+rem and this PE has none (no DebugView, no gflags.exe), so the flag
+rem alone captures nothing. ldr-snaps.exe IS the debugger: it
+rem launches WINWORD.EXE with DEBUG_ONLY_THIS_PROCESS and the kernel
+rem delivers the DbgPrint lines to it as debug-string events, which
+rem it writes to %WinDir%\Temp\ldr-snaps-winword.txt (summary) and
+rem ldr-snaps-winword-full.txt (every line, capped 2000). The reg
+rem query below proves the flag landed at runtime: if the verdict
+rem file reports zero debug strings, that line decides whether the
+rem flag was missing (read it) or the delivery failed (flag present,
+rem still zero). Full path to WINWORD.EXE (no PATH dependence -- this
+rem is a file, not QMP typing). --kill-on-timeout: at boot a Word
+rem that actually OPENS must not survive into shell startup, so the
+rem tool terminates it at the 30s cap; the verifier relaunches Word
+rem later for the gate. Typical cost is ~5s (fast 0xc0000135 death);
+rem worst case is the 30s cap. Guards follow the §19 line shapes
+rem (bare `if exist`, no paren blocks: %errorlevel% in a block
+rem expands at parse time). The tool's exit code is always 0 by
+rem design (a dead Word is data); the verdict is the LDRSNAPS
+rem lines. Stdout is appended to the log AND the file is typed back,
+rem so the lines survive even if the file write itself fails.
+reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\WINWORD.EXE" /v GlobalFlag >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ldr-snaps.exe" "%WinDir%\System32\ldr-snaps.exe" --timeout 30000 --kill-on-timeout "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe: ABSENT -- loader-snaps capture not in image, missing-DLL name unproven >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-winword.txt" type "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%LOG%" 2>&1
+if not exist "%WinDir%\Temp\ldr-snaps-winword.txt" echo ldr-snaps-winword.txt: MISSING -- loader-snaps capture produced no verdict file >> "%LOG%"
+echo [END ldr-snaps-word] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
 rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main
