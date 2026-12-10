@@ -591,6 +591,19 @@ def probe_ime_verdicts(attempt_dir):
         # line parsed", ABSENT means the WER directory itself is
         # missing in the PE, UNKNOWN means %ProgramData% could
         # not be located at all.
+        # Repair-21 B: run 142 (head 93b1e24) kept the lead --
+        # WerFault pid=1620 +515ms, queue PRESENT ENTRIES=2 --
+        # but both entries read NOFAULT under the repair-20 ANSI
+        # read. Report.wer is UTF-16 LE on most systems, so the
+        # watch now reads it by bytes with a BOM decision and
+        # prints the decided encoding per entry
+        # (ime_ctfmon_wer_encodings, keyed "queue:<entry>" /
+        # "archive:<entry>"), extracts "Fault Module Name=" on
+        # its own line (ime_ctfmon_wer_fault_modules), and emits
+        # NOFAULT only after a full correct-encoding scan
+        # (ime_ctfmon_wer_nofault_entries) -- a parsed NOFAULT
+        # entry now means "read in the printed encoding, still
+        # no Fault line", and can no longer be an ANSI misread.
         "ime_ctfmon_werfault_present": False,
         "ime_ctfmon_werfault_pid": None,
         "ime_ctfmon_werfault_first_seen_ms": None,
@@ -602,6 +615,9 @@ def probe_ime_verdicts(attempt_dir):
         "ime_ctfmon_wer_archive_entries": [],
         "ime_ctfmon_wer_fault_lines": [],
         "ime_ctfmon_wer_noreport_entries": [],
+        "ime_ctfmon_wer_encodings": {},
+        "ime_ctfmon_wer_fault_modules": [],
+        "ime_ctfmon_wer_nofault_entries": [],
         "ime_probe_verdicts_present": False,
         "ime_probe_verdicts_source": "missing",
         "ime_probe_verdicts_reason": None,
@@ -753,6 +769,42 @@ def probe_ime_verdicts(attempt_dir):
                 elif s.startswith("CTFWATCH-WER-ARCHIVE-FAULT "):
                     verdicts["ime_ctfmon_wer_fault_lines"].append(
                         "archive:" + s[len("CTFWATCH-WER-ARCHIVE-FAULT "):])
+                elif s.startswith("CTFWATCH-WER-QUEUE-ENCODING ") and len(parts) >= 3:
+                    # Repair-21 B: the encoding the watch decided
+                    # for this entry's Report.wer, by BOM.
+                    verdicts["ime_ctfmon_wer_encodings"][
+                        "queue:" + parts[1]] = parts[2]
+                elif s.startswith("CTFWATCH-WER-ARCHIVE-ENCODING ") and len(parts) >= 3:
+                    verdicts["ime_ctfmon_wer_encodings"][
+                        "archive:" + parts[1]] = parts[2]
+                elif s.startswith("CTFWATCH-WER-QUEUE-FAULT-MODULE "):
+                    # Repair-21 B: "Fault Module Name=" value,
+                    # kept with its queue: provenance. The line
+                    # shape is FAULT-MODULE <entry> <module>, so
+                    # the module is the third field, not the
+                    # entry name in front of it.
+                    if len(parts) >= 3:
+                        mod = "queue:" + parts[2]
+                        if mod not in verdicts["ime_ctfmon_wer_fault_modules"]:
+                            verdicts["ime_ctfmon_wer_fault_modules"].append(mod)
+                elif s.startswith("CTFWATCH-WER-ARCHIVE-FAULT-MODULE "):
+                    if len(parts) >= 3:
+                        mod = "archive:" + parts[2]
+                        if mod not in verdicts["ime_ctfmon_wer_fault_modules"]:
+                            verdicts["ime_ctfmon_wer_fault_modules"].append(mod)
+                elif s.startswith("CTFWATCH-WER-QUEUE-NOFAULT ") and len(parts) >= 2:
+                    # Repair-21 B: the watch emits NOFAULT only
+                    # after a full correct-encoding scan, so a
+                    # parsed entry here means "read correctly,
+                    # still no Fault line" -- run 142's ANSI
+                    # misread cannot land here.
+                    name = "queue:" + parts[1]
+                    if name not in verdicts["ime_ctfmon_wer_nofault_entries"]:
+                        verdicts["ime_ctfmon_wer_nofault_entries"].append(name)
+                elif s.startswith("CTFWATCH-WER-ARCHIVE-NOFAULT ") and len(parts) >= 2:
+                    name = "archive:" + parts[1]
+                    if name not in verdicts["ime_ctfmon_wer_nofault_entries"]:
+                        verdicts["ime_ctfmon_wer_nofault_entries"].append(name)
                 elif s.startswith("CTFWATCH-WER-QUEUE-NOREPORT ") and len(parts) >= 2:
                     name = "queue:" + parts[1]
                     if name not in verdicts["ime_ctfmon_wer_noreport_entries"]:
@@ -807,7 +859,10 @@ def probe_ime_verdicts(attempt_dir):
             f"werfault_pid={verdicts['ime_ctfmon_werfault_pid']} "
             f"wer_queue={verdicts['ime_ctfmon_wer_queue']} "
             f"wer_archive={verdicts['ime_ctfmon_wer_archive']} "
-            f"wer_fault_lines={verdicts['ime_ctfmon_wer_fault_lines']}")
+            f"wer_fault_lines={verdicts['ime_ctfmon_wer_fault_lines']} "
+            f"wer_encodings={verdicts['ime_ctfmon_wer_encodings']} "
+            f"wer_fault_modules={verdicts['ime_ctfmon_wer_fault_modules']} "
+            f"wer_nofault={verdicts['ime_ctfmon_wer_nofault_entries']}")
     except Exception as exc:  # noqa: BLE001
         log(f"ime probe verdicts failed to parse: {exc!r}")
     # Repair-13 D: say WHERE the verdicts came from -- or why the

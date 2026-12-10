@@ -117,10 +117,12 @@
  *     (CTFWATCH-WER-QUEUE-FAULT / -ARCHIVE-FAULT). A missing
  *     directory is a CTFWATCH-WER-QUEUE ABSENT line with the
  *     GetLastError code -- WER never ran, or no queue exists in
- *     this PE, is evidence, never a silent skip. Report.wer is
- *     read as ANSI text (its known on-disk form); a NOFAULT line
- *     means no Fault / Exception Code substring in the first
- *     200 lines, not "no crash".
+ *     this PE, is evidence, never a silent skip. Report.wer was
+ *     read as ANSI text (its assumed on-disk form); a NOFAULT
+ *     line meant no Fault / Exception Code substring in the
+ *     first 200 lines, not "no crash". Repair-21 B below shows
+ *     that ANSI assumption was wrong -- run 142's NOFAULT was
+ *     a UTF-16 file misread as ANSI.
  *   - NOT done (deliberate): reading WerFault's command line
  *     out of its PEB. Its -p pid would only repeat the ppid the
  *     CHILD line already prints, and it needs
@@ -134,10 +136,36 @@
  *     (run 141 had polls-failed=1) would print false GONE
  *     lines. The fault window is already bracketed by the
  *     +891ms WerFault first-seen and the final module list.
+ *
+ * Repair-21 B: run 142 (head 93b1e24) kept the WerFault lead
+ * alive -- CTFWATCH-WERFAULT pid=1620 FIRST-SEEN +515ms
+ * LAST-SEEN +515ms PRESENT-AT-DEATH=0, WER-QUEUE PRESENT
+ * ENTRIES=2 (two AppCrash_ctfmon.exe entries), WER-ARCHIVE
+ * ENTRIES=0 -- but both queue entries read WER-QUEUE-NOFAULT:
+ * no Fault / Exception Code line found. That NOFAULT was a
+ * misread, not evidence: Report.wer is written UTF-16 LE on
+ * most systems, and the repair-20 ANSI fgets read interleaves
+ * every ASCII byte with a NUL, so strstr("Fault") can never
+ * match. This round the Report.wer read is by bytes with a
+ * BOM decision (FF FE = UTF-16LE, FE FF = UTF-16BE,
+ * EF BB BF = UTF-8, no BOM = ANSI), the decided encoding is
+ * printed per entry (CTFWATCH-WER-%s-ENCODING), and NOFAULT
+ * is emitted only after a full correct-encoding scan still
+ * finds no Fault line -- so a run-142-shaped NOFAULT can no
+ * longer masquerade as "no crash". A "Fault Module Name="
+ * line is also extracted on its own
+ * (CTFWATCH-WER-%s-FAULT-MODULE): that is the fault-module
+ * identification, straight from the report. NOT done
+ * (deliberate): snapshotting WerFault's own loaded modules
+ * when it appears -- WerFault's modules (faultrep.dll and
+ * friends) never include the faulting module, so the snapshot
+ * would add noise and a snapshot-failure surface for a datum
+ * that cannot name anything. Only the report names it, and
+ * the report is now read in the right encoding.
  *   - The WER check uses only kernel32 file APIs
  *     (GetEnvironmentVariableA / GetFileAttributesA /
  *     FindFirstFileA / FindNextFileA / FindClose) and stdio
- *     (fopen / fgets) -- no new library pragma: kernel32 is
+ *     (fopen / fread / memcpy / strchr) -- no new library pragma: kernel32 is
  *     default-linked, unlike the user32.lib pragma below.
  *     Guard paths (SKIPPED / ABSENT / CREATEPROCESS-FAIL, goto
  *     done) never reach the WER check: with no replay there is
@@ -265,6 +293,88 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
     return TRUE;
 }
 
+/* Repair-21 B: Report.wer by bytes, decoded by BOM. WER writes
+ * Report.wer as UTF-16 LE on most systems; run 142 had two queue
+ * entries and the repair-20 ANSI fgets read found no Fault /
+ * Exception Code line in either -- a UTF-16 file read as ANSI
+ * interleaves every ASCII byte with a NUL, so strstr("Fault")
+ * can never match and the NOFAULT was a misread, not evidence.
+ * The encoding is decided from the first bytes only: FF FE =
+ * UTF-16LE, FE FF = UTF-16BE, EF BB BF = UTF-8 (BOM skipped,
+ * body copied as-is -- the searched substrings are ASCII, which
+ * UTF-8 keeps byte-wise), no BOM = ANSI. The decided encoding
+ * is returned through encOut ("UTF-16LE" / "UTF-16BE" /
+ * "UTF-8" / "ANSI") so the caller can print it per entry.
+ * UTF-16 is folded to narrow text lossily on purpose: every
+ * searched token ("Fault", "Exception Code",
+ * "Fault Module Name=") and every module name is ASCII, so a
+ * non-ASCII character folded to '?' cannot hide a fault line.
+ * Returns 1 when the file was read, 0 when it cannot be
+ * opened. A file larger than the buffer is truncated to its
+ * first 65535 bytes (Report.wer is a few KB; the fault lines
+ * sit at the top). The raw buffer is a static local: this
+ * tool is single-threaded, and 64KB of stack per call would
+ * be wasteful. No new library: fopen / fread only. */
+#define kWerMaxBytes 65536
+static int DecodeWerReport(const char *werPath, char *text, size_t cap,
+                           char *enc, size_t encCap)
+{
+    static unsigned char raw[kWerMaxBytes];
+    FILE *f = fopen(werPath, "rb");
+    size_t n;
+    size_t i;
+    size_t o = 0;
+    if (f == NULL) {
+        return 0;
+    }
+    n = fread(raw, 1, sizeof(raw) - 1, f);
+    fclose(f);
+    if (n >= 2 && raw[0] == 0xFF && raw[1] == 0xFE) {
+        /* UTF-16LE: fold each 16-bit unit, low byte first. A
+         * trailing odd byte (n odd) is ignored. */
+        snprintf(enc, encCap, "UTF-16LE");
+        i = 2;
+        while (i + 1 < n && o + 1 < cap) {
+            unsigned char lo = raw[i];
+            unsigned char hi = raw[i + 1];
+            text[o++] = (hi == 0) ? (char)lo : '?';
+            i += 2;
+        }
+    } else if (n >= 2 && raw[0] == 0xFE && raw[1] == 0xFF) {
+        /* UTF-16BE: same fold, high byte first. */
+        snprintf(enc, encCap, "UTF-16BE");
+        i = 2;
+        while (i + 1 < n && o + 1 < cap) {
+            unsigned char hi = raw[i];
+            unsigned char lo = raw[i + 1];
+            text[o++] = (hi == 0) ? (char)lo : '?';
+            i += 2;
+        }
+    } else if (n >= 3 && raw[0] == 0xEF && raw[1] == 0xBB &&
+               raw[2] == 0xBF) {
+        /* UTF-8 with BOM: skip the BOM, copy the body as-is. */
+        size_t body = n - 3;
+        snprintf(enc, encCap, "UTF-8");
+        if (body > cap - 1) {
+            body = cap - 1;
+        }
+        memcpy(text, raw + 3, body);
+        o = body;
+    } else {
+        /* No BOM: ANSI. A zero-length file lands here too
+         * (encoding ANSI, zero lines scanned, NOFAULT). */
+        size_t body = n;
+        snprintf(enc, encCap, "ANSI");
+        if (body > cap - 1) {
+            body = cap - 1;
+        }
+        memcpy(text, raw, body);
+        o = body;
+    }
+    text[o] = '\0';
+    return 1;
+}
+
 /* Repair-20 B: one WER directory (ReportQueue or ReportArchive).
  * tag is "QUEUE" or "ARCHIVE" (a string literal from the caller).
  * Every outcome is a line -- a missing directory is evidence that
@@ -272,10 +382,18 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
  * most 4 entries are named per directory (the count line still
  * carries the true total); each entry's Report.wer is scanned
  * for Fault / Exception Code lines (cap 4 lines, first 200
- * lines of the file, ANSI read). An entry whose Report.wer is
- * missing or unreadable gets a NOREPORT line, never silence:
- * "report not written yet" and "no report at all" must read
- * apart. A Report.wer with no Fault substring gets NOFAULT. */
+ * lines of the file). Repair-21 B: the file is read by bytes
+ * and decoded by BOM (DecodeWerReport above); the decided
+ * encoding is printed per entry (CTFWATCH-WER-%s-ENCODING) and
+ * a "Fault Module Name=" line is extracted on its own
+ * (CTFWATCH-WER-%s-FAULT-MODULE) -- that is the fault-module
+ * identification. An entry whose Report.wer is missing or
+ * unreadable gets a NOREPORT line, never silence: "report not
+ * written yet" and "no report at all" must read apart. A
+ * Report.wer with no Fault substring gets NOFAULT, but only
+ * after a full correct-encoding scan -- a NOFAULT line now
+ * means "read in the printed encoding, still no Fault line",
+ * not "the ANSI read saw nothing". */
 static void EmitWerDir(const char *tag, const char *dirPath)
 {
     DWORD attrs = GetFileAttributesA(dirPath);
@@ -328,31 +446,75 @@ static void EmitWerDir(const char *tag, const char *dirPath)
             if (wattrs == INVALID_FILE_ATTRIBUTES) {
                 Emit("CTFWATCH-WER-%s-NOREPORT %s", tag, names[n]);
             } else {
-                FILE *f = fopen(werPath, "r");
-                if (f == NULL) {
+                /* Repair-21 B: binary read + BOM decode. The
+                 * decoded text is a static local (64KB -- the
+                 * same size as the decoder's raw buffer; this
+                 * tool is single-threaded). */
+                static char werText[kWerMaxBytes];
+                char enc[16];
+                if (!DecodeWerReport(werPath, werText,
+                                     sizeof(werText), enc, sizeof(enc))) {
                     Emit("CTFWATCH-WER-%s-NOREPORT %s", tag, names[n]);
                 } else {
                     int faultLines = 0;
                     int scanned = 0;
-                    char line[512];
+                    int faultModuleEmitted = 0;
+                    char *cur = werText;
+                    Emit("CTFWATCH-WER-%s-ENCODING %s %s",
+                         tag, names[n], enc);
                     while (faultLines < 4 && scanned < 200 &&
-                           fgets(line, sizeof(line), f) != NULL) {
+                           *cur != '\0') {
+                        char *eol = strchr(cur, '\n');
+                        char line[512];
                         size_t ll;
-                        ++scanned;
-                        ll = strlen(line);
-                        while (ll > 0 &&
-                               (line[ll - 1] == '\n' ||
-                                line[ll - 1] == '\r')) {
+                        if (eol != NULL) {
+                            ll = (size_t)(eol - cur);
+                        } else {
+                            ll = strlen(cur);
+                        }
+                        if (ll >= sizeof(line)) {
+                            ll = sizeof(line) - 1;
+                        }
+                        memcpy(line, cur, ll);
+                        line[ll] = '\0';
+                        while (ll > 0 && line[ll - 1] == '\r') {
                             line[--ll] = '\0';
                         }
+                        ++scanned;
                         if (strstr(line, "Fault") != NULL ||
                             strstr(line, "Exception Code") != NULL) {
                             ++faultLines;
                             Emit("CTFWATCH-WER-%s-FAULT %s %.200s",
                                  tag, names[n], line);
+                            /* Repair-21 B: the fault module,
+                             * extracted on its own line so the
+                             * verdict can name it without
+                             * re-parsing the raw FAULT line.
+                             * First "Fault Module Name=" line
+                             * wins; the raw line above still
+                             * carries the full text. */
+                            if (!faultModuleEmitted) {
+                                const char *fm = strstr(
+                                    line, "Fault Module Name=");
+                                if (fm != NULL) {
+                                    fm += strlen("Fault Module Name=");
+                                    while (*fm == ' ' || *fm == '\t') {
+                                        ++fm;
+                                    }
+                                    if (*fm != '\0') {
+                                        faultModuleEmitted = 1;
+                                        Emit("CTFWATCH-WER-%s-FAULT-MODULE %s %.128s",
+                                             tag, names[n], fm);
+                                    }
+                                }
+                            }
+                        }
+                        if (eol != NULL) {
+                            cur = eol + 1;
+                        } else {
+                            break;
                         }
                     }
-                    fclose(f);
                     if (faultLines == 0) {
                         Emit("CTFWATCH-WER-%s-NOFAULT %s", tag, names[n]);
                     }
