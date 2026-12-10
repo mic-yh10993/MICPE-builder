@@ -17,8 +17,8 @@
  * (there is no text to OCR) and the loader trace cannot either
  * (the dialog is a window, not a load). This tool is the missing
  * instrument: while Word runs, it enumerates every top-level
- * window (EnumWindows + GetWindowTextW + GetClassNameW +
- * GetWindowThreadProcessId) and prints, per window, class, title,
+ * window (EnumWindows + SendMessageTimeoutW(WM_GETTEXT) +
+ * GetClassNameW + GetWindowThreadProcessId) and prints, per
  * owning PID, visibility, enabled state, rect, owner window and
  * extended style, marks the windows owned by WINWORD.EXE, lists
  * the children of every visible top-level window (the button's
@@ -70,23 +70,34 @@
  * Guards (same proven shapes as ctfmon-watch / sndvol-watch):
  *   - This tool launches NOTHING and touches NO window: no
  *     SetForegroundWindow, no input, no close. The only messages
- *     it causes are the WM_GETTEXT reads inside GetWindowTextW,
- *     which are read-only. A window whose thread is not pumping
- *     messages could stall one GetWindowTextW call -- accepted:
+ *     it causes are the WM_GETTEXT reads, which are read-only.
+ *     Every read is BOUNDED (repair-26): SendMessageTimeoutW
+ *     with SMTO_ABORTIFHUNG and a per-window timeout, so a
+ *     window whose thread is not pumping messages costs at most
+ *     one timeout and prints "(unreadable-timeout)" instead of
+ *     stalling the census forever.
+ *     CORRECTION (repair-26): the previous revision called an
+ *     unbounded GetWindowTextW "accepted" on the grounds that
  *     the dialog's own thread IS pumping (Enter dismisses it in
- *     run 144), and every other top-level thread in this PE
- *     (console, shell) pumps too.
+ *     run 144). That inference does not hold: the Enter test
+ *     happened in the office stage, after the desktop was up;
+ *     in the probe stage (no shell, Word just launched and
+ *     stuck) the same dialog's thread does NOT answer, and run
+ *     146 + run 147 froze the probe on exactly that read -- the
+ *     tool hung on the very dialog it was censusing, with not
+ *     one DLGWATCH line printed. An office-stage observation
+ *     must never be extrapolated to the probe stage.
  *   - Output is bounded: at most 32 top-level windows are
  *     recorded (more are counted, not printed), children only
  *     for visible windows, at most 4 children per window and 64
  *     child lines total, each text capped (title 127 chars,
  *     class 63, child text 127). A runaway window count cannot
  *     flood the probe log or the pager.
- *   - Titles and labels are read with GetWindowTextW (wide)
- *     and converted with WideCharToMultiByte(CP_ACP) -- the
- *     sndvol-watch precedent -- so a Chinese label ("确定")
- *     survives as console text instead of "?" bytes. Empty
- *     text prints as "(empty)", never as a bare blank (an
+ *   - Titles and labels are read with SendMessageTimeoutW
+ *     (WM_GETTEXT, wide) and converted with
+ *     WideCharToMultiByte(CP_ACP) -- the sndvol-watch precedent
+ *     -- so a Chinese label ("确定") survives as console text
+ *     instead of "?" bytes. Empty text prints as "(empty)", never as a bare blank (an
  *     empty title IS the signal here).
  *   - No A-suffix identifiers anywhere (repair-15/16 lesson:
  *     tlhelp32.h declares only the plain PROCESSENTRY32 name --
@@ -97,9 +108,9 @@
  * Build (CI, windows-latest runner with MSVC; see .github/workflows/
  * build.yml "Compile dlg-watch"): cl.exe /nologo /O2 /W4 /EHsc
  * dlg-watch.c -- x64 (it censuses the 32-bit Word's windows from
- * outside; EnumWindows / GetWindowTextW work cross-bitness, no
+ * outside; EnumWindows / SendMessageTimeoutW work cross-bitness, no
  * injection). user32.lib comes from the #pragma comment(lib)
- * below (EnumWindows / EnumChildWindows / GetWindowTextW /
+ * below (EnumWindows / EnumChildWindows / SendMessageTimeoutW /
  * GetClassNameW / GetWindowThreadProcessId / IsWindowVisible /
  * IsWindowEnabled / GetWindowRect / GetWindow / GetWindowLongW /
  * GetForegroundWindow / GetGUIThreadInfo; sndvol-watch.c
@@ -117,7 +128,12 @@
  * IsWindowVisible / IsWindowEnabled / GetWindowRect / GetWindow
  * (GW_OWNER) / GetWindowLongW (GWL_STYLE, GWL_EXSTYLE) /
  * GetForegroundWindow / GetGUIThreadInfo (GUITHREADINFO) are all
- * winuser.h, user32.lib; CreateToolhelp32Snapshot /
+ * winuser.h, user32.lib -- EXCEPT GetWindowTextW, which no
+ * longer appears as a call anywhere in this file (repair-26:
+ * replaced by SendMessageTimeoutW -- WM_GETTEXT,
+ * SMTO_ABORTIFHUNG, same header and library); the name
+ * survives only in the CORRECTION paragraph above, which quotes
+ * what was replaced. CreateToolhelp32Snapshot /
  * Process32First / Process32Next / PROCESSENTRY32 are tlhelp32.h,
  * kernel32.lib (default-linked, no pragma -- sndvol-watch.c
  * precedent); WideCharToMultiByte / GetWindowsDirectoryA /
@@ -129,7 +145,7 @@
 #include <stdarg.h>
 #include <string.h>
 
-/* user32.lib: EnumWindows / EnumChildWindows / GetWindowTextW /
+/* user32.lib: EnumWindows / EnumChildWindows / SendMessageTimeoutW /
  * GetClassNameW / GetWindowThreadProcessId / IsWindowVisible /
  * IsWindowEnabled / GetWindowRect / GetWindow / GetWindowLongW /
  * GetForegroundWindow / GetGUIThreadInfo. Explicit #pragma, no
@@ -184,14 +200,43 @@ static int WideToAnsi(const WCHAR *w, char *out, size_t outSize)
     return 1;
 }
 
+/* Per-window title-read timeout (repair-26): GetWindowTextW
+ * sends WM_GETTEXT across processes and waits for the owning
+ * thread to answer -- a thread that is not pumping messages
+ * stalls the caller forever, which is exactly how run 146 and
+ * run 147 froze the probe (this tool hung on the very dialog it
+ * was censusing, not one DLGWATCH line printed, probe_pages=[]
+ * and a dead serial log). SendMessageTimeoutW with
+ * SMTO_ABORTIFHUNG bounds every read to kTitleTimeoutMs; a
+ * timeout prints "(unreadable-timeout)" and the census moves on
+ * to the next window. Worst case is 32 top-level windows x 2s
+ * plus at most 64 child reads x 2s -- bounded, never unbounded.
+ * The same WindowText() serves top-level windows (EnumWndProc),
+ * children (EnumChildProc) and the foreground window in main,
+ * so the one change bounds all three call sites. */
+#define kTitleTimeoutMs 2000
+
 static void WindowText(HWND hwnd, char *out, size_t outSize)
 {
     WCHAR wbuf[128];
-    if (GetWindowTextW(hwnd, wbuf, (int)(sizeof(wbuf) / sizeof(wbuf[0]))) == 0) {
-        /* Zero means empty title OR a read failure; either way the
-         * window shows no title, and that -- not the reason -- is
-         * the signal this census records. */
-        snprintf(out, outSize, "(empty)");
+    DWORD_PTR result = 0;
+    LRESULT rc;
+    rc = SendMessageTimeoutW(hwnd, WM_GETTEXT,
+                             (WPARAM)(sizeof(wbuf) / sizeof(wbuf[0])),
+                             (LPARAM)wbuf,
+                             SMTO_ABORTIFHUNG, kTitleTimeoutMs,
+                             &result);
+    if (rc == 0) {
+        /* Zero means the read failed or timed out. A timeout is
+         * itself the signal (the owning thread is not pumping):
+         * record it and move on -- never stall the census.
+         * Any other zero is the old behaviour: empty title OR a
+         * read failure, and the window shows no title either way. */
+        if (GetLastError() == ERROR_TIMEOUT) {
+            snprintf(out, outSize, "(unreadable-timeout)");
+        } else {
+            snprintf(out, outSize, "(empty)");
+        }
         return;
     }
     if (!WideToAnsi(wbuf, out, outSize)) {

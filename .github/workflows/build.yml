@@ -332,7 +332,7 @@ jobs:
           # content-gates-repair-23 A: blank-Office-dialog identity
           # census. tools/dlg-watch/dlg-watch.c enumerates every
           # top-level window while Word runs (EnumWindows +
-          # GetWindowTextW + GetClassNameW +
+          # SendMessageTimeoutW(WM_GETTEXT) + GetClassNameW +
           # GetWindowThreadProcessId), marks WINWORD.EXE-owned
           # windows, lists the children of visible windows (the
           # dialog's button label and any static text), and reports

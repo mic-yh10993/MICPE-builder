@@ -6030,11 +6030,12 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
     and neither OCR (no text to OCR) nor the loader trace (a
     window is not a load) can answer it. This lane adds the
     instrument (tools/dlg-watch/dlg-watch.c: EnumWindows +
-    GetWindowTextW + GetClassNameW + GetWindowThreadProcessId,
-    WINWORD-owned marks, children, focus), a §23 probe section
-    that launches Word plain and censuses the dialog while it is
-    up, and the verifier-side dlg-watch.png frame + word_dlg_watch_*
-    diagnostic keys. Diagnostic evidence only: no gate reads it."""
+    SendMessageTimeoutW(WM_GETTEXT) + GetClassNameW +
+    GetWindowThreadProcessId, WINWORD-owned marks, children,
+    focus), a §23 probe section that launches Word plain and
+    censuses the dialog while it is up, and the verifier-side
+    dlg-watch.png frame + word_dlg_watch_* diagnostic keys.
+    Diagnostic evidence only: no gate reads it."""
 
     @classmethod
     def setUpClass(cls):
@@ -6305,12 +6306,14 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
         exist), no OUTPUT_DEBUG_STRING_DEBUG_EVENT (does not
         exist), no switch/case on computed values (repair-13
         C2051), user32 linked by #pragma, and the window text is
-        read wide (GetWindowTextW / GetClassNameW)."""
+        read wide and bounded (SendMessageTimeoutW / WM_GETTEXT /
+        GetClassNameW -- repair-26: the unbounded GetWindowTextW
+        is gone, only the correction comment may name it)."""
         w = self.w
         self.assertIn('#pragma comment(lib, "user32.lib")', w)
         self.assertIn("EnumWindows(EnumWndProc, 0)", w)
         self.assertIn("EnumChildWindows(hwnd, EnumChildProc, 0)", w)
-        self.assertIn("GetWindowTextW", w)
+        self.assertIn("SendMessageTimeoutW", w)
         self.assertIn("GetClassNameW", w)
         self.assertIn("GetWindowThreadProcessId", w)
         self.assertIn("GetGUIThreadInfo", w)
@@ -6327,6 +6330,32 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
         self.assertNotIn("SetForegroundWindow(", w)
         self.assertNotIn("PostMessage(", w)
         self.assertIsNone(re.search(r"(?m)^\s*switch\s*\(", w))
+
+    def test_dlg_watch_title_read_is_bounded(self):
+        """Repair-26: run 146 + run 147 froze the probe because
+        WindowText() called the unbounded GetWindowTextW, which
+        sends WM_GETTEXT across processes and waits forever when
+        the owning thread is not pumping -- the tool hung on the
+        very dialog it was censusing, with not one DLGWATCH line
+        printed. The read is now SendMessageTimeoutW with
+        SMTO_ABORTIFHUNG and a per-window timeout (2000ms); a
+        timeout prints "(unreadable-timeout)" and the census
+        moves on to the next window. The header's old 'accepted'
+        reasoning is corrected in place: the run-144 Enter
+        observation (office stage, desktop up) cannot be
+        extrapolated to the probe stage."""
+        w = self.w
+        self.assertIn("SendMessageTimeoutW(hwnd, WM_GETTEXT,", w)
+        self.assertIn("SMTO_ABORTIFHUNG", w)
+        self.assertIn("kTitleTimeoutMs", w)
+        self.assertIn("(unreadable-timeout)", w)
+        self.assertIn("GetLastError() == ERROR_TIMEOUT", w)
+        self.assertIn("CORRECTION (repair-26)", w)
+        # The unbounded call is gone everywhere: top-level,
+        # children and foreground all go through WindowText(),
+        # and the old name survives only in comments that quote
+        # what was replaced -- never as a call.
+        self.assertIsNone(re.search(r"GetWindowTextW\s*\(", w))
 
     def test_build_compiles_and_stages_dlg_watch(self):
         """CI compiles the census (new build.yml step, same
