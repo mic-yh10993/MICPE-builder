@@ -5691,6 +5691,321 @@ class TestRepair20CAudioSndvolSnaps(unittest.TestCase):
         self.assertNotIn("audio_sndvol_ldrsnaps", self.src[start:end])
 
 
+class TestRepair21CAudioSndvolWatchCensus(unittest.TestCase):
+    """Content-gates-repair-21 (worker-c): sndvol exit forensics.
+
+    Run 142 (head 93b1e24) proved sndvol exits 0 in 228ms (UEFI)
+    / 407ms (BIOS) with a full static module list and MMDevAPI /
+    AudioSes / SndVolSSO / WINMM / AudioEng / AVRT / propsys all
+    NEVER -- it never touched the audio stack. The offline audit
+    this round went one level deeper (objdump -p + objdump -d on
+    the round-4 offline SndVol.exe, IAT rebuilt by hand: 374
+    slots incl. 8 ordinal-only thunks): WinMain (0x140008b50)
+    parses the command line ("-s"=8, "-f"=1, "-r"=6, "-p"=0x10,
+    "-a"=0x22; bare launch returns 0), then the app-object ctor
+    (0x140007418) stores CreateMutexW(NULL, TRUE, L"Windows
+    Volume App Window") at +0x48 -- NULL when the named mutex
+    already exists or creation fails. Bare launch has parse bit
+    2 clear, so the mutex alone decides fresh branch vs the
+    singleton branch (FindWindowW on the same name, foreground +
+    PostMessageW(0x423) when one exists, plain return 0 when
+    none does) -- exactly the run-142 shape. Tray / DWM /
+    Shell_NotifyIconGetRect all sit downstream of that gate, in
+    the fresh-branch init and the flyout-position function
+    (NOTIFYICONIDENTIFIER with the volume GUID
+    {7820AE73-23E3-4229-82C1-E41CB67D5B9C}); MICPE-Shell v0.3.5
+    topbar DOES register a hidden Shell_TrayWnd but drops the
+    volume icon at NIM_ADD and answers GetRect only for icons
+    in its own table, so the tray is the second gate, not the
+    first. This lane adds the pre-launch census to
+    sndvol-watch.c (mutex existence, singleton window, tray,
+    foreground, DWM composition, HKCU SndVol registry, final
+    modules, poll count -- all read-only, all before the
+    launch), a dedicated sndvol-watch.png verifier frame, and
+    flat audio_sndvol_watch_* verdict keys. No product logic is
+    touched: the watch still launches bare SndVol.exe, the
+    "-r" bypass is NOT run here (its %d packs x/y and its %s
+    is an endpoint-ID string -- a guessed endpoint would exit
+    for a different reason), and LanguageBar E_FAIL stays
+    recorded as unlinked (sndvol dies before its first
+    CoCreateInstance, so a failing COM class cannot be
+    upstream of the exit).
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.w = (REPO / "tools" / "sndvol-watch"
+                 / "sndvol-watch.c").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_watch_takes_prelaunch_census(self):
+        """The census lines exist and run before the launch: the
+        mutex existence check (OpenMutexW on the named singleton
+        mutex, handle closed at once), the literal FindWindowW
+        singleton check, Shell_TrayWnd present/visible with
+        TrayNotifyWnd children, foreground window class, DWM
+        composition, and the two HKCU SndVol registry values
+        (read-only RegGetValueW) -- plus FINAL-MODULES (last
+        live module list) and POLLS. The census runs before the
+        already-alive guard, so even a SKIPPED replay records
+        the state it skipped over."""
+        self.assertIn("OpenMutexW(SYNCHRONIZE, FALSE,", self.w)
+        self.assertIn('L"Windows Volume App Window"', self.w)
+        self.assertIn("SNDVOLWATCH-MUTEX-%s EXISTS", self.w)
+        self.assertIn("SNDVOLWATCH-MUTEX-%s ABSENT err=%lu", self.w)
+        self.assertIn("SNDVOLWATCH-SINGLETON-WINDOW PRESENT", self.w)
+        self.assertIn("SNDVOLWATCH-SINGLETON-WINDOW ABSENT", self.w)
+        self.assertIn("SNDVOLWATCH-TRAY Shell_TrayWnd PRESENT", self.w)
+        self.assertIn("SNDVOLWATCH-TRAY Shell_TrayWnd ABSENT", self.w)
+        self.assertIn("TrayNotifyWnd-children=%d", self.w)
+        self.assertIn("SNDVOLWATCH-FOREGROUND %s hwnd=0x%p", self.w)
+        self.assertIn("SNDVOLWATCH-DWM COMPOSITION=%d", self.w)
+        self.assertIn("SNDVOLWATCH-REG %s PRESENT DWORD 0x%08X", self.w)
+        self.assertIn("SNDVOLWATCH-REG %s ABSENT err=%ld", self.w)
+        self.assertIn("SNDVOLWATCH-FINAL-MODULES %s", self.w)
+        self.assertIn("SNDVOLWATCH-POLLS %d", self.w)
+        self.assertIn("EmitCensus();", self.w)
+        self.assertLess(self.w.index("EmitCensus();"),
+                        self.w.index("SNDVOLWATCH-CREATEPROCESS-OK"))
+        census = self.w[self.w.index("static void EmitCensus(void)"):]
+        census = census[:census.index("/* audiodg census")]
+        self.assertIn('EmitMutexCheck("BEFORE")', census)
+        self.assertIn("EmitSingletonWindow();", census)
+        self.assertIn("EmitTray();", census)
+        self.assertIn("EmitDwm();", census)
+        self.assertIn("EmitReg();", census)
+
+    def test_watch_mutex_handle_never_kept_open(self):
+        """The mutex probe must not manufacture the failure it
+        measures: the OpenMutexW handle is closed inside the
+        same function, before any CreateProcess -- and the AFTER
+        check runs next to the AFTER audiodg census, after the
+        watched process is dead."""
+        self.assertIn("CloseHandle(h);", self.w)
+        body = self.w[self.w.index("static void EmitMutexCheck"):]
+        body = body[:body.index("static void EmitSingletonWindow")]
+        self.assertIn("OpenMutexW", body)
+        self.assertIn("CloseHandle(h);", body)
+        self.assertLess(self.w.index('EmitMutexCheck("AFTER")'),
+                        self.w.index("SNDVOLWATCH-EXIT 0x%08X"))
+
+    def test_watch_dwmapi_link_is_pragma_only(self):
+        """DwmIsCompositionEnabled needs dwmapi.lib, linked by
+        #pragma like the existing user32.lib pragma -- no
+        build.yml change, no new link library on the cl.exe
+        line, no switch statement introduced."""
+        self.assertIn('#include <dwmapi.h>', self.w)
+        self.assertIn('#pragma comment(lib, "dwmapi.lib")', self.w)
+        self.assertIn("DwmIsCompositionEnabled(&enabled)", self.w)
+        self.assertIsNone(re.search(r"(?m)^\s*switch\s*\(", self.w))
+
+    def test_probe_section21_documents_census(self):
+        """input-probe.cmd §21 records the repair-21 census and
+        the corrected delay-import list (service-management and
+        mm-misc/uxtheme-themes, not WINMM alone); the section
+        still runs the same sndvol-watch.exe the same way."""
+        self.assertIn("Repair-21 C", self.probe)
+        self.assertIn("SNDVOLWATCH-FINAL-MODULES", self.probe)
+        self.assertIn("OpenMutexW", self.probe)
+        self.assertIn("OpenServiceW", self.probe)
+        self.assertIn("StartServiceW", self.probe)
+        self.assertIn('"%WinDir%\\System32\\sndvol-watch.exe"',
+                      self.probe)
+
+    def test_parse_sndvol_watch_text_full_verdict(self):
+        """A complete OCRed verdict file parses to the exit code
+        and lifetime, the mutex / singleton / tray / DWM census,
+        the registry values, the final module list and the
+        per-module table. The fixture is the run-142 shape: exit
+        0 in 228ms, no window, audiodg present throughout."""
+        text = (
+            "[BEGIN sndvol-watch]\n"
+            "SNDVOLWATCH-AUDIODG-BEFORE present pid=2040\n"
+            "SNDVOLWATCH-MUTEX-BEFORE ABSENT err=2\n"
+            "SNDVOLWATCH-SINGLETON-WINDOW ABSENT\n"
+            "SNDVOLWATCH-TRAY Shell_TrayWnd PRESENT hwnd=0x0000000000010084 pid=1234 HIDDEN TrayNotifyWnd-children=0\n"
+            "SNDVOLWATCH-FOREGROUND topbar hwnd=0x0000000000020000\n"
+            "SNDVOLWATCH-DWM COMPOSITION=0\n"
+            "SNDVOLWATCH-REG SndVolPreferencesMask ABSENT err=2\n"
+            "SNDVOLWATCH-REG SndVolSelectedDevices ABSENT err=2\n"
+            "SNDVOLWATCH-CREATEPROCESS-OK pid=1360\n"
+            "SNDVOLWATCH-MODULE KERNEL32.dll FIRST-SEEN +62ms\n"
+            "SNDVOLWATCH-MODULE gdiplus.dll FIRST-SEEN +125ms\n"
+            "SNDVOLWATCH-MODULE MMDevAPI.dll NEVER\n"
+            "SNDVOLWATCH-MODULE WINMM.dll NEVER\n"
+            "SNDVOLWATCH-ORDER KERNEL32.dll, gdiplus.dll\n"
+            "SNDVOLWATCH-LAST-MODULE IMM32.dll +125ms\n"
+            "SNDVOLWATCH-WINDOW-NONE\n"
+            "SNDVOLWATCH-FINAL-MODULES SndVol.exe, ntdll.dll, KERNEL32.DLL, KERNELBASE.dll, msvcrt.dll, gdiplus.dll\n"
+            "SNDVOLWATCH-POLLS 4\n"
+            "SNDVOLWATCH-AUDIODG-AFTER present pid=2040\n"
+            "SNDVOLWATCH-MUTEX-AFTER ABSENT err=2\n"
+            "SNDVOLWATCH-EXIT 0x00000000 (0) EXIT-0 LIFETIME 228ms\n"
+            "SNDVOLWATCH-SNAPSHOT-ERR polls-failed=1\n"
+            "[END sndvol-watch]\n")
+        v = qemu_verify.parse_sndvol_watch_text(text)
+        self.assertTrue(v["present"])
+        self.assertEqual(v["exit"], "0X00000000")
+        self.assertEqual(v["exit_name"], "EXIT-0")
+        self.assertEqual(v["lifetime_ms"], 228)
+        self.assertIs(v["window_none"], True)
+        self.assertIs(v["audiodg_before"], True)
+        self.assertEqual(v["audiodg_before_pid"], 2040)
+        self.assertIs(v["audiodg_after"], True)
+        self.assertIs(v["mutex_before"], False)
+        self.assertIs(v["mutex_after"], False)
+        self.assertIs(v["singleton_window"], False)
+        self.assertIs(v["tray_present"], True)
+        self.assertIs(v["tray_visible"], False)
+        self.assertEqual(v["tray_notify_children"], 0)
+        self.assertEqual(v["foreground"], "TOPBAR")
+        self.assertIs(v["dwm_composition"], False)
+        self.assertIn("SNDVOLPREFERENCESMASK", v["reg"])
+        self.assertEqual(v["final_modules"][:2],
+                         ["SNDVOL.EXE", "NTDLL.DLL"])
+        self.assertEqual(v["last_module"], "IMM32.DLL")
+        self.assertEqual(v["last_module_ms"], 125)
+        self.assertEqual(v["snapshot_errs"], 1)
+        self.assertEqual(v["polls"], 4)
+        self.assertEqual(v["modules"]["KERNEL32.DLL"],
+                         "FIRST-SEEN +62MS")
+        self.assertEqual(v["modules"]["MMDEVAPI.DLL"], "NEVER")
+        self.assertEqual(v["modules"]["WINMM.DLL"], "NEVER")
+
+    def test_parse_sndvol_watch_text_mangled(self):
+        """Empty text is no verdict (never a guessed code); a
+        mangled exit code (letter O for 0) is unproven; leading
+        OCR noise ("I" prefix) and the "HODULE" misread still
+        parse; module names stay verbatim -- no fuzzy repair."""
+        v = qemu_verify.parse_sndvol_watch_text("")
+        self.assertFalse(v["present"])
+        self.assertIsNone(v["exit"])
+        self.assertIsNone(v["mutex_before"])
+        v = qemu_verify.parse_sndvol_watch_text(
+            "SNDVOLWATCH-EXIT 0X000000O0 (0) EXIT-0 LIFETIME 228ms\n")
+        self.assertTrue(v["present"])
+        self.assertIsNone(v["exit"])
+        self.assertEqual(v["lifetime_ms"], 228)
+        v = qemu_verify.parse_sndvol_watch_text(
+            "ISNDVOLWATCH-MUTEX-BEFORE EXISTS\n"
+            "ISNDVOLWATCH-HODULE KERNEL32. dl FIRST-SEEN +62ms\n"
+            "ISNDVOLWATCH-LAST-MODULE 1WM32. dl1 +125ms\n"
+            "SNDVOLWATCH-MUTEX-AFTER ABSENT err=2\n")
+        self.assertTrue(v["present"])
+        self.assertIs(v["mutex_before"], True)
+        self.assertIs(v["mutex_after"], False)
+        # The detached ".dll" suffix is folded back; the
+        # mangled stem ("1WM32") is kept verbatim, not repaired.
+        self.assertEqual(v["modules"]["KERNEL32.DLL"],
+                         "FIRST-SEEN +62MS")
+        self.assertEqual(v["last_module"], "1WM32.DLL")
+        self.assertEqual(v["last_module_ms"], 125)
+        v = qemu_verify.parse_sndvol_watch_text(
+            "SNDVOLWATCH-EXIT STILL-ALIVE LIFETIME 10000ms TERMINATED=1\n")
+        self.assertEqual(v["exit"], "STILL-ALIVE")
+        self.assertEqual(v["lifetime_ms"], 10000)
+
+    def test_sndvol_watch_verdicts_missing_frames(self):
+        """No frame at all reads as source 'missing', never raises,
+        never a sndvol pass or fail."""
+        with tempfile.TemporaryDirectory() as d:
+            v = qemu_verify.sndvol_watch_verdicts(Path(d))
+        self.assertEqual(v["audio_sndvol_watch_source"], "missing")
+        self.assertFalse(v["audio_sndvol_watch_present"])
+        self.assertIsNone(v["audio_sndvol_watch_exit"])
+        self.assertIsNone(v["audio_sndvol_watch_mutex_before"])
+        self.assertEqual(v["audio_sndvol_watch_reg"], {})
+        self.assertEqual(v["audio_sndvol_watch_final_modules"], [])
+
+    def test_sndvol_watch_verdicts_reads_frame_via_ocr(self):
+        """Frame present + OCR text parses to source 'frame-ocr'
+        with flat audio_sndvol_watch_* keys; a frame with no
+        SNDVOLWATCH block reads as 'unreadable-by-verifier'
+        (read by eye)."""
+        from unittest import mock
+
+        text = ("[BEGIN sndvol-watch]\n"
+                "SNDVOLWATCH-MUTEX-BEFORE EXISTS\n"
+                "SNDVOLWATCH-TRAY Shell_TrayWnd PRESENT hwnd=0x1 pid=9 VISIBLE TrayNotifyWnd-children=1\n"
+                "SNDVOLWATCH-DWM COMPOSITION=1\n"
+                "SNDVOLWATCH-EXIT 0x00000000 (0) EXIT-0 LIFETIME 407ms\n")
+        with tempfile.TemporaryDirectory() as d:
+            frames = Path(d)
+            (frames / "sndvol-watch.png").write_bytes(b"fake")
+            with mock.patch.object(qemu_verify, "ocr_text",
+                                  return_value=text):
+                v = qemu_verify.sndvol_watch_verdicts(frames)
+        self.assertEqual(v["audio_sndvol_watch_source"], "frame-ocr")
+        self.assertTrue(v["audio_sndvol_watch_present"])
+        self.assertEqual(v["audio_sndvol_watch_exit"], "0X00000000")
+        self.assertEqual(v["audio_sndvol_watch_lifetime_ms"], 407)
+        self.assertIs(v["audio_sndvol_watch_mutex_before"], True)
+        self.assertIs(v["audio_sndvol_watch_tray_present"], True)
+        self.assertIs(v["audio_sndvol_watch_tray_visible"], True)
+        self.assertEqual(v["audio_sndvol_watch_tray_notify_children"],
+                         1)
+        self.assertIs(v["audio_sndvol_watch_dwm_composition"], True)
+        with tempfile.TemporaryDirectory() as d:
+            frames = Path(d)
+            (frames / "sndvol-watch.png").write_bytes(b"fake")
+            with mock.patch.object(qemu_verify, "ocr_text",
+                                  return_value=""):
+                v = qemu_verify.sndvol_watch_verdicts(frames)
+        self.assertEqual(v["audio_sndvol_watch_source"],
+                         "unreadable-by-verifier")
+
+    def test_sndvol_watch_verdicts_never_change_any_gate(self):
+        """Diagnostic evidence only: no gate function reads the
+        sndvol watch verdicts, and content_gates() is untouched.
+        The parser is never run over probe-pages.txt (repair-13
+        D): the only caller reads the dedicated frame."""
+        start = self.src.index("def gate_office(")
+        end = self.src.index("def _probe_ran_evidence(")
+        self.assertNotIn("sndvol_watch", self.src[start:end])
+        self.assertNotIn("audio_sndvol_watch", self.src[start:end])
+        start = self.src.index("def content_gates(")
+        end = self.src.index("def _probe_ran_evidence(")
+        self.assertNotIn("sndvol_watch", self.src[start:end])
+        self.assertNotIn("audio_sndvol_watch", self.src[start:end])
+        # The verdict function reads the dedicated frame only:
+        # its only file access is frames_dir / "sndvol-watch.png"
+        # -- the repair-13 D probe-pages.txt rejection is honored
+        # in code, not just in the docstring (the docstring is
+        # stripped before the check because it names the
+        # rejected source to explain why it is not used).
+        body = self.src[self.src.index("def sndvol_watch_verdicts("):]
+        body = body[:body.index("def find_ovmf():")]
+        doc = body.index('"""')
+        body = body[:doc] + body[body.index('"""', doc + 3) + 3:]
+        self.assertIn('path = frames_dir / "sndvol-watch.png"', body)
+        self.assertNotIn("probe-pages", body)
+
+    def test_verifier_sndvol_stage_types_watch_file(self):
+        """The verifier types the boot probe's §21 verdict file
+        back for its own frame (sndvol-watch.png) after the
+        ldr-snaps-sndvol frame and before the plain sndvol
+        launch -- no re-launch, no gate change -- and both
+        return paths merge the new verdicts. Old keys untouched
+        (audio_sndvol_ldrsnaps still wired twice)."""
+        src = self.src
+        self.assertIn('"type %WinDir%\\\\Temp\\\\sndvol-watch.txt"',
+                      src)
+        self.assertIn('"sndvol-watch.png"', src)
+        self.assertLess(src.index('"ldr-snaps-sndvol.png"'),
+                        src.index('"sndvol-watch.png"'))
+        self.assertLess(src.index('"sndvol-watch.png"'),
+                        src.index('type_text(qmp, "sndvol")'))
+        self.assertIn('result["audio_sndvol_watch"] = sndvol_watch_verdicts(attempt_dir)',
+                      src)
+        self.assertEqual(
+            src.count('result["audio_sndvol_watch"] = sndvol_watch_verdicts(attempt_dir)'),
+            2, "both return paths (normal + cap timeout) merge the verdicts")
+        self.assertEqual(
+            src.count('result["audio_sndvol_ldrsnaps"] = sndvol_snaps_verdicts(attempt_dir)'),
+            2, "old sndvol snaps wiring untouched")
+
+
 class TestRepair20ValidatorBiosProbeTailNoDesktop(unittest.TestCase):
     """Content-gates-repair-20 (validator worker-D): the repair-17
     BIOS tail capture never ran on run 141.
