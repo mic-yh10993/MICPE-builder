@@ -1085,6 +1085,21 @@ if (-not (Test-InFinal '\Windows\SysWOW64\sxs.dll')) { throw 'boot.wim SxS asser
 # user to run, so a PE without it cannot even diagnose the next 14001.
 if (-not (Test-InFinal '\Windows\SysWOW64\sxsstore.dll')) { throw 'boot.wim SxS assertion failed, missing: \Windows\SysWOW64\sxsstore.dll' }
 if (-not (Test-InFinal '\Windows\SysWOW64\sxstrace.exe')) { throw 'boot.wim SxS assertion failed, missing: \Windows\SysWOW64\sxstrace.exe' }
+# (content-gates-repair-20 worker-a) wow64base.dll + wow64con.dll
+# are wow64.dll's own static imports (objdump -p: ntdll.dll,
+# wow64base.dll, wow64win.dll, wow64con.dll) and must be in the
+# final boot.wim's System32. Run 141 loader-snaps proved Word's
+# 0xc0000135 is wow64.dll itself failing to load
+# (LdrpLoadWow64 -> LdrpInitializationFailure) because these two
+# were never extracted -- H1 and the E2 gdiplus hypothesis are
+# dead. $finalPaths is `wimlib dir` over the exported final
+# boot.wim AFTER the overlay (which is where the install.wim
+# extraction lands) is added to it, so Test-InFinal covers these
+# two exactly like every other wow64-files.txt entry. Both are
+# System32-side 64-bit files: the SysWOW64 gdiplus.dll/comdlg32.dll
+# ban below covers SysWOW64 files only and is untouched.
+if (-not (Test-InFinal '\Windows\System32\wow64base.dll')) { throw 'boot.wim WOW64 assertion failed, missing: \Windows\System32\wow64base.dll (static import of wow64.dll; run 141 loader-snaps: wow64.dll itself failed to load without it)' }
+if (-not (Test-InFinal '\Windows\System32\wow64con.dll')) { throw 'boot.wim WOW64 assertion failed, missing: \Windows\System32\wow64con.dll (static import of wow64.dll; run 141 loader-snaps: wow64.dll itself failed to load without it)' }
 # (repair-13 worker-a, E2) Hard ban: the two SysWOW64 bluescreen
 # triggers must NEVER land in the final boot.wim, even though the
 # WinSxS GdiPlus assembly copies are added this round. The ban is on

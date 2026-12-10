@@ -5098,5 +5098,91 @@ class TestRepair17ValidatorBiosProbeTail(unittest.TestCase):
                       self.src)
 
 
+class TestRepair20WordWow64BaseCon(unittest.TestCase):
+    """Content-gates-repair-20 (worker-a): wow64base.dll +
+    wow64con.dll close wow64.dll's static import set. Run 141
+    loader-snaps ran for the first time and proved Word's
+    0xc0000135 is wow64.dll ITSELF failing to load
+    (LdrpLoadWow64 -> LdrpInitializationFailure), not gdiplus.dll
+    -- H1 and the E2 gdiplus hypothesis are dead. wow64.dll's
+    static imports are exactly 4 DLLs (objdump -p): ntdll.dll,
+    wow64base.dll, wow64win.dll, wow64con.dll; ntdll.dll +
+    wow64win.dll already ship. Both new files were verified
+    present in install.wim index 1 (same file as CI, SHA256
+    3d0723a105066b91c4a5a1c2efda979a220659794b888a47d64a5ce1a9304972);
+    wow64log.dll is NOT in install.wim index 1 (run 141 log has a
+    Skipped line for it) and is NOT added here. One variable:
+    these two System32-side 64-bit files only -- the SysWOW64
+    gdiplus.dll/comdlg32.dll ban (proven 0xC000021A triggers)
+    covers SysWOW64 files only and is untouched. Expected CI
+    effect: the "Extracting N files" log line goes 273 -> 275.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.wow64 = (REPO / "config" / "wow64-files.txt").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    @staticmethod
+    def _active_lines(text):
+        return [ln.strip() for ln in text.splitlines()
+                if ln.strip() and not ln.strip().startswith("#")]
+
+    def test_wow64_files_has_wow64base_and_wow64con(self):
+        """The extraction list gains exactly the two System32-side
+        64-bit WOW64 core files, in the 64-bit WOW64 core section
+        (after wow64.dll, before any SysWOW64 entry)."""
+        active = self._active_lines(self.wow64)
+        joined = "\n".join(active)
+        self.assertIn("/Windows/System32/wow64base.dll", joined)
+        self.assertIn("/Windows/System32/wow64con.dll", joined)
+        core_end = active.index("/Windows/SysWOW64/ntdll.dll")
+        core = active[:core_end]
+        self.assertIn("/Windows/System32/wow64base.dll", core)
+        self.assertIn("/Windows/System32/wow64con.dll", core)
+        self.assertIn("/Windows/System32/wow64.dll", core)
+        self.assertIn("/Windows/System32/wow64win.dll", core)
+
+    def test_wow64log_still_not_added(self):
+        """wow64log.dll is NOT in install.wim index 1 (run 141 log
+        has a Skipped line for it) -- it must not be added as a new
+        active entry by this round; the pre-existing listed entry
+        stays exactly one and is the one the build skips."""
+        active = self._active_lines(self.wow64)
+        self.assertEqual(
+            active.count("/Windows/System32/wow64log.dll"), 1)
+
+    def test_build_asserts_wow64base_and_wow64con_in_final(self):
+        """Build-MICPE.ps1 hard-fails if either file is missing
+        from the final boot.wim (Test-InFinal over $finalPaths,
+        which is `wimlib dir` over the exported final boot.wim
+        after the overlay is added -- so it covers exactly the
+        wow64-files.txt extraction)."""
+        src = self.build_src
+        self.assertIn(
+            "if (-not (Test-InFinal '\\Windows\\System32\\wow64base.dll')) "
+            "{ throw 'boot.wim WOW64 assertion failed, missing: "
+            "\\Windows\\System32\\wow64base.dll", src)
+        self.assertIn(
+            "if (-not (Test-InFinal '\\Windows\\System32\\wow64con.dll')) "
+            "{ throw 'boot.wim WOW64 assertion failed, missing: "
+            "\\Windows\\System32\\wow64con.dll", src)
+
+    def test_syswow64_ban_still_intact(self):
+        """This round adds nothing to SysWOW64: the ban assertions
+        still fail the build if either bluescreen trigger lands,
+        and the extraction list gains no SysWOW64 gdiplus/comdlg32
+        entry."""
+        src = self.build_src
+        self.assertIn("FORBIDDEN file present: "
+                      "\\Windows\\SysWOW64\\gdiplus.dll", src)
+        self.assertIn("FORBIDDEN file present: "
+                      "\\Windows\\SysWOW64\\comdlg32.dll", src)
+        active = self._active_lines(self.wow64)
+        joined = "\n".join(active).lower()
+        self.assertNotIn("/windows/syswow64/gdiplus.dll", joined)
+        self.assertNotIn("/windows/syswow64/comdlg32.dll", joined)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,23 @@
 /Windows/System32/wow64win.dll
 /Windows/System32/wow64cpu.dll
 /Windows/System32/wow64log.dll
+# content-gates-repair-20 (worker-a): wow64base.dll + wow64con.dll.
+# Run 141 loader-snaps ran for the first time and proved Word's
+# 0xc0000135 is wow64.dll ITSELF failing to load (LdrpLoadWow64 ->
+# LdrpInitializationFailure), not gdiplus.dll -- H1 and the E2
+# gdiplus hypothesis are dead. wow64.dll's static imports are
+# exactly 4 DLLs (objdump -p): ntdll.dll, wow64base.dll,
+# wow64win.dll, wow64con.dll; ntdll.dll + wow64win.dll already
+# ship, so these two close the import set. Both verified present
+# in install.wim index 1 (same file as CI, SHA256
+# 3d0723a105066b91c4a5a1c2efda979a220659794b888a47d64a5ce1a9304972);
+# wow64log.dll is NOT in install.wim index 1 (run 141 log has a
+# Skipped line for it) and stays listed-but-skipped, not added.
+# Both are System32-side 64-bit files: the SysWOW64
+# gdiplus.dll/comdlg32.dll ban (proven 0xC000021A triggers) covers
+# SysWOW64 files only and is untouched by this change.
+/Windows/System32/wow64base.dll
+/Windows/System32/wow64con.dll
 # 32-bit system DLLs (SysWOW64). Core loader chain first.
 /Windows/SysWOW64/ntdll.dll
 /Windows/SysWOW64/kernel32.dll
