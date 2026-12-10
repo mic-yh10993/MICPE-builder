@@ -7625,5 +7625,75 @@ class TestRepair27SegmentedTypeBack(unittest.TestCase):
             pages, seen, "boot.png", "some boot text, no probe here"))
 
 
+class TestRepair28ProbeDecoupled(unittest.TestCase):
+    """Repair-28: the probe must not gate the shell. Runs 146-149
+    proved the synchronous `call input-probe.cmd` fatal -- prep.cmd
+    blocked on the probe + 129-page paging past the 12-min boot
+    window, and run 149 BIOS showed no desktop in ~20 min although
+    the probe had finished (PROBE-END paged). The probe now starts
+    detached (`start ""`) so the shell (next LaunchApps item) starts
+    at ~2-3 min; the probe runs concurrently and the verifier waits
+    for PROBE-END + the probe console to close before interacting.
+    The shell itself must still be the last LaunchApps item, started
+    foreground by winpeshl -- the Build-MICPE.ps1 guard against a
+    detached SHELL (line 238) must not trip on the probe line."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.show_src = (REPO / "config" / "input-probe-show.cmd").read_text()
+        cls.winpeshl_src = (REPO / "config" / "winpeshl.ini").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_probe_runs_detached(self):
+        """prep.cmd starts input-probe.cmd detached, not via call."""
+        self.assertIn(
+            'if exist "%WinDir%\\System32\\input-probe.cmd" start "" '
+            '"%WinDir%\\System32\\input-probe.cmd"',
+            self.prep_src)
+
+    def test_probe_no_longer_called_synchronously(self):
+        """No synchronous `call input-probe.cmd` command line may
+        remain (comments explaining why the call is gone are fine)."""
+        cmd_lines = [ln.strip() for ln in self.prep_src.splitlines()
+                     if "input-probe.cmd" in ln
+                     and not ln.strip().lower().startswith("rem")]
+        self.assertFalse(
+            any(ln.startswith("call ") for ln in cmd_lines),
+            f"stale synchronous probe call in prep.cmd: {cmd_lines}")
+
+    def test_probe_detach_does_not_mention_shell(self):
+        """The detached probe line must not name MICPE-Shell.exe, or
+        Build-MICPE.ps1's `start \"\" ... MICPE-Shell.exe` guard
+        (shell must NOT be launched detached) would throw on it."""
+        probe_starts = [ln.strip() for ln in self.prep_src.splitlines()
+                        if 'start ""' in ln and "input-probe.cmd" in ln]
+        self.assertEqual(len(probe_starts), 1,
+                         f"expected exactly one detached probe launch: {probe_starts}")
+        self.assertNotIn("MICPE-Shell.exe", probe_starts[0])
+        self.assertIn(
+            "start\\s+\"\"\\s+.*MICPE-Shell\\.exe", self.build_src)
+
+    def test_shell_still_last_launchapps_item(self):
+        """The shell itself is untouched: still the last LaunchApps
+        item in winpeshl.ini, and prep.cmd still falls back to a
+        foreground cmd when the shell binary is missing."""
+        self.assertIn("MICPE-Shell.exe", self.winpeshl_src)
+        self.assertGreater(
+            self.winpeshl_src.index("MICPE-Shell.exe"),
+            self.winpeshl_src.index("prep.cmd"))
+        self.assertIn(
+            'if not exist "%WinDir%\\System32\\MICPE\\MICPE-Shell\\'
+            'MICPE-Shell.exe" (',
+            self.prep_src)
+
+    def test_pager_comment_records_decoupling(self):
+        """The pager keeps its END_EXPIRED shell-wait skip, but its
+        comment must no longer claim the shell cannot start under a
+        synchronous call -- repair-28 decoupled it."""
+        self.assertIn("Repair-28", self.show_src)
+        self.assertNotIn("so the shell cannot start at", self.show_src)
+
+
 if __name__ == "__main__":
     unittest.main()

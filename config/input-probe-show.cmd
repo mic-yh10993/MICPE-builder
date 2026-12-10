@@ -81,12 +81,12 @@ rem covers the remaining verifier lag; together the first captured
 rem page should be ~1-3, not 24.
 rem Repair-27: skip this wait ONLY when the [END input-probe] wait
 rem expired above (END_EXPIRED=1). Then the probe is hung (or
-rem pathologically slow) -- and the shell is the last LaunchApps item
-rem after prep.cmd returns, while prep.cmd is blocked on the
-rem synchronous `call input-probe.cmd`, so the shell cannot start at
-rem all. Waiting 240s for it is pure loss: the attempt ends before
-rem the partial log is ever paged (run 146/147/148: probe_pages=[]).
-rem When [END input-probe] DID arrive, this wait is unchanged.
+rem pathologically slow). Repair-28: the shell no longer waits for the
+rem probe (prep.cmd starts it detached), so by the time the 300s
+rem [END] wait expires the shell is already up -- this skip now just
+rem avoids a redundant poll loop, it is no longer a rescue from a
+rem deadlock (run 146/147/148: probe_pages=[] under the old sync
+rem call). When [END input-probe] DID arrive, this wait is unchanged.
 if "%END_EXPIRED%"=="1" goto :shell_ready
 set SHELLWAITED=0
 :wait_shell

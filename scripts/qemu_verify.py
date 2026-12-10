@@ -2910,11 +2910,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             log("WARNING: desktop reference is UNTRUSTED (contaminated or unverified); "
                 "double-click verdicts against it will fail closed")
         # Content-gates-repair-6 FIX-IME-6D: re-type the startnet log now
-        # that the probe console has closed. The +35s ctfmon check is
-        # written to MICPE-startnet.log only after input-probe returns,
-        # but the log was typed inside probe §10 -- the +35s lines never
-        # entered any artifact (run 120). This re-type puts them on
-        # screen and into startnet-log-2.png. The +35s lines are the
+        # that the probe console has closed. Repair-28: the +35s
+        # ctfmon check is written to MICPE-startnet.log right after the
+        # probe is LAUNCHED (the probe runs detached from prep.cmd, so
+        # the check no longer waits for the probe to return); the log
+        # was typed inside probe §10 while the check may still have
+        # been running, so the re-type below is still the reliable
+        # capture of the +35s lines (run 120: they never entered any
+        # artifact before this re-type existed). This re-type puts them
+        # on screen and into startnet-log-2.png. The +35s lines are the
         # tail of the log (nothing writes to it after prep.cmd ends),
         # so the tail frame is the one that matters. Exit the console
         # afterwards so the desktop is clean for the steps below.

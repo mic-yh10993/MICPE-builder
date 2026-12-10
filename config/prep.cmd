@@ -104,8 +104,10 @@ rem (prep +5s/+35s, probe §10, verifier), so the /FI lines are replaced
 rem by a dump of the FULL tasklist table into the startnet log: the
 rem table itself is the visible evidence (ctfmon line present = alive,
 rem whole table present with no ctfmon line = dead). Two checkpoints:
-rem +5s (same wait as before) and ~+35s after input-probe returns, so
-rem the death window is bracketed instead of a single point.
+rem +5s (same wait as before) and ~+35s after the probe is launched
+rem (repair-28: the probe runs detached, so this check no longer waits
+rem for the probe to return), so the death window is bracketed instead
+rem of a single point.
 rem Dependency presence is logged first: if a direct-chain DLL is missing
 rem the loader popup (or its absence) is on record, not guessed offline.
 if exist "%WinDir%\System32\MsCtfMonitor.dll" (echo ctfmon-dep MsCtfMonitor.dll: PRESENT >> "%WinDir%\Temp\MICPE-startnet.log") else (echo ctfmon-dep MsCtfMonitor.dll: ABSENT >> "%WinDir%\Temp\MICPE-startnet.log")
@@ -173,16 +175,30 @@ rem exists yet. Fire-and-log only: sc.exe prints nothing usable here,
 rem the wevtutil output itself is the proof.
 if exist "%WinDir%\System32\sc.exe" sc start EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 rem Input runtime probe (diag-audio-probe.md §2.2): the display pager must
-rem start DETACHED (it waits 75s then pages 20 lines/page, 25s/page, and
-rem must not block the startup chain); the probe itself runs synchronously
-rem via call so it finishes and writes its log before the shell starts.
-rem Order matters: show first (detached), probe second (sync). A detached
-rem DISPLAY console is not a detached shell (run 49 lesson does not apply:
-rem the shell is still the last LaunchApps item and holds the session open).
+rem start DETACHED (it waits for [END input-probe] then pages 20
+rem lines/page, 5s/page, and must not block the startup chain). Repair-28:
+rem the probe ITSELF now also starts DETACHED -- it is a diagnostic tool
+rem and must never gate the shell. Runs 146-149 proved the old shape
+rem fatal: prep.cmd blocked on the synchronous `call input-probe.cmd`,
+rem so the shell (the next LaunchApps item) never got its turn while
+rem the probe + 129-page paging ran past the 12-min boot window, and
+rem run 149 BIOS showed no desktop in ~20 min of observation although
+rem the probe had finished (PROBE-END paged). The probe now runs
+rem concurrently with the desktop; the pager pages it on the desktop
+rem and the verifier waits for PROBE-END + the probe console to close
+rem before the interaction suite, so a slow probe only delays the
+rem gates, never the desktop. Order matters: show first (detached),
+rem probe second (detached). A detached DISPLAY console / detached
+rem probe is not a detached shell (run 49 lesson does not apply:
+rem the shell is still the last LaunchApps item and holds the session
+rem open).
 if exist "%WinDir%\System32\input-probe-show.cmd" start "" "%WinDir%\System32\input-probe-show.cmd"
-if exist "%WinDir%\System32\input-probe.cmd" call "%WinDir%\System32\input-probe.cmd"
+if exist "%WinDir%\System32\input-probe.cmd" start "" "%WinDir%\System32\input-probe.cmd"
 rem content-gates-repair-5 FIX-IME-5B: second ctfmon survival checkpoint
-rem (~+35s, after input-probe returns). Together with the +5s check above
+rem (~+35s after the probe is LAUNCHED -- repair-28: the probe runs
+rem detached, so this check no longer waits for the probe to return;
+rem it brackets ctfmon survival from launch, and probe §10/§19 cover
+rem the death window in detail). Together with the +5s check above
 rem this brackets the death window: alive at +5s but dead here means it
 rem died in between; dead at both means it never survived startup.
 rem content-gates-repair-6 FIX-IME-6B: full tasklist table, not /FI.
