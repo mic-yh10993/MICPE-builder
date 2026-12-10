@@ -1307,7 +1307,17 @@ rem basis (disassembly of the round-4 offline SndVol.exe,
 rem IAT rebuilt by hand, 374 slots): bare launch parses to 0
 rem (bit 2 clear), so the named mutex alone decides fresh
 rem branch vs singleton-exit-0; tray/DWM/Shell_NotifyIconGetRect
-rem all sit downstream of that gate. Delay imports, corrected
+rem all sit downstream of that gate. Repair-23 C: that reading
+rem is DEAD -- run 144 read MUTEX-BEFORE ABSENT err=2 on both
+rem firmwares and sndvol still exited 0 in 422ms with the audio
+rem stack never touched, so the fresh branch itself bails
+rem downstream of the mutex. The census grows this round past
+rem the mutex (desktop-wide top-level window classes, shell
+rem window, AudioSrv service state -- all read-only, all before
+rem the launch); the Shell_TrayWnd ABSENT parenthetical in the
+rem watch is corrected too (ABSENT never meant the bar is not
+rem up: the bar stands visibly while FindWindowW returns NULL).
+rem Delay imports, corrected
 rem this round: WINMM (PlaySoundW, waveOutGetNumDevs),
 rem api-ms-win-service-management-l1-1-0 (OpenSCManagerW,
 rem OpenServiceW, StartServiceW) + l2-1-0
@@ -1354,6 +1364,27 @@ if exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe exit=%errorlevel% 
 if not exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe: ABSENT -- loader-snaps capture not in image, sndvol loader trace unproven >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" type "%WinDir%\Temp\ldr-snaps-sndvol.txt" >> "%LOG%" 2>&1
 if not exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" echo ldr-snaps-sndvol.txt: MISSING -- loader-snaps capture produced no verdict file >> "%LOG%"
+rem Repair-23 C: run 144 proved this section RUNS (UEFI probe-page
+rem PNGs: reg query GlobalFlag 0x2, TARGET sndvol, STATUS OK,
+rem EXIT 0x00000000, DEBUGSTRINGS 3047, LOADED-COUNT 25) but the
+rem verdict still read "missing" in summary.json -- the
+rem verifier-stage frame (ldr-snaps-sndvol.png) is only captured
+rem by the verifier's own sndvol stage, which never ran (hard cap
+rem before sndvol -- repair-23 D's run-structure lane), and the
+rem probe-pages OCR text dropped pages 120-122: the long wrapped
+rem FAIL-LINEs push the PROBE-PAGE header off the top of the
+rem console, so those frames carry no PROBE marker and
+rem record_probe_page drops them (the one surviving §22 line in
+rem the OCR text is garbled "[END 1ar-snaps-sndvol]"). The full
+rem verdict file is still typed above; the digest below re-emits
+rem its six key lines on one screen (short lines, no wrap) so
+rem the verdict survives on a single surviving probe page and is
+rem readable by eye. The verifier still reads only its own frame
+rem (repair-13 D: probe-pages.txt is rejected for verdict
+rem parsing); the digest serves the coordinator, not the gate.
+echo --- ldr-snaps-sndvol digest (one-screen verdict; full file typed above) --- >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" findstr /I "LDRSNAPS-TARGET LDRSNAPS-STATUS LDRSNAPS-EXIT LDRSNAPS-DEBUGSTRINGS LDRSNAPS-LOADED-COUNT LDRSNAPS-GDIPLUS-LOADED" "%WinDir%\Temp\ldr-snaps-sndvol.txt" >> "%LOG%" 2>&1
+if not exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" echo ldr-snaps-sndvol.txt: MISSING -- digest skipped, no verdict file to re-emit >> "%LOG%"
 echo [END ldr-snaps-sndvol] >> "%LOG%"
 echo --- 23 Word blank-dialog census, top-level window identity (content-gates-repair-23 A) --- >> "%LOG%"
 echo [BEGIN dlg-watch-word] >> "%LOG%"

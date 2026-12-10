@@ -1164,7 +1164,14 @@ def sndvol_snaps_verdicts(frames_dir):
     is the verifier-stage copy, from an independent launch, and it
     is NOT read out of probe-pages.txt -- repair-13 D rejected
     that source for verdict parsing (OCR-mangled beyond exact
-    matching), and the same rejection holds here."""
+    matching), and the same rejection holds here. Run 144
+    proved the boot probe's §22 itself runs (UEFI probe-page
+    PNGs: TARGET sndvol, STATUS OK, EXIT 0, DEBUGSTRINGS 3047,
+    LOADED-COUNT 25) while this verdict still read missing --
+    the frame is captured only by the verifier's own sndvol
+    stage, which never ran (attempt hard cap first); the §22
+    one-screen digest in the probe log is the
+    coordinator-readable copy, not a second verdict source."""
     verdicts = {"audio_sndvol_ldrsnaps_present": False,
                 "audio_sndvol_ldrsnaps_exit": None,
                 "audio_sndvol_ldrsnaps_exit_name": None,
@@ -1227,7 +1234,9 @@ def parse_sndvol_watch_text(text):
     ABSENT / PRESENT / COMPOSITION= keywords. The keyword
     SNDVOLWATCH itself is matched as a substring (a leading
     OCR "I"/"1" is common), and MODULE tolerates the "HODULE" /
-    "NODULE" misreads. This parser reads the dedicated
+    "NODULE" misreads. Repair-23 C adds the fresh-branch census
+    lines (SHELLWINDOW, DESKTOP / DESKTOP-COUNT, AUDIOSRV) in
+    the same style. This parser reads the dedicated
     sndvol-watch.png frame ONLY -- it is never run over
     probe-pages.txt (repair-13 D rejected that source: pager OCR
     is too mangled for exact matching, and the same rejection
@@ -1241,6 +1250,10 @@ def parse_sndvol_watch_text(text):
                "singleton_window_pid": None,
                "tray_present": None, "tray_visible": None,
                "tray_notify_children": None,
+               "shell_window": None, "shell_window_class": None,
+               "desktop_windows": [], "desktop_count": None,
+               "desktop_shown": None,
+               "audiosrv_state": None, "audiosrv_err": None,
                "foreground": None, "dwm_composition": None,
                "reg": {}, "final_modules": [],
                "last_module": None, "last_module_ms": None,
@@ -1315,6 +1328,58 @@ def parse_sndvol_watch_text(text):
                 m = re.search(r"TRAYNOTIFYWND-CHILDREN=(\d+)", tail)
                 if m:
                     verdict["tray_notify_children"] = int(m.group(1))
+        elif tail.startswith("SHELLWINDOW "):
+            # Repair-23 C: GetShellWindow census. NONE means no
+            # shell window is registered; PRESENT carries the
+            # window's class (CLASS=<name>, no spaces in a class
+            # name, so the first token after CLASS= is the whole
+            # value even when OCR wraps the line).
+            if "NONE" in tail:
+                verdict["shell_window"] = False
+            elif "PRESENT" in tail:
+                verdict["shell_window"] = True
+                m = re.search(r"CLASS=(\S+)", tail)
+                if m:
+                    verdict["shell_window_class"] = m.group(1)
+        elif tail.startswith("DESKTOP-COUNT "):
+            # Repair-23 C: desktop census summary. Checked BEFORE
+            # the DESKTOP branch below: "DESKTOP-COUNT" also
+            # starts with "DESKTOP ".
+            m = re.search(r"TOTAL=(\d+)", tail)
+            if m:
+                verdict["desktop_count"] = int(m.group(1))
+            m = re.search(r"SHOWN=(\d+)", tail)
+            if m:
+                verdict["desktop_shown"] = int(m.group(1))
+        elif tail.startswith("DESKTOP "):
+            # Repair-23 C: one line per distinct top-level window
+            # class. The class is the first token; de-duplicated
+            # (the watch already emits each class once) and
+            # capped at 24 (the watch emits at most 16).
+            rest = tail.split(" ", 1)[1].strip()
+            if rest:
+                cls = rest.split()[0]
+                if (cls not in verdict["desktop_windows"]
+                        and len(verdict["desktop_windows"]) < 24):
+                    verdict["desktop_windows"].append(cls)
+        elif tail.startswith("AUDIOSRV "):
+            # Repair-23 C: AudioSrv service state. A state name
+            # (RUNNING / STOPPED / ...) is the first token; an
+            # SCM-ERR / OPEN-ERR / QUERY-ERR line carries the
+            # Win32 error in ERR=<n> instead of a state.
+            if "SCM-ERR" in tail:
+                verdict["audiosrv_state"] = "SCM-ERR"
+            elif "OPEN-ERR" in tail:
+                verdict["audiosrv_state"] = "OPEN-ERR"
+            elif "QUERY-ERR" in tail:
+                verdict["audiosrv_state"] = "QUERY-ERR"
+            else:
+                rest = tail.split(" ", 1)[1].strip()
+                if rest:
+                    verdict["audiosrv_state"] = rest.split()[0]
+            m = re.search(r"ERR=(\d+)", tail)
+            if m:
+                verdict["audiosrv_err"] = int(m.group(1))
         elif tail.startswith("FOREGROUND "):
             rest = tail.split(" ", 1)[1].strip()
             if rest and rest != "NONE":
@@ -1419,6 +1484,13 @@ def sndvol_watch_verdicts(frames_dir):
                 "audio_sndvol_watch_tray_present": None,
                 "audio_sndvol_watch_tray_visible": None,
                 "audio_sndvol_watch_tray_notify_children": None,
+                "audio_sndvol_watch_shell_window": None,
+                "audio_sndvol_watch_shell_window_class": None,
+                "audio_sndvol_watch_desktop_windows": [],
+                "audio_sndvol_watch_desktop_count": None,
+                "audio_sndvol_watch_desktop_shown": None,
+                "audio_sndvol_watch_audiosrv_state": None,
+                "audio_sndvol_watch_audiosrv_err": None,
                 "audio_sndvol_watch_foreground": None,
                 "audio_sndvol_watch_dwm_composition": None,
                 "audio_sndvol_watch_reg": {},
@@ -1445,8 +1517,11 @@ def sndvol_watch_verdicts(frames_dir):
                     "mutex_after", "singleton_window",
                     "singleton_window_pid", "tray_present",
                     "tray_visible", "tray_notify_children",
-                    "foreground", "dwm_composition", "reg",
-                    "final_modules", "last_module",
+                    "shell_window", "shell_window_class",
+                    "desktop_windows", "desktop_count",
+                    "desktop_shown", "audiosrv_state",
+                    "audiosrv_err", "foreground", "dwm_composition",
+                    "reg", "final_modules", "last_module",
                     "last_module_ms", "snapshot_errs", "polls",
                     "modules"):
             verdicts["audio_sndvol_watch_" + key] = parsed[key]
@@ -1463,6 +1538,8 @@ def sndvol_watch_verdicts(frames_dir):
             f"exit={verdicts['audio_sndvol_watch_exit']} "
             f"mutex_before={verdicts['audio_sndvol_watch_mutex_before']} "
             f"tray_present={verdicts['audio_sndvol_watch_tray_present']} "
+            f"shell_window={verdicts['audio_sndvol_watch_shell_window']} "
+            f"audiosrv_state={verdicts['audio_sndvol_watch_audiosrv_state']} "
             f"dwm_composition="
             f"{verdicts['audio_sndvol_watch_dwm_composition']}")
     except Exception as exc:  # noqa: BLE001

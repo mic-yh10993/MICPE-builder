@@ -6304,6 +6304,290 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
         self.assertIn("'\\Windows\\System32\\dlg-watch.exe',",
                       self.build)
 
+class TestRepair23CAudioSndvolFreshBranch(unittest.TestCase):
+    """Content-gates-repair-23 (worker-c): the mutex gate is dead,
+    and §22 already runs -- its verdict was lost in collection,
+    not in execution.
+
+    Run 144 (head 6857bbf) read MUTEX-BEFORE ABSENT err=2 on
+    both firmwares and sndvol still exited 0 in 422ms with the
+    audio stack never touched, so the repair-21 reading ("the
+    mutex alone decides fresh branch vs singleton-exit-0") is
+    refuted: the fresh branch itself bails downstream of the
+    mutex, before any CoCreateInstance or dynamic load. The §22
+    loader trace (same run, UEFI probe-page PNGs, read by eye)
+    says the loader finished -- STATUS OK, EXIT 0x00000000,
+    DEBUGSTRINGS 3047, LOADED-COUNT 25, every FAIL-LINE a
+    0xc000008a manifest probe, gdiplus.dll redirected to WinSxS
+    1.1.22621.1778 with its init routine called -- so the exit
+    is sndvol's own logic in the fresh-branch init. Two
+    collection gaps made it read as "0 matches": the
+    verifier-stage frame (ldr-snaps-sndvol.png) is captured only
+    by the verifier's own sndvol stage, which never ran (attempt
+    hard cap first -- repair-23 D's run-structure lane), and the
+    probe-pages OCR text dropped pages 120-122 (the long wrapped
+    FAIL-LINEs push the PROBE-PAGE header off the top of the
+    console, so those frames carry no PROBE marker and
+    record_probe_page drops them; the one surviving §22 line in
+    the OCR text is garbled "[END 1ar-snaps-sndvol]"). This lane
+    therefore (a) adds a one-screen §22 digest to the probe log
+    (the six key LDRSNAPS lines re-emitted after the type-back,
+    short lines, no wrap) so the verdict survives on a single
+    surviving probe page, and (b) grows the §21 census past the
+    mutex: a desktop-wide top-level window census (names the
+    class MICPE-Shell's taskbar actually registers), the shell
+    window, and the AudioSrv service state -- all read-only, all
+    before the launch -- plus the corrected Shell_TrayWnd
+    comment (ABSENT never meant the bar is not up: run 144
+    shows the bar standing visibly while FindWindowW returns
+    NULL). No product logic is touched; the verifier still reads
+    only its own sndvol-watch.png / ldr-snaps-sndvol.png frames
+    (repair-13 D: probe-pages.txt stays rejected for verdict
+    parsing).
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.w = (REPO / "tools" / "sndvol-watch"
+                 / "sndvol-watch.c").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_tray_absent_comment_corrected(self):
+        """The wrong parenthetical is gone: run 144 shows
+        Shell_TrayWnd ABSENT on both firmwares while the taskbar
+        stands visibly, so ABSENT means no window of that class
+        is registered -- never "the bar is not up". The corrected
+        wording says so; the old claim survives only inside the
+        correction comment that quotes it to name what was wrong
+        -- no live Emit line carries it."""
+        self.assertNotIn("SNDVOLWATCH-TRAY Shell_TrayWnd ABSENT -- "
+                         "FindWindowW returned NULL (MICPE-Shell "
+                         "v0.3.5 registers one, so ABSENT means the "
+                         "bar is not up)", self.w)
+        self.assertIn("SNDVOLWATCH-TRAY Shell_TrayWnd ABSENT -- "
+                      "FindWindowW returned NULL (no window of "
+                      "that class is registered;", self.w)
+        self.assertIn("ABSENT says nothing about whether the bar "
+                      "is up)", self.w)
+
+    def test_watch_census_covers_fresh_branch_inputs(self):
+        """The census grows past the mutex: GetShellWindow, a
+        desktop-wide EnumWindows census (one line per distinct
+        top-level class + a COUNT line), and the AudioSrv service
+        state via OpenSCManagerW / OpenServiceW(Audiosrv) /
+        QueryServiceStatus (handles closed on every path) -- all
+        read-only, all inside EmitCensus, all before the launch.
+        winsvc.h is included for SC_HANDLE / SERVICE_STATUS; the
+        SCM calls use the existing advapi32.lib pragma (same lib
+        as RegGetValueW), no build.yml change, no switch
+        statement introduced."""
+        self.assertIn("#include <winsvc.h>", self.w)
+        self.assertIn('#pragma comment(lib, "advapi32.lib")', self.w)
+        self.assertIn("OpenSCManagerW", self.w)
+        self.assertIn("OpenServiceW", self.w)
+        self.assertIn("QueryServiceStatus", self.w)
+        self.assertIn("CloseServiceHandle", self.w)
+        self.assertIn('L"Audiosrv"', self.w)
+        self.assertIn("SERVICE_QUERY_STATUS", self.w)
+        self.assertIn("SC_MANAGER_CONNECT", self.w)
+        self.assertIn("GetShellWindow()", self.w)
+        self.assertIn("SNDVOLWATCH-SHELLWINDOW PRESENT hwnd=0x%p "
+                      "pid=%lu CLASS=%s", self.w)
+        self.assertIn("SNDVOLWATCH-SHELLWINDOW NONE", self.w)
+        self.assertIn("EnumWindows(EnumDeskProc, 0)", self.w)
+        self.assertIn("SNDVOLWATCH-DESKTOP %s hwnd=0x%p pid=%lu %s",
+                      self.w)
+        self.assertIn("SNDVOLWATCH-DESKTOP-COUNT total=%d shown=%d",
+                      self.w)
+        self.assertIn("SNDVOLWATCH-AUDIOSRV %s -- Windows Audio "
+                      "service state before launch", self.w)
+        self.assertIn("EmitShellWindow();", self.w)
+        self.assertIn("EmitDesktopCensus();", self.w)
+        self.assertIn("EmitAudioSrv();", self.w)
+        self.assertLess(self.w.index("EmitCensus();"),
+                        self.w.index("SNDVOLWATCH-CREATEPROCESS-OK"))
+        census = self.w[self.w.index("static void EmitCensus(void)"):]
+        census = census[:census.index("/* audiodg census")]
+        self.assertIn("EmitShellWindow();", census)
+        self.assertIn("EmitDesktopCensus();", census)
+        self.assertIn("EmitAudioSrv();", census)
+        self.assertIsNone(re.search(r"(?m)^\s*switch\s*\(", self.w))
+
+    def test_parse_sndvol_watch_text_fresh_branch_census(self):
+        """The new census lines parse: shell window present with
+        class (and NONE), desktop classes + count, AudioSrv
+        RUNNING / STOPPED / SCM-ERR with the Win32 error. The
+        fixture is the run-144 shape with the new lines added:
+        tray ABSENT, shell window NONE, two desktop classes,
+        AudioSrv running."""
+        text = (
+            "[BEGIN sndvol-watch]\n"
+            "SNDVOLWATCH-AUDIODG-BEFORE present pid=1896\n"
+            "SNDVOLWATCH-MUTEX-BEFORE ABSENT err=2\n"
+            "SNDVOLWATCH-SINGLETON-WINDOW ABSENT\n"
+            "SNDVOLWATCH-TRAY Shell_TrayWnd ABSENT -- FindWindowW "
+            "returned NULL (no window of that class is "
+            "registered; MICPE-Shell's taskbar does not expose "
+            "Shell_TrayWnd, so ABSENT says nothing about whether "
+            "the bar is up)\n"
+            "SNDVOLWATCH-SHELLWINDOW NONE -- GetShellWindow "
+            "returned NULL, no shell window is registered\n"
+            "SNDVOLWATCH-DESKTOP ConsoleWindowClass hwnd=0x000000000002005E pid=2020 VISIBLE\n"
+            "SNDVOLWATCH-DESKTOP TopBarWindow hwnd=0x0000000000030010 pid=1234 VISIBLE\n"
+            "SNDVOLWATCH-DESKTOP-COUNT total=2 shown=2 -- top-level windows on the desktop before launch, one line per distinct class\n"
+            "SNDVOLWATCH-FOREGROUND ConsoleWindowClass hwnd=0x000000000002005E\n"
+            "SNDVOLWATCH-DWM COMPOSITION=0\n"
+            "SNDVOLWATCH-AUDIOSRV RUNNING -- Windows Audio service state before launch\n"
+            "SNDVOLWATCH-CREATEPROCESS-OK pid=1356\n"
+            "SNDVOLWATCH-MODULE KERNEL32.dll FIRST-SEEN +78ms\n"
+            "SNDVOLWATCH-MODULE MMDevAPI.dll NEVER\n"
+            "SNDVOLWATCH-WINDOW-NONE\n"
+            "SNDVOLWATCH-FINAL-MODULES SndVol.exe, ntdll.dll, KERNEL32.DLL\n"
+            "SNDVOLWATCH-POLLS 4\n"
+            "SNDVOLWATCH-AUDIODG-AFTER present pid=1896\n"
+            "SNDVOLWATCH-MUTEX-AFTER ABSENT err=2\n"
+            "SNDVOLWATCH-EXIT 0x00000000 (0) EXIT-0 LIFETIME 422ms\n"
+            "[END sndvol-watch]\n")
+        v = qemu_verify.parse_sndvol_watch_text(text)
+        self.assertTrue(v["present"])
+        self.assertIs(v["tray_present"], False)
+        self.assertIs(v["shell_window"], False)
+        self.assertIsNone(v["shell_window_class"])
+        self.assertEqual(v["desktop_windows"],
+                         ["CONSOLEWINDOWCLASS", "TOPBARWINDOW"])
+        self.assertEqual(v["desktop_count"], 2)
+        self.assertEqual(v["desktop_shown"], 2)
+        self.assertEqual(v["audiosrv_state"], "RUNNING")
+        self.assertIsNone(v["audiosrv_err"])
+        self.assertEqual(v["lifetime_ms"], 422)
+
+    def test_parse_sndvol_watch_text_fresh_branch_variants(self):
+        """Shell window present (class kept), AudioSrv STOPPED,
+        AudioSrv SCM-ERR with the error code, duplicate desktop
+        classes de-duplicated, and empty text still defaults to
+        no verdict."""
+        v = qemu_verify.parse_sndvol_watch_text(
+            "SNDVOLWATCH-SHELLWINDOW PRESENT hwnd=0x0000000000010000 "
+            "pid=1234 CLASS=Progman\n"
+            "SNDVOLWATCH-DESKTOP Progman hwnd=0x0000000000010000 "
+            "pid=1234 VISIBLE\n"
+            "SNDVOLWATCH-DESKTOP Progman hwnd=0x0000000000010000 "
+            "pid=1234 VISIBLE\n"
+            "SNDVOLWATCH-DESKTOP-COUNT total=3 shown=1 -- top-level windows\n"
+            "SNDVOLWATCH-AUDIOSRV STOPPED -- Windows Audio service state before launch\n")
+        self.assertIs(v["shell_window"], True)
+        self.assertEqual(v["shell_window_class"], "PROGMAN")
+        self.assertEqual(v["desktop_windows"], ["PROGMAN"])
+        self.assertEqual(v["desktop_count"], 3)
+        self.assertEqual(v["desktop_shown"], 1)
+        self.assertEqual(v["audiosrv_state"], "STOPPED")
+        v = qemu_verify.parse_sndvol_watch_text(
+            "SNDVOLWATCH-AUDIOSRV SCM-ERR err=5 -- OpenSCManagerW "
+            "failed\n")
+        self.assertEqual(v["audiosrv_state"], "SCM-ERR")
+        self.assertEqual(v["audiosrv_err"], 5)
+        v = qemu_verify.parse_sndvol_watch_text("")
+        self.assertFalse(v["present"])
+        self.assertIsNone(v["shell_window"])
+        self.assertEqual(v["desktop_windows"], [])
+        self.assertIsNone(v["desktop_count"])
+        self.assertIsNone(v["audiosrv_state"])
+
+    def test_sndvol_watch_verdicts_flat_keys(self):
+        """The new census keys surface as flat
+        audio_sndvol_watch_* keys (missing frame still reads
+        source 'missing' with the new keys at their defaults)."""
+        from unittest import mock
+
+        text = ("SNDVOLWATCH-SHELLWINDOW NONE -- GetShellWindow "
+                "returned NULL, no shell window is registered\n"
+                "SNDVOLWATCH-DESKTOP TopBarWindow hwnd=0x0000000000030010 "
+                "pid=1234 VISIBLE\n"
+                "SNDVOLWATCH-DESKTOP-COUNT total=1 shown=1 -- top-level windows\n"
+                "SNDVOLWATCH-AUDIOSRV RUNNING -- Windows Audio service state before launch\n"
+                "SNDVOLWATCH-EXIT 0x00000000 (0) EXIT-0 LIFETIME 422ms\n")
+        with tempfile.TemporaryDirectory() as d:
+            frames = Path(d)
+            (frames / "sndvol-watch.png").write_bytes(b"fake")
+            with mock.patch.object(qemu_verify, "ocr_text",
+                                  return_value=text):
+                v = qemu_verify.sndvol_watch_verdicts(frames)
+        self.assertEqual(v["audio_sndvol_watch_source"], "frame-ocr")
+        self.assertIs(v["audio_sndvol_watch_shell_window"], False)
+        self.assertEqual(v["audio_sndvol_watch_desktop_windows"],
+                         ["TOPBARWINDOW"])
+        self.assertEqual(v["audio_sndvol_watch_desktop_count"], 1)
+        self.assertEqual(v["audio_sndvol_watch_desktop_shown"], 1)
+        self.assertEqual(v["audio_sndvol_watch_audiosrv_state"],
+                         "RUNNING")
+        self.assertEqual(v["audio_sndvol_watch_exit"], "0X00000000")
+        with tempfile.TemporaryDirectory() as d:
+            v = qemu_verify.sndvol_watch_verdicts(Path(d))
+        self.assertEqual(v["audio_sndvol_watch_source"], "missing")
+        self.assertIsNone(v["audio_sndvol_watch_shell_window"])
+        self.assertEqual(v["audio_sndvol_watch_desktop_windows"], [])
+        self.assertIsNone(v["audio_sndvol_watch_audiosrv_state"])
+
+    def test_probe_section22_digest(self):
+        """§22 re-emits its six key LDRSNAPS lines as a one-screen
+        digest after the full type-back (short lines, no wrap, so
+        the verdict survives on a single probe page even when the
+        long wrapped FAIL-LINEs push the PROBE-PAGE header off
+        the console) and before [END ldr-snaps-sndvol]; the
+        digest is skipped with a MISSING line when there is no
+        verdict file. The §22 wiring itself is unchanged (full
+        path, no args, --timeout 10000, --kill-on-timeout, reg
+        query proving the IFEO flag)."""
+        probe = self.probe
+        self.assertIn("--- ldr-snaps-sndvol digest (one-screen "
+                      "verdict; full file typed above) ---", probe)
+        self.assertIn('findstr /I "LDRSNAPS-TARGET LDRSNAPS-STATUS '
+                      'LDRSNAPS-EXIT LDRSNAPS-DEBUGSTRINGS '
+                      'LDRSNAPS-LOADED-COUNT LDRSNAPS-GDIPLUS-LOADED"',
+                      probe)
+        self.assertIn("ldr-snaps-sndvol.txt: MISSING -- digest "
+                      "skipped", probe)
+        self.assertLess(probe.index("ldr-snaps-sndvol.txt\" >> "
+                                    "\"%LOG%\""),
+                        probe.index("ldr-snaps-sndvol digest"))
+        self.assertLess(probe.index("ldr-snaps-sndvol digest"),
+                        probe.index("[END ldr-snaps-sndvol]"))
+        self.assertIn("ldr-snaps.exe\" --timeout 10000 "
+                      "--kill-on-timeout", probe)
+
+    def test_probe_section21_documents_mutex_refutation(self):
+        """§21 records the run-144 refutation (mutex ABSENT yet
+        exit 0) and the census growth past the mutex, so the next
+        reader does not re-dispatch the dead mutex hypothesis."""
+        self.assertIn("Repair-23 C", self.probe)
+        self.assertIn("MUTEX-BEFORE ABSENT err=2", self.probe)
+        self.assertIn("desktop-wide top-level window classes",
+                      self.probe)
+        self.assertIn("AudioSrv service state", self.probe)
+
+    def test_new_verdict_keys_never_change_any_gate(self):
+        """Diagnostic evidence only: no gate function reads the
+        new watch keys, and content_gates() is untouched. The
+        parser is never run over probe-pages.txt (repair-13 D):
+        the only caller reads the dedicated frame."""
+        start = self.src.index("def gate_office(")
+        end = self.src.index("def _probe_ran_evidence(")
+        self.assertNotIn("shell_window", self.src[start:end])
+        self.assertNotIn("desktop_windows", self.src[start:end])
+        self.assertNotIn("audiosrv", self.src[start:end])
+        start = self.src.index("def content_gates(")
+        end = self.src.index("def _probe_ran_evidence(")
+        self.assertNotIn("shell_window", self.src[start:end])
+        self.assertNotIn("desktop_windows", self.src[start:end])
+        self.assertNotIn("audiosrv", self.src[start:end])
+        body = self.src[self.src.index("def sndvol_watch_verdicts("):]
+        body = body[:body.index("def find_ovmf():")]
+        doc = body.index('"""')
+        body = body[:doc] + body[body.index('"""', doc + 3) + 3:]
+        self.assertIn('path = frames_dir / "sndvol-watch.png"', body)
+        self.assertNotIn("probe-pages", body)
+
 
 class TestRepair20ValidatorBiosProbeTailNoDesktop(unittest.TestCase):
     """Content-gates-repair-20 (validator worker-D): the repair-17
