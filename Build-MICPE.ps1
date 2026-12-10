@@ -1102,6 +1102,18 @@ if (-not (Test-InFinal '\Windows\SysWOW64\sxstrace.exe')) { throw 'boot.wim SxS 
 # ban below covers SysWOW64 files only and is untouched.
 if (-not (Test-InFinal '\Windows\System32\wow64base.dll')) { throw 'boot.wim WOW64 assertion failed, missing: \Windows\System32\wow64base.dll (static import of wow64.dll; run 141 loader-snaps: wow64.dll itself failed to load without it)' }
 if (-not (Test-InFinal '\Windows\System32\wow64con.dll')) { throw 'boot.wim WOW64 assertion failed, missing: \Windows\System32\wow64con.dll (static import of wow64.dll; run 141 loader-snaps: wow64.dll itself failed to load without it)' }
+# (content-gates-repair-21 worker-a) SysWOW64\msvcp_win.dll is the
+# next DLL the loader itself names: run 142 (head 93b1e24) Word
+# walks to LOADED-COUNT 25 with no fatal FAIL-LINE, and charmap.exe
+# fails with the system dialog "由于找不到 msvcp_win.dll，无法继续
+# 执行代码". It enters transitively via MSVCP140.dll (no Office PE
+# names it in its static imports). 32-bit SysWOW64 copy only --
+# the 64-bit System32 copy already ships (64-bit ctfmon loads it
+# fine in run 142); this is NOT one of the banned
+# SysWOW64\gdiplus.dll / comdlg32.dll pair, and the ban below is
+# untouched. Verified present in install.wim index 1 as PE32,
+# SHA256 b8ec7760e9d1f7b9dc33744a3a61df3ef5ea0e9b105f10dea429ac1a12a97daf.
+if (-not (Test-InFinal '\Windows\SysWOW64\msvcp_win.dll')) { throw 'boot.wim WOW64 assertion failed, missing: \Windows\SysWOW64\msvcp_win.dll (run 142: loader names it as the next missing DLL; charmap.exe system dialog "由于找不到 msvcp_win.dll")' }
 # (repair-13 worker-a, E2) Hard ban: the two SysWOW64 bluescreen
 # triggers must NEVER land in the final boot.wim, even though the
 # WinSxS GdiPlus assembly copies are added this round. The ban is on

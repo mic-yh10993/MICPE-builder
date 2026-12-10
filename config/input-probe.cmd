@@ -1165,6 +1165,31 @@ if exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe exit=%errorlevel% 
 if not exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe: ABSENT -- loader-snaps capture not in image, missing-DLL name unproven >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" type "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%LOG%" 2>&1
 if not exist "%WinDir%\Temp\ldr-snaps-winword.txt" echo ldr-snaps-winword.txt: MISSING -- loader-snaps capture produced no verdict file >> "%LOG%"
+rem content-gates-repair-21 (worker-a): the 2000-line full log was
+rem never typed back (run 142 diag: it sat in
+rem %WinDir%\Temp\ldr-snaps-winword-full.txt only, so the summary
+rem could not say whether the loader ever logged msvcp_win, or
+rem where Word's exit-1 death sits in the load order). Full paste
+rem would flood probe-pages.txt (20-line screen pages), so type
+rem back only the deciding subset, with find.exe -- findstr.exe
+rem does NOT exist in this PE (run 105 probe-page-03), one literal
+rem per pass: the msvcp_win lines (the DLL run 142 names as the
+rem next missing one), the FAIL lines, and the LdrpLoadDll load
+rem lines (load order: which DLL was being loaded when Word died).
+rem The two count lines after the passes say how many lines each
+rem matched, so a reader can tell whether the type-back was
+rem complete. A zero msvcp_win count is itself data (the loader
+rem never logged the name). Guards follow the §19 line shapes
+rem (bare `if exist`, no paren blocks: %errorlevel% in a block
+rem expands at parse time).
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full filtered回打 (msvcp_win / FAIL / LdrpLoadDll only; full file capped 2000 lines) --- >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "msvcp_win" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "FAIL" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "LdrpLoadDll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: filtered回打 done -- match counts below (msvcp_win, then LdrpLoadDll) >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "msvcp_win" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "LdrpLoadDll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if not exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: MISSING -- full loader trace not produced, filtered回打 skipped >> "%LOG%"
 echo [END ldr-snaps-word] >> "%LOG%"
 echo --- 21 sndvol watch replay, first-10-seconds forensics (content-gates-repair-17 C) --- >> "%LOG%"
 echo [BEGIN sndvol-watch] >> "%LOG%"
