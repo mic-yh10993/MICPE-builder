@@ -3746,6 +3746,39 @@ class TestRepair20BIMEWerFault(unittest.TestCase):
                       "PROCESS_VM_READ", "winternl.h"):
             self.assertNotIn(token, code)
 
+    def test_watch_source_wer_encoding_bom_decode(self):
+        """Repair-21 B: run 142 kept the WerFault lead (WerFault
+        pid=1620 +515ms, queue PRESENT ENTRIES=2) but both queue
+        entries read NOFAULT under the repair-20 ANSI fgets read
+        -- Report.wer is UTF-16 LE on most systems, so the ANSI
+        read could never match "Fault". The watch now reads
+        Report.wer by bytes (fread, "rb") and decides the
+        encoding from the BOM alone (FF FE = UTF-16LE, FE FF =
+        UTF-16BE, EF BB BF = UTF-8, no BOM = ANSI), prints the
+        decided encoding per entry (CTFWATCH-WER-%s-ENCODING),
+        and extracts "Fault Module Name=" on its own line
+        (CTFWATCH-WER-%s-FAULT-MODULE). The old "read as ANSI
+        text (its known on-disk form)" claim is gone, fgets is
+        no longer used anywhere in the code, and the single
+        user32.lib pragma / PEB ban still hold."""
+        for token in ("DecodeWerReport", "UTF-16LE", "UTF-16BE",
+                      '"UTF-8"', '"ANSI"', "CTFWATCH-WER-%s-ENCODING",
+                      "CTFWATCH-WER-%s-FAULT-MODULE",
+                      "Fault Module Name=", "0xFF", "0xFE",
+                      "0xEF", "0xBB", "0xBF", '"rb"', "fread"):
+            self.assertIn(token, self.watch)
+        self.assertNotIn("read as ANSI text (its known on-disk form)",
+                         self.watch)
+        code = self.watch[self.watch.index("*/") + 2:]
+        # No fgets( call left: the word still appears in the
+        # Repair-21 B comments ("the ANSI fgets read"), prose
+        # about the old read, not a call site.
+        self.assertNotIn("fgets(", code)
+        self.assertEqual(code.count("#pragma comment(lib"), 1)
+        for token in ("NtQueryInformationProcess", "ReadProcessMemory",
+                      "PROCESS_VM_READ", "winternl.h"):
+            self.assertNotIn(token, code)
+
     def test_probe_section_19_documents_werfault_forensics(self):
         """§19's comment names the run-141 WerFault lead (second
         ctfmon pid=1804 + WerFault pid=1660, both ppid=2020, at
@@ -3760,7 +3793,9 @@ class TestRepair20BIMEWerFault(unittest.TestCase):
                       "CTFWATCH-WER-QUEUE", "CTFWATCH-WER-ARCHIVE-FAULT",
                       "ReportQueue", "ReportArchive", "WerFault",
                       "pid=1660", "pid=1804", "+891ms", "4360ms",
-                      "NOT-SEEN"):
+                      "NOT-SEEN", "Repair-21 B", "pid=1620", "+515ms",
+                      "UTF-16LE", "CTFWATCH-WER-QUEUE-ENCODING",
+                      "CTFWATCH-WER-QUEUE-FAULT-MODULE"):
             self.assertIn(token, sec)
 
     def _synthetic_watch_serial_141(self, wer="found"):
@@ -3771,7 +3806,11 @@ class TestRepair20BIMEWerFault(unittest.TestCase):
         wer selects the WER lines: "found" (report queued with a
         fault-module line, archive absent), "notseen" (no WerFault
         at all, both WER dirs absent), "none" (old-watch shape --
-        WerFault visible only as a CHILD line, no WER lines)."""
+        WerFault visible only as a CHILD line, no WER lines),
+        "encoded-nofault" (repair-21 B run-142 shape: WerFault
+        seen, queue entry read as UTF-16LE and archive entry as
+        UTF-8, both still NOFAULT -- a NOFAULT after a
+        correct-encoding read, not an ANSI misread)."""
         lines = [
             "[BEGIN input-probe] 2026-12-10 07:00:00",
             "[BEGIN ctfmon-watch]",
@@ -3785,7 +3824,7 @@ class TestRepair20BIMEWerFault(unittest.TestCase):
             "CTFWATCH-CHILD ChsIME.exe pid=1744 ppid=726 FIRST-SEEN +47ms",
             "CTFWATCH-CHILD ctfmon.exe pid=1804 ppid=2020 FIRST-SEEN +891ms",
         ]
-        if wer in ("found", "none"):
+        if wer in ("found", "none", "encoded-nofault"):
             lines.append(
                 "CTFWATCH-CHILD WerFault.exe pid=1660 ppid=2020 FIRST-SEEN +891ms")
         lines += [
@@ -3798,8 +3837,22 @@ class TestRepair20BIMEWerFault(unittest.TestCase):
                 "CTFWATCH-WERFAULT pid=1660 FIRST-SEEN +891ms LAST-SEEN +1100ms PRESENT-AT-DEATH=0",
                 "CTFWATCH-WER-QUEUE PRESENT ENTRIES=1",
                 "CTFWATCH-WER-QUEUE-ENTRY AppCrash_ctfmon.exe_abc123",
+                "CTFWATCH-WER-QUEUE-ENCODING AppCrash_ctfmon.exe_abc123 UTF-16LE",
                 "CTFWATCH-WER-QUEUE-FAULT AppCrash_ctfmon.exe_abc123 Fault Module Name=msctf.dll",
+                "CTFWATCH-WER-QUEUE-FAULT-MODULE AppCrash_ctfmon.exe_abc123 msctf.dll",
                 "CTFWATCH-WER-ARCHIVE ABSENT err=2",
+            ]
+        elif wer == "encoded-nofault":
+            lines += [
+                "CTFWATCH-WERFAULT pid=1660 FIRST-SEEN +891ms LAST-SEEN +1100ms PRESENT-AT-DEATH=0",
+                "CTFWATCH-WER-QUEUE PRESENT ENTRIES=1",
+                "CTFWATCH-WER-QUEUE-ENTRY AppCrash_ctfmon.exe_def456",
+                "CTFWATCH-WER-QUEUE-ENCODING AppCrash_ctfmon.exe_def456 UTF-16LE",
+                "CTFWATCH-WER-QUEUE-NOFAULT AppCrash_ctfmon.exe_def456",
+                "CTFWATCH-WER-ARCHIVE PRESENT ENTRIES=1",
+                "CTFWATCH-WER-ARCHIVE-ENTRY AppCrash_ctfmon.exe_ghi789",
+                "CTFWATCH-WER-ARCHIVE-ENCODING AppCrash_ctfmon.exe_ghi789 UTF-8",
+                "CTFWATCH-WER-ARCHIVE-NOFAULT AppCrash_ctfmon.exe_ghi789",
             ]
         elif wer == "notseen":
             lines += [
@@ -3846,6 +3899,40 @@ class TestRepair20BIMEWerFault(unittest.TestCase):
         self.assertEqual(v["ime_ctfmon_wer_fault_lines"],
                          ["queue:AppCrash_ctfmon.exe_abc123 Fault Module Name=msctf.dll"])
         self.assertEqual(v["ime_ctfmon_wer_noreport_entries"], [])
+        # Repair-21 B: the encoding the watch decided for the
+        # entry, and the fault module extracted on its own line.
+        self.assertEqual(v["ime_ctfmon_wer_encodings"],
+                         {"queue:AppCrash_ctfmon.exe_abc123": "UTF-16LE"})
+        self.assertEqual(v["ime_ctfmon_wer_fault_modules"],
+                         ["queue:msctf.dll"])
+        self.assertEqual(v["ime_ctfmon_wer_nofault_entries"], [])
+
+    def test_verifier_wer_encoding_nofault_is_a_correct_read(self):
+        """Repair-21 B run-142 shape: WerFault seen, queue entry
+        read as UTF-16LE and archive entry as UTF-8, both still
+        NOFAULT -- and the verifier records exactly that: the
+        per-entry encodings plus the NOFAULT entries, with no
+        fault lines and no fault module. A NOFAULT parsed here
+        means "read in the printed encoding, still no Fault
+        line"; run 142's ANSI misread could not produce these
+        lines, so this NOFAULT is evidence, not a misread."""
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(
+                self._synthetic_watch_serial_141("encoded-nofault"))
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertTrue(v["ime_ctfmon_werfault_present"])
+        self.assertEqual(v["ime_ctfmon_wer_queue"], "PRESENT")
+        self.assertEqual(v["ime_ctfmon_wer_archive"], "PRESENT")
+        self.assertEqual(v["ime_ctfmon_wer_encodings"],
+                         {"queue:AppCrash_ctfmon.exe_def456": "UTF-16LE",
+                          "archive:AppCrash_ctfmon.exe_ghi789": "UTF-8"})
+        self.assertEqual(v["ime_ctfmon_wer_nofault_entries"],
+                         ["queue:AppCrash_ctfmon.exe_def456",
+                          "archive:AppCrash_ctfmon.exe_ghi789"])
+        self.assertEqual(v["ime_ctfmon_wer_fault_lines"], [])
+        self.assertEqual(v["ime_ctfmon_wer_fault_modules"], [])
+        self.assertEqual(v["ime_ctfmon_wer_noreport_entries"], [])
 
     def test_verifier_werfault_not_seen(self):
         """No WerFault at all: present=False with every WerFault
@@ -3868,6 +3955,9 @@ class TestRepair20BIMEWerFault(unittest.TestCase):
         self.assertEqual(v["ime_ctfmon_wer_archive_entries"], [])
         self.assertEqual(v["ime_ctfmon_wer_fault_lines"], [])
         self.assertEqual(v["ime_ctfmon_wer_noreport_entries"], [])
+        self.assertEqual(v["ime_ctfmon_wer_encodings"], {})
+        self.assertEqual(v["ime_ctfmon_wer_fault_modules"], [])
+        self.assertEqual(v["ime_ctfmon_wer_nofault_entries"], [])
 
     def test_verifier_wer_fields_default_without_lines(self):
         """Old-watch shape (WerFault visible only as a CHILD
@@ -3891,6 +3981,9 @@ class TestRepair20BIMEWerFault(unittest.TestCase):
         self.assertEqual(v["ime_ctfmon_wer_archive_entries"], [])
         self.assertEqual(v["ime_ctfmon_wer_fault_lines"], [])
         self.assertEqual(v["ime_ctfmon_wer_noreport_entries"], [])
+        self.assertEqual(v["ime_ctfmon_wer_encodings"], {})
+        self.assertEqual(v["ime_ctfmon_wer_fault_modules"], [])
+        self.assertEqual(v["ime_ctfmon_wer_nofault_entries"], [])
         self.assertEqual(v["ime_ctfmon_watch_exit_code"], "255")
         self.assertIn("WerFault.exe", v["ime_ctfmon_watch_children"])
 

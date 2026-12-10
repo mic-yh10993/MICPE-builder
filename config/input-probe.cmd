@@ -1108,7 +1108,16 @@ rem Exception Code lines (CTFWATCH-WER-QUEUE-FAULT /
 rem CTFWATCH-WER-ARCHIVE-FAULT). A missing directory is a
 rem CTFWATCH-WER-QUEUE ABSENT line with the error code -- WER never
 rem ran, or no queue exists in this PE, is evidence, never a silent
-rem skip. Deliberately NOT done: reading WerFault's command line
+rem skip. Repair-21 B: run 142 kept the lead (WerFault pid=1620
+rem +515ms, queue PRESENT ENTRIES=2) but both entries read NOFAULT
+rem under the repair-20 ANSI read -- Report.wer is UTF-16 LE on
+rem most systems, so the ANSI read could never match "Fault". The
+rem watch now reads Report.wer by bytes, decides the encoding from
+rem the BOM (UTF-16LE / UTF-16BE / UTF-8 / ANSI), prints it per
+rem entry (CTFWATCH-WER-QUEUE-ENCODING), extracts "Fault Module
+rem Name=" on its own line (CTFWATCH-WER-QUEUE-FAULT-MODULE), and
+rem emits NOFAULT only after a full correct-encoding scan.
+rem Deliberately NOT done: reading WerFault's command line
 rem out of its PEB (its -p pid would only repeat the ppid the CHILD
 rem line already prints, for NtQueryInformationProcess + PEB-read
 rem risk in CI's first compile); and no module-unload diff (the
