@@ -2626,17 +2626,25 @@ class TestRepair12ValidatorTime(unittest.TestCase):
     def test_incremental_gate_hooks_in_order(self):
         """Each gate is evaluated right after the stage that produces
         its frame, and the timeout handler folds the partial verdicts
-        into the gate record."""
+        into the gate record. Repair-23 D: the stages were reordered
+        (netaudio/sndvol now run BEFORE Office/IME-notepad, so the
+        sndvol gate is evaluated inside the 40-minute cap -- run 144
+        capped before sndvol on UEFI and before netaudio on BIOS),
+        so the order pinned here is the new one: sndvol is
+        evaluated before Office starts, Office before IME-notepad,
+        IME before the final content-gates re-evaluation. The
+        invariant -- each hook sits right after its own stage --
+        is unchanged; only the stage order moved."""
         self.assertIn("partial_gates.update(gate_office(attempt_dir))", self.src)
         self.assertIn("partial_gates.update(gate_ime(attempt_dir))", self.src)
         self.assertIn("partial_gates.update(gate_sndvol(attempt_dir))", self.src)
         self.assertIn('_merge_partial_gates(result["content_gates"], partial_gates)',
                       self.src)
+        self.assertLess(self.src.index("partial_gates.update(gate_sndvol(attempt_dir))"),
+                        self.src.index('_check_attempt_cap(attempt_deadline, "office"'))
         self.assertLess(self.src.index("partial_gates.update(gate_office(attempt_dir))"),
                         self.src.index('_check_attempt_cap(attempt_deadline, "ime-notepad"'))
         self.assertLess(self.src.index("partial_gates.update(gate_ime(attempt_dir))"),
-                        self.src.index('_check_attempt_cap(attempt_deadline, "netaudio"'))
-        self.assertLess(self.src.index("partial_gates.update(gate_sndvol(attempt_dir))"),
                         self.src.index('_check_attempt_cap(attempt_deadline, "content-gates"'))
 
     def test_merge_partial_gates_subset(self):
@@ -6145,12 +6153,20 @@ class TestRepair20ValidatorBiosProbeTailNoDesktop(unittest.TestCase):
         share: one initial double-click at (0.042, 0.045), ONE
         retry on a miss, and the UNCONDITIONAL decisive 30s
         re-shoot -- the verdict still comes from
-        dblclick_confirmed(initial, reshoot, trusted)."""
+        dblclick_confirmed(initial, reshoot, trusted). Repair-23 D:
+        the retry now carries timing kwargs (press_s=0.10,
+        gap_s=0.10 -- the tight-gap distinguishing experiment),
+        so the pin counts the call prefix (without the closing
+        paren) and asserts the kwargs separately; still exactly
+        two double-clicks, still one retry."""
         forced = self.src[self.src.index(
             "# Forced This PC double-click (content-gates-repair-3"):
             self.src.index('result["thispc_dblclick"]')]
         self.assertEqual(
-            forced.count("qmp.mouse_click(0.042, 0.045, double=True)"), 2)
+            forced.count("qmp.mouse_click(0.042, 0.045, double=True"), 2)
+        self.assertIn(
+            "qmp.mouse_click(0.042, 0.045, double=True, press_s=0.10, gap_s=0.10)",
+            forced)
         self.assertIn("thispc-dblclick-forced-retry.png", forced)
         self.assertIn("time.sleep(30)", forced)
         self.assertIn("thispc-dblclick-forced-2.png", forced)
@@ -6161,11 +6177,18 @@ class TestRepair20ValidatorBiosProbeTailNoDesktop(unittest.TestCase):
     def test_double_click_interval_unchanged(self):
         """QMP double-click cadence: 0.15s press, 0.25s gap
         between the two clicks -- unchanged since run 136, so
-        the run-141 miss is not a widened click interval."""
+        the run-141 miss is not a widened click interval.
+        Repair-23 D: the defaults still live in the mouse_click
+        signature (press_s=0.15, gap_s=0.25) and the body sleeps
+        on those parameters; only the double-click RETRY passes
+        tighter values (see TestRepair23ValidatorD), so a future
+        miss can still be told apart from a widened interval."""
         click = self.src[self.src.index("def mouse_click"):]
         click = click[:click.index("def close")]
-        self.assertIn("time.sleep(0.15)", click)
-        self.assertIn("time.sleep(0.25)", click)
+        self.assertIn("press_s=0.15", click)
+        self.assertIn("gap_s=0.25", click)
+        self.assertIn("time.sleep(press_s)", click)
+        self.assertIn("time.sleep(gap_s)", click)
 
 
 class TestRepair21ValidatorDCharmapBiosDblclick(unittest.TestCase):
@@ -6362,14 +6385,236 @@ class TestRepair21ValidatorDCharmapBiosDblclick(unittest.TestCase):
         exactly two double-clicks at (0.042, 0.045), one retry,
         and the unconditional decisive 30s re-shoot -- the
         repair-20 jitter pin, restated here so this round's
-        edits cannot silently widen it."""
+        edits cannot silently widen it. Repair-23 D: the retry
+        now carries timing kwargs (press_s=0.10, gap_s=0.10),
+        so the pin counts the call prefix (without the closing
+        paren) and asserts the kwargs separately."""
         block = self._forced_dblclick_block()
         self.assertEqual(
-            block.count("qmp.mouse_click(0.042, 0.045, double=True)"), 2)
+            block.count("qmp.mouse_click(0.042, 0.045, double=True"), 2)
+        self.assertIn(
+            "qmp.mouse_click(0.042, 0.045, double=True, press_s=0.10, gap_s=0.10)",
+            block)
         self.assertIn("time.sleep(30)", block)
         self.assertIn(
             "dblclick_confirmed(dok, dok2, desktop_reference_trusted)",
             block)
+
+
+class TestRepair23ValidatorD(unittest.TestCase):
+    """Content-gates-repair-23 lane D (validator): two run-144
+    findings, both validator-only, no product change, no verdict
+    semantics change.
+
+    (1) UEFI This PC double-click missed three runs in a row
+    (141/142/144, diff 0.11 every time, icon selected, no window)
+    while BIOS passed run 144. The investigation exonerated the
+    three UEFI-specific suspects on measured evidence -- icon
+    geometry is pixel-identical across firmwares (blue-icon bbox
+    x31-56, label x25-61 in both clean frames), the click lands
+    (the icon IS selected in the forced frame), and no input
+    competes (precheck 2/2 clean, pager closed) -- and the run-144
+    Enter probe failed too, which points at the shell's desktop
+    activation path (LVN_ITEMACTIVATE -> spawn), not at click
+    delivery. Two validator changes follow: the single retry now
+    varies the timing instead of repeating the identical 400ms
+    stimulus (a distinguishing experiment), and the shell-present
+    diagnostic stops trusting a bare OCR substring (run 144
+    recorded shell_present=False on a frame that visibly shows
+    the MICPE-Shell.exe tasklist line).
+
+    (2) Run structure: both lanes capped before the audio gates
+    (UEFI before sndvol, BIOS before netaudio), so sndvol_window
+    stayed null/unverified. The time account (fixed sleeps +
+    0.15s/char typing, before dump/OCR overhead) is ~42m+ of work
+    in a 40m cap: boot ~7-9m, probe paging ~9-11m, interactions
+    ~5m, office ~6m, ime-notepad ~5m, netaudio ~4m, sndvol ~5m.
+    The pager wait cannot be skipped and the cap is NOT raised,
+    so the fix is order: netaudio/sndvol now run before
+    Office/IME-notepad, which guarantees the sndvol gate is
+    evaluated inside the cap. Gate functions, thresholds and
+    result keys are untouched.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def _fake_qmp(self):
+        """A Qmp that never touches a socket: execute only records."""
+        qmp = qemu_verify.Qmp.__new__(qemu_verify.Qmp)
+        qmp.calls = []
+        qmp.execute = lambda cmd, args=None: qmp.calls.append((cmd, args))
+        return qmp
+
+    def _click_sleeps(self, qmp, **kwargs):
+        from unittest import mock
+        sleeps = []
+        with mock.patch.object(qemu_verify.time, "sleep",
+                               side_effect=sleeps.append):
+            qmp.mouse_click(0.042, 0.045, double=True, **kwargs)
+        return sleeps
+
+    def test_mouse_click_default_timing_unchanged(self):
+        """Default double-click: move (0.4s), then press 0.15s /
+        gap 0.25s per click -- the run-136 cadence, still the
+        default, and the absolute move still lands on (0.042,
+        0.045) in 0..32767 coordinates."""
+        qmp = self._fake_qmp()
+        sleeps = self._click_sleeps(qmp)
+        self.assertEqual(sleeps, [0.4, 0.15, 0.25, 0.15, 0.25])
+        move = qmp.calls[0][1]["events"]
+        self.assertEqual(move[0]["data"]["value"], int(0.042 * 32767))
+        self.assertEqual(move[1]["data"]["value"], int(0.045 * 32767))
+        downs = [a for _, a in qmp.calls
+                 for e in a["events"]
+                 if e["type"] == "btn" and e["data"]["down"]]
+        self.assertEqual(len(downs), 2)
+
+    def test_mouse_click_tight_variant_timing(self):
+        """The repair-23 retry variant: 0.10s press / 0.10s gap
+        (200ms between press onsets instead of 400ms). Same
+        events, same coordinates, only the timing varies."""
+        qmp = self._fake_qmp()
+        sleeps = self._click_sleeps(qmp, press_s=0.10, gap_s=0.10)
+        self.assertEqual(sleeps, [0.4, 0.10, 0.10, 0.10, 0.10])
+
+    def test_mouse_click_single_click_unchanged(self):
+        """A non-double click still sends one press with the
+        default timing."""
+        from unittest import mock
+        qmp = self._fake_qmp()
+        sleeps = []
+        with mock.patch.object(qemu_verify.time, "sleep",
+                               side_effect=sleeps.append):
+            qmp.mouse_click(0.042, 0.045)
+        self.assertEqual(sleeps, [0.4, 0.15, 0.25])
+        downs = [a for _, a in qmp.calls
+                 for e in a["events"]
+                 if e["type"] == "btn" and e["data"]["down"]]
+        self.assertEqual(len(downs), 1)
+
+    def test_ocr_process_present_exact(self):
+        """Clean OCR reads behave exactly as the old substring
+        check did."""
+        text = ('X:\\Windows\\System32>tasklist | find "MICPE-Shell"\n'
+                'MICPE-Shell.exe                 1234 Console\n'
+                'X:\\Windows\\System32>tasklist | find "explorer"\n'
+                'X:\\Windows\\System32>')
+        self.assertIs(qemu_verify.ocr_process_present(text, "MICPE-Shell"), True)
+        self.assertIs(qemu_verify.ocr_process_present(text, "explorer.exe"), False)
+
+    def test_ocr_process_present_garbled(self):
+        """Run-144-style console-OCR garbling still reads: 1/I for
+        l, 0 for o, line wraps and stray punctuation. The frame
+        that recorded shell_present=False shows the MICPE-Shell.exe
+        line; a misread of it must not become false evidence the
+        shell was dead."""
+        self.assertIs(qemu_verify.ocr_process_present(
+            ': MICPE-She11.exe', "MICPE-Shell"), True)
+        self.assertIs(qemu_verify.ocr_process_present(
+            'tasklist | find "MICPE-She11"\n: MICPE-She11.exe',
+            "MICPE-Shell"), True)
+        self.assertIs(qemu_verify.ocr_process_present(
+            'MICPE-\nShell.exe', "MICPE-Shell"), True)
+        self.assertIs(qemu_verify.ocr_process_present(
+            'micpe-shell.exe', "MICPE-Shell"), True)
+        self.assertIs(qemu_verify.ocr_process_present(
+            'exp1orer.exe', "explorer.exe"), True)
+
+    def test_ocr_process_present_absent_stays_false(self):
+        """A genuinely absent name still reads False -- the
+        folding must not manufacture a presence."""
+        text = ('X:\\Windows\\System32>tasklist | find "explorer"\n'
+                'X:\\Windows\\System32>')
+        self.assertIs(qemu_verify.ocr_process_present(text, "MICPE-Shell"), False)
+        self.assertIs(qemu_verify.ocr_process_present(text, "explorer.exe"), False)
+        self.assertIs(qemu_verify.ocr_process_present("MICPE", "MICPE-Shell"), False)
+        self.assertIs(qemu_verify.ocr_process_present("Shell.exe", "MICPE-Shell"), False)
+
+    def test_ocr_process_present_none_stays_none(self):
+        """OCR unavailable stays unknown, never absent."""
+        self.assertIsNone(qemu_verify.ocr_process_present(None, "MICPE-Shell"))
+
+    def test_dblclick_retry_uses_tight_gap(self):
+        """The retry varies the timing (200ms between onsets) while
+        the initial click keeps the default cadence; still exactly
+        one retry, and the variant is recorded on the result so the
+        next round can read which timing opened it (or that
+        neither did)."""
+        block = self.src[self.src.index(
+            "# Forced This PC double-click (content-gates-repair-3"):
+            self.src.index('result["thispc_dblclick"]')]
+        self.assertIn(
+            "qmp.mouse_click(0.042, 0.045, double=True, press_s=0.10, gap_s=0.10)",
+            block)
+        self.assertIn('"retry_variant": dblclick_retry_variant', self.src)
+        self.assertEqual(
+            self.src.count('"retry_variant": dblclick_retry_variant'), 2)
+
+    def test_dblclick_shell_check_uses_tolerant_read(self):
+        """The failure diagnostics read the shell-check frame
+        through ocr_process_present, not a bare substring -- and a
+        still-absent read logs the OCR excerpt for the next round."""
+        block = self.src[self.src.index(
+            "# Forced This PC double-click (content-gates-repair-3"):
+            self.src.index('result["thispc_dblclick"]')]
+        self.assertIn('ocr_process_present(shell_text, "MICPE-Shell")', block)
+        self.assertIn('ocr_process_present(shell_text, "explorer.exe")', block)
+        self.assertNotIn('"MICPE-Shell" in shell_text', block)
+        self.assertIn("shell-check OCR excerpt", block)
+
+    def test_dblclick_verdict_keys_unchanged(self):
+        """Additive only: the new retry_variant key joins the
+        result, every old key is still there, the verdict is still
+        dblclick_confirmed(initial, reshoot, trusted), and the
+        four gate keys are untouched."""
+        for key in ("accepted", "diff_desktop", "diff_start",
+                    "initial_accepted", "reshoot_accepted",
+                    "reference_trusted", "desktop_clean_before",
+                    "console_closed_before", "retry_used",
+                    "reshoot_diff_desktop", "reshoot_diff_start",
+                    "click_times", "enter_probe_accepted",
+                    "shell_present", "explorer_present"):
+            self.assertIn(f'"{key}":', self.src)
+        self.assertIn(
+            "dblclick_confirmed(dok, dok2, desktop_reference_trusted)",
+            self.src)
+        self.assertEqual(
+            qemu_verify._GATE_KEYS,
+            ("ime_chinese", "ime_candidate", "office_word", "sndvol_window"))
+
+    def test_audio_stages_run_before_office(self):
+        """Stage order after the repair-23 reorder: netaudio and
+        sndvol run right after the IME search frame and BEFORE
+        Office/IME-notepad, so the sndvol gate is evaluated
+        inside the 40-minute cap (run 144 capped before sndvol
+        on UEFI and before netaudio on BIOS). The cap itself is
+        NOT raised, and every stage still has its own entry
+        check with its own reserve."""
+        self.assertIn("ATTEMPT_BUDGET_SECONDS = 40 * 60", self.src)
+        order = ['_check_attempt_cap(attempt_deadline, "ime-search-frame"',
+                 '_check_attempt_cap(attempt_deadline, "netaudio"',
+                 '_check_attempt_cap(attempt_deadline, "sndvol"',
+                 '_check_attempt_cap(attempt_deadline, "office"',
+                 '_check_attempt_cap(attempt_deadline, "ime-notepad"',
+                 '_check_attempt_cap(attempt_deadline, "content-gates"']
+        idx = [self.src.index(a) for a in order]
+        self.assertEqual(idx, sorted(idx))
+        for stage in ("netaudio", "sndvol", "office", "ime-notepad",
+                      "content-gates"):
+            self.assertIn(
+                f'_check_attempt_cap(attempt_deadline, "{stage}"', self.src)
+
+    def test_sndvol_stage_closes_console(self):
+        """The sndvol stage now runs mid-attempt (before Office),
+        so it closes its own console at the end -- the Office
+        stage still opens a fresh foreground cmd, as before."""
+        audio = self.src[self.src.index(
+            '_check_attempt_cap(attempt_deadline, "sndvol"'):
+            self.src.index('_check_attempt_cap(attempt_deadline, "office"')]
+        mmdevapi = audio.index("audio-mmdevapi-dll.png")
+        self.assertIn('type_text(qmp, "exit")', audio[mmdevapi:])
 
 
 if __name__ == "__main__":
