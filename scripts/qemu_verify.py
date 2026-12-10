@@ -944,6 +944,70 @@ def word_snaps_verdicts(frames_dir):
     return verdicts
 
 
+def sndvol_snaps_verdicts(frames_dir):
+    """Read the repair-20 C loader-snaps verdict for sndvol off its
+    typed-back frame (ldr-snaps-sndvol.png). Diagnostic evidence
+    only -- never a pass/fail gate; total (a missing frame reads as
+    source "missing", a frame with no LDRSNAPS block as
+    "unreadable-by-verifier", never as a sndvol pass or fail). The
+    parser is parse_word_snaps_text: the LDRSNAPS lines are
+    target-generic (ldr-snaps.exe takes any target and writes
+    ldr-snaps-<target>.txt), so the Word parser reads a sndvol
+    capture unchanged -- LDRSNAPS-TARGET says sndvol, and
+    LDRSNAPS-GDIPLUS-LOADED is still a live control here because
+    gdiplus.dll IS a static import of SndVol.exe (offline import
+    table, round 4). Keys are flat with the audio_sndvol_ldrsnaps_
+    prefix so the coordinator can grep them out of summary.json
+    without knowing the nesting. The boot probe's section 22 copy
+    of the same capture is in the probe log (serial + pager); this
+    is the verifier-stage copy, from an independent launch, and it
+    is NOT read out of probe-pages.txt -- repair-13 D rejected
+    that source for verdict parsing (OCR-mangled beyond exact
+    matching), and the same rejection holds here."""
+    verdicts = {"audio_sndvol_ldrsnaps_present": False,
+                "audio_sndvol_ldrsnaps_exit": None,
+                "audio_sndvol_ldrsnaps_exit_name": None,
+                "audio_sndvol_ldrsnaps_status": None,
+                "audio_sndvol_ldrsnaps_debugstrings": None,
+                "audio_sndvol_ldrsnaps_loaded_count": None,
+                "audio_sndvol_ldrsnaps_gdiplus_loaded": None,
+                "audio_sndvol_ldrsnaps_fail_lines": [],
+                "audio_sndvol_ldrsnaps_gdiplus_lines": [],
+                "audio_sndvol_ldrsnaps_zero_debug_strings": False,
+                "audio_sndvol_ldrsnaps_source": "missing",
+                "audio_sndvol_ldrsnaps_reason": None}
+    try:
+        frames_dir = Path(frames_dir)
+        path = frames_dir / "ldr-snaps-sndvol.png"
+        if not path.exists():
+            verdicts["audio_sndvol_ldrsnaps_reason"] = (
+                "no ldr-snaps-sndvol.png in attempt dir")
+            return verdicts
+        parsed = parse_word_snaps_text(ocr_text(path, "eng") or "")
+        for key in ("present", "exit", "exit_name", "status",
+                    "debugstrings", "loaded_count", "gdiplus_loaded",
+                    "fail_lines", "gdiplus_lines", "zero_debug_strings"):
+            verdicts["audio_sndvol_ldrsnaps_" + key] = parsed[key]
+        if parsed["present"]:
+            verdicts["audio_sndvol_ldrsnaps_source"] = "frame-ocr"
+        else:
+            verdicts["audio_sndvol_ldrsnaps_source"] = (
+                "unreadable-by-verifier")
+            verdicts["audio_sndvol_ldrsnaps_reason"] = (
+                "ldr-snaps-sndvol frame exists but no LDRSNAPS block "
+                "OCRed from it; read the frame by eye")
+        log(f"sndvol snaps verdicts: source="
+            f"{verdicts['audio_sndvol_ldrsnaps_source']} "
+            f"exit={verdicts['audio_sndvol_ldrsnaps_exit']} "
+            f"debugstrings="
+            f"{verdicts['audio_sndvol_ldrsnaps_debugstrings']} "
+            f"gdiplus_loaded="
+            f"{verdicts['audio_sndvol_ldrsnaps_gdiplus_loaded']}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"sndvol snaps verdicts failed to parse: {exc!r}")
+    return verdicts
+
+
 def find_ovmf():
     pairs = [
         ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
@@ -3118,6 +3182,36 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
             time.sleep(5)
+            # Content-gates-repair-20 C: loader-snaps sndvol capture.
+            # Run 141 proved sndvol exits 0 in 281ms with a full
+            # static module list and no audio-stack DLL ever loaded
+            # (section 21 watch) -- the loader trace is the next
+            # evidence, and ldr-snaps.exe takes any target, so the
+            # Word instrument runs unchanged on sndvol: the IFEO
+            # GlobalFlag=2 for SNDVOL.EXE (Edit-MICPEHives.ps1)
+            # makes the loader emit DbgPrint, ldr-snaps.exe IS the
+            # debugger that receives it. ADDITIVE: the plain sndvol
+            # launch below is untouched, so the sndvol gate flow
+            # cannot regress on this step. No --kill-on-timeout
+            # here (unlike the boot probe section 22): the tool
+            # detaches at the 10s cap and leaves a healthy sndvol
+            # running, exactly like the Word verifier stage -- the
+            # plain launch below then finds it already up and the
+            # sndvol.png screenshot still captures the window.
+            # Worst case +16s against the stage reserve above;
+            # typical case (fast 281ms exit) ~5s. The verdict file
+            # is typed back for its own frame;
+            # sndvol_snaps_verdicts() OCRs it into summary.json
+            # under the audio_sndvol_ldrsnaps_* keys.
+            type_text(qmp, "ldr-snaps.exe --timeout 10000 sndvol")
+            qmp.key_combo(["ret"])
+            time.sleep(13)
+            type_text(qmp, "type %WinDir%\\Temp\\ldr-snaps-sndvol.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            snaps_shot = qmp.screendump(attempt_dir / "ldr-snaps-sndvol.png")
+            if snaps_shot:
+                _save_frame(snaps_shot, "ldr-snaps-sndvol.png", name, summary, result, "ldr_snaps_sndvol_frame")
             type_text(qmp, "sndvol")
             qmp.key_combo(["ret"])
             time.sleep(8)
@@ -3316,6 +3410,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # word_snaps_verdicts is total, so this cannot break the
         # gates verdict either.
         result["word_snaps_verdicts"] = word_snaps_verdicts(attempt_dir)
+        # Content-gates-repair-20 C: the loader-snaps verdict for
+        # sndvol (same diagnostic-only rule as word_snaps_verdicts).
+        result["audio_sndvol_ldrsnaps"] = sndvol_snaps_verdicts(attempt_dir)
         return result
     except _AttemptTimeout as exc:
         # Repair-9: clean end on the per-attempt hard cap. This must
@@ -3337,6 +3434,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # verdicts (total function; a stage that never ran reads as
         # "missing", never as a Word pass or fail).
         result["word_snaps_verdicts"] = word_snaps_verdicts(attempt_dir)
+        # Content-gates-repair-20 C: same for the sndvol
+        # loader-snaps verdict (total function; a stage that never
+        # ran reads as "missing", never as a sndvol pass or fail).
+        result["audio_sndvol_ldrsnaps"] = sndvol_snaps_verdicts(attempt_dir)
         # Content-gates-repair-12 C: fold in any gates evaluated
         # incrementally before the cap hit (see _merge_partial_gates).
         _merge_partial_gates(result["content_gates"], partial_gates)

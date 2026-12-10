@@ -1104,18 +1104,22 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # would only affect later launches, and typing the long key
     # path through QMP is hostile (braces/quotes). Only WINWORD.EXE
     # and EXCEL.EXE get the flag (the two 0xc0000135 targets; one
-    # variable, charmap is untouched). Without a debugger attached
+    # variable, charmap is untouched) -- plus SNDVOL.EXE since
+    # content-gates-repair-20 C (run 141: sndvol exits 0 in 281ms
+    # without touching the audio stack, so its loader trace is the
+    # next evidence; same flag, same cost: discarded silently with
+    # no debugger attached, on plain launches too).
     # the snaps lines are discarded silently, so the flag costs
     # nothing on the plain Run-dialog launches the verifier still
     # does for the gate. Build-MICPE.ps1 reads both values back; a
     # flag that never landed is a build failure, never a silent
     # zero-debug-strings run.
-    foreach ($ifeoExe in @('WINWORD.EXE', 'EXCEL.EXE')) {
+    foreach ($ifeoExe in @('WINWORD.EXE', 'EXCEL.EXE', 'SNDVOL.EXE')) {
         $ifeo = "Registry::$m\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$ifeoExe"
         New-Item -Path $ifeo -Force | Out-Null
         New-ItemProperty -Path $ifeo -Name 'GlobalFlag' -Value 2 -PropertyType DWord -Force | Out-Null
     }
-    Write-Host 'Loader snaps: IFEO GlobalFlag=2 (FLG_SHOW_LDR_SNAPS) for WINWORD.EXE + EXCEL.EXE'
+    Write-Host 'Loader snaps: IFEO GlobalFlag=2 (FLG_SHOW_LDR_SNAPS) for WINWORD.EXE + EXCEL.EXE + SNDVOL.EXE'
 }
 
 Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {

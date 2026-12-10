@@ -75,7 +75,7 @@
  *     how far sndvol's own startup got, exactly like msctf.dll
  *     does for ctfmon in ctfmon-watch.
  *
- * How it runs (input-probe.cmd section 20, AFTER the §19 ctfmon
+ * How it runs (input-probe.cmd section 21, AFTER the §19 ctfmon
  * watch): the watch replays sndvol startup under observation and
  * writes one SNDVOLWATCH line per watched DLL plus lifetime/exit
  * code plus audiodg census to stdout AND to
@@ -107,8 +107,11 @@
  *
  * Build (CI, windows-latest runner with MSVC; see .github/workflows/
  * build.yml "Compile sndvol watch"): cl.exe /nologo /O2 /W4 /EHsc
- * sndvol-watch.c -- no extra libs (kernel32 only), no SDK headers
- * beyond windows.h / tlhelp32.h. No switch/case on computed values
+ * sndvol-watch.c -- user32.lib comes from the #pragma comment(lib)
+ * below (EnumWindows / GetWindowThreadProcessId / GetClassNameA /
+ * IsWindowVisible; ctfmon-watch.c precedent), no other extra libs,
+ * no SDK headers beyond windows.h / tlhelp32.h. No switch/case on
+ * computed values
  * anywhere in this file (repair-13 C2051 lesson:
  * HRESULT_FROM_WIN32 is not a constant expression -- not used here
  * at all; the loader NTSTATUS decode below is plain if/else).
@@ -116,6 +119,25 @@
  * tlhelp32.h declares only the plain PROCESSENTRY32 /
  * MODULEENTRY32 names -- the plain names are used, exactly
  * as in ctfmon-watch.c).
+ *
+ * Repair-20 C (run 141, head a0873cb): the watch already proved
+ * the shape of the death -- exit 0 in 281ms, full static module
+ * list, MMDevAPI / AudioSes / SndVolSSO / WINMM / AudioEng / AVRT /
+ * propsys all NEVER -- but not whether sndvol died before or after
+ * creating a window, nor which module was last to load. Two
+ * additions, both read off the same 50ms poll loop: a window scan
+ * (EnumWindows + GetWindowThreadProcessId, one SNDVOLWATCH-WINDOW
+ * line per distinct class, first-seen time; SNDVOLWATCH-WINDOW-NONE
+ * when no top-level window of the watched pid was ever enumerated)
+ * and SNDVOLWATCH-LAST-MODULE (the watched DLL with the latest
+ * first-seen time -- what the loader did last before the exit).
+ * A window that lives under one 50ms poll can still be missed, so
+ * WINDOW-NONE means "no window seen", not "no window existed".
+ * The loader trace itself is the new section 22 ldr-snaps run on
+ * SndVol.exe (input-probe.cmd, IFEO GlobalFlag=2 for SNDVOL.EXE);
+ * this watch stays the module/window/lifetime instrument and the
+ * two are read together: LAST-MODULE + the loader FAIL-LINE name
+ * the step, WINDOW-NONE vs a FIRST-SEEN line names the death.
  *
  * NOTE (repair-13 C2051 lesson, repeated): this file has NEVER been
  * compiled. gcc -fsyntax-only on Linux cannot even parse windows.h,
@@ -128,6 +150,13 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
+
+/* user32.lib: EnumWindows / GetWindowThreadProcessId /
+ * GetClassNameA / IsWindowVisible (repair-20 C window scan).
+ * ctfmon-watch.c precedent: explicit #pragma, no build.yml
+ * change -- the default cl.exe link would pull user32 in anyway,
+ * but the pragma names the dependency instead of relying on it. */
+#pragma comment(lib, "user32.lib")
 
 /* Watched modules, in the order they are expected to appear:
  * loader-time statics first (KERNEL32 sanity control, then the
@@ -218,6 +247,56 @@ static void EmitAudiodg(const char *when)
     } else {
         Emit("SNDVOLWATCH-AUDIODG-%s snapshot-failed", when);
     }
+}
+
+/* Repair-20 C window scan: file-scope because EnumWindows
+ * takes only one LPARAM and the callback runs inside the scan.
+ * g_winNow is set by the poll loop before each scan so the
+ * first-seen time is the scan time, not callback time. Class
+ * names are truncated to 63 chars (window class names are short;
+ * a hostile one must not overflow the record). g_winTotal counts
+ * window sightings across polls (the same HWND on two polls counts
+ * twice); g_winCount counts distinct classes, capped at 8.
+ * Only windows whose owning pid is the watched sndvol count --
+ * EnumWindows walks every top-level window on the desktop. */
+#define kMaxWinClasses 8
+static char g_winClasses[kMaxWinClasses][64];
+static int g_winCount = 0;
+static int g_winTotal = 0;
+static ULONGLONG g_winNow = 0;
+static DWORD g_winPid = 0;
+
+static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
+{
+    char cls[64];
+    int vis;
+    int i;
+    DWORD pid = 0;
+    (void)lParam;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != g_winPid) {
+        return TRUE;
+    }
+    if (GetClassNameA(hwnd, cls, (int)sizeof(cls)) == 0) {
+        snprintf(cls, sizeof(cls), "(unnamed)");
+    }
+    vis = IsWindowVisible(hwnd) ? 1 : 0;
+    ++g_winTotal;
+    for (i = 0; i < g_winCount; ++i) {
+        if (strcmp(g_winClasses[i], cls) == 0) {
+            return TRUE;
+        }
+    }
+    if (g_winCount < kMaxWinClasses) {
+        strncpy(g_winClasses[g_winCount], cls,
+                sizeof(g_winClasses[0]) - 1);
+        g_winClasses[g_winCount][sizeof(g_winClasses[0]) - 1] = '\0';
+        ++g_winCount;
+        Emit("SNDVOLWATCH-WINDOW %s hwnd=0x%p FIRST-SEEN +%llums %s",
+             cls, (void *)hwnd, (unsigned long long)g_winNow,
+             vis ? "VISIBLE" : "HIDDEN");
+    }
+    return TRUE;
 }
 
 /* Loader-style NTSTATUS exit codes, decoded by plain if/else --
@@ -335,6 +414,7 @@ int main(void)
         goto done;
     }
     launched = 1;
+    g_winPid = pi.dwProcessId;
     Emit("SNDVOLWATCH-CREATEPROCESS-OK pid=%lu",
          (unsigned long)pi.dwProcessId);
     t0 = GetTickCount64();
@@ -384,6 +464,11 @@ int main(void)
             }
             CloseHandle(modSnap);
         }
+        /* Repair-20 C: window scan every poll (50ms -- sndvol
+         * lived 281ms in run 141, so a 200ms cadence could miss
+         * its whole window lifetime). g_winNow is poll time. */
+        g_winNow = GetTickCount64() - t0;
+        EnumWindows(EnumWndProc, 0);
         Sleep(kPollMs);
     }
 
@@ -443,6 +528,38 @@ int main(void)
         } else {
             Emit("SNDVOLWATCH-ORDER (none)");
         }
+    }
+    {
+        /* Repair-20 C: the watched DLL with the latest first-seen
+         * time -- what the loader did last before the exit. Ties
+         * (same ms) resolve to the later entry in kWatch order;
+         * the ORDER line above is the tie-break record. */
+        ULONGLONG best = 0;
+        size_t bestIdx = kWatchCount;
+        size_t j;
+        for (j = 0; j < kWatchCount; ++j) {
+            if (seen[j] && firstMs[j] >= best) {
+                best = firstMs[j];
+                bestIdx = j;
+            }
+        }
+        if (bestIdx == kWatchCount) {
+            Emit("SNDVOLWATCH-LAST-MODULE (none)");
+        } else {
+            Emit("SNDVOLWATCH-LAST-MODULE %s +%llums",
+                 kWatch[bestIdx], (unsigned long long)best);
+        }
+    }
+    if (g_winTotal == 0) {
+        /* No top-level window of the watched pid was ever
+         * enumerated: it exited before creating a window -- or
+         * created one that lived under a single 50ms poll. The
+         * distinction is on the record as "no window seen", never
+         * as "no window existed". */
+        Emit("SNDVOLWATCH-WINDOW-NONE -- no top-level window of the watched sndvol was ever enumerated");
+    } else {
+        Emit("SNDVOLWATCH-WINDOWS sightings=%d classes=%d",
+             g_winTotal, g_winCount);
     }
     EmitAudiodg("AFTER");
     if (stillAlive) {

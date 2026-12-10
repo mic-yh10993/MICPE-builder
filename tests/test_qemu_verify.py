@@ -4767,7 +4767,10 @@ class TestRepair17WordLoaderSnaps(unittest.TestCase):
     def test_ifeo_flag_in_hive_edit(self):
         """The flag is written offline into the SOFTWARE hive for
         exactly the two 0xc0000135 targets (charmap untouched -- one
-        variable), GlobalFlag=2 (FLG_SHOW_LDR_SNAPS)."""
+        variable), GlobalFlag=2 (FLG_SHOW_LDR_SNAPS). Repair-20 C
+        adds SNDVOL.EXE to the same list (run 141 sndvol loader
+        trace); the WINWORD/EXCEL assertions below still hold."""
+
         self.assertIn("Image File Execution Options", self.hives)
         self.assertIn("'WINWORD.EXE', 'EXCEL.EXE'", self.hives)
         self.assertIn("'GlobalFlag' -Value 2", self.hives)
@@ -5412,6 +5415,187 @@ class TestRepair20WordWow64BaseCon(unittest.TestCase):
         joined = "\n".join(active).lower()
         self.assertNotIn("/windows/syswow64/gdiplus.dll", joined)
         self.assertNotIn("/windows/syswow64/comdlg32.dll", joined)
+
+
+class TestRepair20CAudioSndvolSnaps(unittest.TestCase):
+    """Content-gates-repair-20 (worker-c): loader-snaps capture for
+    the sndvol 281ms exit.
+
+    Run 141 (head a0873cb) proved sndvol exits 0 in 281ms with a
+    full static module list and MMDevAPI / AudioSes / SndVolSSO /
+    WINMM / AudioEng / AVRT / propsys all NEVER (section 21
+    watch) -- it never touched the audio stack, so the question
+    is what the loader did in those 281ms and where it stopped.
+    The instrument is the existing ldr-snaps.exe (repair-17 A):
+    it is target-generic (any target, --timeout ms,
+    --kill-on-timeout), so no code change and no new binary --
+    the new wiring is a boot-probe section 22 (copy of section
+    20's Word wiring), the IFEO GlobalFlag=2 for SNDVOL.EXE
+    (offline write + build readback), a verifier-stage copy in
+    the sndvol stage, and flat audio_sndvol_ldrsnaps_* verdict
+    keys in summary.json. The sndvol-watch gains the two
+    readings the 281ms death left open: a window scan (died
+    before vs after creating a window) and LAST-MODULE (what
+    the loader did last). No sndvol flag is guessed anywhere
+    (bare target, no arguments) and no registry key is assumed
+    beyond the IFEO flag the build itself verifies.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.w = (REPO / "tools" / "sndvol-watch"
+                 / "sndvol-watch.c").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_probe_section22_runs_sndvol_under_snaps(self):
+        """input-probe.cmd §22 runs SndVol.exe under ldr-snaps at
+        boot (full path, no PATH dependence; 10s timeout, not
+        section 20's 30s -- sndvol dies in 281ms; --kill-on-timeout
+        so a live sndvol does not survive into shell startup),
+        proves the IFEO flag landed at runtime with a reg query,
+        types the verdict file back, and reports ABSENT/MISSING
+        instead of silently skipping -- and §22 sits after §21,
+        before [END input-probe]."""
+        probe = self.probe
+        self.assertIn("--- 22 loader-snaps sndvol capture", probe)
+        self.assertIn("[BEGIN ldr-snaps-sndvol]", probe)
+        self.assertIn("[END ldr-snaps-sndvol]", probe)
+        self.assertIn("ldr-snaps.exe\" --timeout 10000 --kill-on-timeout",
+                      probe)
+        self.assertIn("System32\\SndVol.exe", probe)
+        self.assertIn("ldr-snaps-sndvol.txt", probe)
+        self.assertIn("ldr-snaps.exe: ABSENT", probe)
+        self.assertIn("ldr-snaps-sndvol.txt: MISSING", probe)
+        self.assertIn("Image File Execution Options\\SNDVOL.EXE\" /v GlobalFlag",
+                      probe)
+        self.assertLess(probe.index("[END sndvol-watch]"),
+                        probe.index("[BEGIN ldr-snaps-sndvol]"))
+        self.assertLess(probe.index("[END ldr-snaps-sndvol]"),
+                        probe.rindex("[END input-probe]"))
+
+    def test_ifeo_flag_covers_sndvol(self):
+        """The IFEO GlobalFlag=2 list gains SNDVOL.EXE in both
+        the offline write (Edit-MICPEHives.ps1) and the build
+        readback (Build-MICPE.ps1) -- a flag that never landed
+        fails the build instead of shipping a §22 that can only
+        report zero debug strings. WINWORD/EXCEL are untouched."""
+        self.assertIn("'WINWORD.EXE', 'EXCEL.EXE', 'SNDVOL.EXE'",
+                      self.hives)
+        self.assertIn("'WINWORD.EXE', 'EXCEL.EXE', 'SNDVOL.EXE'",
+                      self.build_src)
+        self.assertIn("WINWORD.EXE + EXCEL.EXE + SNDVOL.EXE",
+                      self.hives)
+
+    def test_sndvol_watch_window_scan_and_last_module(self):
+        """The watch scans the watched pid's top-level windows
+        every 50ms poll (EnumWindows + GetWindowThreadProcessId,
+        ctfmon-watch's user32 pragma pattern -- no new link
+        library beyond the pragma), one SNDVOLWATCH-WINDOW line
+        per distinct class with first-seen time, WINDOW-NONE
+        when none was ever enumerated, a WINDOWS sightings
+        summary, and SNDVOLWATCH-LAST-MODULE (latest first-seen
+        watched DLL). No switch statement is introduced."""
+        self.assertIn('#pragma comment(lib, "user32.lib")', self.w)
+        self.assertIn("EnumWindows(EnumWndProc, 0)", self.w)
+        self.assertIn("GetWindowThreadProcessId(hwnd, &pid)", self.w)
+        self.assertIn("GetClassNameA(hwnd, cls,", self.w)
+        self.assertIn("IsWindowVisible(hwnd)", self.w)
+        self.assertIn('Emit("SNDVOLWATCH-WINDOW %s hwnd=0x%p FIRST-SEEN +%llums %s"',
+                      self.w)
+        self.assertIn("SNDVOLWATCH-WINDOW-NONE", self.w)
+        self.assertIn("SNDVOLWATCH-WINDOWS sightings=%d classes=%d",
+                      self.w)
+        self.assertIn("SNDVOLWATCH-LAST-MODULE %s +%llums", self.w)
+        self.assertIn("SNDVOLWATCH-LAST-MODULE (none)", self.w)
+        self.assertIsNone(re.search(r"(?m)^\s*switch\s*\(", self.w))
+
+    def test_verifier_sndvol_stage_runs_snaps_additively(self):
+        """The verifier runs ldr-snaps for sndvol in the sndvol
+        stage (10s timeout, no --kill-on-timeout -- detach and
+        leave a healthy sndvol running, like the Word stage),
+        types the verdict file back for its own frame, and the
+        plain sndvol launch is still there AFTER the snaps run,
+        so the sndvol gate flow cannot regress on this step.
+        Both return paths merge the new verdicts."""
+        src = self.src
+        self.assertIn('"ldr-snaps.exe --timeout 10000 sndvol"', src)
+        self.assertIn('"type %WinDir%\\\\Temp\\\\ldr-snaps-sndvol.txt"', src)
+        self.assertIn('"ldr-snaps-sndvol.png"', src)
+        self.assertLess(src.index('"ldr-snaps.exe --timeout 10000 sndvol"'),
+                        src.index('type_text(qmp, "sndvol")'))
+        self.assertIn('result["audio_sndvol_ldrsnaps"] = sndvol_snaps_verdicts(attempt_dir)',
+                      src)
+        self.assertEqual(
+            src.count('result["audio_sndvol_ldrsnaps"] = sndvol_snaps_verdicts(attempt_dir)'),
+            2, "both return paths (normal + cap timeout) merge the verdicts")
+
+    def test_sndvol_snaps_verdicts_missing_frames(self):
+        """No frame at all reads as source 'missing', never raises,
+        never a sndvol pass or fail."""
+        with tempfile.TemporaryDirectory() as d:
+            v = qemu_verify.sndvol_snaps_verdicts(Path(d))
+        self.assertEqual(v["audio_sndvol_ldrsnaps_source"], "missing")
+        self.assertFalse(v["audio_sndvol_ldrsnaps_present"])
+        self.assertIsNone(v["audio_sndvol_ldrsnaps_exit"])
+        self.assertIsNone(v["audio_sndvol_ldrsnaps_debugstrings"])
+        self.assertIsNone(v["audio_sndvol_ldrsnaps_gdiplus_loaded"])
+        self.assertEqual(v["audio_sndvol_ldrsnaps_fail_lines"], [])
+
+    def test_sndvol_snaps_verdicts_reads_frame_via_ocr(self):
+        """Frame present + OCR text parses to source 'frame-ocr'
+        with flat audio_sndvol_ldrsnaps_* keys; a frame with no
+        LDRSNAPS block reads as 'unreadable-by-verifier' (read by
+        eye). The fixture text is the run-141 shape: exit 0,
+        gdiplus loaded (it is a static import of SndVol.exe)."""
+        from unittest import mock
+
+        text = ("[BEGIN ldr-snaps]\n"
+                "LDRSNAPS-TARGET sndvol\n"
+                "LDRSNAPS-STATUS OK\n"
+                "LDRSNAPS-EXIT 0x00000000\n"
+                "LDRSNAPS-EXIT-NAME EXIT-0\n"
+                "LDRSNAPS-DEBUGSTRINGS 47\n"
+                "LDRSNAPS-LOADED-COUNT 21\n"
+                "LDRSNAPS-GDIPLUS-LOADED YES\n"
+                "[END ldr-snaps]\n")
+        with tempfile.TemporaryDirectory() as d:
+            frames = Path(d)
+            (frames / "ldr-snaps-sndvol.png").write_bytes(b"fake")
+            with mock.patch.object(qemu_verify, "ocr_text",
+                                  return_value=text):
+                v = qemu_verify.sndvol_snaps_verdicts(frames)
+        self.assertEqual(v["audio_sndvol_ldrsnaps_source"], "frame-ocr")
+        self.assertTrue(v["audio_sndvol_ldrsnaps_present"])
+        self.assertEqual(v["audio_sndvol_ldrsnaps_exit"], "0X00000000")
+        self.assertEqual(v["audio_sndvol_ldrsnaps_exit_name"], "EXIT-0")
+        self.assertEqual(v["audio_sndvol_ldrsnaps_status"], "OK")
+        self.assertEqual(v["audio_sndvol_ldrsnaps_debugstrings"], 47)
+        self.assertEqual(v["audio_sndvol_ldrsnaps_loaded_count"], 21)
+        self.assertIs(v["audio_sndvol_ldrsnaps_gdiplus_loaded"], True)
+        self.assertFalse(v["audio_sndvol_ldrsnaps_zero_debug_strings"])
+        with tempfile.TemporaryDirectory() as d:
+            frames = Path(d)
+            (frames / "ldr-snaps-sndvol.png").write_bytes(b"fake")
+            with mock.patch.object(qemu_verify, "ocr_text",
+                                  return_value=""):
+                v = qemu_verify.sndvol_snaps_verdicts(frames)
+        self.assertEqual(v["audio_sndvol_ldrsnaps_source"],
+                         "unreadable-by-verifier")
+
+    def test_sndvol_snaps_verdicts_never_change_any_gate(self):
+        """Diagnostic evidence only: no gate function reads the
+        sndvol snaps verdicts, and content_gates() is untouched."""
+        start = self.src.index("def gate_office(")
+        end = self.src.index("def _probe_ran_evidence(")
+        self.assertNotIn("sndvol_snaps", self.src[start:end])
+        self.assertNotIn("audio_sndvol_ldrsnaps", self.src[start:end])
+        start = self.src.index("def content_gates(")
+        end = self.src.index("def _probe_ran_evidence(")
+        self.assertNotIn("sndvol_snaps", self.src[start:end])
+        self.assertNotIn("audio_sndvol_ldrsnaps", self.src[start:end])
 
 
 if __name__ == "__main__":

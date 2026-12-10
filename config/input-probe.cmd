@@ -1217,6 +1217,38 @@ tasklist | find /I "SndVol.exe" >nul || if not exist "%WinDir%\System32\sndvol-w
 if exist "%SNDVOLWATCH%" type "%SNDVOLWATCH%" >> "%LOG%" 2>&1
 if not exist "%SNDVOLWATCH%" echo sndvol-watch.txt: MISSING -- native sndvol watch produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
 echo [END sndvol-watch] >> "%LOG%"
+echo --- 22 loader-snaps sndvol capture, loader trace for the 281ms exit (content-gates-repair-20 C) --- >> "%LOG%"
+echo [BEGIN ldr-snaps-sndvol] >> "%LOG%"
+rem Repair-20 C: run 141 proved sndvol exits 0 in 281ms with a full
+rem static module list and NEVER any of MMDevAPI / AudioSes /
+rem SndVolSSO / WINMM / AudioEng / AVRT / propsys (section 21) --
+rem it never touched the audio stack, so the question is what the
+rem LOADER did in those 281ms and where it stopped. ldr-snaps.exe
+rem is target-generic (usage: ldr-snaps.exe [--timeout ms]
+rem [--kill-on-timeout] <target>): the same tool as section 20, no
+rem code change, no new binary, no guessed sndvol flag -- bare
+rem target, no arguments, exactly like the section 21 replay and
+rem the plain qemu_verify sndvol stage. The IFEO GlobalFlag=2 for
+rem SNDVOL.EXE is written offline by Edit-MICPEHives.ps1 (read back
+rem by Build-MICPE.ps1, a build failure if it never landed) -- the
+rem flag is what makes the loader emit its DbgPrint trace, and the
+rem reg query below proves it landed at runtime: zero debug strings
+rem with the flag present means delivery failed, zero with the flag
+rem absent means the flag never landed -- the tool's own
+rem LDRSNAPS-NOTE says which. Timeout 10s (not section 20's 30s:
+rem sndvol dies in 281ms; the cap only binds a sndvol that stays
+rem alive), --kill-on-timeout like section 20 (a live sndvol must
+rem not survive into shell startup). Verdict file
+rem %WinDir%\Temp\ldr-snaps-sndvol.txt (+ -full.txt, capped 2000
+rem lines) is typed back here and OCRed by the verifier off its own
+rem ldr-snaps-sndvol.png frame (audio_sndvol_ldrsnaps_*).
+reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SNDVOL.EXE" /v GlobalFlag >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ldr-snaps.exe" "%WinDir%\System32\ldr-snaps.exe" --timeout 10000 --kill-on-timeout "%WinDir%\System32\SndVol.exe" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe: ABSENT -- loader-snaps capture not in image, sndvol loader trace unproven >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" type "%WinDir%\Temp\ldr-snaps-sndvol.txt" >> "%LOG%" 2>&1
+if not exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" echo ldr-snaps-sndvol.txt: MISSING -- loader-snaps capture produced no verdict file >> "%LOG%"
+echo [END ldr-snaps-sndvol] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
 rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main
