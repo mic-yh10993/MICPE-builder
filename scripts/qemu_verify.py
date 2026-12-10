@@ -1008,6 +1008,267 @@ def sndvol_snaps_verdicts(frames_dir):
     return verdicts
 
 
+def parse_sndvol_watch_text(text):
+    """Parse one sndvol-watch verdict file as OCRed from its
+    typed-back frame (repair-21 C). Pure function over text -- no
+    OCR, no disk -- so tests feed it synthetic OCR text directly.
+    Returns a dict with None values (never raises) when a line is
+    absent or mangled: a missing SNDVOLWATCH-EXIT is "no verdict",
+    never a guessed exit code. Module names in the modules table
+    and the final-modules list are kept VERBATIM (upper-cased
+    only): frame OCR mangles DLL names beyond reliable repair
+    ("1WM32. DL1" for IMM32.dll, "SnaVo1SS0" for SndVolSSO.dll
+    in run-142 pager OCR), so no fuzzy name matching is attempted
+    -- the coordinator reads the raw tokens by eye, exactly like
+    the FAIL/GDIPLUS lines in parse_word_snaps_text. Only
+    strict-pattern fields are derived: the exit hex (0X[0-9A-F]+
+    only), digit lifetimes / pids / counts, and the EXISTS /
+    ABSENT / PRESENT / COMPOSITION= keywords. The keyword
+    SNDVOLWATCH itself is matched as a substring (a leading
+    OCR "I"/"1" is common), and MODULE tolerates the "HODULE" /
+    "NODULE" misreads. This parser reads the dedicated
+    sndvol-watch.png frame ONLY -- it is never run over
+    probe-pages.txt (repair-13 D rejected that source: pager OCR
+    is too mangled for exact matching, and the same rejection
+    holds here)."""
+    verdict = {"present": False, "exit": None, "exit_name": None,
+               "lifetime_ms": None, "window_none": None,
+               "audiodg_before": None, "audiodg_before_pid": None,
+               "audiodg_after": None, "audiodg_after_pid": None,
+               "mutex_before": None, "mutex_after": None,
+               "singleton_window": None,
+               "singleton_window_pid": None,
+               "tray_present": None, "tray_visible": None,
+               "tray_notify_children": None,
+               "foreground": None, "dwm_composition": None,
+               "reg": {}, "final_modules": [],
+               "last_module": None, "last_module_ms": None,
+               "snapshot_errs": None, "polls": None, "modules": {}}
+    if not text:
+        return verdict
+    for raw in text.splitlines():
+        line = raw.strip().upper()
+        if "SNDVOLWATCH" not in line:
+            continue
+        verdict["present"] = True
+        tail = line.split("SNDVOLWATCH", 1)[1]
+        tail = tail.lstrip("- ")
+        if tail.startswith("EXIT "):
+            m = re.match(r"^EXIT (0X[0-9A-F]+|STILL-ALIVE)\b", tail)
+            if m:
+                verdict["exit"] = m.group(1)
+            m = re.search(r"\b(EXIT-0|STATUS_[A-Z_]+|STILL-ALIVE)\b",
+                          tail)
+            if m:
+                verdict["exit_name"] = m.group(1)
+            m = re.search(r"LIFETIME (\d+)MS\b", tail)
+            if m:
+                verdict["lifetime_ms"] = int(m.group(1))
+        elif tail.startswith("WINDOW-NONE"):
+            verdict["window_none"] = True
+        elif tail.startswith("WINDOWS "):
+            verdict["window_none"] = False
+        elif tail.startswith("AUDIODG-BEFORE "):
+            if "PRESENT" in tail:
+                verdict["audiodg_before"] = True
+                m = re.search(r"PID=(\d+)", tail)
+                if m:
+                    verdict["audiodg_before_pid"] = int(m.group(1))
+            elif "ABSENT" in tail:
+                verdict["audiodg_before"] = False
+        elif tail.startswith("AUDIODG-AFTER "):
+            if "PRESENT" in tail:
+                verdict["audiodg_after"] = True
+                m = re.search(r"PID=(\d+)", tail)
+                if m:
+                    verdict["audiodg_after_pid"] = int(m.group(1))
+            elif "ABSENT" in tail:
+                verdict["audiodg_after"] = False
+        elif tail.startswith("MUTEX-BEFORE "):
+            if "EXISTS" in tail:
+                verdict["mutex_before"] = True
+            elif "ABSENT" in tail:
+                verdict["mutex_before"] = False
+        elif tail.startswith("MUTEX-AFTER "):
+            if "EXISTS" in tail:
+                verdict["mutex_after"] = True
+            elif "ABSENT" in tail:
+                verdict["mutex_after"] = False
+        elif tail.startswith("SINGLETON-WINDOW "):
+            if "PRESENT" in tail:
+                verdict["singleton_window"] = True
+                m = re.search(r"PID=(\d+)", tail)
+                if m:
+                    verdict["singleton_window_pid"] = int(m.group(1))
+            elif "ABSENT" in tail:
+                verdict["singleton_window"] = False
+        elif tail.startswith("TRAY "):
+            if "ABSENT" in tail:
+                verdict["tray_present"] = False
+            elif "PRESENT" in tail:
+                verdict["tray_present"] = True
+                if "VISIBLE" in tail:
+                    verdict["tray_visible"] = True
+                elif "HIDDEN" in tail:
+                    verdict["tray_visible"] = False
+                m = re.search(r"TRAYNOTIFYWND-CHILDREN=(\d+)", tail)
+                if m:
+                    verdict["tray_notify_children"] = int(m.group(1))
+        elif tail.startswith("FOREGROUND "):
+            rest = tail.split(" ", 1)[1].strip()
+            if rest and rest != "NONE":
+                verdict["foreground"] = rest.split()[0]
+        elif tail.startswith("DWM "):
+            if "COMPOSITION=" in tail:
+                m = re.search(r"COMPOSITION=([01])", tail)
+                if m:
+                    verdict["dwm_composition"] = (m.group(1) == "1")
+        elif tail.startswith("REG "):
+            rest = tail.split(" ", 1)[1].strip()
+            if rest:
+                name = rest.split()[0]
+                if len(verdict["reg"]) < 10:
+                    verdict["reg"][name] = rest
+        elif tail.startswith("FINAL-MODULES "):
+            rest = tail.split(" ", 1)[1].strip()
+            if rest and rest != "(NONE)":
+                verdict["final_modules"] = [
+                    t.strip() for t in rest.split(",") if t.strip()]
+        elif tail.startswith("LAST-MODULE "):
+            rest = tail.split(" ", 1)[1].strip()
+            if rest and rest != "(NONE)":
+                # Same detached-suffix OCR shape as the MODULE
+                # lines ("1WM32. DL1 +125MS").
+                m = re.match(r"^(\S+?)(?:\s+(DL1|D11|DIL|DLL|DL))?"
+                             r"\s+\+(\d+)MS\b", rest)
+                if m:
+                    name = m.group(1)
+                    if m.group(2) is not None:
+                        if name.endswith("."):
+                            name = name + "DLL"
+                        elif not name.endswith(".DLL"):
+                            name = name + ".DLL"
+                    elif (name.endswith(".DL1")
+                            or name.endswith(".D11")
+                            or name.endswith(".DIL")):
+                        name = name[:-4] + ".DLL"
+                    verdict["last_module"] = name
+                    verdict["last_module_ms"] = int(m.group(3))
+        elif tail.startswith("SNAPSHOT-ERR "):
+            m = re.search(r"POLLS-FAILED=(\d+)", tail)
+            if m:
+                verdict["snapshot_errs"] = int(m.group(1))
+        elif tail.startswith("POLLS "):
+            m = re.match(r"^POLLS (\d+)", tail)
+            if m:
+                verdict["polls"] = int(m.group(1))
+        elif re.match(r"^(MODULE|HODULE|NODULE) ", tail):
+            # OCR often splits the extension off its stem
+            # ("KERNEL32. DL", "1WM32. DL1"): the optional
+            # second token is the detached suffix, folded back
+            # to ".DLL". The stem itself is kept verbatim.
+            m = re.match(
+                r"^(?:MODULE|HODULE|NODULE) (\S+?)"
+                r"(?:\s+(DL1|D11|DIL|DLL|DL))?"
+                r"\s+(FIRST-SEEN \+\d+MS|NEVER)\b", tail)
+            if m:
+                name = m.group(1)
+                if m.group(2) is not None:
+                    if name.endswith("."):
+                        name = name + "DLL"
+                    elif not name.endswith(".DLL"):
+                        name = name + ".DLL"
+                elif (name.endswith(".DL1") or name.endswith(".D11")
+                        or name.endswith(".DIL")):
+                    name = name[:-4] + ".DLL"
+                verdict["modules"][name] = m.group(3)
+    return verdict
+
+
+def sndvol_watch_verdicts(frames_dir):
+    """Read the repair-21 C sndvol-watch census off its typed-back
+    frame (sndvol-watch.png). Diagnostic evidence only -- never a
+    pass/fail gate; total (a missing frame reads as source
+    "missing", a frame with no SNDVOLWATCH block as
+    "unreadable-by-verifier", never as a sndvol pass or fail). The
+    parser is parse_sndvol_watch_text: the §21 watch writes
+    %WinDir%\\Temp\\sndvol-watch.txt (stdout + file type-back in
+    the boot probe), and the verifier stage types that same file
+    back for this frame -- no re-launch, so the frame is the boot
+    probe's §21 replay, independent of the plain sndvol launch
+    that follows it. Keys are flat with the audio_sndvol_watch_
+    prefix so the coordinator can grep them out of summary.json
+    without knowing the nesting. This is NOT read out of
+    probe-pages.txt -- repair-13 D rejected that source for
+    verdict parsing (OCR-mangled beyond exact matching), and the
+    same rejection holds here."""
+    verdicts = {"audio_sndvol_watch_present": False,
+                "audio_sndvol_watch_exit": None,
+                "audio_sndvol_watch_exit_name": None,
+                "audio_sndvol_watch_lifetime_ms": None,
+                "audio_sndvol_watch_window_none": None,
+                "audio_sndvol_watch_audiodg_before": None,
+                "audio_sndvol_watch_audiodg_before_pid": None,
+                "audio_sndvol_watch_audiodg_after": None,
+                "audio_sndvol_watch_audiodg_after_pid": None,
+                "audio_sndvol_watch_mutex_before": None,
+                "audio_sndvol_watch_mutex_after": None,
+                "audio_sndvol_watch_singleton_window": None,
+                "audio_sndvol_watch_singleton_window_pid": None,
+                "audio_sndvol_watch_tray_present": None,
+                "audio_sndvol_watch_tray_visible": None,
+                "audio_sndvol_watch_tray_notify_children": None,
+                "audio_sndvol_watch_foreground": None,
+                "audio_sndvol_watch_dwm_composition": None,
+                "audio_sndvol_watch_reg": {},
+                "audio_sndvol_watch_final_modules": [],
+                "audio_sndvol_watch_last_module": None,
+                "audio_sndvol_watch_last_module_ms": None,
+                "audio_sndvol_watch_snapshot_errs": None,
+                "audio_sndvol_watch_polls": None,
+                "audio_sndvol_watch_modules": {},
+                "audio_sndvol_watch_source": "missing",
+                "audio_sndvol_watch_reason": None}
+    try:
+        frames_dir = Path(frames_dir)
+        path = frames_dir / "sndvol-watch.png"
+        if not path.exists():
+            verdicts["audio_sndvol_watch_reason"] = (
+                "no sndvol-watch.png in attempt dir")
+            return verdicts
+        parsed = parse_sndvol_watch_text(ocr_text(path, "eng") or "")
+        for key in ("present", "exit", "exit_name", "lifetime_ms",
+                    "window_none", "audiodg_before",
+                    "audiodg_before_pid", "audiodg_after",
+                    "audiodg_after_pid", "mutex_before",
+                    "mutex_after", "singleton_window",
+                    "singleton_window_pid", "tray_present",
+                    "tray_visible", "tray_notify_children",
+                    "foreground", "dwm_composition", "reg",
+                    "final_modules", "last_module",
+                    "last_module_ms", "snapshot_errs", "polls",
+                    "modules"):
+            verdicts["audio_sndvol_watch_" + key] = parsed[key]
+        if parsed["present"]:
+            verdicts["audio_sndvol_watch_source"] = "frame-ocr"
+        else:
+            verdicts["audio_sndvol_watch_source"] = (
+                "unreadable-by-verifier")
+            verdicts["audio_sndvol_watch_reason"] = (
+                "sndvol-watch frame exists but no SNDVOLWATCH block "
+                "OCRed from it; read the frame by eye")
+        log(f"sndvol watch verdicts: source="
+            f"{verdicts['audio_sndvol_watch_source']} "
+            f"exit={verdicts['audio_sndvol_watch_exit']} "
+            f"mutex_before={verdicts['audio_sndvol_watch_mutex_before']} "
+            f"tray_present={verdicts['audio_sndvol_watch_tray_present']} "
+            f"dwm_composition="
+            f"{verdicts['audio_sndvol_watch_dwm_composition']}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"sndvol watch verdicts failed to parse: {exc!r}")
+    return verdicts
+
+
 def find_ovmf():
     pairs = [
         ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
@@ -3286,6 +3547,22 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             snaps_shot = qmp.screendump(attempt_dir / "ldr-snaps-sndvol.png")
             if snaps_shot:
                 _save_frame(snaps_shot, "ldr-snaps-sndvol.png", name, summary, result, "ldr_snaps_sndvol_frame")
+            # Content-gates-repair-21 C: the §21 watch verdict file,
+            # typed back for its own frame; sndvol_watch_verdicts()
+            # OCRs it into summary.json under the
+            # audio_sndvol_watch_* keys (mutex / singleton-window /
+            # tray / DWM / registry census + final modules). The
+            # file is the boot probe's §21 replay -- no re-launch
+            # here, so a live sndvol is impossible at this point
+            # (the watch terminates a STILL-ALIVE instance itself)
+            # and the plain sndvol launch below is untouched.
+            # Additive, ~7s against the stage reserve above.
+            type_text(qmp, "type %WinDir%\\Temp\\sndvol-watch.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            watch_shot = qmp.screendump(attempt_dir / "sndvol-watch.png")
+            if watch_shot:
+                _save_frame(watch_shot, "sndvol-watch.png", name, summary, result, "sndvol_watch_frame")
             type_text(qmp, "sndvol")
             qmp.key_combo(["ret"])
             time.sleep(8)
@@ -3487,6 +3764,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # Content-gates-repair-20 C: the loader-snaps verdict for
         # sndvol (same diagnostic-only rule as word_snaps_verdicts).
         result["audio_sndvol_ldrsnaps"] = sndvol_snaps_verdicts(attempt_dir)
+        # Content-gates-repair-21 C: the §21 watch census
+        # (mutex / singleton / tray / DWM / registry, OCRed off
+        # the sndvol-watch.png frame). Same diagnostic-only rule.
+        result["audio_sndvol_watch"] = sndvol_watch_verdicts(attempt_dir)
         return result
     except _AttemptTimeout as exc:
         # Repair-9: clean end on the per-attempt hard cap. This must
@@ -3512,6 +3793,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # loader-snaps verdict (total function; a stage that never
         # ran reads as "missing", never as a sndvol pass or fail).
         result["audio_sndvol_ldrsnaps"] = sndvol_snaps_verdicts(attempt_dir)
+        # Content-gates-repair-21 C: same for the §21 watch census
+        # (total function; a missing frame reads as "missing").
+        result["audio_sndvol_watch"] = sndvol_watch_verdicts(attempt_dir)
         # Content-gates-repair-12 C: fold in any gates evaluated
         # incrementally before the cap hit (see _merge_partial_gates).
         _merge_partial_gates(result["content_gates"], partial_gates)

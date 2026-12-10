@@ -1188,8 +1188,11 @@ rem list also shows how far startup got (MMDevAPI via COM, AudioSes,
 rem SndVolSSO, WINMM delay-load). Offline import-table facts behind
 rem the watch list (objdump -p, round-4 offline SndVol.exe): static
 rem GDI32/USER32/COMCTL32/ole32/SHELL32/gdiplus/UxTheme/dwmapi/SHLWAPI/
-rem IMM32/OLEAUT32/msvcrt + api-ms-win-core-* forwarders; delay WINMM
-rem (PlaySoundW). All named statics are staged in this image, so a
+rem IMM32/OLEAUT32/msvcrt + api-ms-win-core-* forwarders; delay
+rem WINMM (PlaySoundW, waveOutGetNumDevs) + service-management
+rem (OpenSCManagerW, OpenServiceW, StartServiceW) + mm-misc +
+rem uxtheme-themes (repair-21 C delay-directory re-parse). All
+rem named statics are staged in this image, so a
 rem 0xC0000135 would point at a forwarder target, not a plain-missing
 rem DLL -- the watch list proves which one never appeared.
 rem Guards (same proven line shapes as §18/§19, no parenthesised
@@ -1209,6 +1212,29 @@ rem log AND the file is typed back, so the lines survive even if the
 rem file write itself fails. The replay costs at most 10s (the
 rem watch's own cap) and only when no sndvol is already alive; a
 rem live sndvol skips it in ~1s.
+rem Repair-21 C: the watch now takes a pre-launch census before
+rem it launches anything -- the mutex gate's preconditions
+rem (OpenMutexW on the named singleton mutex "Windows Volume
+rem App Window", handle closed at once so the watch can never
+rem keep the object alive into sndvol's own CreateMutexW, plus
+rem the literal FindWindowW singleton check sndvol's WinMain
+rem makes), the tray (Shell_TrayWnd present/visible +
+rem TrayNotifyWnd children, foreground window class), DWM
+rem composition, and the HKCU SndVol registry values (read
+rem only) -- plus SNDVOLWATCH-FINAL-MODULES (last live module
+rem list, ctfmon-watch shape) and SNDVOLWATCH-POLLS. Offline
+rem basis (disassembly of the round-4 offline SndVol.exe,
+rem IAT rebuilt by hand, 374 slots): bare launch parses to 0
+rem (bit 2 clear), so the named mutex alone decides fresh
+rem branch vs singleton-exit-0; tray/DWM/Shell_NotifyIconGetRect
+rem all sit downstream of that gate. Delay imports, corrected
+rem this round: WINMM (PlaySoundW, waveOutGetNumDevs),
+rem api-ms-win-service-management-l1-1-0 (OpenSCManagerW,
+rem OpenServiceW, StartServiceW) + l2-1-0
+rem (ChangeServiceConfigW), api-ms-win-mm-misc-l1-1-0, and
+rem ext-ms-win-uxtheme-themes-l1-1-0/-l1-1-1. No new binary,
+rem no new probe section: the same sndvol-watch.exe run, the
+rem same verdict file, typed back below.
 set "SNDVOLWATCH=%WinDir%\Temp\sndvol-watch.txt"
 tasklist | find /I "SndVol.exe" >nul && echo sndvol-watch: SKIPPED-ALREADY-ALIVE -- a sndvol is already listed, replay would be ambiguous >> "%LOG%"
 tasklist | find /I "SndVol.exe" >nul || if exist "%WinDir%\System32\sndvol-watch.exe" "%WinDir%\System32\sndvol-watch.exe" >> "%LOG%" 2>&1

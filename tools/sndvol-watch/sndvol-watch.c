@@ -139,6 +139,70 @@
  * two are read together: LAST-MODULE + the loader FAIL-LINE name
  * the step, WINDOW-NONE vs a FIRST-SEEN line names the death.
  *
+ * Repair-21 C (run 142, head 93b1e24): the offline audit went one
+ * level deeper -- disassembly of the round-4 offline SndVol.exe
+ * (objdump -p + objdump -d, IAT rebuilt by hand: 374 slots incl.
+ * 8 ordinal-only thunks, which the first pass had skipped and
+ * which shift every USER32 slot after them by one). The death is
+ * NOT in the tray/DWM/COM path. WinMain (0x140008b50) parses the
+ * command line first (0x140007b9c: argv[0] "-s"=8, "-f"=1,
+ * "-r"=6, "-p"=0x10, "-a"=0x22; bare launch returns 0), then
+ * builds a 0x58-byte app object whose ctor (0x140007418) stores
+ * CreateMutexW(NULL, TRUE, L"Windows Volume App Window") at
+ * +0x48 -- NULL when the named mutex already exists (last error
+ * 0xB7 ERROR_ALREADY_EXISTS, handle closed) or when creation
+ * fails. Bare launch has parse bit 2 clear, so the mutex alone
+ * decides: +0x48 != 0 takes the fresh branch (InitCommonControlsEx,
+ * GdiplusStartup, CoInitialize, ...), +0x48 == 0 takes the
+ * singleton branch -- FindWindowW(L"Windows Volume App Window",
+ * same title, 0x140008c66), foreground it + PostMessageW(0x423)
+ * when one exists, and plain return 0 (WinMain 0x140008fc7)
+ * when none does. That branch produces EXACTLY the run-142
+ * shape: exit 0, no window, no CoCreateInstance (no MMDevAPI),
+ * no delay-load WINMM/SCM call -- before any of it. The tray,
+ * DWM and Shell_NotifyIconGetRect checks all sit DOWNSTREAM of
+ * that gate, in the fresh-branch init (0x14000f2b0 cluster:
+ * FindWindowW(Shell_TrayWnd) helper 0x14000eff4, IsThemeActive /
+ * DwmIsCompositionEnabled 0x14000f3bd) and the flyout-position
+ * function (0x14000f984: NOTIFYICONIDENTIFIER with the volume
+ * icon GUID {7820AE73-...} from 0x140029f60, Shell_NotifyIconGetRect
+ * 0x14000f9d3, DwmIsCompositionEnabled 0x14000fa04, second
+ * GetRect 0x14000fa2d -- a failed GetRect branches to fallback
+ * at 0x14000facc, it does not kill the process there). They are
+ * still the second gate: MICPE-Shell v0.3.5 topbar DOES register
+ * a hidden Shell_TrayWnd (plugins/topbar/src/lib.rs:3951), so
+ * "missing tray window" is REFUTED by source -- but it drops
+ * explorer's own volume icon at NIM_ADD (tray.rs own_icon,
+ * GUID 7820AE73...) and icon_rect answers GetRect queries only
+ * for icons in its TAPPS table, so Shell_NotifyIconGetRect for
+ * the volume icon has nothing to return. The 26 loaded modules
+ * (UEFI) / 25 (BIOS) are the static closure and nothing else:
+ * 13 named statics + ntdll/KERNEL32/KERNELBASE/msvcrt/ucrtbase/
+ * gdi32full/win32u/combase/sechost/RPCRT4/kernel.appcore etc.
+ * from the api-ms forwarders -- no dynamic load happened.
+ * This round the watch therefore takes a pre-launch census of
+ * the mutex gate's exact preconditions (OpenMutexW existence --
+ * handle closed at once, BEFORE CreateProcess, so the watch can
+ * never keep the object alive into sndvol's own CreateMutexW --
+ * plus the literal FindWindowW singleton check sndvol makes),
+ * the tray (Shell_TrayWnd present/visible + TrayNotifyWnd
+ * children, foreground window class), DWM composition, and the
+ * HKCU SndVol registry values (read-only RegGetValueW), and it
+ * records the last live module list (SNDVOLWATCH-FINAL-MODULES,
+ * ctfmon-watch shape) so the 25/26 names are on the record
+ * instead of inferred from a count. The "-r" restart path
+ * (parse 6, bit 2 set) bypasses the mutex gate by construction
+ * and is the control experiment for a later round -- it is NOT
+ * run here: its %d packs x/y and its %s is an endpoint-ID
+ * string, and a guessed endpoint would exit for a different
+ * reason than the one being measured.
+ * LanguageBar E_FAIL (0x80004005, §18 com-probe, still the only
+ * failing CLSID in run 142) is NOT linked to this death by any
+ * evidence found this round: sndvol dies before its first
+ * CoCreateInstance, so a failing COM class cannot be upstream
+ * of the exit; the two are separate symptoms until a run shows
+ * otherwise. Recorded here as unlinked, not as a cause.
+ *
  * NOTE (repair-13 C2051 lesson, repeated): this file has NEVER been
  * compiled. gcc -fsyntax-only on Linux cannot even parse windows.h,
  * so it is reference-only noise; MSVC in CI is the first real
@@ -150,13 +214,18 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
+#include <dwmapi.h>
 
 /* user32.lib: EnumWindows / GetWindowThreadProcessId /
  * GetClassNameA / IsWindowVisible (repair-20 C window scan).
  * ctfmon-watch.c precedent: explicit #pragma, no build.yml
  * change -- the default cl.exe link would pull user32 in anyway,
- * but the pragma names the dependency instead of relying on it. */
+ * but the pragma names the dependency instead of relying on it.
+ * dwmapi.lib (repair-21 C): DwmIsCompositionEnabled for the
+ * pre-launch census -- same pragma shape, no build.yml change
+ * (build.yml runs plain cl.exe with no extra libs). */
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "dwmapi.lib")
 
 /* Watched modules, in the order they are expected to appear:
  * loader-time statics first (KERNEL32 sanity control, then the
@@ -205,6 +274,166 @@ static void Emit(const char *fmt, ...)
     if (g_outFile != NULL) {
         fprintf(g_outFile, "%s\n", buf);
     }
+}
+
+/* Repair-21 C pre-launch census: the exact preconditions of
+ * sndvol's WinMain singleton gate (mutex + singleton window)
+ * and of its downstream flyout path (tray, DWM, registry).
+ * All of it runs BEFORE CreateProcess and reads only: the
+ * mutex handle is opened and closed at once (holding it would
+ * keep the named object alive into sndvol's own CreateMutexW
+ * and manufacture the already-exists case being measured);
+ * the registry is read with RegGetValueW, never written. */
+static void EmitMutexCheck(const char *when)
+{
+    HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE,
+                          L"Windows Volume App Window");
+    if (h != NULL) {
+        CloseHandle(h);
+        Emit("SNDVOLWATCH-MUTEX-%s EXISTS -- the named singleton mutex could be opened, so sndvol's ctor sees ERROR_ALREADY_EXISTS and takes the singleton branch",
+             when);
+    } else {
+        Emit("SNDVOLWATCH-MUTEX-%s ABSENT err=%lu -- no handle to the named singleton mutex could be opened",
+             when, (unsigned long)GetLastError());
+    }
+}
+
+static void EmitSingletonWindow(void)
+{
+    HWND hwnd = FindWindowW(L"Windows Volume App Window",
+                            L"Windows Volume App Window");
+    if (hwnd != NULL) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        Emit("SNDVOLWATCH-SINGLETON-WINDOW PRESENT hwnd=0x%p pid=%lu -- sndvol's WinMain foregrounds this window and exits 0",
+             (void *)hwnd, (unsigned long)pid);
+    } else {
+        Emit("SNDVOLWATCH-SINGLETON-WINDOW ABSENT -- no live sndvol window for the singleton branch to foreground");
+    }
+}
+
+static int g_trayNotifyChildren = 0;
+
+static BOOL CALLBACK EnumTrayChildProc(HWND hwnd, LPARAM lParam)
+{
+    char cls[64];
+    (void)lParam;
+    if (GetClassNameA(hwnd, cls, (int)sizeof(cls)) != 0 &&
+        strcmp(cls, "TrayNotifyWnd") == 0) {
+        ++g_trayNotifyChildren;
+    }
+    return TRUE;
+}
+
+static void EmitTray(void)
+{
+    HWND hwnd = FindWindowW(L"Shell_TrayWnd", NULL);
+    if (hwnd == NULL) {
+        Emit("SNDVOLWATCH-TRAY Shell_TrayWnd ABSENT -- FindWindowW returned NULL (MICPE-Shell v0.3.5 registers one, so ABSENT means the bar is not up)");
+    } else {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        g_trayNotifyChildren = 0;
+        EnumChildWindows(hwnd, EnumTrayChildProc, 0);
+        Emit("SNDVOLWATCH-TRAY Shell_TrayWnd PRESENT hwnd=0x%p pid=%lu %s TrayNotifyWnd-children=%d",
+             (void *)hwnd, (unsigned long)pid,
+             IsWindowVisible(hwnd) ? "VISIBLE" : "HIDDEN",
+             g_trayNotifyChildren);
+    }
+}
+
+static void EmitForeground(void)
+{
+    HWND hwnd = GetForegroundWindow();
+    if (hwnd == NULL) {
+        Emit("SNDVOLWATCH-FOREGROUND NONE");
+    } else {
+        char cls[64];
+        if (GetClassNameA(hwnd, cls, (int)sizeof(cls)) == 0) {
+            snprintf(cls, sizeof(cls), "(unnamed)");
+        }
+        Emit("SNDVOLWATCH-FOREGROUND %s hwnd=0x%p",
+             cls, (void *)hwnd);
+    }
+}
+
+static void EmitDwm(void)
+{
+    BOOL enabled = FALSE;
+    HRESULT hr = DwmIsCompositionEnabled(&enabled);
+    if (SUCCEEDED(hr)) {
+        Emit("SNDVOLWATCH-DWM COMPOSITION=%d", enabled ? 1 : 0);
+    } else {
+        Emit("SNDVOLWATCH-DWM ERR hr=0x%08X",
+             (unsigned int)hr);
+    }
+}
+
+static void EmitRegValue(const char *name, const WCHAR *valueName)
+{
+    DWORD type = 0;
+    DWORD size = 0;
+    LONG err = RegGetValueW(HKEY_CURRENT_USER,
+        L"Software\\Microsoft\\Multimedia\\Audio\\SndVol",
+        valueName, RRF_RT_ANY, &type, NULL, &size);
+    if (err != ERROR_SUCCESS) {
+        Emit("SNDVOLWATCH-REG %s ABSENT err=%ld", name, (long)err);
+    } else if (type == REG_DWORD && size == sizeof(DWORD)) {
+        DWORD val = 0;
+        DWORD readSize = sizeof(val);
+        DWORD readType = 0;
+        err = RegGetValueW(HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Multimedia\\Audio\\SndVol",
+            valueName, RRF_RT_DWORD, &readType, &val, &readSize);
+        if (err == ERROR_SUCCESS) {
+            Emit("SNDVOLWATCH-REG %s PRESENT DWORD 0x%08X",
+                 name, (unsigned int)val);
+        } else {
+            Emit("SNDVOLWATCH-REG %s PRESENT DWORD unreadable err=%ld",
+                 name, (long)err);
+        }
+    } else if (type == REG_SZ && size > 0 && size <= 512) {
+        WCHAR wbuf[256];
+        DWORD readSize = sizeof(wbuf);
+        DWORD readType = 0;
+        char abuf[256];
+        err = RegGetValueW(HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Multimedia\\Audio\\SndVol",
+            valueName, RRF_RT_REG_SZ, &readType, wbuf, &readSize);
+        if (err == ERROR_SUCCESS &&
+            WideCharToMultiByte(CP_ACP, 0, wbuf, -1,
+                                abuf, (int)sizeof(abuf),
+                                NULL, NULL) > 0) {
+            Emit("SNDVOLWATCH-REG %s PRESENT SZ %s", name, abuf);
+        } else {
+            Emit("SNDVOLWATCH-REG %s PRESENT SZ unreadable err=%ld",
+                 name, (long)err);
+        }
+    } else {
+        Emit("SNDVOLWATCH-REG %s PRESENT type=%lu size=%lu",
+             name, (unsigned long)type, (unsigned long)size);
+    }
+}
+
+static void EmitReg(void)
+{
+    EmitRegValue("SndVolPreferencesMask",
+                 L"SndVolPreferencesMask");
+    EmitRegValue("SndVolSelectedDevices",
+                 L"SndVolSelectedDevices");
+}
+
+/* Repair-21 C: the census in one call, before the already-alive
+ * guard -- even a SKIPPED replay records the mutex/tray state
+ * it skipped over. */
+static void EmitCensus(void)
+{
+    EmitMutexCheck("BEFORE");
+    EmitSingletonWindow();
+    EmitTray();
+    EmitForeground();
+    EmitDwm();
+    EmitReg();
 }
 
 /* audiodg census via a Toolhelp process snapshot. Returns 1 if an
@@ -334,9 +563,19 @@ int main(void)
     int stillAlive = 0;
     int launched = 0;
     int terminated = 0;
+    /* Repair-21 C: last live module list (ctfmon-watch shape --
+     * rebuilt on every successful poll so the verdict names the
+     * 25/26 loaded modules instead of inferring them from a
+     * count) and the poll count (how many 50ms ticks the
+     * first-seen times span). */
+    char lastMods[2048];
+    size_t mpos = 0;
+    int modsTrunc = 0;
+    int polls = 0;
 
     memset(seen, 0, sizeof(seen));
     memset(firstMs, 0, sizeof(firstMs));
+    lastMods[0] = '\0';
 
     /* Verdict file: %WinDir%\\Temp\\sndvol-watch.txt. Stdout alone
      * still carries the verdict (input-probe.cmd appends it to the
@@ -363,6 +602,13 @@ int main(void)
      * half of the after-exit comparison (did sndvol's startup open
      * a stream at all, like com-probe's AUD-CLIENT path did). */
     EmitAudiodg("BEFORE");
+
+    /* Repair-21 C census: the mutex gate's preconditions, the
+     * tray, DWM and the SndVol registry values -- all read-only,
+     * all before the launch (the mutex handle is opened and
+     * closed inside EmitMutexCheck, so it cannot keep the named
+     * object alive into sndvol's own CreateMutexW). */
+    EmitCensus();
 
     /* Guard 1: a sndvol already listed means the shell (or an
      * earlier launch) already has one up. Do not launch a second
@@ -450,9 +696,32 @@ int main(void)
         if (modSnap == INVALID_HANDLE_VALUE) {
             ++snapshotErrs;
         } else {
+            ++polls;
             me.dwSize = sizeof(me);
             if (Module32First(modSnap, &me)) {
+                /* Repair-21 C: rebuild the last live module
+                 * list on every successful poll (ctfmon-watch
+                 * shape). A module loaded and then unloaded
+                 * before exit still shows here, where first-seen
+                 * alone would hide it. */
+                mpos = 0;
+                modsTrunc = 0;
+                lastMods[0] = '\0';
                 do {
+                    {
+                        size_t len = strlen(me.szModule);
+                        if (mpos > 0 && mpos + 1 < sizeof(lastMods)) {
+                            lastMods[mpos++] = ',';
+                            lastMods[mpos] = '\0';
+                        }
+                        if (mpos + len < sizeof(lastMods)) {
+                            memcpy(lastMods + mpos, me.szModule, len);
+                            mpos += len;
+                            lastMods[mpos] = '\0';
+                        } else {
+                            modsTrunc = 1;
+                        }
+                    }
                     for (i = 0; i < kWatchCount; ++i) {
                         if (!seen[i] &&
                             _stricmp(me.szModule, kWatch[i]) == 0) {
@@ -461,6 +730,11 @@ int main(void)
                         }
                     }
                 } while (Module32Next(modSnap, &me));
+                if (modsTrunc && mpos + 4 < sizeof(lastMods)) {
+                    memcpy(lastMods + mpos, ",...", 4);
+                    mpos += 4;
+                    lastMods[mpos] = '\0';
+                }
             }
             CloseHandle(modSnap);
         }
@@ -561,7 +835,20 @@ int main(void)
         Emit("SNDVOLWATCH-WINDOWS sightings=%d classes=%d",
              g_winTotal, g_winCount);
     }
+    /* Repair-21 C: the module list from the last live tick --
+     * the 25/26 names behind the ldr-snaps LOADED-COUNT, and the
+     * poll count the first-seen times span. */
+    if (lastMods[0] != '\0') {
+        Emit("SNDVOLWATCH-FINAL-MODULES %s", lastMods);
+    } else {
+        Emit("SNDVOLWATCH-FINAL-MODULES (none)");
+    }
+    Emit("SNDVOLWATCH-POLLS %d", polls);
     EmitAudiodg("AFTER");
+    /* Repair-21 C: the mutex again after exit -- a fresh-branch
+     * sndvol owned it until it died, so AFTER should read ABSENT
+     * unless something else holds the name. */
+    EmitMutexCheck("AFTER");
     if (stillAlive) {
         /* Unlike ctfmon (which the IME gate needs left running),
          * a leftover sndvol window would contaminate the
