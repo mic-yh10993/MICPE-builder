@@ -2556,6 +2556,10 @@ class TestRepair12ValidatorTime(unittest.TestCase):
     redundant second probe-close wait, and evaluates each gate
     incrementally so a later cap hit cannot discard verdicts that
     already ran. The 40-min hard cap itself is unchanged.
+    Repair-29 continues it: dwell 5s -> 3s (host loop polls every
+    ~2.3s now) plus a dead-channel early break, because run 150
+    still capped before office/sndvol with the suite starting at
+    ~21 min.
     """
 
     @classmethod
@@ -2564,16 +2568,22 @@ class TestRepair12ValidatorTime(unittest.TestCase):
         cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
         cls.show = (REPO / "config" / "input-probe-show.cmd").read_text()
 
-    def test_pager_dwell_is_five_seconds(self):
-        """The pager advances every 5s now (ping -n 6), not 8s
-        (ping -n 9): 117 pages at 8s cost run 130 15m17s."""
-        self.assertIn("ping -n 6 127.0.0.1 >nul 2>&1", self.show)
-        self.assertNotIn("ping -n 9 127.0.0.1", self.show)
+    def test_pager_dwell_is_three_seconds(self):
+        """The pager advances every 3s now (ping -n 4), not 5s
+        (ping -n 6): run 150 paged 132 pages at 5s = 11 min and the
+        interaction suite started at ~21 min, so Word/IME never got
+        scheduled (repair-29). The other ping -n 6 lines (segments
+        digest hold, shell-wait poll) are untouched -- only
+        :nextpage changed."""
+        nextpage = self.show.index(":nextpage")
+        dwell = self.show[nextpage:nextpage + 400]
+        self.assertIn("ping -n 4 127.0.0.1 >nul 2>&1", dwell)
+        self.assertNotIn("ping -n 6 127.0.0.1", dwell)
 
-    def test_probe_loop_polls_every_two_seconds(self):
-        """The host loop sleeps 2s per shot (was 6s), so its ~3.3s
-        cadence stays under the 5s dwell and every page still gets
-        at least one frame."""
+    def test_probe_loop_polls_every_one_second(self):
+        """The host loop sleeps 1s per shot (was 2s), so its ~2.3s
+        cadence stays under the 3s dwell and every page still gets
+        at least one frame (repair-29)."""
         loop = self.src[self.src.index("probe_deadline = min"):
                         # Repair-14 E: the end anchor must be the
                         # post-settle loop's own log line (ending
@@ -2583,7 +2593,7 @@ class TestRepair12ValidatorTime(unittest.TestCase):
                         # capture)", repair-17 D), and the bare
                         # string would slice empty.
                         self.src.index('probe pages OCRed: {len(probe_pages)} pages")')]
-        self.assertIn("time.sleep(2)", loop)
+        self.assertIn("time.sleep(1)", loop)
         self.assertNotIn("time.sleep(6)", loop)
 
     def test_probe_section10_has_one_full_tasklist_before_snapshots(self):
@@ -3300,9 +3310,16 @@ class TestRepair13ProbePagerWaitsForEnd(unittest.TestCase):
         loop gives up at 300s and pages whatever log exists."""
         self.assertIn("GEQ 300", self.show)
 
-    def test_pager_dwell_still_five_seconds(self):
-        """The page dwell itself is untouched by the wait fix."""
-        self.assertIn("ping -n 6 127.0.0.1 >nul 2>&1", self.show)
+    def test_pager_dwell_is_three_seconds(self):
+        """The page dwell is 3s (ping -n 4 at :nextpage) since
+        repair-29 -- run 150 paged 132 pages at 5s = 11 min and the
+        interaction suite started at ~21 min, so Word/IME never got
+        scheduled. The wait fix this test belongs to did not touch
+        the dwell; repair-29 did."""
+        nextpage = self.show.index(":nextpage")
+        dwell = self.show[nextpage:nextpage + 400]
+        self.assertIn("ping -n 4 127.0.0.1 >nul 2>&1", dwell)
+        self.assertNotIn("ping -n 6 127.0.0.1", dwell)
 
 
 class TestRepair14CtfmonEarly(unittest.TestCase):
@@ -4747,17 +4764,17 @@ class TestRepair14ProbeCapture(unittest.TestCase):
     def test_boot_loop_captures_probe_pages(self):
         """Source-level wiring: the boot loop OCRs each frame for
         PROBE text, records it through the deduping recorder, and
-        switches from the 15s boot poll to a ~3s poll once the pager
-        is seen (under the 5s dwell, so no later page is skipped)."""
+        switches from the 15s boot poll to a ~2.3s poll once the pager
+        is seen (under the 3s dwell, so no later page is skipped)."""
         self.assertIn("record_probe_page(probe_pages, seen_probe_pages,", self.src)
         self.assertIn("probe pager first seen in boot frame", self.src)
-        self.assertIn("time.sleep(2 if probe_seen else 15)", self.src)
+        self.assertIn("time.sleep(1 if probe_seen else 15)", self.src)
 
     def test_probe_loop_dedupes_instead_of_appending(self):
         """The post-settle probe loop continues the boot loop's
         list through the same recorder -- no raw append remains in
         the loop body (a raw append is what recorded the same page
-        twice at ~3s cadence vs the 5s dwell)."""
+        twice at ~2.3s cadence vs the 3s dwell)."""
         loop = self.src[self.src.index("probe_deadline = min"):
                         # End anchor is the post-settle loop's own log
                         # line (ending pages"): the BIOS branch added
@@ -4768,7 +4785,7 @@ class TestRepair14ProbeCapture(unittest.TestCase):
                         self.src.index('probe pages OCRed: {len(probe_pages)} pages")')]
         self.assertIn("record_probe_page(", loop)
         self.assertNotIn("probe_pages.append(", loop)
-        self.assertIn("time.sleep(2)", loop)
+        self.assertIn("time.sleep(1)", loop)
 
     def test_bios_job_writes_boot_loop_pages(self):
         """The BIOS-only job still skips the long probe loop, but
@@ -4794,7 +4811,10 @@ class TestRepair14ProbeCapture(unittest.TestCase):
         self.assertIn(":shell_ready", show)
         self.assertIn("GEQ 240", show)
         self.assertLess(show.index(":shell_ready"), show.index("set LINES=0"))
-        # The probe-end wait and the 5s dwell are untouched.
+        # The probe-end wait is untouched. The 5s dwell this comment
+        # used to pin became 3s in repair-29 (see
+        # test_pager_dwell_is_three_seconds); the ping -n 6 that
+        # remains here is the shell-wait poll, not the dwell.
         self.assertIn('find "[END input-probe]"', show)
         self.assertIn("GEQ 300", show)
         self.assertIn("ping -n 6 127.0.0.1 >nul 2>&1", show)
@@ -5319,16 +5339,16 @@ class TestRepair17ValidatorBiosProbeTail(unittest.TestCase):
        boot loop is over long before the pager gets there.
     3. The boot loop's yield is capped at ONE distinct page on top
        of that: once the first PROBE frame is seen the poll drops
-       to ~2s, so the 2nd candidate lands inside the same 5s pager
+       to ~2.3s, so the 2nd candidate lands inside the same 3s pager
        dwell and the dedup drops it -- exactly the 1 line run 136
        got. (The guest wait-for-shell does not save it: the shell
        process starts ~80s before the desktop paints, so pages
        1-16 are paged before any host frame can show the console.)
 
     The fix keeps the long-loop skip (repair-13 C's budget reason
-    still holds: a BIOS leg must not spend ~9 min paging before
+    still holds: a BIOS leg must not spend ~6.6 min paging before
     interactions) and adds a BOUNDED tail capture in the BIOS
-    branch: same ~3s poll / dedup recorder as the long loop, but
+    branch: same ~2.3s poll / dedup recorder as the long loop, but
     capped at a 12-min budget and never past attempt_deadline
     minus a 20-min interaction reserve, so a slow boot truncates
     the tail instead of eating the interactions. The 40-min
@@ -5405,7 +5425,7 @@ class TestRepair17ValidatorBiosProbeTail(unittest.TestCase):
     def test_bios_branch_runs_bounded_tail_capture(self):
         """Source-level wiring of the BIOS branch: the long-loop
         skip string is still there (repair-13 C not reverted), the
-        tail loop polls at the long loop's ~3s cadence, records
+        tail loop polls at the long loop's ~2.3s cadence, records
         through the same deduping recorder, breaks on PROBE-END,
         and is bounded by probe_tail_deadline() -- not by the
         25-min long-loop deadline and not unbounded."""
@@ -5419,7 +5439,7 @@ class TestRepair17ValidatorBiosProbeTail(unittest.TestCase):
         self.assertIn("record_probe_page(probe_pages, seen_probe_pages,",
                       branch)
         self.assertIn('if "PROBE-END" in ttext:', branch)
-        self.assertIn("time.sleep(2)", branch)
+        self.assertIn("time.sleep(1)", branch)
         self.assertIn("probe tail capture: PROBE-END seen", branch)
         self.assertNotIn("probe_deadline = min", branch)
         self.assertNotIn("25 * 60", branch)
@@ -6735,7 +6755,7 @@ class TestRepair20ValidatorBiosProbeTailNoDesktop(unittest.TestCase):
         """Regression test proper: the early return no longer
         drops the capture. It runs the bounded tail (same budget
         function, same probe-tail- frames, same dedup recorder,
-        PROBE-END break, ~3s cadence) and writes probe-pages.txt
+        PROBE-END break, ~2.3s cadence) and writes probe-pages.txt
         out of the boot-loop + tail pages."""
         block = self._early_return_block()
         self.assertIn("tail_deadline = probe_tail_deadline(time.time(), attempt_deadline)",
@@ -6744,7 +6764,7 @@ class TestRepair20ValidatorBiosProbeTailNoDesktop(unittest.TestCase):
         self.assertIn("record_probe_page(probe_pages, seen_probe_pages,",
                       block)
         self.assertIn('if "PROBE-END" in ttext:', block)
-        self.assertIn("time.sleep(2)", block)
+        self.assertIn("time.sleep(1)", block)
         self.assertIn('(outdir / "probe-pages.txt").write_text(', block)
         self.assertIn('summary["probe_pages_captured"] = True', block)
         self.assertIn('result["probe_pages"] = probe_pages', block)
@@ -7693,6 +7713,68 @@ class TestRepair28ProbeDecoupled(unittest.TestCase):
         synchronous call -- repair-28 decoupled it."""
         self.assertIn("Repair-28", self.show_src)
         self.assertNotIn("so the shell cannot start at", self.show_src)
+
+
+class TestRepair29ProbeBudget(unittest.TestCase):
+    """Repair-29: fit the interaction suite in the 40-min attempt
+    budget. Run 150 proved the old shape cannot hold Word/IME: the
+    probe (~8 min) + 132 pages at 5s (~11 min) ran serially before
+    the gates, so the suite started at ~21 min -- BIOS capped before
+    office (261s left, need 300s), UEFI capped before sndvol. UEFI
+    was worse: its long probe loop shot 348 frames, recorded ZERO
+    distinct pages (pager hidden behind the probe console, so
+    PROBE-END could never be seen) and burned its whole 25-min
+    deadline. Two changes: (1) paging dwell 5s -> 3s, verifier poll
+    sleep(2) -> sleep(1) so the ~2.3s cadence stays under the dwell;
+    (2) the long loop breaks early after 10 min with no new distinct
+    page. The 40-min cap itself is NOT raised."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.show = (REPO / "config" / "input-probe-show.cmd").read_text()
+        cls.verifier_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_segments_digest_hold_stays_5s(self):
+        """The one-screen segments digest keeps its 5s hold -- it
+        carries the deciding lines of every section, so it is not
+        sped up with the paging dwell."""
+        self.assertIn('if exist "%SEGMENTS%" ping -n 6 127.0.0.1',
+                      self.show)
+
+    def test_probe_loop_poll_is_sleep_1(self):
+        """The long probe loop polls with sleep(1) (~2.3s cadence),
+        under the 3s dwell so no page is skipped."""
+        self.assertIn("time.sleep(1)", self.verifier_src)
+        self.assertIn("poll every ~2.3s", self.verifier_src)
+
+    def test_tail_loops_poll_sleep_1(self):
+        """Both bounded tail captures poll with sleep(1) too -- they
+        share the 3s dwell."""
+        self.assertEqual(self.verifier_src.count(
+            "# Same ~2.3s poll as the long loop (sleep(1) +"), 2)
+
+    def test_stall_constant_is_10_min(self):
+        self.assertEqual(
+            qemu_verify.PROBE_LOOP_NO_NEW_PAGE_STALL_SECONDS, 10 * 60)
+
+    def test_probe_loop_stalled(self):
+        """No new page for the stall window -> stalled; a fresh page
+        (or a shorter gap) -> not stalled."""
+        self.assertTrue(qemu_verify.probe_loop_stalled(1000.0, 1600.0))
+        self.assertTrue(
+            qemu_verify.probe_loop_stalled(1000.0, 1600.0, stall_s=600))
+        self.assertFalse(qemu_verify.probe_loop_stalled(1000.0, 1599.0))
+        self.assertFalse(qemu_verify.probe_loop_stalled(1000.0, 1300.0))
+        self.assertFalse(qemu_verify.probe_loop_stalled(1000.0, 1000.0))
+
+    def test_long_loop_uses_stall_guard(self):
+        """The long probe loop tracks the newest distinct page and
+        breaks on the stall guard."""
+        self.assertIn("pages_at_loop_start = len(probe_pages)",
+                      self.verifier_src)
+        self.assertIn("probe_loop_stalled(last_new_page_at, time.time())",
+                      self.verifier_src)
+        self.assertIn("no new probe page for", self.verifier_src)
 
 
 if __name__ == "__main__":

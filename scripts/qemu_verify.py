@@ -1847,7 +1847,7 @@ def _wait_probe_console_closed(qmp, attempt_dir, timeout_s=300, deadline=None):
     at PROBE-PAGE 21/36, interactions ran mid-paging). A frame only counts
     as clean when it is BOTH free of PROBE text AND pixel-still against
     the previous frame (diff_pct < 0.5): the pager advances a page every
-    5s (repair-12 C, was 8s), so a paging console never holds still for
+    3s (repair-29, was 5s), so a paging console never holds still for
     two consecutive frames ~6s+OCR apart, while a closed console (static
     desktop) does. Two consecutive clean-still frames are required. Sighting PROBE-END is
     logged but is not itself a pass: the header may be off-screen even on
@@ -1909,8 +1909,8 @@ def _wait_probe_console_closed(qmp, attempt_dir, timeout_s=300, deadline=None):
         if clean_still < 2:
             # Content-gates-repair-7: the confirming frame must be more
             # than one pager dwell AFTER the first clean-still frame.
-            # The pager advances a page every 5s (input-probe-show.cmd
-            # :nextpage, ping -n 6 -- repair-12 C, was 8s / ping -n 9),
+            # The pager advances a page every 3s (input-probe-show.cmd
+            # :nextpage, ping -n 4 -- repair-29, was 5s / ping -n 6),
             # so the 6s re-check below is itself more than one dwell
             # and the 10s gap keeps the margin: a still-paging console
             # cannot pass. (Before repair-12 the dwell was 8s and the
@@ -2005,7 +2005,7 @@ def probe_page_number(text):
 def record_probe_page(probe_pages, seen_probe_pages, filename, text):
     """Record one OCRed probe frame, deduplicated by page number.
 
-    The probe loop polls every ~3s against a 5s pager dwell, so the
+    The probe loop polls every ~2.3s against a 3s pager dwell, so the
     same page is routinely shot twice (run 131: 127 shots, 70
     distinct pages); the boot-loop capture below can shoot a page
     the probe loop later re-shoots. A page number already seen is
@@ -2081,7 +2081,10 @@ ATTEMPT_BUDGET_SECONDS = 40 * 60
 # 98 pages x 5s dwell is ~8.2 min of paging from page 1 (~7 min
 # from page ~16), so a 12-min budget covers the whole tail even
 # with screendump+OCR overhead per shot, and PROBE-END still ends
-# it early. The interaction reserve is the guard that keeps
+# it early. Repair-29: the dwell is now 3s, so 132 pages is ~6.6 min
+# of paging from page 1 (~6 min from page ~16) -- the 12-min budget
+# is unchanged, it just ends at PROBE-END sooner. The interaction
+# reserve is the guard that keeps
 # repair-13 C's budget reason intact: the tail never runs past
 # attempt_deadline minus 20 min (the interaction suite costs
 # ~15-25 min, run 125), so a slow boot truncates the tail instead
@@ -2102,6 +2105,30 @@ def probe_tail_deadline(now, attempt_deadline,
     case the tail loop body never runs and only the boot-loop pages
     are written out. Pure function, unit-tested directly."""
     return min(now + budget_s, attempt_deadline - reserve_s)
+
+
+# Content-gates-repair-29: the long probe loop's dead-channel guard.
+# Run 150 UEFI shot 348 probe-page frames and recorded ZERO distinct
+# pages -- the pager console sat behind the probe console, so
+# PROBE-END could never be seen and the loop burned its whole 25-min
+# deadline before the interaction suite started (gates at ~29 min,
+# cap before sndvol). A live pager turns a page every 3s, so any
+# 10-min stretch with no new distinct page means the channel is dead
+# (or paging already ended without PROBE-END being OCRed); waiting
+# longer only eats the interaction budget. The 10-min window covers
+# the legitimate gap before paging starts (the pager waits up to
+# 300s for [END input-probe] plus up to 240s for the shell).
+PROBE_LOOP_NO_NEW_PAGE_STALL_SECONDS = 10 * 60
+
+
+def probe_loop_stalled(last_new_page_at, now,
+                       stall_s=PROBE_LOOP_NO_NEW_PAGE_STALL_SECONDS):
+    """True when no new distinct probe page arrived for `stall_s`.
+
+    `last_new_page_at` is the wall time the newest distinct page
+    was recorded (loop start when none arrived yet). Pure function,
+    unit-tested directly."""
+    return (now - last_new_page_at) >= stall_s
 
 
 class _AttemptTimeout(Exception):
@@ -2232,7 +2259,7 @@ def validate_clean_reference(qmp, attempt_dir, candidate_path):
     close wait before it had returned 0/2 and nobody checked. A
     reference is trusted only when TWO frames prove it: the candidate
     itself OCR-clean, and a second frame shot one pager dwell later
-    (7s: any 7s interval contains a page turn at the 5s dwell, so a
+    (7s: any 7s interval contains a page turn at the 3s dwell, so a
     still-paging console cannot hold still across it) also OCR-clean
     and pixel-still against the first (diff < 0.5, the same bar as
     the close wait). OCR absence alone is NOT enough (run 115: a long
@@ -2599,10 +2626,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 else:
                     candidate_count = 0
             (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
-            # Fast poll once the pager is seen (~3s cadence, same as
-            # the probe loop: under the 5s dwell, so no page is
+            # Fast poll once the pager is seen (~2.3s cadence, same as
+            # the probe loop: under the 3s dwell, so no page is
             # skipped); 15s while the screen is still boot text.
-            time.sleep(2 if probe_seen else 15)
+            time.sleep(1 if probe_seen else 15)
         if not result["desktop_candidate"]:
             if not result["error"]:
                 result["error"] = "desktop candidate not reached before attempt timeout"
@@ -2661,10 +2688,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             if "PROBE-END" in ttext:
                                 tail_end_seen = True
                                 break
-                    # Same ~3s poll as the long loop (sleep(2) +
-                    # ~1.3s screendump+OCR): under the 5s dwell, so
+                    # Same ~2.3s poll as the long loop (sleep(1) +
+                    # ~1.3s screendump+OCR): under the 3s dwell, so
                     # no page is skipped.
-                    time.sleep(2)
+                    time.sleep(1)
                 if tail_end_seen:
                     log("probe tail capture: PROBE-END seen")
                 else:
@@ -2700,8 +2727,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # QMP keyboard/mouse input is dead in the guest below win32k and the
         # prep console is not visible during boot, so the probe log is paged
         # on a detached console by input-probe-show.cmd (started from
-        # prep.cmd, 75s delay, 20 lines/page, 5s/page -- repair-12 C, was
-        # 8s/page; sections 0-16 now, the Enum appendix lives in a
+        # prep.cmd, 75s delay, 20 lines/page, 3s/page -- repair-29, was
+        # 5s/page; sections 0-16 now, the Enum appendix lives in a
         # separate file for the serial channel only, so paging no longer
         # takes ~40 minutes). Capture frames while it pages and OCR each;
         # stop when the PROBE-END page is seen, then wait for the display
@@ -2712,8 +2739,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # attempt budget, and the content gates never ran. Repair-12 C
         # cut the log (~6-8 pages: the duplicate §10 tasklist, the §7
         # setupapi tail-40, the §10 startnet dump the verifier re-types
-        # anyway) and the dwell 8s -> 5s, so paging is now ~9 min for
-        # ~110 pages. The loop still runs only on the FIRST attempt that
+        # anyway) and the dwell 5s -> 3s, so paging is now ~6.6 min for
+        # 132 pages (run 150: 132 pages at 5s = 11 min, gates at ~21 min,
+        # Word/IME never scheduled). The loop still runs only on the FIRST attempt that
         # reaches the desktop -- the probe evidence (Enum tree, service
         # states) is firmware-independent and one capture is enough. Its
         # deadline is "PROBE-END or 25 minutes" (§2.4), bounded by the
@@ -2751,8 +2779,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # only at ~page 16/98, while ctfmon-watch (§19) pages at
             # ~95/98, ~7 min of paging later. The boot loop's yield
             # is capped at ONE distinct page on top of that: once
-            # the first PROBE frame is seen the poll drops to ~2s,
-            # so the 2nd candidate lands inside the same 5s pager
+            # the first PROBE frame is seen the poll drops to ~2.3s,
+            # so the 2nd candidate lands inside the same 3s pager
             # dwell and the dedup drops it -- exactly the 1 line
             # run 136 BIOS probe-pages.txt got. So this leg runs a
             # BOUNDED tail capture instead: the same ~3s poll /
@@ -2789,10 +2817,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         if "PROBE-END" in ttext:
                             tail_end_seen = True
                             break
-                # Same ~3s poll as the long loop (sleep(2) +
-                # ~1.3s screendump+OCR): under the 5s dwell, so
+                # Same ~2.3s poll as the long loop (sleep(1) +
+                # ~1.3s screendump+OCR): under the 3s dwell, so
                 # no page is skipped.
-                time.sleep(2)
+                time.sleep(1)
             if tail_end_seen:
                 log("probe tail capture: PROBE-END seen")
             else:
@@ -2816,6 +2844,21 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 probe_deadline = min(time.time() + 25 * 60, attempt_deadline - 7 * 60)
                 pidx = 0
                 probe_end_seen = False
+                # Repair-29: dead-channel guard (see
+                # PROBE_LOOP_NO_NEW_PAGE_STALL_SECONDS) -- run 150
+                # UEFI shot 348 probe-page frames and recorded ZERO
+                # distinct pages (pager hidden behind the probe
+                # console), so the loop burned its whole 25-min
+                # deadline and the gates started at ~29 min. Track
+                # the newest distinct page; a live pager turns a
+                # page every 3s, so 10 min with no new page means
+                # the channel is dead -- break early and let the
+                # interaction suite have its budget. The 10-min
+                # window covers the legitimate gap before paging
+                # starts (pager waits up to 300s for [END] + up to
+                # 240s for the shell).
+                pages_at_loop_start = len(probe_pages)
+                last_new_page_at = time.time()
                 while time.time() < probe_deadline:
                     pidx += 1
                     pshot = qmp.screendump(attempt_dir / f"probe-page-{pidx:02d}.png")
@@ -2825,25 +2868,34 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         summary["screenshots"].append(f"{name}/probe-page-{pidx:02d}.png")
                         text = ocr_text(pshot, "eng")
                         # Repair-14 E: deduplicated by page number
-                        # (see record_probe_page) -- the ~3s poll
-                        # against a 5s dwell used to record the same
+                        # (see record_probe_page) -- the ~2.3s poll
+                        # against a 3s dwell used to record the same
                         # page twice, and the boot loop above may
                         # already hold it. probe_pages now counts
                         # DISTINCT pages, not shots.
                         if text:
-                            record_probe_page(probe_pages, seen_probe_pages,
-                                              pshot.name, text)
+                            if record_probe_page(probe_pages, seen_probe_pages,
+                                                 pshot.name, text):
+                                last_new_page_at = time.time()
                             if "PROBE-END" in text:
                                 probe_end_seen = True
                                 break
-                    # Content-gates-repair-12 C: poll every ~3s
-                    # (sleep(2) + ~1.3s screendump+OCR, measured on run
-                    # 130: 124 shots in ~900s at sleep(6)), so a 5s
+                    if probe_loop_stalled(last_new_page_at, time.time()):
+                        log(f"probe loop: no new probe page for "
+                            f"{PROBE_LOOP_NO_NEW_PAGE_STALL_SECONDS // 60} min "
+                            f"({len(probe_pages) - pages_at_loop_start} new pages "
+                            f"this loop); the pager channel looks dead -- ending "
+                            f"the loop early so the interaction suite still "
+                            f"gets its budget")
+                        break
+                    # Content-gates-repair-12 C: poll every ~2.3s
+                    # (sleep(1) + ~1.3s screendump+OCR, measured on run
+                    # 130: 124 shots in ~900s at sleep(6)), so a 3s
                     # pager dwell still gets at least one frame per
-                    # page. Was sleep(6): at an 8s dwell the loop
-                    # barely kept up, and the 8s dwell itself cost
-                    # 15m17s of the 40-min budget.
-                    time.sleep(2)
+                    # page. Was sleep(2) at a 5s dwell (repair-29):
+                    # at an 8s dwell the loop barely kept up, and the
+                    # 8s dwell itself cost 15m17s of the 40-min budget.
+                    time.sleep(1)
                 if probe_pages:
                     (outdir / "probe-pages.txt").write_text(
                         "\n\n".join(f"=== {p['file']} ===\n{p['text']}" for p in probe_pages))
@@ -3305,11 +3357,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # capped before netaudio, so sndvol_window stayed null /
         # unverified on both lanes. The time account (fixed sleeps
         # + 0.15s/char typing, before screendump/OCR overhead):
-        # boot ~7-9m, probe paging ~9-11m (UEFI 199 shots for 123
-        # pages x 5s dwell; BIOS 166-shot bounded tail), settling +
+        # boot ~7-9m, probe paging ~6.6m (132 pages x 3s dwell;
+        # repair-29 cut it from ~11m at 5s, and added the long-loop
+        # dead-channel early break so a hidden pager cannot burn the
+        # loop's 25-min deadline as run 150 UEFI did), settling +
         # interactions ~5m, office ~6m, ime-notepad ~5m, netaudio
-        # ~4m, sndvol ~5m -- ~42m+ of work in a 40m cap, over by
-        # ~5-8m even before overhead. The pager wait itself cannot
+        # ~4m, sndvol ~5m -- ~38-41m of work in a 40m cap, tight even
+        # before overhead. The pager wait itself cannot
         # be skipped (the console must close before interactions;
         # dropping the BIOS tail would only burn the same minutes
         # in the close wait and contaminate the reference), and

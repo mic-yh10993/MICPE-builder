@@ -15,11 +15,12 @@ rem probe to finish writing the log (polls for [END input-probe], capped
 rem at 300s), then waits for the shell process before paging (repair-14
 rem E: paging before the desktop exists loses the first ~16 pages --
 rem run 132 BIOS frame-016 already shows PROBE-PAGE 16/98), then pages
-rem the log 20 lines at a time, 5s per
-rem page (content-gates-repair-12 C: run 130 paged 117 pages at 8s =
-rem 15m17s of the 40-min attempt budget and the content gates never ran;
-rem the qemu_verify probe loop screenshots every ~3s now -- sleep(2) plus
-rem ~1.3s screendump+OCR measured on run 130 -- so a 5s page still gets
+rem the log 20 lines at a time, 3s per
+rem page (content-gates-repair-29: run 150 paged 132 pages at 5s =
+rem 11 min and the interaction suite started at ~21 min, so Word/IME
+rem never got scheduled inside the 40-min attempt budget; the
+rem qemu_verify probe loop polls every ~2.3s now -- sleep(1) plus
+rem ~1.3s screendump+OCR measured on run 130 -- so a 3s page still gets
 rem at least one frame), and closes itself after the last page plus a
 rem 15s hold on the PROBE-END page. Only sections 0-16 are paged: the
 rem channel only, run 114 lesson -- paging it took ~40 minutes and covered
@@ -133,7 +134,10 @@ if %R%==0 if %COUNT% LSS %LINES% call :nextpage
 exit /b 0
 
 :nextpage
-ping -n 6 127.0.0.1 >nul 2>&1
+rem Repair-29: 3s dwell (was 5s / ping -n 6) -- run 150 paged 132
+rem pages at 5s = 11 min and the interaction suite started at ~21 min,
+rem so Word/IME never got scheduled inside the 40-min budget.
+ping -n 4 127.0.0.1 >nul 2>&1
 cls
 set /a PAGE+=1
 echo === PROBE-PAGE %PAGE%/%PAGES% ===
