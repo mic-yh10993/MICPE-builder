@@ -134,6 +134,7 @@
 #include <stdio.h>
 
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "user32.lib")
 
 /* IUnknown IID, hand-written literal (so no uuid.lib is needed):
  * {00000000-0000-0000-C000-000000000046}. */
