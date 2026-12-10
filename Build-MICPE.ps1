@@ -166,6 +166,22 @@ $ctfmonWatchExe = Join-Path $root 'tools\ctfmon-watch\ctfmon-watch.exe'
 if (-not (Test-Path $ctfmonWatchExe)) { throw 'ctfmon-watch.exe missing: compile tools/ctfmon-watch/ctfmon-watch.c first (CI does this in build.yml "Compile ctfmon watch"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/ctfmon-watch/ctfmon-watch.c)' }
 Copy-Item -LiteralPath $ctfmonWatchExe -Destination $system32
 Log 'ctfmon watch staged: System32\ctfmon-watch.exe (repair-14 C, first-8-seconds replay)'
+# --- content-gates-repair-23 B: native ctfmon fault-module capture
+# by debugger attach. The exe is compiled in CI before this script
+# runs (build.yml "Compile ctfmon-dbg": cl.exe on
+# tools/ctfmon-dbg/ctfmon-dbg.c, x64) and MUST be present: Report.wer
+# is dead as a fault-module source (run 144: two queue entries, both
+# UTF-16LE, both NOFAULT after a correct-encoding read), and a
+# WerFault module snapshot cannot name the faulting module -- so the
+# exception event under the debugger is the only remaining source.
+# A missing exe fails the build instead of shipping an image whose
+# input-probe.cmd section 19 debugger replay can only report ABSENT.
+# Local builds need the same file first:
+# cl.exe /nologo /O2 /W4 /EHsc tools/ctfmon-dbg/ctfmon-dbg.c ---
+$ctfmonDbgExe = Join-Path $root 'tools\ctfmon-dbg\ctfmon-dbg.exe'
+if (-not (Test-Path $ctfmonDbgExe)) { throw 'ctfmon-dbg.exe missing: compile tools/ctfmon-dbg/ctfmon-dbg.c first (CI does this in build.yml "Compile ctfmon-dbg"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/ctfmon-dbg/ctfmon-dbg.c)' }
+Copy-Item -LiteralPath $ctfmonDbgExe -Destination $system32
+Log 'ctfmon debugger staged: System32\ctfmon-dbg.exe (repair-23 B, exception-event fault-module capture)'
 # --- content-gates-repair-17 A: loader-snaps capture tool. The exe is
 # compiled in CI before this script runs (build.yml "Compile ldr-snaps":
 # cl.exe on tools/ldr-snaps/ldr-snaps.c, x64) and MUST be present: it is
@@ -909,6 +925,12 @@ $required = @(
     # above); input-probe.cmd section 19 runs it for the first-8s
     # module-load replay.
     '\Windows\System32\ctfmon-watch.exe',
+    # content-gates-repair-23 B: native ctfmon debugger exe
+    # (compiled in CI from tools/ctfmon-dbg/ctfmon-dbg.c, staged
+    # into System32 above); input-probe.cmd section 19 runs it
+    # after the watch replay for the exception-event fault-module
+    # capture (Report.wer is dead as a source, run 144).
+    '\Windows\System32\ctfmon-dbg.exe',
     # content-gates-repair-17 A: loader-snaps capture exe (compiled
     # in CI from tools/ldr-snaps/ldr-snaps.c, staged into System32
     # above); input-probe.cmd section 20 runs it for the Word

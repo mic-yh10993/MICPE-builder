@@ -56,7 +56,14 @@ rem transiently before the process dies is still recorded with its
 rem first-seen time. §10's snapshots start ~8s after prep.cmd starts
 rem ctfmon (later still since repair-14 C's prep early loop precedes
 rem them -- align via %TIME% stamps, not the SNAP labels); §19 is the
-rem instrument for the first 8 seconds.
+rem instrument for the first 8 seconds. Repair-23 B adds a second
+rem replay after the watch in the same section: ctfmon-dbg.exe
+rem re-launches ctfmon under a debugger (DEBUG_PROCESS) and records
+rem the exception event (code + fault address + module), because
+rem Report.wer is dead as a fault-module source (run 144: two queue
+rem entries, both UTF-16LE, both NOFAULT after a correct-encoding
+rem read) and a WerFault module snapshot cannot name the faulting
+rem module.
 rem content-gates-repair-14 D: §18 also runs the audio-client path
 rem (com-probe.exe, after the four in-proc CLSIDs, before the TIP):
 rem enumerator -> default endpoint -> Activate IAudioClient ->
@@ -1134,6 +1141,34 @@ tasklist | find /I "ctfmon.exe" >nul || if not exist "%WinDir%\System32\ctfmon-w
 if exist "%CTFWATCH%" type "%CTFWATCH%" >> "%LOG%" 2>&1
 if not exist "%CTFWATCH%" echo ctfmon-watch.txt: MISSING -- native ctfmon watch produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
 echo [END ctfmon-watch] >> "%LOG%"
+rem Repair-23 B: a second §19 replay, under a debugger
+rem (ctfmon-dbg.exe) -- Report.wer is dead as a fault-module source
+rem (run 144: two queue entries, both UTF-16LE, both NOFAULT after a
+rem correct-encoding read), and snapshotting WerFault's own modules
+rem cannot name the faulting module (faultrep.dll is not it), so the
+rem fault module is taken straight from the fault: the debugger
+rem catches the exception event (code + fault address) and resolves
+rem the address to a module while the process is frozen.
+rem DEBUG_PROCESS (not DEBUG_ONLY_THIS_PROCESS): run 144 has a second
+rem ctfmon.exe pid=504 ppid=1084 at +937ms next to WerFault pid=892,
+rem so the faulting process may be the child, not the replay -- debug
+rem events carry the pid, so attribution stays exact. While debugged,
+rem WER does not run for the replayed processes, so no fresh WerFault
+rem / WER entry is expected from THIS replay -- the watch replay above
+rem stays the WerFault/WER source. Zero non-breakpoint exceptions +
+rem exit 255 under the debugger is itself the verdict: a self-exit,
+rem not a crash (read with the watch run's MAIN-THREAD-CODE=255).
+rem Same guards and line shapes as the watch block above; the dbg run
+rem costs at most 15s and only when prep's ctfmon is dead.
+echo [BEGIN ctfmon-dbg] >> "%LOG%"
+set "CTFDBG=%WinDir%\Temp\ctfmon-dbg.txt"
+tasklist | find /I "ctfmon.exe" >nul && echo ctfmon-dbg: SKIPPED-ALREADY-ALIVE -- prep ctfmon still listed, replay would be ambiguous >> "%LOG%"
+tasklist | find /I "ctfmon.exe" >nul || if exist "%WinDir%\System32\ctfmon-dbg.exe" "%WinDir%\System32\ctfmon-dbg.exe" >> "%LOG%" 2>&1
+tasklist | find /I "ctfmon.exe" >nul || if exist "%WinDir%\System32\ctfmon-dbg.exe" echo ctfmon-dbg.exe exit=%errorlevel% >> "%LOG%"
+tasklist | find /I "ctfmon.exe" >nul || if not exist "%WinDir%\System32\ctfmon-dbg.exe" echo ctfmon-dbg.exe: ABSENT -- native ctfmon debugger not in image, exception capture unavailable >> "%LOG%"
+if exist "%CTFDBG%" type "%CTFDBG%" >> "%LOG%" 2>&1
+if not exist "%CTFDBG%" echo ctfmon-dbg.txt: MISSING -- native ctfmon debugger produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
+echo [END ctfmon-dbg] >> "%LOG%"
 echo --- 20 loader-snaps Word capture, missing-DLL name (content-gates-repair-17 A) --- >> "%LOG%"
 echo [BEGIN ldr-snaps-word] >> "%LOG%"
 rem Repair-17 A: run 136 still has Word/Excel/charmap all at 0xc0000135

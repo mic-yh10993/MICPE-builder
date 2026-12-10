@@ -228,6 +228,40 @@ jobs:
           if (-not (Test-Path $out)) { throw "ctfmon watch exe missing after cl.exe exit 0: $out" }
           Write-Host "ctfmon-watch.exe: $((Get-Item $out).Length) bytes"
 
+      - name: Compile ctfmon-dbg (repair-23 B)
+        shell: pwsh
+        run: |
+          # content-gates-repair-23 B: native ctfmon fault-module
+          # capture by debugger attach. tools/ctfmon-dbg/
+          # ctfmon-dbg.c launches ctfmon.exe under DEBUG_PROCESS
+          # and records every exception event (code + fault address
+          # + first/second chance) with the fault address resolved
+          # to a module by a ToolHelp32 snapshot taken while the
+          # debugger has the process frozen. Report.wer is dead as
+          # a source (run 144: two queue entries, both UTF-16LE,
+          # both NOFAULT after a correct-encoding read) and a
+          # WerFault module snapshot cannot name the faulting module
+          # (faultrep.dll is not it), so the fault itself is the
+          # only remaining source. x64, kernel32 only, no extra
+          # libs. Same hard-fail rule as the ctfmon watch step
+          # above: a compile failure here must fail this step, never
+          # silently skip -- Build-MICPE.ps1 stages the exe into
+          # the image and throws if it is missing.
+          $src = 'tools\\ctfmon-dbg\\ctfmon-dbg.c'
+          $out = 'tools\\ctfmon-dbg\\ctfmon-dbg.exe'
+          if (-not (Test-Path $src)) { throw "ctfmon-dbg source missing: $src" }
+          $vswhere = 'C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found: $vswhere" }
+          $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $install) { throw 'No Visual Studio install with C++ tools found (vswhere -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64)' }
+          $vcvars = Join-Path $install 'VC\\Auxiliary\\Build\\vcvarsall.bat'
+          if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat not found: $vcvars" }
+          Write-Host "MSVC: $install"
+          cmd /c "`"$vcvars`" x64 && cl.exe /nologo /O2 /W4 /EHsc $src /link /OUT:$out"
+          if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE) -- ctfmon-dbg did not compile, build stops here" }
+          if (-not (Test-Path $out)) { throw "ctfmon-dbg exe missing after cl.exe exit 0: $out" }
+          Write-Host "ctfmon-dbg.exe: $((Get-Item $out).Length) bytes"
+
       - name: Compile ldr-snaps (repair-17 A)
         shell: pwsh
         run: |
