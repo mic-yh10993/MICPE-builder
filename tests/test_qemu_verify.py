@@ -6590,7 +6590,7 @@ class TestRepair23CAudioSndvolFreshBranch(unittest.TestCase):
         self.assertNotIn("desktop_windows", self.src[start:end])
         self.assertNotIn("audiosrv", self.src[start:end])
         body = self.src[self.src.index("def sndvol_watch_verdicts("):]
-        body = body[:body.index("def find_ovmf():")]
+        body = body[:body.index("def parse_dlg_watch_text(")]
         doc = body.index('"""')
         body = body[:doc] + body[body.index('"""', doc + 3) + 3:]
         self.assertIn('path = frames_dir / "sndvol-watch.png"', body)
