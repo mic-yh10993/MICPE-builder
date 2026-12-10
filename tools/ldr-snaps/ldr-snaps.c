@@ -31,7 +31,7 @@
  *   - The one consumer DbgPrint DOES have without any external
  *     debugger is a user-mode debugger attached via the Debug API:
  *     when a process is being debugged, the kernel delivers DbgPrint
- *     output to the debugger as OUTPUT_DEBUG_STRING_DEBUG_EVENT.
+ *     output to the debugger as OUTPUT_DEBUG_STRING_EVENT.
  *     So THIS tool is the debugger: it launches the target with
  *     DEBUG_ONLY_THIS_PROCESS, collects every debug-string event
  *     (the loader-snaps lines) plus every LOAD_DLL event, and writes
@@ -475,7 +475,7 @@ int main(int argc, char **argv)
             cont = DBG_CONTINUE;
         } else if (ev.dwDebugEventCode == UNLOAD_DLL_DEBUG_EVENT) {
             cont = DBG_CONTINUE;
-        } else if (ev.dwDebugEventCode == OUTPUT_DEBUG_STRING_DEBUG_EVENT) {
+        } else if (ev.dwDebugEventCode == OUTPUT_DEBUG_STRING_EVENT) {
             /* The loader-snaps lines arrive here: when a process is
              * being debugged, the kernel delivers DbgPrint output
              * to the debugger as a debug-string event. The string
