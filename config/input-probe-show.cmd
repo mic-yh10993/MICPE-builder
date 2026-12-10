@@ -47,6 +47,7 @@ rem probe still pages a partial log instead of blocking the attempt.
 rem find.exe is present in the image (findstr.exe is not); the marker is
 rem the literal line input-probe.cmd echoes at its end.
 set WAITED=0
+set END_EXPIRED=0
 :wait_probe_end
 if not exist "%LOG%" goto :wait_tick
 find "[END input-probe]" "%LOG%" >nul 2>&1
@@ -54,6 +55,7 @@ if %errorlevel%==0 goto :probe_done
 :wait_tick
 ping -n 11 127.0.0.1 >nul 2>&1
 set /a WAITED+=10
+if %WAITED% GEQ 300 set END_EXPIRED=1
 if %WAITED% GEQ 300 goto :probe_done
 goto :wait_probe_end
 :probe_done
@@ -77,6 +79,15 @@ rem attempt. find.exe is present in the image (findstr.exe is not).
 rem The host-side half (qemu_verify.py captures from the boot loop)
 rem covers the remaining verifier lag; together the first captured
 rem page should be ~1-3, not 24.
+rem Repair-27: skip this wait ONLY when the [END input-probe] wait
+rem expired above (END_EXPIRED=1). Then the probe is hung (or
+rem pathologically slow) -- and the shell is the last LaunchApps item
+rem after prep.cmd returns, while prep.cmd is blocked on the
+rem synchronous `call input-probe.cmd`, so the shell cannot start at
+rem all. Waiting 240s for it is pure loss: the attempt ends before
+rem the partial log is ever paged (run 146/147/148: probe_pages=[]).
+rem When [END input-probe] DID arrive, this wait is unchanged.
+if "%END_EXPIRED%"=="1" goto :shell_ready
 set SHELLWAITED=0
 :wait_shell
 tasklist 2>nul | find /I "MICPE-Shell.exe" >nul 2>&1
@@ -86,6 +97,18 @@ set /a SHELLWAITED+=5
 if %SHELLWAITED% GEQ 240 goto :shell_ready
 goto :wait_shell
 :shell_ready
+rem Repair-27: page the segment digest FIRST (one screen: the
+rem deciding lines of every section that completed), then the full
+rem log below. A hung probe's verdicts live only in the digest;
+rem paging the log from page 1 at 5s/page never reaches them before
+rem the attempt ends (run 146/147/148). The header carries PROBE-PAGE
+rem so the verifier records the frame; it has no page number, so it
+rem is always kept (a duplicate shot or two is harmless).
+set "SEGMENTS=%WinDir%\Temp\input-probe-segments.log"
+if exist "%SEGMENTS%" echo === PROBE-PAGE SEGMENTS ===
+if exist "%SEGMENTS%" type "%SEGMENTS%"
+if exist "%SEGMENTS%" ping -n 6 127.0.0.1 >nul 2>&1
+if exist "%SEGMENTS%" cls
 set LINES=0
 for /f "delims=" %%L in ('type "%LOG%"') do set /a LINES+=1
 set /a PAGES=(LINES+19)/20

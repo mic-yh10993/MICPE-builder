@@ -90,11 +90,18 @@ rem office stage that follows the probe starts clean. Worst case
 rem ~40s (25s dialog wait + census + two cleanup attempts).
 setlocal
 set "LOG=%WinDir%\Temp\input-probe.log"
+set "SEGMENTS=%WinDir%\Temp\input-probe-segments.log"
 set "CS=HKLM\SYSTEM\CurrentControlSet"
 set "DEVLOG=%WinDir%\INF\setupapi.dev.log"
 echo PROBE-MARKER > COM1
 mode COM1: BAUD=115200 PARITY=n DATA=8 STOP=1 >nul 2>&1
 echo [BEGIN input-probe] %DATE% %TIME% > "%LOG%"
+rem Repair-27: segment digest -- one block per instrumented section
+rem (§19/§21/§22), appended as each section completes, so a hung probe
+rem still reports where it got to. The pager pages this file FIRST
+rem (see input-probe-show.cmd). Overwrite here: a fresh boot gets a
+rem fresh digest, never a stale one from a previous run.
+echo --- input-probe segments digest (one block per instrumented section; the pager pages this file first) --- > "%SEGMENTS%"
 echo WinDir=%WinDir% >> "%LOG%"
 echo --- 0 tool presence (if exist; where.exe is absent in this PE, run 108) --- >> "%LOG%"
 echo [BEGIN tools] >> "%LOG%"
@@ -1180,6 +1187,25 @@ tasklist | find /I "ctfmon.exe" >nul || if not exist "%WinDir%\System32\ctfmon-d
 if exist "%CTFDBG%" type "%CTFDBG%" >> "%LOG%" 2>&1
 if not exist "%CTFDBG%" echo ctfmon-dbg.txt: MISSING -- native ctfmon debugger produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
 echo [END ctfmon-dbg] >> "%LOG%"
+rem Repair-27: segment digest -- type back §19 NOW, not at the end.
+rem Run 146/147/148: the probe hung after §19 and the verdicts never
+rem reached any frame, because the pager only pages after [END
+rem input-probe] + the shell wait. Each instrumented section appends
+rem its deciding lines to input-probe-segments.log as it completes;
+rem the pager pages that file FIRST. The last block present is the
+rem last section that completed -- the hang position, readable from
+rem the frames even when the probe never ends. find.exe only
+rem (findstr.exe does not exist in this PE, run 105); one literal
+rem per pass (find.exe takes one literal per invocation).
+echo === SEGMENT 19 DONE %TIME% === >> "%SEGMENTS%"
+if exist "%CTFWATCH%" find /I "CTFWATCH-EXIT" "%CTFWATCH%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFWATCH%" find /I "CTFWATCH-WERFAULT" "%CTFWATCH%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFWATCH%" find /I "CTFWATCH-WER-QUEUE-FAULT-MODULE" "%CTFWATCH%" >> "%SEGMENTS%" 2>&1
+if not exist "%CTFWATCH%" echo SEGMENT-19 ctfmon-watch.txt: MISSING >> "%SEGMENTS%"
+if exist "%CTFDBG%" find /I "CTFDBG-EXIT" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-EXCEPTIONS" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-NO-EXCEPTION" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if not exist "%CTFDBG%" echo SEGMENT-19 ctfmon-dbg.txt: MISSING >> "%SEGMENTS%"
 echo --- 20 loader-snaps Word capture, missing-DLL name (content-gates-repair-17 A) --- >> "%LOG%"
 echo [BEGIN ldr-snaps-word] >> "%LOG%"
 rem Repair-17 A: run 136 still has Word/Excel/charmap all at 0xc0000135
@@ -1333,6 +1359,13 @@ tasklist | find /I "SndVol.exe" >nul || if not exist "%WinDir%\System32\sndvol-w
 if exist "%SNDVOLWATCH%" type "%SNDVOLWATCH%" >> "%LOG%" 2>&1
 if not exist "%SNDVOLWATCH%" echo sndvol-watch.txt: MISSING -- native sndvol watch produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
 echo [END sndvol-watch] >> "%LOG%"
+rem Repair-27: segment digest for §21 (same reason as §19 above).
+echo === SEGMENT 21 DONE %TIME% === >> "%SEGMENTS%"
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-EXIT" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-MUTEX-" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-TRAY" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-DWM" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
+if not exist "%SNDVOLWATCH%" echo SEGMENT-21 sndvol-watch.txt: MISSING >> "%SEGMENTS%"
 echo --- 22 loader-snaps sndvol capture, loader trace for the 281ms exit (content-gates-repair-20 C) --- >> "%LOG%"
 echo [BEGIN ldr-snaps-sndvol] >> "%LOG%"
 rem Repair-20 C: run 141 proved sndvol exits 0 in 281ms with a full
@@ -1386,6 +1419,16 @@ echo --- ldr-snaps-sndvol digest (one-screen verdict; full file typed above) ---
 if exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" findstr /I "LDRSNAPS-TARGET LDRSNAPS-STATUS LDRSNAPS-EXIT LDRSNAPS-DEBUGSTRINGS LDRSNAPS-LOADED-COUNT LDRSNAPS-GDIPLUS-LOADED" "%WinDir%\Temp\ldr-snaps-sndvol.txt" >> "%LOG%" 2>&1
 if not exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" echo ldr-snaps-sndvol.txt: MISSING -- digest skipped, no verdict file to re-emit >> "%LOG%"
 echo [END ldr-snaps-sndvol] >> "%LOG%"
+rem Repair-27: segment digest for §22 (same reason as §19 above).
+rem find.exe only -- the §22 digest in the log above uses findstr,
+rem which does not exist in this PE (run 105), so that digest never
+rem runs; this one does.
+echo === SEGMENT 22 DONE %TIME% === >> "%SEGMENTS%"
+if exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" find /I "LDRSNAPS-STATUS" "%WinDir%\Temp\ldr-snaps-sndvol.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" find /I "LDRSNAPS-EXIT" "%WinDir%\Temp\ldr-snaps-sndvol.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" find /I "LDRSNAPS-LOADED-COUNT" "%WinDir%\Temp\ldr-snaps-sndvol.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" find /I "LDRSNAPS-DEBUGSTRINGS" "%WinDir%\Temp\ldr-snaps-sndvol.txt" >> "%SEGMENTS%" 2>&1
+if not exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" echo SEGMENT-22 ldr-snaps-sndvol.txt: MISSING >> "%SEGMENTS%"
 echo --- 23 Word blank-dialog census, top-level window identity (content-gates-repair-23 A) --- >> "%LOG%"
 echo [BEGIN dlg-watch-word] >> "%LOG%"
 rem Repair-23 A: run 144 changed Word's death shape again -- after

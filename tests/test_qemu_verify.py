@@ -7494,5 +7494,136 @@ class TestRepair23ValidatorD(unittest.TestCase):
         self.assertIn('type_text(qmp, "exit")', audio[mmdevapi:])
 
 
+class TestRepair27SegmentedTypeBack(unittest.TestCase):
+    """Content-gates-repair-27: segmented type-back (§19/§21/§22).
+
+    Run 146/147/148 froze identically in the probe phase: the probe
+    hung, [END input-probe] never arrived, the pager waited out its
+    300s END cap + 240s shell wait, and the attempt ended before the
+    partial log was ever paged (probe_pages=[]). The §19/§21/§22
+    verdicts sat in the log on disk, ~50 pages in, never reaching
+    any frame. Each instrumented section now appends its deciding
+    lines to a short segments digest as it completes, and the pager
+    pages that digest FIRST -- so the last block present is the last
+    section that completed, i.e. the hang position, readable from
+    the frames even when the probe never ends. When the END wait
+    expires the pager also skips the shell wait: the shell is the
+    last LaunchApps item after prep.cmd returns, and prep.cmd is
+    blocked on the synchronous probe call, so the shell cannot
+    start at all in the hung case.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.show = (REPO / "config" / "input-probe-show.cmd").read_text()
+
+    def test_segments_file_initialized_fresh(self):
+        """The digest file is defined next to %LOG% and overwritten
+        (>, not >>) at probe start, so a fresh boot never reads a
+        stale digest from a previous run."""
+        self.assertIn(
+            'set "SEGMENTS=%WinDir%\\Temp\\input-probe-segments.log"',
+            self.probe)
+        self.assertIn(
+            ') --- > "%SEGMENTS%"', self.probe)
+
+    def test_three_segment_blocks_appended_in_order(self):
+        """One DONE block per instrumented section, each appended
+        right after its section's [END ...] line -- so the last
+        block present is the last section that completed."""
+        for seg, end in (("SEGMENT 19 DONE", "[END ctfmon-dbg]"),
+                         ("SEGMENT 21 DONE", "[END sndvol-watch]"),
+                         ("SEGMENT 22 DONE", "[END ldr-snaps-sndvol]")):
+            self.assertIn(f"=== {seg} %TIME% ===", self.probe)
+            self.assertLess(self.probe.index(end),
+                            self.probe.index(f"=== {seg} %TIME% ==="))
+        order = ["=== SEGMENT 19 DONE %TIME% ===",
+                 "=== SEGMENT 21 DONE %TIME% ===",
+                 "=== SEGMENT 22 DONE %TIME% ==="]
+        idx = [self.probe.index(o) for o in order]
+        self.assertEqual(idx, sorted(idx))
+
+    def test_segment_digest_uses_find_exe_not_findstr(self):
+        """The digest lines use find.exe (one literal per pass);
+        findstr.exe does not exist in this PE (run 105) -- the §22
+        digest in the log already proved that failure mode. Scope
+        the check to the SEGMENTS-appending lines: the file still
+        carries the old findstr line in the log digest, which is
+        out of scope here."""
+        seg_lines = [ln for ln in self.probe.splitlines()
+                     if '"%SEGMENTS%"' in ln]
+        self.assertGreater(len(seg_lines), 10)
+        find_lines = [ln for ln in seg_lines if "find /I" in ln]
+        self.assertGreater(len(find_lines), 5)
+        for ln in seg_lines:
+            self.assertNotIn("findstr", ln,
+                             f"segment digest uses findstr: {ln!r}")
+        for ln in find_lines:
+            self.assertTrue(ln.strip().startswith("if exist"),
+                            f"segment find line is not the proven "
+                            f"guarded form: {ln!r}")
+
+    def test_segment_blocks_cover_deciding_lines(self):
+        """Each block re-emits its section's deciding verdict lines,
+        and records a MISSING line when the verdict file is absent
+        (absence is data, never a silent skip)."""
+        for literal in ("CTFWATCH-EXIT", "CTFWATCH-WERFAULT",
+                        "CTFWATCH-WER-QUEUE-FAULT-MODULE",
+                        "CTFDBG-EXIT", "CTFDBG-EXCEPTIONS",
+                        "CTFDBG-NO-EXCEPTION",
+                        "SNDVOLWATCH-EXIT", "SNDVOLWATCH-MUTEX-",
+                        "SNDVOLWATCH-TRAY", "SNDVOLWATCH-DWM",
+                        "LDRSNAPS-STATUS", "LDRSNAPS-EXIT",
+                        "LDRSNAPS-LOADED-COUNT", "LDRSNAPS-DEBUGSTRINGS"):
+            self.assertIn(f'find /I "{literal}"', self.probe)
+        for missing in ("SEGMENT-19 ctfmon-watch.txt: MISSING",
+                        "SEGMENT-19 ctfmon-dbg.txt: MISSING",
+                        "SEGMENT-21 sndvol-watch.txt: MISSING",
+                        "SEGMENT-22 ldr-snaps-sndvol.txt: MISSING"):
+            self.assertIn(missing, self.probe)
+
+    def test_pager_pages_segments_first(self):
+        """The digest is paged before the full log, at :shell_ready
+        (after whatever wait resolved), with a PROBE-PAGE header so
+        the verifier records the frame."""
+        self.assertIn("=== PROBE-PAGE SEGMENTS ===", self.show)
+        self.assertIn('type "%SEGMENTS%"', self.show)
+        self.assertLess(self.show.index(":shell_ready"),
+                        self.show.index("=== PROBE-PAGE SEGMENTS ==="))
+        self.assertLess(self.show.index("=== PROBE-PAGE SEGMENTS ==="),
+                        self.show.index("=== PROBE-PAGE 1/%PAGES% ==="))
+
+    def test_pager_skips_shell_wait_only_when_end_expired(self):
+        """The 300s END cap now raises an END_EXPIRED flag; the
+        shell wait is skipped only on that flag. The shell wait
+        itself is untouched (still 240s, still keyed on
+        MICPE-Shell.exe), so the normal path -- END arrived, shell
+        about to paint -- behaves exactly as before (repair-14 E)."""
+        self.assertIn("set END_EXPIRED=0", self.show)
+        self.assertIn("if %WAITED% GEQ 300 set END_EXPIRED=1", self.show)
+        self.assertIn('if "%END_EXPIRED%"=="1" goto :shell_ready',
+                      self.show)
+        self.assertIn("set SHELLWAITED=0", self.show)
+        self.assertIn("if %SHELLWAITED% GEQ 240 goto :shell_ready",
+                      self.show)
+        self.assertLess(
+            self.show.index('if "%END_EXPIRED%"=="1" goto :shell_ready'),
+            self.show.index("set SHELLWAITED=0"))
+
+    def test_verifier_records_segments_page(self):
+        """The digest page has a PROBE-PAGE header but no page
+        number, so the recorder keeps it (the no-number case is
+        always kept); a frame with no probe marker is still
+        rejected."""
+        pages, seen = [], set()
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "seg1.png",
+            "=== PROBE-PAGE SEGMENTS ===\n=== SEGMENT 19 DONE 1:02:03 ==="))
+        self.assertEqual(len(pages), 1)
+        self.assertFalse(qemu_verify.record_probe_page(
+            pages, seen, "boot.png", "some boot text, no probe here"))
+
+
 if __name__ == "__main__":
     unittest.main()
