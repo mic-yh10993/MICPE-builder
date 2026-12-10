@@ -166,6 +166,22 @@ $ctfmonWatchExe = Join-Path $root 'tools\ctfmon-watch\ctfmon-watch.exe'
 if (-not (Test-Path $ctfmonWatchExe)) { throw 'ctfmon-watch.exe missing: compile tools/ctfmon-watch/ctfmon-watch.c first (CI does this in build.yml "Compile ctfmon watch"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/ctfmon-watch/ctfmon-watch.c)' }
 Copy-Item -LiteralPath $ctfmonWatchExe -Destination $system32
 Log 'ctfmon watch staged: System32\ctfmon-watch.exe (repair-14 C, first-8-seconds replay)'
+# --- content-gates-repair-17 C: native sndvol early-death watch. The
+# exe is compiled in CI before this script runs (build.yml "Compile
+# sndvol watch": cl.exe on tools/sndvol-watch/sndvol-watch.c) and MUST
+# be present: run 136 proved the §18 native audio-client path fully
+# green (every AUD-CLIENT step S_OK, audiodg present pid=1284 after
+# Start), so the remaining audio failure is sndvol.exe itself, and no
+# exit code was ever recorded for it (cmd does not wait for a GUI
+# program) -- the watch is the only record of sndvol's lifetime, exit
+# code and module first-seen, so a missing exe fails the build instead
+# of shipping an image whose input-probe.cmd section 20 can only
+# report ABSENT. Local builds need the same file first:
+# cl.exe /nologo /O2 /W4 /EHsc tools/sndvol-watch/sndvol-watch.c ---
+$sndvolWatchExe = Join-Path $root 'tools\sndvol-watch\sndvol-watch.exe'
+if (-not (Test-Path $sndvolWatchExe)) { throw 'sndvol-watch.exe missing: compile tools/sndvol-watch/sndvol-watch.c first (CI does this in build.yml "Compile sndvol watch"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/sndvol-watch/sndvol-watch.c)' }
+Copy-Item -LiteralPath $sndvolWatchExe -Destination $system32
+Log 'sndvol watch staged: System32\sndvol-watch.exe (repair-17 C, first-10-seconds replay)'
 Copy-Item -LiteralPath (Join-Path $config 'branding') -Destination (Join-Path $system32 'MICPE\Branding') -Recurse
 $prepText = Get-Content -LiteralPath (Join-Path $system32 'prep.cmd') -Raw
 if ($prepText -notmatch 'ctfmon\.exe') { throw 'prep.cmd assertion failed: ctfmon.exe launch line missing' }
@@ -861,6 +877,11 @@ $required = @(
     # above); input-probe.cmd section 19 runs it for the first-8s
     # module-load replay.
     '\Windows\System32\ctfmon-watch.exe',
+    # content-gates-repair-17 C: native sndvol watch exe (compiled in
+    # CI from tools/sndvol-watch/sndvol-watch.c, staged into System32
+    # above); input-probe.cmd section 20 runs it for the first-10s
+    # module-load replay + exit code.
+    '\Windows\System32\sndvol-watch.exe',
     # Audio stack (diag-audio-probe.md §1.8 R-A3): run 108 verified all
     # seven in the image; assert them so a regression fails the build.
     '\Windows\System32\SndVol.exe',

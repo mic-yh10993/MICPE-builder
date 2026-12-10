@@ -1,0 +1,491 @@
+/* sndvol-watch.exe -- content-gates-repair-17 C: native sndvol
+ * early-death watch.
+ *
+ * Why this exists (run 136, head b9defd3, CI 48423309987): the volume
+ * gate is still red, but the evidence underneath it split in two.
+ * The §18 native audio-client path in the SAME run is fully green:
+ * AUD-CLIENT ENUMERATOR / DEFAULT-ENDPOINT / ACTIVATE / MIX-FORMAT /
+ * INITIALIZE / START are all S_OK (mix format tag=0xFFFE, 2ch,
+ * 48000 Hz, 32 bits), AUDIODG-AFTER-START is present pid=1284, and
+ * AUDIODG-AFTER-STOP is still present pid=1284 -- twice over, in
+ * both the stdout and the file type-back. So the blanket claim
+ * "audiodg never spawns" (repair-14 D's reading of run 132, repeated
+ * in the run-136 NOTES) is REFUTED for a real WASAPI client:
+ * AudioSrv DOES spawn audiodg when a stream starts. What is still
+ * failing, narrowly, is sndvol.exe itself: the qemu_verify sndvol
+ * stage types "sndvol" in a fresh cmd, waits 8s, screenshots, and
+ * finds no window and no sndvol in tasklist. That stage can never
+ * say WHY: cmd does not wait for a GUI program, so no exit code was
+ * ever recorded for sndvol (run 111 already proved `sndvol & call
+ * echo %errorlevel%` prints 0 while no window appears). This watch
+ * is the missing instrument: it launches sndvol.exe itself
+ * (CREATE_SUSPENDED, then ResumeThread -- the loader runs after the
+ * resume exactly as in a normal launch), polls its module list every
+ * 50ms, and reports lifetime + exit code + first-seen modules +
+ * an audiodg census before launch and after exit. The exit code is
+ * the discriminator this round needs:
+ *   - 0xC0000135 STATUS_DLL_NOT_FOUND: the loader died on a static
+ *     import (see the offline import table below for the candidates);
+ *   - 0xC0000142 STATUS_DLL_INIT_FAILED: a static DLL loaded but
+ *     its DllMain failed;
+ *   - 0xC000007B STATUS_INVALID_IMAGE_FORMAT: bitness mismatch on a
+ *     static import;
+ *   - exit 0 in well under a second with a full module list: sndvol
+ *     started, then quit by its own logic (no window = a decision,
+ *     not a crash -- the next question is WHAT it checked);
+ *   - STILL-ALIVE at the cap: sndvol actually runs, and the
+ *     "exits at once" reading was a stage artifact (wrong console,
+ *     screenshot timing, or a window on another desktop).
+ *
+ * Offline import-table facts (verified 2026-12-10 with objdump -p
+ * against the round-4 offline copy in
+ * content-gates-repair-4/offline/SndVol.exe -- PE32+ x64 GUI,
+ * same bytes as the file Build-MICPE.ps1 stages from install.wim
+ * via config/audio-files.txt):
+ *   - Static imports: GDI32.dll, USER32.dll, msvcrt.dll,
+ *     COMCTL32.dll, ole32.dll (CoCreateInstance), OLEAUT32.dll,
+ *     SHELL32.dll, gdiplus.dll (19 funcs: GdiplusStartup et al),
+ *     ntdll.dll, UxTheme.dll, dwmapi.dll (6 funcs incl.
+ *     DwmIsCompositionEnabled, DwmRegisterThumbnail),
+ *     SHLWAPI.dll, IMM32.dll, plus api-ms-win-core-* forwarders
+ *     (incl. api-ms-win-core-winrt-l1-1-0 RoGetActivationFactory).
+ *     Every named DLL is staged in this image (gdiplus.dll via
+ *     config/shell-deps.txt, dwmapi.dll via config/dwm-files.txt,
+ *     the rest are base-PE System32), so a 0xC0000135 would point
+ *     at a forwarder target or a load-time failure, not at a
+ *     plain-missing static DLL -- the watch list below is what
+ *     proves which one never appeared.
+ *   - Delay imports: WINMM.dll (PlaySoundW, waveOutGetNumDevs),
+ *     api-ms-win-service-management-* (OpenSCManagerW et al),
+ *     ext-ms-win-uxtheme-themes-*.
+ *   - Strings in the binary name Shell_TrayWnd and
+ *     TRAYNOTIFYFLYOUT, and a restart command line
+ *     "SndVol.exe -r %d 0 %s": sndvol talks to the tray window.
+ *     MICPE-Shell owns the taskbar in this PE (explorer.exe is
+ *     not the shell), so a missing Shell_TrayWnd -- or a tray
+ *     window that does not answer the messages sndvol sends --
+ *     is the live hypothesis if the watch shows a clean exit 0
+ *     with MMDevAPI/AudioSes already loaded. That hypothesis is
+ *     NOT asserted here: it needs the watch's exit code first,
+ *     and then a check of what window class MICPE-Shell's
+ *     taskbar actually registers.
+ *   - No SndVolSSO.dll / MMDevAPI.dll / AudioSes.dll in the
+ *     static or delay tables: those come in dynamically (COM
+ *     activation / LoadLibrary), so their FIRST-SEEN lines mark
+ *     how far sndvol's own startup got, exactly like msctf.dll
+ *     does for ctfmon in ctfmon-watch.
+ *
+ * How it runs (input-probe.cmd section 20, AFTER the §19 ctfmon
+ * watch): the watch replays sndvol startup under observation and
+ * writes one SNDVOLWATCH line per watched DLL plus lifetime/exit
+ * code plus audiodg census to stdout AND to
+ * %WinDir%\\Temp\\sndvol-watch.txt. Exit code is always 0 by
+ * design (a dead sndvol is data, not a probe failure); the verdict
+ * lives in the SNDVOLWATCH lines.
+ *
+ * Guards (same proven shapes as ctfmon-watch, repair-14 C):
+ *   - If a sndvol.exe is ALREADY listed when the watch starts,
+ *     the watch prints SNDVOLWATCH-SKIPPED-ALREADY-ALIVE and exits
+ *     without launching a second instance: a second sndvol next
+ *     to a live one would be ambiguous (singleton behaviour
+ *     unproven), and the live instance is already the success
+ *     case the later qemu_verify sndvol stage screenshots.
+ *   - If sndvol is STILL ALIVE at the 10s cap, the watch reports
+ *     SNDVOLWATCH-EXIT STILL-ALIVE and TERMINATES it: unlike
+ *     ctfmon (which the IME gate needs left running), a leftover
+ *     sndvol window would contaminate the qemu_verify sndvol
+ *     stage that runs after the probe, so the watched instance
+ *     is cleaned up and the termination is on the record.
+ *   - KERNEL32.dll is on the watch list as the enumeration
+ *     control: it is in every live process from loader time, so
+ *     "KERNEL32 NEVER" means the module enumeration itself is
+ *     broken and every other NEVER on that run is void.
+ *   - The cap is 10s, not ctfmon-watch's 30s: sndvol either shows
+ *     its window or dies in well under that (run 136: 8s wait
+ *     already showed nothing), and §20 must stay inside the
+ *     input-probe sub-30s budget alongside §18/§19.
+ *
+ * Build (CI, windows-latest runner with MSVC; see .github/workflows/
+ * build.yml "Compile sndvol watch"): cl.exe /nologo /O2 /W4 /EHsc
+ * sndvol-watch.c -- no extra libs (kernel32 only), no SDK headers
+ * beyond windows.h / tlhelp32.h. No switch/case on computed values
+ * anywhere in this file (repair-13 C2051 lesson:
+ * HRESULT_FROM_WIN32 is not a constant expression -- not used here
+ * at all; the loader NTSTATUS decode below is plain if/else).
+ * No A-suffix identifiers anywhere (repair-15/16 lesson:
+ * tlhelp32.h declares only the plain PROCESSENTRY32 /
+ * MODULEENTRY32 names -- the plain names are used, exactly
+ * as in ctfmon-watch.c).
+ *
+ * NOTE (repair-13 C2051 lesson, repeated): this file has NEVER been
+ * compiled. gcc -fsyntax-only on Linux cannot even parse windows.h,
+ * so it is reference-only noise; MSVC in CI is the first real
+ * compile. If cl.exe fails, build.yml throws and the build stops --
+ * the image must never ship a §20 that can only report ABSENT.
+ */
+#include <windows.h>
+#include <tlhelp32.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
+
+/* Watched modules, in the order they are expected to appear:
+ * loader-time statics first (KERNEL32 sanity control, then the
+ * sndvol static chain incl. gdiplus/dwmapi/UxTheme), then the
+ * dynamic ones whose first appearance marks how far sndvol's own
+ * startup got (MMDevAPI via COM, AudioSes, SndVolSSO, WINMM via
+ * delay-load). */
+static const char *kWatch[] = {
+    "KERNEL32.dll",       /* enumeration control: always present */
+    "GDI32.dll",          /* sndvol static import (loader time) */
+    "USER32.dll",         /* sndvol static import (loader time) */
+    "COMCTL32.dll",       /* sndvol static import (loader time) */
+    "ole32.dll",          /* sndvol static import (loader time) */
+    "SHELL32.dll",        /* sndvol static import (loader time) */
+    "gdiplus.dll",        /* sndvol static import, 19 funcs */
+    "UxTheme.dll",        /* sndvol static import (loader time) */
+    "dwmapi.dll",         /* sndvol static import, 6 funcs */
+    "SHLWAPI.dll",        /* sndvol static import (loader time) */
+    "IMM32.dll",          /* sndvol static import (loader time) */
+    "OLEAUT32.dll",       /* sndvol static import (loader time) */
+    "msvcrt.dll",         /* sndvol static import (loader time) */
+    "MMDevAPI.dll",       /* dynamic: COM enumerator activation */
+    "AudioSes.dll",       /* dynamic: session / endpoint volume */
+    "SndVolSSO.dll",      /* dynamic: volume UI sidecar */
+    "WINMM.dll",          /* delay import: PlaySoundW */
+    "AudioEng.dll",       /* dynamic: audio engine client side */
+    "AVRT.dll",           /* dynamic: MMCSS thread characteristics */
+    "propsys.dll"         /* dynamic: property-system helpers */
+};
+#define kWatchCount (sizeof(kWatch) / sizeof(kWatch[0]))
+#define kPollMs 50
+#define kCapMs 10000
+
+static FILE *g_outFile = NULL;
+
+/* One line to stdout AND to the verdict file (when open). A single
+ * Emit call is one verdict line -- never print half a line. */
+static void Emit(const char *fmt, ...)
+{
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    printf("%s\n", buf);
+    if (g_outFile != NULL) {
+        fprintf(g_outFile, "%s\n", buf);
+    }
+}
+
+/* audiodg census via a Toolhelp process snapshot. Returns 1 if an
+ * audiodg.exe process is resident (its PID in *pidOut when given),
+ * 0 if not, -1 if the snapshot itself failed. Same shape as
+ * com-probe.c's AudiodgPresent (repair-14 D). */
+static int AudiodgPresent(DWORD *pidOut)
+{
+    HANDLE h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32 pe;
+    int found = 0;
+    if (h == INVALID_HANDLE_VALUE) {
+        return -1;
+    }
+    pe.dwSize = sizeof(pe);
+    if (Process32First(h, &pe)) {
+        do {
+            if (lstrcmpiA(pe.szExeFile, "audiodg.exe") == 0) {
+                found = 1;
+                if (pidOut != NULL) {
+                    *pidOut = pe.th32ProcessID;
+                }
+                break;
+            }
+        } while (Process32Next(h, &pe));
+    }
+    CloseHandle(h);
+    return found;
+}
+
+static void EmitAudiodg(const char *when)
+{
+    DWORD pid = 0;
+    int present = AudiodgPresent(&pid);
+    if (present > 0) {
+        Emit("SNDVOLWATCH-AUDIODG-%s present pid=%lu",
+             when, (unsigned long)pid);
+    } else if (present == 0) {
+        Emit("SNDVOLWATCH-AUDIODG-%s absent", when);
+    } else {
+        Emit("SNDVOLWATCH-AUDIODG-%s snapshot-failed", when);
+    }
+}
+
+/* Loader-style NTSTATUS exit codes, decoded by plain if/else --
+ * never switch/case (repair-13 C2051). Anything else prints as its
+ * bare hex: the hex IS the verdict, the name is only a reading aid.
+ * 0xC0000135 / 0xC0000142 / 0xC000007B are the loader deaths; a
+ * small positive code (0, 1, ...) is sndvol's own exit. */
+static const char *NtExitName(DWORD code)
+{
+    if (code == 0xC0000135) return "STATUS_DLL_NOT_FOUND";
+    if (code == 0xC0000142) return "STATUS_DLL_INIT_FAILED";
+    if (code == 0xC000007B) return "STATUS_INVALID_IMAGE_FORMAT";
+    if (code == 0xC0000022) return "STATUS_ACCESS_DENIED";
+    if (code == 0xC0000005) return "STATUS_ACCESS_VIOLATION";
+    if (code == 0xC0000409) return "STATUS_STACK_BUFFER_OVERRUN";
+    if (code == 0)          return "EXIT-0";
+    return "UNKNOWN";
+}
+
+int main(void)
+{
+    char winDir[MAX_PATH];
+    char sndvolPath[MAX_PATH];
+    char cmdLine[MAX_PATH + 2];
+    char outPath[MAX_PATH];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    ULONGLONG t0;
+    ULONGLONG exitTick = 0;
+    DWORD exitCode = 0;
+    int seen[kWatchCount];
+    ULONGLONG firstMs[kWatchCount];
+    size_t i;
+    int snapshotErrs = 0;
+    int stillAlive = 0;
+    int launched = 0;
+    int terminated = 0;
+
+    memset(seen, 0, sizeof(seen));
+    memset(firstMs, 0, sizeof(firstMs));
+
+    /* Verdict file: %WinDir%\\Temp\\sndvol-watch.txt. Stdout alone
+     * still carries the verdict (input-probe.cmd appends it to the
+     * probe log); the file is typed back as well, like com-probe. */
+    if (GetWindowsDirectoryA(winDir, MAX_PATH) != 0) {
+        snprintf(outPath, sizeof(outPath),
+                 "%s\\Temp\\sndvol-watch.txt", winDir);
+        g_outFile = fopen(outPath, "w");
+        snprintf(sndvolPath, sizeof(sndvolPath),
+                 "%s\\System32\\SndVol.exe", winDir);
+    } else {
+        snprintf(outPath, sizeof(outPath), "(GetWindowsDirectory failed)");
+        snprintf(sndvolPath, sizeof(sndvolPath), "SndVol.exe");
+    }
+    if (g_outFile == NULL) {
+        printf("SNDVOLWATCH-FILE-ERR cannot open %%WinDir%%\\Temp\\sndvol-watch.txt -- stdout only\n");
+    }
+
+    printf("[BEGIN sndvol-watch]\n");
+    if (g_outFile != NULL) { fprintf(g_outFile, "[BEGIN sndvol-watch]\n"); }
+
+    /* Baseline: audiodg is demand-started, so absent here is normal
+     * and is NOT read as a fault -- it only matters as the "before"
+     * half of the after-exit comparison (did sndvol's startup open
+     * a stream at all, like com-probe's AUD-CLIENT path did). */
+    EmitAudiodg("BEFORE");
+
+    /* Guard 1: a sndvol already listed means the shell (or an
+     * earlier launch) already has one up. Do not launch a second
+     * one next to it. */
+    {
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap != INVALID_HANDLE_VALUE) {
+            PROCESSENTRY32 pe;
+            pe.dwSize = sizeof(pe);
+            if (Process32First(snap, &pe)) {
+                do {
+                    if (_stricmp(pe.szExeFile, "SndVol.exe") == 0) {
+                        Emit("SNDVOLWATCH-SKIPPED-ALREADY-ALIVE pid=%lu -- a sndvol is already listed, replay would be ambiguous",
+                             (unsigned long)pe.th32ProcessID);
+                        CloseHandle(snap);
+                        goto done;
+                    }
+                } while (Process32Next(snap, &pe));
+            }
+            CloseHandle(snap);
+        } else {
+            Emit("SNDVOLWATCH-PROCESS-SNAPSHOT-ERR err=%lu -- already-alive guard untestable, proceeding with launch",
+                 (unsigned long)GetLastError());
+        }
+    }
+
+    /* Guard 2: SndVol.exe itself must be in the image. */
+    {
+        DWORD attrs = GetFileAttributesA(sndvolPath);
+        if (attrs == INVALID_FILE_ATTRIBUTES) {
+            Emit("SNDVOLWATCH-SNDVOL-ABSENT %s err=%lu",
+                 sndvolPath, (unsigned long)GetLastError());
+            goto done;
+        }
+    }
+
+    /* Suspended launch: the loader runs only after ResumeThread,
+     * exactly as in a normal launch -- the watch just gets to start
+     * its clock first. Same invocation as the qemu_verify sndvol
+     * stage: bare path, no arguments. */
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&pi, 0, sizeof(pi));
+    snprintf(cmdLine, sizeof(cmdLine), "\"%s\"", sndvolPath);
+    if (!CreateProcessA(NULL, cmdLine, NULL, NULL, FALSE,
+                        CREATE_SUSPENDED, NULL, NULL, &si, &pi)) {
+        Emit("SNDVOLWATCH-CREATEPROCESS-FAIL err=%lu",
+             (unsigned long)GetLastError());
+        goto done;
+    }
+    launched = 1;
+    Emit("SNDVOLWATCH-CREATEPROCESS-OK pid=%lu",
+         (unsigned long)pi.dwProcessId);
+    t0 = GetTickCount64();
+    if (ResumeThread(pi.hThread) == (DWORD)-1) {
+        Emit("SNDVOLWATCH-RESUME-FAIL err=%lu",
+             (unsigned long)GetLastError());
+    }
+
+    /* Poll loop: liveness first (a dead process has no modules to
+     * enumerate), then one module snapshot per poll. 50ms is finer
+     * than any plausible sndvol lifetime (history: no window after
+     * an 8s wait); the 10s cap bounds §20. */
+    for (;;) {
+        ULONGLONG now = GetTickCount64();
+        ULONGLONG elapsed = now - t0;
+        HANDLE modSnap;
+        MODULEENTRY32 me;
+
+        if (elapsed >= kCapMs) {
+            stillAlive = 1;
+            exitTick = now;
+            break;
+        }
+        if (WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0) {
+            exitTick = GetTickCount64();
+            if (!GetExitCodeProcess(pi.hProcess, &exitCode)) {
+                exitCode = (DWORD)-1;
+            }
+            break;
+        }
+        modSnap = CreateToolhelp32Snapshot(
+            TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pi.dwProcessId);
+        if (modSnap == INVALID_HANDLE_VALUE) {
+            ++snapshotErrs;
+        } else {
+            me.dwSize = sizeof(me);
+            if (Module32First(modSnap, &me)) {
+                do {
+                    for (i = 0; i < kWatchCount; ++i) {
+                        if (!seen[i] &&
+                            _stricmp(me.szModule, kWatch[i]) == 0) {
+                            seen[i] = 1;
+                            firstMs[i] = GetTickCount64() - t0;
+                        }
+                    }
+                } while (Module32Next(modSnap, &me));
+            }
+            CloseHandle(modSnap);
+        }
+        Sleep(kPollMs);
+    }
+
+    /* Verdict lines. KERNEL32 NEVER voids the run (enumeration
+     * broken); snapshotErrs > 0 with KERNEL32 seen means transient
+     * snapshot failures only. firstMs is relative to ResumeThread. */
+    for (i = 0; i < kWatchCount; ++i) {
+        if (seen[i]) {
+            Emit("SNDVOLWATCH-MODULE %s FIRST-SEEN +%llums",
+                 kWatch[i], (unsigned long long)firstMs[i]);
+        } else {
+            Emit("SNDVOLWATCH-MODULE %s NEVER", kWatch[i]);
+        }
+    }
+    {
+        char order[512];
+        size_t pos = 0;
+        size_t j;
+        int any = 0;
+        order[0] = '\0';
+        /* First-seen order: insertion order by firstMs, smallest
+         * first. kWatchCount is 20, so a plain selection pass is
+         * enough and keeps this file free of sorting helpers. */
+        for (;;) {
+            ULONGLONG best = (ULONGLONG)-1;
+            size_t bestIdx = kWatchCount;
+            for (j = 0; j < kWatchCount; ++j) {
+                if (seen[j] && firstMs[j] < best) {
+                    /* Skip entries already printed: mark by
+                     * checking whether the name is already in the
+                     * order buffer. */
+                    if (strstr(order, kWatch[j]) == NULL) {
+                        best = firstMs[j];
+                        bestIdx = j;
+                    }
+                }
+            }
+            if (bestIdx == kWatchCount) {
+                break;
+            }
+            any = 1;
+            if (pos > 0 && pos + 1 < sizeof(order)) {
+                order[pos++] = ',';
+                order[pos] = '\0';
+            }
+            {
+                size_t len = strlen(kWatch[bestIdx]);
+                if (pos + len < sizeof(order)) {
+                    memcpy(order + pos, kWatch[bestIdx], len);
+                    pos += len;
+                    order[pos] = '\0';
+                }
+            }
+        }
+        if (any) {
+            Emit("SNDVOLWATCH-ORDER %s", order);
+        } else {
+            Emit("SNDVOLWATCH-ORDER (none)");
+        }
+    }
+    EmitAudiodg("AFTER");
+    if (stillAlive) {
+        /* Unlike ctfmon (which the IME gate needs left running),
+         * a leftover sndvol window would contaminate the
+         * qemu_verify sndvol stage that runs after the probe, so
+         * the watched instance is terminated and the termination
+         * is on the record. STILL-ALIVE is the success case --
+         * sndvol runs -- the kill only restores a clean stage. */
+        if (TerminateProcess(pi.hProcess, 0)) {
+            terminated = 1;
+        }
+        Emit("SNDVOLWATCH-EXIT STILL-ALIVE LIFETIME %llums TERMINATED=%d -- sndvol runs; watched instance killed so the later sndvol stage starts clean",
+             (unsigned long long)(exitTick - t0), terminated);
+    } else {
+        Emit("SNDVOLWATCH-EXIT 0x%08X (%lu) %s LIFETIME %llums",
+             (unsigned int)exitCode, (unsigned long)exitCode,
+             NtExitName(exitCode),
+             (unsigned long long)(exitTick - t0));
+    }
+    if (snapshotErrs > 0) {
+        Emit("SNDVOLWATCH-SNAPSHOT-ERR polls-failed=%d", snapshotErrs);
+    }
+    if (!seen[0]) {
+        Emit("SNDVOLWATCH-ENUM-FAIL KERNEL32.dll never seen -- module enumeration broken, all NEVER lines on this run are void");
+    }
+
+done:
+    if (launched) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    printf("[END sndvol-watch]\n");
+    if (g_outFile != NULL) {
+        fprintf(g_outFile, "[END sndvol-watch]\n");
+        fclose(g_outFile);
+        printf("SNDVOLWATCH-FILE %s\n", outPath);
+    }
+    fflush(stdout);
+
+    /* Deliberate: a dead sndvol is data, not a process failure.
+     * The verdict lives in the SNDVOLWATCH lines; the exit code is
+     * always 0 so the watch can never abort the probe chain
+     * (input-probe.cmd must keep running to [END input-probe]). */
+    return 0;
+}

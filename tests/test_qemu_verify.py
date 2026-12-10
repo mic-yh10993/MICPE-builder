@@ -4279,5 +4279,245 @@ class TestRepair14ProbeCapture(unittest.TestCase):
         self.assertIn("ping -n 6 127.0.0.1 >nul 2>&1", show)
 
 
+class TestRepair17CAudioSndvolWatch(unittest.TestCase):
+    """Content-gates-repair-17 C (audio, sndvol's own startup):
+    run 136 corrected the audio story. Its §18 native AUD-CLIENT
+    path is fully green -- every step S_OK (mix format tag=0xFFFE,
+    2ch, 48000 Hz, 32 bits), AUDIODG-AFTER-START present pid=1284,
+    AUDIODG-AFTER-STOP still present pid=1284, twice over (stdout +
+    file type-back) -- so "audiodg never spawns" is refuted for a
+    real WASAPI client and the remaining failure is sndvol.exe
+    itself, for which no exit code was ever recorded (cmd does not
+    wait for a GUI program; run 111 proved `sndvol & call echo
+    %errorlevel%` prints 0 while no window appears). This lane adds
+    the missing instrument -- tools/sndvol-watch/sndvol-watch.c,
+    a ctfmon-watch-shaped native watch (suspended launch, 50ms
+    module polling, lifetime + exit code + audiodg census) wired
+    into build.yml, Build-MICPE.ps1 and input-probe.cmd §20 -- and
+    extends com-probe.c's DWM arm with the LanguageBar mechanism
+    test: msutb.dll delay-loads exactly one dwmapi function,
+    DwmEnableBlurBehindWindow, so the probe now calls it on a
+    hidden top-level window (COM-PROBE-DWM-BLUR) and censuses
+    dwm.exe itself (COM-PROBE-DWM-PROCESS).
+
+    Guards in this class:
+    - the watch list is the offline import-table audit (objdump -p
+      on the round-4 offline SndVol.exe): every static import plus
+      the dynamic COM/delay-load markers (MMDevAPI, AudioSes,
+      SndVolSSO, WINMM);
+    - the NTSTATUS decode is plain if/else (repair-13 C2051: no
+      switch/case on computed values, HRESULT_FROM_WIN32 never a
+      case label) and there are no A-suffix tlhelp32 identifiers
+      (repair-15/16: tlhelp32.h has no PROCESSENTRY32A /
+      MODULEENTRY32A);
+    - a STILL-ALIVE watched sndvol is terminated (unlike ctfmon,
+      which the IME gate needs left running) so the later
+      qemu_verify sndvol stage starts clean;
+    - the blur probe needs no new link library and no dwmapi.h
+      (dynamically loaded, hand-written DWM_BLURBEHIND)."""
+
+    # Static imports of the offline SndVol.exe (objdump -p,
+    # round-4 offline copy) that the watch must cover, plus the
+    # dynamic markers whose first-seen lines mark startup progress.
+    WATCH_DLLS = ("KERNEL32.dll", "GDI32.dll", "USER32.dll",
+                  "COMCTL32.dll", "ole32.dll", "SHELL32.dll",
+                  "gdiplus.dll", "UxTheme.dll", "dwmapi.dll",
+                  "SHLWAPI.dll", "IMM32.dll", "OLEAUT32.dll",
+                  "msvcrt.dll", "MMDevAPI.dll", "AudioSes.dll",
+                  "SndVolSSO.dll", "WINMM.dll", "AudioEng.dll",
+                  "AVRT.dll", "propsys.dll")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.w = (REPO / "tools" / "sndvol-watch"
+                 / "sndvol-watch.c").read_text()
+        cls.c = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.build_ps1 = (REPO / "Build-MICPE.ps1").read_text()
+        cls.build_yml = (REPO / ".github" / "workflows"
+                         / "build.yml").read_text()
+
+    def test_run136_correction_is_on_record(self):
+        """The stale "audiodg never spawns" reading is corrected
+        where it lived: com-probe.c's header and input-probe.cmd
+        §18 both now record run 136's green AUD-CLIENT path
+        (S_OK throughout, audiodg present pid=1284) and point at
+        sndvol's own startup / §20 as the remaining breakpoint."""
+        self.assertIn("REFUTED for a real WASAPI client", self.c)
+        self.assertIn("present pid=1284", self.c)
+        self.assertIn("refuted for a", self.probe)
+        self.assertIn("sndvol-watch", self.probe)
+
+    def test_watch_list_is_the_offline_import_audit(self):
+        """Every static import of the offline SndVol.exe plus the
+        dynamic COM/delay-load markers is on the watch list, in
+        kWatch order (KERNEL32 first: the enumeration control)."""
+        for dll in self.WATCH_DLLS:
+            with self.subTest(dll=dll):
+                self.assertIn(f'"{dll}"', self.w)
+        body = self.w[self.w.index("static const char *kWatch[]"):]
+        self.assertLess(body.index('"KERNEL32.dll"'),
+                        body.index('"gdiplus.dll"'))
+        self.assertLess(body.index('"gdiplus.dll"'),
+                        body.index('"MMDevAPI.dll"'))
+        self.assertLess(body.index('"MMDevAPI.dll"'),
+                        body.index('"SndVolSSO.dll"'))
+
+    def test_watch_reports_exit_code_lifetime_and_audiodg(self):
+        """The verdict lines exist: CREATEPROCESS-OK pid, per-DLL
+        FIRST-SEEN/NEVER + ORDER, EXIT with hex + decimal + loader
+        name + lifetime, and an audiodg census before launch and
+        after exit. Exit code of the watch process itself stays 0
+        (a dead sndvol is data, not a probe failure)."""
+        self.assertIn("SNDVOLWATCH-CREATEPROCESS-OK pid=%lu", self.w)
+        self.assertIn('Emit("SNDVOLWATCH-MODULE %s FIRST-SEEN +%llums"',
+                      self.w)
+        self.assertIn('Emit("SNDVOLWATCH-MODULE %s NEVER"', self.w)
+        self.assertIn("SNDVOLWATCH-ORDER %s", self.w)
+        self.assertIn("SNDVOLWATCH-EXIT 0x%08X (%lu) %s LIFETIME %llums",
+                      self.w)
+        self.assertIn('EmitAudiodg("BEFORE")', self.w)
+        self.assertIn('EmitAudiodg("AFTER")', self.w)
+        self.assertIn("SNDVOLWATCH-AUDIODG-%s present pid=%lu", self.w)
+        self.assertIn("return 0;\n}", self.w)
+
+    def test_watch_ntstatus_decode_is_if_else_not_switch(self):
+        """The loader NTSTATUS decode names 0xC0000135 /
+        0xC0000142 / 0xC000007B (the three loader deaths that
+        decide this round) with plain if/else -- repair-13 C2051
+        forbids switch/case on computed values, and there is no
+        switch statement at all in the file."""
+        self.assertIn("if (code == 0xC0000135)", self.w)
+        self.assertIn('return "STATUS_DLL_NOT_FOUND";', self.w)
+        self.assertIn("if (code == 0xC0000142)", self.w)
+        self.assertIn('return "STATUS_DLL_INIT_FAILED";', self.w)
+        self.assertIn("if (code == 0xC000007B)", self.w)
+        self.assertIsNone(re.search(r"(?m)^\s*switch\s*\(", self.w))
+        self.assertNotIn("case 0xC0000135", self.w)
+
+    def test_watch_has_no_a_suffix_identifiers(self):
+        """Repair-15/16 lesson: tlhelp32.h has no A-suffix
+        identifiers. The plain PROCESSENTRY32 / MODULEENTRY32
+        names are used, exactly as in ctfmon-watch.c."""
+        self.assertNotIn("PROCESSENTRY32A", self.w)
+        self.assertNotIn("MODULEENTRY32A", self.w)
+        self.assertIn("PROCESSENTRY32 pe;", self.w)
+        self.assertIn("MODULEENTRY32 me;", self.w)
+
+    def test_watch_guards_and_cap(self):
+        """Already-alive guard (no second sndvol next to a live
+        one), SndVol.exe presence guard, 50ms poll / 10s cap
+        (not ctfmon-watch's 30s -- sndvol either shows or dies
+        fast, and §20 must stay in the probe budget), and the
+        STILL-ALIVE instance is terminated so the later
+        qemu_verify sndvol stage starts clean."""
+        self.assertIn("SNDVOLWATCH-SKIPPED-ALREADY-ALIVE", self.w)
+        self.assertIn("SNDVOLWATCH-SNDVOL-ABSENT", self.w)
+        self.assertIn("#define kPollMs 50", self.w)
+        self.assertIn("#define kCapMs 10000", self.w)
+        self.assertIn("TerminateProcess(pi.hProcess, 0)", self.w)
+        self.assertIn("SNDVOLWATCH-EXIT STILL-ALIVE", self.w)
+        self.assertIn("TERMINATED=%d", self.w)
+
+    def test_build_yml_compiles_sndvol_watch(self):
+        """A dedicated build.yml step compiles the new file with
+        MSVC x64 (same hard-fail shape as the ctfmon-watch step)
+        and no other step is renamed or dropped."""
+        self.assertIn("Compile sndvol watch", self.build_yml)
+        self.assertIn("tools\\sndvol-watch\\sndvol-watch.c",
+                      self.build_yml)
+        self.assertIn("tools\\sndvol-watch\\sndvol-watch.exe",
+                      self.build_yml)
+        step = self.build_yml[
+            self.build_yml.index("Compile sndvol watch"):]
+        step = step[:step.index("- name: Build MICPE")]
+        self.assertIn("vcvarsall.bat", step)
+        self.assertIn("cl.exe /nologo /O2 /W4 /EHsc", step)
+        self.assertIn("x64 && cl.exe", step)
+
+    def test_build_ps1_stages_sndvol_watch_and_asserts_it(self):
+        """Build-MICPE.ps1 stages sndvol-watch.exe into System32,
+        throws if the CI compile did not produce it, and asserts
+        its presence in the final image file list."""
+        self.assertIn("tools\\sndvol-watch\\sndvol-watch.exe",
+                      self.build_ps1)
+        self.assertIn("sndvol-watch.exe missing: compile "
+                      "tools/sndvol-watch/sndvol-watch.c first",
+                      self.build_ps1)
+        self.assertIn("'\\Windows\\System32\\sndvol-watch.exe',",
+                      self.build_ps1)
+        self.assertIn("sndvol watch staged: System32\\sndvol-watch.exe",
+                      self.build_ps1)
+
+    def test_input_probe_section_20_runs_sndvol_watch(self):
+        """§20 runs sndvol-watch.exe (guarded both ways, stdout
+        appended + verdict file typed back, ABSENT/MISSING lines
+        never silent skips) and sits after §19, before
+        [END input-probe]."""
+        self.assertIn("--- 20 sndvol watch replay", self.probe)
+        self.assertIn("[BEGIN sndvol-watch]", self.probe)
+        self.assertIn("[END sndvol-watch]", self.probe)
+        self.assertIn('"%WinDir%\\System32\\sndvol-watch.exe" >> "%LOG%"',
+                      self.probe)
+        self.assertIn("sndvol-watch.exe: ABSENT", self.probe)
+        self.assertIn("sndvol-watch.txt: MISSING", self.probe)
+        self.assertIn("SNDVOLWATCH=%WinDir%\\Temp\\sndvol-watch.txt",
+                      self.probe)
+        self.assertLess(self.probe.index("[END ctfmon-watch]"),
+                        self.probe.index("[BEGIN sndvol-watch]"))
+        # Use the echo lines, not bare index(): the header comments
+        # mention "[END input-probe]" long before the real echo.
+        self.assertLess(
+            self.probe.index('echo [END sndvol-watch] >> "%LOG%"'),
+            self.probe.index(
+                'echo [END input-probe] %DATE% %TIME% >> "%LOG%"'))
+
+    def test_com_probe_blur_arm_present(self):
+        """The DWM arm now measures the mechanism: a hidden
+        top-level window + DwmEnableBlurBehindWindow (the one
+        dwmapi function msutb.dll delay-loads), reporting a
+        COM-PROBE-DWM-BLUR line with the raw HRESULT, plus a
+        COM-PROBE-DWM-PROCESS census of dwm.exe itself. The
+        DWM_E_COMPOSITIONDISABLED value is named in HrName."""
+        self.assertIn("DwmEnableBlurBehindWindow", self.c)
+        self.assertIn("COM-PROBE-DWM-BLUR %s hr=0x%08X (%d) %s", self.c)
+        self.assertIn("COM-PROBE-DWM-PROCESS present pid=%lu", self.c)
+        self.assertIn("COM-PROBE-DWM-PROCESS absent", self.c)
+        self.assertIn('if (hr == (HRESULT)0x80263001)       return "DWM_E_COMPOSITIONDISABLED";',
+                      self.c)
+        self.assertIn("ReportDwmExtras(f, hDwm);", self.c)
+        self.assertIn("DWM_BLURBEHIND", self.c)
+        # Hand-written struct, no dwmapi.h (include list unchanged).
+        self.assertNotIn("#include <dwmapi.h>", self.c)
+        includes = re.findall(r'#include <([^>]+)>', self.c)
+        self.assertEqual(includes, ["windows.h", "objbase.h",
+                                    "initguid.h", "tlhelp32.h",
+                                    "stdio.h"])
+
+    def test_com_probe_blur_window_is_hidden(self):
+        """The blur window is a WS_POPUP with no WS_VISIBLE and
+        1x1: it must never appear on screen, and it is destroyed
+        with its class unregistered after the call."""
+        self.assertIn('CreateWindowExA(0, "ComProbeBlur", "", WS_POPUP,',
+                      self.c)
+        self.assertNotIn("WS_VISIBLE", self.c)
+        self.assertIn("DestroyWindow(hwnd);", self.c)
+        self.assertIn('UnregisterClassA("ComProbeBlur"', self.c)
+
+    def test_com_probe_process_census_generalized(self):
+        """AudiodgPresent became ProcessPresent(exeName, ...) so
+        the DWM arm reuses it for dwm.exe; the audio phase still
+        censuses audiodg.exe by name and the old name survives
+        only in the comment that records the rename."""
+        self.assertIn('ProcessPresent("audiodg.exe", &pid)',
+                      self.c)
+        self.assertIn('ProcessPresent("audiodg.exe", &pidAfterStart)',
+                      self.c)
+        self.assertIn('ProcessPresent("dwm.exe", &dwmPid)', self.c)
+        self.assertEqual(
+            len(re.findall(r"static int ProcessPresent", self.c)), 1)
+        self.assertNotIn("AudiodgPresent(&pid)", self.c)
+
+
 if __name__ == "__main__":
     unittest.main()

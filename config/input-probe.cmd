@@ -63,9 +63,12 @@ rem enumerator -> default endpoint -> Activate IAudioClient ->
 rem GetMixFormat -> Initialize -> Start, one AUD-CLIENT line per step
 rem with the raw HRESULT, plus an audiodg census (Toolhelp) before the
 rem first call, after Start and after Stop. Run 132 proved activation
-rem S_OK while sndvol still exits at once and audiodg never spawns, so
-rem the breakpoint is downstream of activation and this is the test
-rem that names it; the §18 stdout/file type-back below carries the
+rem S_OK while sndvol still exits at once, so the breakpoint is
+rem downstream of activation; run 136 then proved the whole audio
+rem path green (every step S_OK, audiodg present pid=1284 after
+rem Start), so the breakpoint is sndvol's own startup -- §20
+rem (repair-17 C sndvol-watch) is the test that names it; the §18
+rem stdout/file type-back below carries the
 rem AUD-CLIENT and AUDIODG lines with no new wiring.
 setlocal
 set "LOG=%WinDir%\Temp\input-probe.log"
@@ -1007,9 +1010,14 @@ rem DEFAULT-ENDPOINT, ACTIVATE, MIX-FORMAT, INITIALIZE, START, STOP --
 rem one raw HRESULT per step -- plus AUDIODG-BEFORE /
 rem AUDIODG-AFTER-START / AUDIODG-AFTER-STOP census lines and an
 rem AUD-CLIENT-SUMMARY). Run 132 proved
-rem the enumerator activates (S_OK) while sndvol still exits at once
-rem and audiodg never spawns, so the breakpoint is downstream of
-rem activation and these lines are the test that names it. A failed
+rem the enumerator activates (S_OK) while sndvol still exits at once,
+rem so the breakpoint is downstream of
+rem activation. Repair-17 C correction (run 136, CI 48423309987):
+rem the audio path is fully green -- every AUD-CLIENT step S_OK,
+rem AUDIODG-AFTER-START present pid=1284, AUDIODG-AFTER-STOP still
+rem present pid=1284 -- so "audiodg never spawns" is refuted for a
+rem real WASAPI client and the breakpoint is sndvol's own startup,
+rem instrumented by the new §20 sndvol-watch. A failed
 rem audio step is data too: the exe still exits 0 and the summary
 rem names the step it reached.
 rem The exe is compiled in CI (build.yml) and staged to System32 by
@@ -1073,6 +1081,57 @@ tasklist | find /I "ctfmon.exe" >nul || if not exist "%WinDir%\System32\ctfmon-w
 if exist "%CTFWATCH%" type "%CTFWATCH%" >> "%LOG%" 2>&1
 if not exist "%CTFWATCH%" echo ctfmon-watch.txt: MISSING -- native ctfmon watch produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
 echo [END ctfmon-watch] >> "%LOG%"
+echo --- 20 sndvol watch replay, first-10-seconds forensics (content-gates-repair-17 C) --- >> "%LOG%"
+echo [BEGIN sndvol-watch] >> "%LOG%"
+rem Repair-17 C: run 136 corrected the audio story -- the §18 native
+rem AUD-CLIENT path is fully green (every step S_OK, AUDIODG-AFTER-START
+rem present pid=1284), so AudioSrv DOES spawn audiodg on a real WASAPI
+rem stream and "audiodg never spawns" is refuted; the remaining failure
+rem is sndvol.exe itself, and no exit code was ever recorded for it
+rem (cmd does not wait for a GUI program -- run 111 proved `sndvol &
+rem call echo %errorlevel%` prints 0 while no window appears). This
+rem section replays sndvol startup under a native watch:
+rem sndvol-watch.exe launches SndVol.exe suspended, resumes it, and
+rem polls its module list every 50ms (first-seen time per DLL) plus
+rem lifetime and exit code, to %WinDir%\Temp\sndvol-watch.txt. The
+rem exit code is the discriminator: 0xC0000135 = loader died on a
+rem static import, 0xC0000142 = a static DLL's DllMain failed,
+rem exit 0 in under a second with a full module list = sndvol quit
+rem by its own logic, STILL-ALIVE at the 10s cap = sndvol runs and
+rem the "exits at once" reading was a stage artifact. The module
+rem list also shows how far startup got (MMDevAPI via COM, AudioSes,
+rem SndVolSSO, WINMM delay-load). Offline import-table facts behind
+rem the watch list (objdump -p, round-4 offline SndVol.exe): static
+rem GDI32/USER32/COMCTL32/ole32/SHELL32/gdiplus/UxTheme/dwmapi/SHLWAPI/
+rem IMM32/OLEAUT32/msvcrt + api-ms-win-core-* forwarders; delay WINMM
+rem (PlaySoundW). All named statics are staged in this image, so a
+rem 0xC0000135 would point at a forwarder target, not a plain-missing
+rem DLL -- the watch list proves which one never appeared.
+rem Guards (same proven line shapes as §18/§19, no parenthesised
+rem blocks: %errorlevel% inside a block expands at parse time, not
+rem after the exe runs). If a sndvol is still listed, the replay is
+rem SKIPPED -- a second launch next to a live instance would be
+rem ambiguous. A STILL-ALIVE watched instance is TERMINATED by the
+rem watch itself (unlike ctfmon, which the IME gate needs left
+rem running): a leftover sndvol window would contaminate the
+rem qemu_verify sndvol stage that runs after the probe. Exit code is
+rem always 0 by design (a dead sndvol is data, not a probe failure);
+rem the verdict is the SNDVOLWATCH lines. The exe is compiled in CI
+rem (build.yml) and staged to System32 by Build-MICPE.ps1, which
+rem throws if it is missing -- so ABSENT here means the image was
+rem built without it, never a silent skip. Stdout is appended to the
+rem log AND the file is typed back, so the lines survive even if the
+rem file write itself fails. The replay costs at most 10s (the
+rem watch's own cap) and only when no sndvol is already alive; a
+rem live sndvol skips it in ~1s.
+set "SNDVOLWATCH=%WinDir%\Temp\sndvol-watch.txt"
+tasklist | find /I "SndVol.exe" >nul && echo sndvol-watch: SKIPPED-ALREADY-ALIVE -- a sndvol is already listed, replay would be ambiguous >> "%LOG%"
+tasklist | find /I "SndVol.exe" >nul || if exist "%WinDir%\System32\sndvol-watch.exe" "%WinDir%\System32\sndvol-watch.exe" >> "%LOG%" 2>&1
+tasklist | find /I "SndVol.exe" >nul || if exist "%WinDir%\System32\sndvol-watch.exe" echo sndvol-watch.exe exit=%errorlevel% >> "%LOG%"
+tasklist | find /I "SndVol.exe" >nul || if not exist "%WinDir%\System32\sndvol-watch.exe" echo sndvol-watch.exe: ABSENT -- native sndvol watch not in image, replay unavailable >> "%LOG%"
+if exist "%SNDVOLWATCH%" type "%SNDVOLWATCH%" >> "%LOG%" 2>&1
+if not exist "%SNDVOLWATCH%" echo sndvol-watch.txt: MISSING -- native sndvol watch produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
+echo [END sndvol-watch] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
 rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main
