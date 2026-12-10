@@ -1089,6 +1089,33 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # with the 2011 x86 subtree as the read-back gate.
     Copy-InstallIsolatedSxSAssembliesX86 $m
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\SMI' $m 'Microsoft\Windows\CurrentVersion\SMI' -Critical -VerifySubkeys @('WinSxS Settings\x86_microsoft-windows-settings-2011_31bf3856ad364e35_none_d53df90658ea41e6')
+    # content-gates-repair-17 A: loader-snaps flag for the Word/Excel
+    # 0xc0000135. FLG_SHOW_LDR_SNAPS (0x2) in the Image File Execution
+    # Options GlobalFlag makes ntdll's loader emit its trace via
+    # DbgPrint -- but DbgPrint output is DISCARDED when no debugger
+    # is attached, and this PE has no debugger, no DebugView and no
+    # gflags.exe, so the flag alone captures nothing. The consumer
+    # is tools/ldr-snaps/ldr-snaps.c: it launches the target with
+    # DEBUG_ONLY_THIS_PROCESS and the kernel delivers the DbgPrint
+    # lines to it as OUTPUT_DEBUG_STRING_DEBUG_EVENTs, which it
+    # writes to %WinDir%\Temp\ldr-snaps-<target>.txt. The flag is
+    # written here, offline, because the loader reads IFEO
+    # GlobalFlag at process creation -- a runtime reg add in PE
+    # would only affect later launches, and typing the long key
+    # path through QMP is hostile (braces/quotes). Only WINWORD.EXE
+    # and EXCEL.EXE get the flag (the two 0xc0000135 targets; one
+    # variable, charmap is untouched). Without a debugger attached
+    # the snaps lines are discarded silently, so the flag costs
+    # nothing on the plain Run-dialog launches the verifier still
+    # does for the gate. Build-MICPE.ps1 reads both values back; a
+    # flag that never landed is a build failure, never a silent
+    # zero-debug-strings run.
+    foreach ($ifeoExe in @('WINWORD.EXE', 'EXCEL.EXE')) {
+        $ifeo = "Registry::$m\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$ifeoExe"
+        New-Item -Path $ifeo -Force | Out-Null
+        New-ItemProperty -Path $ifeo -Name 'GlobalFlag' -Value 2 -PropertyType DWord -Force | Out-Null
+    }
+    Write-Host 'Loader snaps: IFEO GlobalFlag=2 (FLG_SHOW_LDR_SNAPS) for WINWORD.EXE + EXCEL.EXE'
 }
 
 Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {

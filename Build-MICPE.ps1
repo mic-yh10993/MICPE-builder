@@ -166,6 +166,19 @@ $ctfmonWatchExe = Join-Path $root 'tools\ctfmon-watch\ctfmon-watch.exe'
 if (-not (Test-Path $ctfmonWatchExe)) { throw 'ctfmon-watch.exe missing: compile tools/ctfmon-watch/ctfmon-watch.c first (CI does this in build.yml "Compile ctfmon watch"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/ctfmon-watch/ctfmon-watch.c)' }
 Copy-Item -LiteralPath $ctfmonWatchExe -Destination $system32
 Log 'ctfmon watch staged: System32\ctfmon-watch.exe (repair-14 C, first-8-seconds replay)'
+# --- content-gates-repair-17 A: loader-snaps capture tool. The exe is
+# compiled in CI before this script runs (build.yml "Compile ldr-snaps":
+# cl.exe on tools/ldr-snaps/ldr-snaps.c, x64) and MUST be present: it is
+# the ONLY consumer of the IFEO loader-snaps flag (DbgPrint output is
+# discarded with no debugger attached, and this PE has none) -- without
+# it input-probe.cmd section 20 can only report ABSENT and the
+# 0xc0000135's missing-DLL name stays unproven. Local builds need the
+# same file first:
+# cl.exe /nologo /O2 /W4 /EHsc tools/ldr-snaps/ldr-snaps.c ---
+$ldrSnapsExe = Join-Path $root 'tools\ldr-snaps\ldr-snaps.exe'
+if (-not (Test-Path $ldrSnapsExe)) { throw 'ldr-snaps.exe missing: compile tools/ldr-snaps/ldr-snaps.c first (CI does this in build.yml "Compile ldr-snaps"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/ldr-snaps/ldr-snaps.c)' }
+Copy-Item -LiteralPath $ldrSnapsExe -Destination $system32
+Log 'Loader snaps staged: System32\ldr-snaps.exe (repair-17 A, DbgPrint debugger capture)'
 Copy-Item -LiteralPath (Join-Path $config 'branding') -Destination (Join-Path $system32 'MICPE\Branding') -Recurse
 $prepText = Get-Content -LiteralPath (Join-Path $system32 'prep.cmd') -Raw
 if ($prepText -notmatch 'ctfmon\.exe') { throw 'prep.cmd assertion failed: ctfmon.exe launch line missing' }
@@ -693,6 +706,23 @@ try {
     $svchostKey.Dispose()
     Log "Svchost readback: LocalSystemNetworkRestricted = $($lsnr -join ',')"
     if (-not $lsnr -or $lsnr -notcontains 'TextInputManagementService') { throw 'Svchost readback failed: LocalSystemNetworkRestricted does not list TextInputManagementService' }
+    # content-gates-repair-17 A: loader-snaps IFEO readback. The
+    # Edit-MICPEHives.ps1 SOFTWARE edit writes IFEO GlobalFlag=2
+    # (FLG_SHOW_LDR_SNAPS) for WINWORD.EXE and EXCEL.EXE; the loader
+    # only emits its DbgPrint trace when that value is in the hive
+    # at process creation. A flag that never landed would make
+    # ldr-snaps.exe report zero debug strings with no other
+    # symptom, so this fails the build instead of shipping an
+    # image whose section 20 can only prove nothing. Both keys
+    # must exist with GlobalFlag exactly 2.
+    foreach ($ifeoExe in @('WINWORD.EXE', 'EXCEL.EXE')) {
+        $ifeoKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_VERIFY_SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\$ifeoExe")
+        if (-not $ifeoKey) { throw "Loader-snaps readback failed: SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\$ifeoExe missing" }
+        $ifeoFlag = $ifeoKey.GetValue('GlobalFlag')
+        $ifeoKey.Dispose()
+        Log "Loader-snaps readback: IFEO $ifeoExe GlobalFlag=$ifeoFlag (expected 2)"
+        if ("$ifeoFlag" -ne '2') { throw "Loader-snaps readback mismatch: IFEO $ifeoExe GlobalFlag=$ifeoFlag, expected 2 (FLG_SHOW_LDR_SNAPS)" }
+    }
     # TIP CLSID existence in install.wim SOFTWARE, LOG-ONLY (run 114
     # offline check: the CLSID was absent from the shipped SOFTWARE hive;
     # whether the factory install image has it decides if a copy is even
@@ -861,6 +891,12 @@ $required = @(
     # above); input-probe.cmd section 19 runs it for the first-8s
     # module-load replay.
     '\Windows\System32\ctfmon-watch.exe',
+    # content-gates-repair-17 A: loader-snaps capture exe (compiled
+    # in CI from tools/ldr-snaps/ldr-snaps.c, staged into System32
+    # above); input-probe.cmd section 20 runs it for the Word
+    # 0xc0000135 missing-DLL name, and qemu_verify.py runs it for
+    # Word + Excel in the Office stage.
+    '\Windows\System32\ldr-snaps.exe',
     # Audio stack (diag-audio-probe.md §1.8 R-A3): run 108 verified all
     # seven in the image; assert them so a regression fails the build.
     '\Windows\System32\SndVol.exe',
