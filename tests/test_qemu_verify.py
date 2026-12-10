@@ -5098,5 +5098,167 @@ class TestRepair17ValidatorBiosProbeTail(unittest.TestCase):
                       self.src)
 
 
+class TestRepair20ValidatorBiosProbeTailNoDesktop(unittest.TestCase):
+    """Content-gates-repair-20 (validator worker-D): the repair-17
+    BIOS tail capture never ran on run 141.
+
+    Root cause, pinned here: repair-17 put the bounded tail
+    capture (and the only probe-pages.txt write-out) AFTER the
+    desktop-candidate gate in run_attempt. Run 141 BIOS never
+    passed that gate -- the pager console covered the desktop for
+    the whole 12-min boot window (frames 060/078 show taskbar +
+    This PC + clock under the console), so desktop_candidate()
+    never fired twice in a row and the early return fired. The
+    tail never ran, and the boot loop's own recorded pages were
+    silently discarded with it: the BIOS artifact holds no
+    probe-pages.txt at all. (Run 136's 1-page file is not a
+    repair-17 failure: run 136 head b9defd3 predates the
+    repair-17 merge 2c07572, so it ran the old boot-loop-only
+    code. And the CI switch is not a second cause: the BIOS job
+    passes --firmware bios, capture_probe_pages=False, and the
+    artifact upload is qemu-verify/**, so a written file would
+    have been kept.)
+
+    The fix: the no-desktop-candidate early return runs the SAME
+    bounded tail (BIOS-only leg, pager actually seen, QEMU still
+    alive) and writes out boot-loop + tail pages there, so a BIOS
+    attempt that never reaches the desktop still produces
+    probe-pages.txt. No product file is touched.
+
+    Double-click, recorded here because it was investigated in
+    the same round: run 141 UEFI missed the forced double-click
+    three times (initial + retry + 30s re-shoot, all pure
+    desktop, icon selected, window never opened) while run 136
+    passed it on both legs. That is jitter, not a validator
+    regression and not a proven product regression: the
+    validator's click path is byte-identical between run 136
+    head b9defd3 and run 141 head a0873cb (no dblclick /
+    double / forced / retry / clean-reference change in the
+    diff), the builder-side product changes in between touch
+    only probe tooling (ldr-snaps / sndvol-watch staging, IFEO
+    flags for WINWORD.EXE + EXCEL.EXE only, input-probe §20/§21
+    -- none of it on the shell's desk() spawn path), and both
+    runs fetched the same MICPE-Shell v0.3.5 'latest' release
+    (2026-12-08T19:11:14Z). The same symptom flaked before
+    (run 125 UEFI, run 120 BIOS) on a shell whose double-click
+    is already recorded as抖动. The miss is genuine, not a
+    verdict artefact: a contaminated reference false-ACCEPTS,
+    it cannot false-reject three pure-desktop frames, and the
+    close-wait / clean-reference / fail-closed logic (run 118 /
+    run 132) is already covered by
+    TestRepair14Run132FalseAccept. So no double-click code is
+    changed this round; the tests below pin the click path
+    unchanged so a future round cannot silently "fix" jitter
+    by moving the retry or the re-shoot."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def _early_return_block(self):
+        """The no-desktop-candidate early return: from the
+        timeout error line to the desktop-reached code that
+        follows it (the Repair-10 single-write comment)."""
+        start = self.src.index(
+            'result["error"] = "desktop candidate not reached before attempt timeout"')
+        end = self.src.index("# Repair-10: single-write -- the desktop candidate frame",
+                             start)
+        return self.src[start:end]
+
+    def test_no_desktop_path_runs_bounded_tail_and_writes_pages(self):
+        """Regression test proper: the early return no longer
+        drops the capture. It runs the bounded tail (same budget
+        function, same probe-tail- frames, same dedup recorder,
+        PROBE-END break, ~3s cadence) and writes probe-pages.txt
+        out of the boot-loop + tail pages."""
+        block = self._early_return_block()
+        self.assertIn("tail_deadline = probe_tail_deadline(time.time(), attempt_deadline)",
+                      block)
+        self.assertIn("probe-tail-", block)
+        self.assertIn("record_probe_page(probe_pages, seen_probe_pages,",
+                      block)
+        self.assertIn('if "PROBE-END" in ttext:', block)
+        self.assertIn("time.sleep(2)", block)
+        self.assertIn('(outdir / "probe-pages.txt").write_text(', block)
+        self.assertIn('summary["probe_pages_captured"] = True', block)
+        self.assertIn('result["probe_pages"] = probe_pages', block)
+
+    def test_no_desktop_tail_is_guarded(self):
+        """The early-return tail only runs where it can help:
+        BIOS-only leg (not capture_probe_pages), the boot loop
+        actually saw the pager (probe_seen -- a boot stuck
+        before the shell has nothing to page through), and QEMU
+        still alive. The page write-out itself is unguarded by
+        those three: a UEFI early return still keeps whatever
+        the boot loop caught."""
+        block = self._early_return_block()
+        self.assertIn(
+            "if not capture_probe_pages and probe_seen and proc.poll() is None:",
+            block)
+        # The page write-out is a sibling of the tail guard, not
+        # nested inside it (same 12-space indent): a UEFI early
+        # return, or a BIOS one where the tail was skipped, still
+        # keeps whatever the boot loop caught.
+        self.assertRegex(
+            block,
+            r"(?m)^            if probe_pages and not "
+            r'summary\.get\("probe_pages_captured"\):')
+
+    def test_no_desktop_capture_precedes_desktop_gated_branch(self):
+        """Ordering: the early-return capture sits BEFORE the
+        desktop-gated `if not capture_probe_pages:` branch, so
+        probe capture no longer depends on the desktop
+        candidate firing at all."""
+        early_tail = self.src.index(
+            "probe tail capture (no desktop candidate): bounded to")
+        # Anchor the branch search AFTER the early-return tail
+        # itself: the bare string also occurs in comments -- in
+        # the probe_tail_deadline doc note near the top of the
+        # file, and in this fix's own comment inside the early
+        # return -- neither of which is the branch.
+        branch = self.src.index("if not capture_probe_pages:", early_tail)
+        self.assertLess(early_tail, branch)
+
+    def test_tail_deadline_after_twelve_minute_boot_loop(self):
+        """Budget arithmetic for this path: the boot loop already
+        spent its 12 min, so from now the tail is capped by the
+        20-min interaction reserve (40 - 12 - 20 = 8 min), not
+        the 12-min budget -- still inside the unchanged 40-min
+        attempt cap, and the attempt still ends by start+20min
+        on this already-failed path."""
+        now = 1000.0
+        attempt_deadline = now + 28 * 60
+        self.assertEqual(
+            qemu_verify.probe_tail_deadline(now, attempt_deadline),
+            now + 8 * 60)
+
+    def test_forced_double_click_path_unchanged(self):
+        """Pin the forced double-click wiring run 136 and run 141
+        share: one initial double-click at (0.042, 0.045), ONE
+        retry on a miss, and the UNCONDITIONAL decisive 30s
+        re-shoot -- the verdict still comes from
+        dblclick_confirmed(initial, reshoot, trusted)."""
+        forced = self.src[self.src.index(
+            "# Forced This PC double-click (content-gates-repair-3"):
+            self.src.index('result["thispc_dblclick"]')]
+        self.assertEqual(
+            forced.count("qmp.mouse_click(0.042, 0.045, double=True)"), 2)
+        self.assertIn("thispc-dblclick-forced-retry.png", forced)
+        self.assertIn("time.sleep(30)", forced)
+        self.assertIn("thispc-dblclick-forced-2.png", forced)
+        self.assertIn(
+            "dblclick_confirmed(dok, dok2, desktop_reference_trusted)",
+            forced)
+
+    def test_double_click_interval_unchanged(self):
+        """QMP double-click cadence: 0.15s press, 0.25s gap
+        between the two clicks -- unchanged since run 136, so
+        the run-141 miss is not a widened click interval."""
+        click = self.src[self.src.index("def mouse_click"):]
+        click = click[:click.index("def close")]
+        self.assertIn("time.sleep(0.15)", click)
+        self.assertIn("time.sleep(0.25)", click)
+
+
 if __name__ == "__main__":
     unittest.main()
