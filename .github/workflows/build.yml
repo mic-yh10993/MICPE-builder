@@ -292,6 +292,40 @@ jobs:
           if (-not (Test-Path $out)) { throw "sndvol watch exe missing after cl.exe exit 0: $out" }
           Write-Host "sndvol-watch.exe: $((Get-Item $out).Length) bytes"
 
+      - name: Compile dlg-watch (repair-23 A)
+        shell: pwsh
+        run: |
+          # content-gates-repair-23 A: blank-Office-dialog identity
+          # census. tools/dlg-watch/dlg-watch.c enumerates every
+          # top-level window while Word runs (EnumWindows +
+          # GetWindowTextW + GetClassNameW +
+          # GetWindowThreadProcessId), marks WINWORD.EXE-owned
+          # windows, lists the children of visible windows (the
+          # dialog's button label and any static text), and reports
+          # the focused control -- run 144 has Word/Excel at STATUS
+          # TIMEOUT with a blank modal dialog (no title, no visible
+          # text, one button) that OCR cannot name and the loader
+          # trace cannot see. x64 (it censuses the 32-bit Word's
+          # windows from outside; no injection). Same hard-fail
+          # rule as the COM probe step above: a compile failure here
+          # must fail this step, never silently skip --
+          # Build-MICPE.ps1 stages the exe into the image and throws
+          # if it is missing.
+          $src = 'tools\dlg-watch\dlg-watch.c'
+          $out = 'tools\dlg-watch\dlg-watch.exe'
+          if (-not (Test-Path $src)) { throw "dlg-watch source missing: $src" }
+          $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found: $vswhere" }
+          $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $install) { throw 'No Visual Studio install with C++ tools found (vswhere -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64)' }
+          $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvarsall.bat'
+          if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat not found: $vcvars" }
+          Write-Host "MSVC: $install"
+          cmd /c "`"$vcvars`" x64 && cl.exe /nologo /O2 /W4 /EHsc $src /link /OUT:$out"
+          if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE) -- dlg-watch did not compile, build stops here" }
+          if (-not (Test-Path $out)) { throw "dlg-watch exe missing after cl.exe exit 0: $out" }
+          Write-Host "dlg-watch.exe: $((Get-Item $out).Length) bytes"
+
       - name: Build MICPE
         shell: pwsh
         env:
