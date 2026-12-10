@@ -157,6 +157,28 @@
 # vc_redist.x86.exe download.
 /Windows/SysWOW64/vcruntime140.dll
 /Windows/SysWOW64/msvcp140.dll
+# content-gates-repair-21 (worker-a): SysWOW64\msvcp_win.dll.
+# Run 142 (head 93b1e24) proved wow64base.dll + wow64con.dll work:
+# Word's WOW64 init failure is gone (LOADED-COUNT 25, exit 0x1, no
+# fatal FAIL-LINE) and the loader now walks far enough to name the
+# next missing DLL itself: charmap.exe fails with the system dialog
+# "由于找不到 msvcp_win.dll，无法继续执行代码" (same dialog on 7
+# probe frames). No Office PE names msvcp_win.dll in its static
+# imports (objdump, run 142 diag) -- it enters transitively via
+# MSVCP140.dll (static or delay-load; the §20 full-log回打 below
+# will decide). Verified present in install.wim index 1 as the
+# 32-bit copy: PE32 (Intel 80386), 492208 bytes, SHA256
+# b8ec7760e9d1f7b9dc33744a3a61df3ef5ea0e9b105f10dea429ac1a12a97daf
+# (same file as CI, install.wim SHA256
+# 3d0723a105066b91c4a5a1c2efda979a220659794b888a47d64a5ce1a9304972).
+# NOTE: install.wim index 1 has NO SysWOW64\msvcp140.dll or
+# vcruntime140.dll at all (only the _clr0400 variants) -- those two
+# come from the vc_redist.x86.exe fallback in Build-MICPE.ps1, so
+# the transitive chain cannot be checked against an install.wim
+# copy of MSVCP140.dll. NOT one of the banned pair:
+# SysWOW64\gdiplus.dll / comdlg32.dll stay out (proven 0xC000021A
+# triggers, see the hard ban in Build-MICPE.ps1).
+/Windows/SysWOW64/msvcp_win.dll
 # API-set forwarders (tiny stubs resolving to ucrtbase/KernelBase).
 /Windows/SysWOW64/api-ms-win-*.dll
 /Windows/SysWOW64/ext-ms-win-*.dll
