@@ -226,6 +226,7 @@
  * (build.yml runs plain cl.exe with no extra libs). */
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "advapi32.lib") /* RegGetValueW (repair-21 C registry census) */
 
 /* Watched modules, in the order they are expected to appear:
  * loader-time statics first (KERNEL32 sanity control, then the
