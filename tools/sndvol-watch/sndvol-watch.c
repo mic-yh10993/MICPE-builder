@@ -203,6 +203,51 @@
  * of the exit; the two are separate symptoms until a run shows
  * otherwise. Recorded here as unlinked, not as a cause.
  *
+ * Repair-23 C (run 144, head 6857bbf): the mutex gate is DEAD.
+ * §21 ran on both firmwares and read MUTEX-BEFORE ABSENT err=2
+ * (and MUTEX-AFTER ABSENT) -- the named singleton mutex had no
+ * holder before launch -- yet sndvol still exited 0 in 422ms
+ * with the full static module list and MMDevAPI / AudioSes /
+ * SndVolSSO / WINMM / AudioEng / AVRT / propsys all NEVER.
+ * The repair-21 reading ("the mutex alone decides fresh branch
+ * vs singleton-exit-0") cannot survive that: the fresh branch
+ * was taken and still bailed, downstream of the mutex and
+ * before any CoCreateInstance or dynamic load. The §22 loader
+ * trace (same run, UEFI probe-page PNGs) says the loader did
+ * finish: STATUS OK, EXIT 0x00000000, DEBUGSTRINGS 3047,
+ * LOADED-COUNT 25, every FAIL-LINE a 0xc000008a manifest probe
+ * (INFO noise, no missing DLL named), gdiplus.dll redirected
+ * to WinSxS 1.1.22621.1778 with its init routine called -- so
+ * the exit is sndvol's own logic in the fresh-branch init, not
+ * a load failure. What sits in that init, per the repair-21
+ * disassembly, is the FindWindowW(Shell_TrayWnd) helper
+ * (0x14000eff4) and the IsThemeActive / DwmIsCompositionEnabled
+ * cluster (0x14000f3bd) -- and run 144 also corrected the tray
+ * record: Shell_TrayWnd is ABSENT on both firmwares while the
+ * taskbar stands visibly in the screenshots, so the repair-21
+ * source citation (MICPE-Shell registers a hidden Shell_TrayWnd)
+ * does not survive contact with the runtime. ABSENT means no
+ * window of that class is registered; it never meant "the bar
+ * is not up", and the EmitTray parenthetical that said so is
+ * fixed this round. The census therefore grows past the mutex
+ * this round, still read-only and still before the launch: a
+ * desktop-wide census of top-level window classes (it names
+ * the class MICPE-Shell's taskbar actually registers, instead
+ * of guessing Shell_TrayWnd), GetShellWindow, and the AudioSrv
+ * service state (sndvol delay-imports OpenSCManagerW /
+ * OpenServiceW / StartServiceW -- verified again offline this
+ * round, see below -- but no SCM call happened before the
+ * exit, so the service state is context for the next round,
+ * not a claimed gate). GetShellWindow is NOT in sndvol's IAT
+ * (verified offline); it is context, not a candidate gate.
+ * Delay imports re-verified offline this round (objdump -p +
+ * hand-parsed delay directory on the round-4 offline
+ * SndVol.exe): api-ms-win-service-management-l1-1-0
+ * (OpenSCManagerW, OpenServiceW, StartServiceW,
+ * CloseServiceHandle), l2-1-0 (ChangeServiceConfigW), WINMM
+ * (PlaySoundW, waveOutGetNumDevs), api-ms-win-mm-misc-l1-1-0
+ * (mmioOpenW et al), ext-ms-win-uxtheme-themes-l1-1-0/-l1-1-1.
+ *
  * NOTE (repair-13 C2051 lesson, repeated): this file has NEVER been
  * compiled. gcc -fsyntax-only on Linux cannot even parse windows.h,
  * so it is reference-only noise; MSVC in CI is the first real
@@ -215,6 +260,11 @@
 #include <stdarg.h>
 #include <string.h>
 #include <dwmapi.h>
+#include <winsvc.h> /* repair-23 C: SERVICE_STATUS / SC_HANDLE for
+                      * the AudioSrv census (OpenSCManagerW /
+                      * OpenServiceW / QueryServiceStatus /
+                      * CloseServiceHandle -- advapi32.lib, the
+                      * pragma below, same lib as RegGetValueW). */
 
 /* user32.lib: EnumWindows / GetWindowThreadProcessId /
  * GetClassNameA / IsWindowVisible (repair-20 C window scan).
@@ -226,7 +276,7 @@
  * (build.yml runs plain cl.exe with no extra libs). */
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "dwmapi.lib")
-#pragma comment(lib, "advapi32.lib") /* RegGetValueW (repair-21 C registry census) */
+#pragma comment(lib, "advapi32.lib") /* RegGetValueW (repair-21 C registry census); OpenSCManagerW / OpenServiceW / QueryServiceStatus / CloseServiceHandle (repair-23 C AudioSrv census) -- same lib, no build.yml change */
 
 /* Watched modules, in the order they are expected to appear:
  * loader-time statics first (KERNEL32 sanity control, then the
@@ -330,7 +380,15 @@ static void EmitTray(void)
 {
     HWND hwnd = FindWindowW(L"Shell_TrayWnd", NULL);
     if (hwnd == NULL) {
-        Emit("SNDVOLWATCH-TRAY Shell_TrayWnd ABSENT -- FindWindowW returned NULL (MICPE-Shell v0.3.5 registers one, so ABSENT means the bar is not up)");
+        /* Repair-23 C: the old parenthetical ("MICPE-Shell v0.3.5
+         * registers one, so ABSENT means the bar is not up") was
+         * wrong -- run 144 shows Shell_TrayWnd ABSENT on both
+         * firmwares while the taskbar stands visibly in the
+         * screenshots. ABSENT means only that no window of that
+         * class is registered; it says nothing about whether the
+         * bar is up. The desktop census below names the class
+         * the taskbar actually registers. */
+        Emit("SNDVOLWATCH-TRAY Shell_TrayWnd ABSENT -- FindWindowW returned NULL (no window of that class is registered; MICPE-Shell's taskbar does not expose Shell_TrayWnd, so ABSENT says nothing about whether the bar is up)");
     } else {
         DWORD pid = 0;
         GetWindowThreadProcessId(hwnd, &pid);
@@ -341,6 +399,139 @@ static void EmitTray(void)
              IsWindowVisible(hwnd) ? "VISIBLE" : "HIDDEN",
              g_trayNotifyChildren);
     }
+}
+
+/* Repair-23 C: the shell window, as GetShellWindow reports it.
+ * Context, not a candidate gate: GetShellWindow is NOT in
+ * sndvol's IAT (verified offline against the round-4 binary),
+ * so sndvol cannot be waiting on it -- but a NULL here next to
+ * a visible taskbar proves the shell exposes no shell window
+ * at all, which is the same shape as the Shell_TrayWnd
+ * finding and bounds the "tray host" hypothesis. user32.lib
+ * (pragma above), no new library. */
+static void EmitShellWindow(void)
+{
+    HWND hwnd = GetShellWindow();
+    if (hwnd == NULL) {
+        Emit("SNDVOLWATCH-SHELLWINDOW NONE -- GetShellWindow returned NULL, no shell window is registered");
+    } else {
+        char cls[64];
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (GetClassNameA(hwnd, cls, (int)sizeof(cls)) == 0) {
+            snprintf(cls, sizeof(cls), "(unnamed)");
+        }
+        Emit("SNDVOLWATCH-SHELLWINDOW PRESENT hwnd=0x%p pid=%lu CLASS=%s",
+             (void *)hwnd, (unsigned long)pid, cls);
+    }
+}
+
+/* Repair-23 C: desktop-wide top-level window census. The
+ * repair-21 question was "what window class does MICPE-Shell's
+ * taskbar actually register" -- FindWindowW(Shell_TrayWnd)
+ * answers NULL, so stop guessing class names and list what is
+ * really there: one SNDVOLWATCH-DESKTOP line per distinct
+ * top-level class (first sighting's hwnd/pid/visibility),
+ * capped at 16 classes, plus a COUNT line with the total.
+ * Read-only EnumWindows (user32.lib, pragma above); runs
+ * before the launch, inside EmitCensus. The cap keeps the
+ * verdict file typable: a desktop with more classes still
+ * reports its total, and the taskbar class is among the first
+ * entries (the shell's windows exist before the watch runs). */
+#define kMaxDeskClasses 16
+static char g_deskClasses[kMaxDeskClasses][64];
+static int g_deskShown = 0;
+static int g_deskTotal = 0;
+
+static BOOL CALLBACK EnumDeskProc(HWND hwnd, LPARAM lParam)
+{
+    char cls[64];
+    int vis;
+    int i;
+    DWORD pid = 0;
+    (void)lParam;
+    ++g_deskTotal;
+    if (GetClassNameA(hwnd, cls, (int)sizeof(cls)) == 0) {
+        snprintf(cls, sizeof(cls), "(unnamed)");
+    }
+    GetWindowThreadProcessId(hwnd, &pid);
+    vis = IsWindowVisible(hwnd) ? 1 : 0;
+    for (i = 0; i < g_deskShown; ++i) {
+        if (strcmp(g_deskClasses[i], cls) == 0) {
+            return TRUE;
+        }
+    }
+    if (g_deskShown < kMaxDeskClasses) {
+        strncpy(g_deskClasses[g_deskShown], cls,
+                sizeof(g_deskClasses[0]) - 1);
+        g_deskClasses[g_deskShown][sizeof(g_deskClasses[0]) - 1] = '\0';
+        ++g_deskShown;
+        Emit("SNDVOLWATCH-DESKTOP %s hwnd=0x%p pid=%lu %s",
+             cls, (void *)hwnd, (unsigned long)pid,
+             vis ? "VISIBLE" : "HIDDEN");
+    }
+    return TRUE;
+}
+
+static void EmitDesktopCensus(void)
+{
+    g_deskShown = 0;
+    g_deskTotal = 0;
+    EnumWindows(EnumDeskProc, 0);
+    Emit("SNDVOLWATCH-DESKTOP-COUNT total=%d shown=%d -- top-level windows on the desktop before launch, one line per distinct class",
+         g_deskTotal, g_deskShown);
+}
+
+/* Repair-23 C: AudioSrv (Windows Audio) service state, read
+ * only. sndvol delay-imports the service-management calls
+ * (OpenSCManagerW / OpenServiceW / StartServiceW -- verified
+ * offline this round), but no SCM call happened before the
+ * run-144 exit (no service-management DLL in FINAL-MODULES),
+ * so this state is context for the next round, not a claimed
+ * gate: it only matters if a later SCM call would try to start
+ * a stopped AudioSrv. Lowest access rights (SC_MANAGER_CONNECT
+ * + SERVICE_QUERY_STATUS) so the census cannot fail for
+ * privilege; every handle is closed on every path. advapi32.lib
+ * (pragma above), winsvc.h for SC_HANDLE / SERVICE_STATUS. */
+static const char *AudioSrvStateName(DWORD state)
+{
+    if (state == SERVICE_STOPPED) return "STOPPED";
+    if (state == SERVICE_START_PENDING) return "START_PENDING";
+    if (state == SERVICE_STOP_PENDING) return "STOP_PENDING";
+    if (state == SERVICE_RUNNING) return "RUNNING";
+    if (state == SERVICE_CONTINUE_PENDING) return "CONTINUE_PENDING";
+    if (state == SERVICE_PAUSE_PENDING) return "PAUSE_PENDING";
+    if (state == SERVICE_PAUSED) return "PAUSED";
+    return "UNKNOWN-STATE";
+}
+
+static void EmitAudioSrv(void)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    SC_HANDLE svc = NULL;
+    SERVICE_STATUS st;
+    if (scm == NULL) {
+        Emit("SNDVOLWATCH-AUDIOSRV SCM-ERR err=%lu -- OpenSCManagerW failed",
+             (unsigned long)GetLastError());
+        return;
+    }
+    svc = OpenServiceW(scm, L"Audiosrv", SERVICE_QUERY_STATUS);
+    if (svc == NULL) {
+        Emit("SNDVOLWATCH-AUDIOSRV OPEN-ERR err=%lu -- OpenServiceW(Audiosrv) failed",
+             (unsigned long)GetLastError());
+        CloseServiceHandle(scm);
+        return;
+    }
+    memset(&st, 0, sizeof(st));
+    if (!QueryServiceStatus(svc, &st)) {
+        Emit("SNDVOLWATCH-AUDIOSRV QUERY-ERR err=%lu -- QueryServiceStatus failed",
+             (unsigned long)GetLastError());
+    } else {
+        Emit("SNDVOLWATCH-AUDIOSRV %s -- Windows Audio service state before launch",
+             AudioSrvStateName(st.dwCurrentState));
+    }
+    CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
 }
 
 static void EmitForeground(void)
@@ -426,15 +617,21 @@ static void EmitReg(void)
 
 /* Repair-21 C: the census in one call, before the already-alive
  * guard -- even a SKIPPED replay records the mutex/tray state
- * it skipped over. */
+ * it skipped over. Repair-23 C: the mutex is dead as an
+ * explanation (run 144), so the census now also covers what
+ * the fresh branch actually touches -- the desktop window
+ * classes, the shell window, and the AudioSrv state. */
 static void EmitCensus(void)
 {
     EmitMutexCheck("BEFORE");
     EmitSingletonWindow();
     EmitTray();
+    EmitShellWindow();
+    EmitDesktopCensus();
     EmitForeground();
     EmitDwm();
     EmitReg();
+    EmitAudioSrv();
 }
 
 /* audiodg census via a Toolhelp process snapshot. Returns 1 if an
