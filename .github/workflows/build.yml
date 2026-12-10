@@ -259,6 +259,38 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE) -- ldr-snaps did not compile, build stops here" }
           if (-not (Test-Path $out)) { throw "ldr-snaps exe missing after cl.exe exit 0: $out" }
           Write-Host "ldr-snaps.exe: $((Get-Item $out).Length) bytes"
+      - name: Compile sndvol watch (repair-17 C)
+        shell: pwsh
+        run: |
+          # content-gates-repair-17 C: native sndvol early-death watch.
+          # tools/sndvol-watch/sndvol-watch.c re-launches SndVol.exe
+          # suspended and polls its module list every 50ms -- run 136
+          # proved the §18 native audio-client path fully green
+          # (every AUD-CLIENT step S_OK, audiodg present pid=1284
+          # after Start), so the remaining audio failure is sndvol
+          # itself, and no exit code was ever recorded for it (cmd
+          # does not wait for a GUI program). The watch reports
+          # lifetime + exit code (0xC0000135 loader death vs clean
+          # exit 0 vs STILL-ALIVE) + first-seen modules + an audiodg
+          # census, to input-probe.cmd section 21. Same hard-fail
+          # rule as the COM probe step above: a compile failure here
+          # must fail this step, never silently skip --
+          # Build-MICPE.ps1 stages the exe into the image and throws
+          # if it is missing.
+          $src = 'tools\sndvol-watch\sndvol-watch.c'
+          $out = 'tools\sndvol-watch\sndvol-watch.exe'
+          if (-not (Test-Path $src)) { throw "sndvol watch source missing: $src" }
+          $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found: $vswhere" }
+          $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $install) { throw 'No Visual Studio install with C++ tools found (vswhere -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64)' }
+          $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvarsall.bat'
+          if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat not found: $vcvars" }
+          Write-Host "MSVC: $install"
+          cmd /c "`"$vcvars`" x64 && cl.exe /nologo /O2 /W4 /EHsc $src /link /OUT:$out"
+          if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE) -- sndvol watch did not compile, build stops here" }
+          if (-not (Test-Path $out)) { throw "sndvol watch exe missing after cl.exe exit 0: $out" }
+          Write-Host "sndvol-watch.exe: $((Get-Item $out).Length) bytes"
 
       - name: Build MICPE
         shell: pwsh

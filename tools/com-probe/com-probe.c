@@ -58,13 +58,46 @@
  * "LanguageBar construction needs live DWM composition" hypothesis
  * alive; composition ON + E_FAIL kills it.
  *
+ * Repair-17 C extends the DWM arm with the mechanism, not just the
+ * correlation. Offline import-table check (2026-12-10, objdump -p on
+ * the round-4 offline msutb.dll): msutb.dll delay-loads exactly ONE
+ * dwmapi function, DwmEnableBlurBehindWindow, plus MSCTF.dll
+ * (TF_CreateLangBarMgr et al) and WINSTA.dll. If the LanguageBar
+ * class (the glass bar, CLSID {540D8A8B...}) calls that blur function
+ * during construction and treats its failure as fatal, then
+ * composition OFF is sufficient to explain E_FAIL while the
+ * ClassicLangBar (no blur) stays S_OK. The probe now measures the
+ * call directly: it creates one hidden top-level window and calls
+ * DwmEnableBlurBehindWindow on it (COM-PROBE-DWM-BLUR line, raw
+ * HRESULT -- DWM_E_COMPOSITIONDISABLED is 0x80263001 when composition
+ * is the missing prerequisite), plus a Toolhelp census of dwm.exe
+ * itself (COM-PROBE-DWM-PROCESS line: composition OFF because dwm.exe
+ * is not even running is structural, composition OFF with dwm.exe
+ * resident is a state). Blur S_OK + LanguageBar E_FAIL kills the
+ * blur hypothesis; blur 0x80263001 + E_FAIL keeps it alive with a
+ * mechanism. No window is ever shown (WS_POPUP, never shown).
+ *
+ * Repair-17 C correction to the repair-14 D reading (run 136, CI
+ * 48423309987): the audio-client phase below is fully green in run
+ * 136 -- every AUD-CLIENT step S_OK, AUDIODG-AFTER-START present
+ * pid=1284, AUDIODG-AFTER-STOP still present pid=1284, twice over
+ * (stdout + file type-back). "audiodg never spawns" is therefore
+ * REFUTED for a real WASAPI client; the remaining audio failure is
+ * sndvol.exe itself, which the new tools/sndvol-watch/sndvol-watch.c
+ * (§20) instruments with lifetime + exit code + module first-seen.
+ * This file's audio phase is unchanged by repair-17 C.
+ *
  * Run: no arguments. Prints two lines per CLSID to stdout AND
 
  * Repair-14 D adds a second phase AFTER the five CLSID probes (but
  * BEFORE the out-of-proc TIP entry, so a TIP stall can never delay
  * it): the audio-client path. Run 132 proved the enumerator activates
- * (S_OK) while sndvol still exits at once and audiodg never spawns,
- * so the breakpoint moved downstream of activation. This phase walks
+ * (S_OK) while sndvol still exits at once, so the breakpoint moved
+ * downstream of activation; run 136 then completed the phase's own
+ * verdict -- every step S_OK and audiodg present after Start (see
+ * the repair-17 C correction above), so this phase now stands as the
+ * proof that the audio engine works and the breakpoint is sndvol's
+ * own startup, not the engine. This phase walks
  * the real stream path natively -- CoCreateInstance MMDeviceEnumerator
  * (CLSCTX_ALL, IID_IMMDeviceEnumerator) -> GetDefaultAudioEndpoint
  * (eRender, eConsole) -> IMMDevice::Activate(IID_IAudioClient) ->
@@ -199,6 +232,7 @@ static const char *HrName(HRESULT hr)
                                          return "ERROR_BAD_EXE_FORMAT";
     if (hr == HRESULT_FROM_WIN32(ERROR_DLL_INIT_FAILED))
                                          return "ERROR_DLL_INIT_FAILED";
+    if (hr == (HRESULT)0x80263001)       return "DWM_E_COMPOSITIONDISABLED";
     /* AUDCLNT_E_* (audioclient.h: MAKE_HRESULT(SEVERITY_ERROR,
      * FACILITY_AUDCLNT = 0x889, N), i.e. 0x88890000 | N). Each value
      * below was verified 2026-12-09 against one constant page of the
@@ -337,10 +371,12 @@ struct IAudioClientVtbl {
     HRESULT (STDMETHODCALLTYPE *GetService)(IAudioClient *This, REFIID riid, void **ppv);
 };
 
-/* audiodg census via a Toolhelp process snapshot. Returns 1 if an
- * audiodg.exe process is resident (its PID in *pidOut when given),
- * 0 if not, -1 if the snapshot itself failed. */
-static int AudiodgPresent(DWORD *pidOut)
+/* Process census via a Toolhelp process snapshot. Returns 1 if a
+ * process named exeName is resident (its PID in *pidOut when given),
+ * 0 if not, -1 if the snapshot itself failed. Repair-14 D introduced
+ * it as AudiodgPresent; repair-17 C generalized it so the DWM arm
+ * can census dwm.exe with the same call. */
+static int ProcessPresent(const char *exeName, DWORD *pidOut)
 {
     HANDLE h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32 pe;
@@ -351,7 +387,7 @@ static int AudiodgPresent(DWORD *pidOut)
     pe.dwSize = sizeof(pe);
     if (Process32First(h, &pe)) {
         do {
-            if (lstrcmpiA(pe.szExeFile, "audiodg.exe") == 0) {
+            if (lstrcmpiA(pe.szExeFile, exeName) == 0) {
                 found = 1;
                 if (pidOut != NULL) {
                     *pidOut = pe.th32ProcessID;
@@ -383,7 +419,7 @@ static void EmitAudio(FILE *f, const char *step, HRESULT hr)
 static void EmitAudiodg(FILE *f, const char *when)
 {
     DWORD pid = 0;
-    int present = AudiodgPresent(&pid);
+    int present = ProcessPresent("audiodg.exe", &pid);
     if (present > 0) {
         printf("AUDIODG-%s present pid=%lu\n", when, (unsigned long)pid);
         if (f != NULL) {
@@ -493,7 +529,7 @@ static void RunAudioClientProbe(FILE *f)
     /* Give AudioSrv time to spawn audiodg, then census. Two seconds
      * is generous: on a healthy system the spawn is immediate. */
     Sleep(2000);
-    audiodgAfterStart = AudiodgPresent(&pidAfterStart);
+    audiodgAfterStart = ProcessPresent("audiodg.exe", &pidAfterStart);
     EmitAudiodg(f, "AFTER-START");
 
     hr = client->lpVtbl->Stop(client);
@@ -526,6 +562,122 @@ done:
     }
     printf("[END audio-client]\n");
     if (f != NULL) { fprintf(f, "[END audio-client]\n"); }
+}
+
+/* ---- Repair-17 C: DWM blur mechanism probe ----
+ * DWM_BLURBEHIND, hand-written (dwmapi.h is NOT included -- the
+ * include list stays windows.h + objbase.h + initguid.h +
+ * tlhelp32.h + stdio.h, same rule as the audio GUIDs/vtables):
+ * dwFlags, fEnable, hRgnBlur, fTransitionOnMaximized.
+ * DWM_BB_ENABLE = 0x00000001. The window is a hidden top-level
+ * WS_POPUP with no visible style: DwmEnableBlurBehindWindow requires
+ * a top-level window, and nothing is ever shown. */
+typedef struct {
+    DWORD dwFlags;
+    BOOL fEnable;
+    HRGN hRgnBlur;
+    BOOL fTransitionOnMaximized;
+} ProbeBlurBehind;
+
+static LRESULT CALLBACK BlurWndProc(HWND hwnd, UINT msg,
+                                    WPARAM wp, LPARAM lp)
+{
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+
+/* One DWM-PROCESS line + one DWM-BLUR line, identical on stdout and
+ * in the file. Called from the DWM arm in main() while dwmapi.dll
+ * is still loaded (hDwm); a NULL hDwm means the caller already
+ * reported the load failure and skips this. */
+static void ReportDwmExtras(FILE *f, HMODULE hDwm)
+{
+    typedef HRESULT (WINAPI *PFN_DwmEnableBlurBehindWindow)(
+        HWND hwnd, const ProbeBlurBehind *pBlurBehind);
+    DWORD dwmPid = 0;
+    int dwmPresent = ProcessPresent("dwm.exe", &dwmPid);
+    PFN_DwmEnableBlurBehindWindow pfnBlur;
+    WNDCLASSA wc;
+    ATOM cls = 0;
+    HWND hwnd = NULL;
+
+    if (dwmPresent > 0) {
+        printf("COM-PROBE-DWM-PROCESS present pid=%lu\n",
+               (unsigned long)dwmPid);
+        if (f != NULL) {
+            fprintf(f, "COM-PROBE-DWM-PROCESS present pid=%lu\n",
+                    (unsigned long)dwmPid);
+        }
+    } else if (dwmPresent == 0) {
+        printf("COM-PROBE-DWM-PROCESS absent\n");
+        if (f != NULL) {
+            fprintf(f, "COM-PROBE-DWM-PROCESS absent\n");
+        }
+    } else {
+        printf("COM-PROBE-DWM-PROCESS snapshot-failed\n");
+        if (f != NULL) {
+            fprintf(f, "COM-PROBE-DWM-PROCESS snapshot-failed\n");
+        }
+    }
+
+    pfnBlur = (PFN_DwmEnableBlurBehindWindow)
+        GetProcAddress(hDwm, "DwmEnableBlurBehindWindow");
+    if (pfnBlur == NULL) {
+        DWORD gle = GetLastError();
+        printf("COM-PROBE-DWM-BLUR ERR proc-missing gle=0x%08X (%u)\n",
+               (unsigned int)gle, (unsigned int)gle);
+        if (f != NULL) {
+            fprintf(f, "COM-PROBE-DWM-BLUR ERR proc-missing gle=0x%08X (%u)\n",
+                    (unsigned int)gle, (unsigned int)gle);
+        }
+        return;
+    }
+    memset(&wc, 0, sizeof(wc));
+    wc.lpfnWndProc = BlurWndProc;
+    wc.hInstance = GetModuleHandleA(NULL);
+    wc.lpszClassName = "ComProbeBlur";
+    cls = RegisterClassA(&wc);
+    if (cls == 0) {
+        DWORD gle = GetLastError();
+        printf("COM-PROBE-DWM-BLUR ERR class-register gle=0x%08X (%u)\n",
+               (unsigned int)gle, (unsigned int)gle);
+        if (f != NULL) {
+            fprintf(f, "COM-PROBE-DWM-BLUR ERR class-register gle=0x%08X (%u)\n",
+                    (unsigned int)gle, (unsigned int)gle);
+        }
+        return;
+    }
+    hwnd = CreateWindowExA(0, "ComProbeBlur", "", WS_POPUP,
+                           0, 0, 1, 1, NULL, NULL, NULL, NULL);
+    if (hwnd == NULL) {
+        DWORD gle = GetLastError();
+        printf("COM-PROBE-DWM-BLUR ERR window-create gle=0x%08X (%u)\n",
+               (unsigned int)gle, (unsigned int)gle);
+        if (f != NULL) {
+            fprintf(f, "COM-PROBE-DWM-BLUR ERR window-create gle=0x%08X (%u)\n",
+                    (unsigned int)gle, (unsigned int)gle);
+        }
+        UnregisterClassA("ComProbeBlur", GetModuleHandleA(NULL));
+        return;
+    }
+    {
+        ProbeBlurBehind bb;
+        HRESULT hrBlur;
+        bb.dwFlags = 0x00000001; /* DWM_BB_ENABLE */
+        bb.fEnable = TRUE;
+        bb.hRgnBlur = NULL;
+        bb.fTransitionOnMaximized = FALSE;
+        hrBlur = pfnBlur(hwnd, &bb);
+        printf("COM-PROBE-DWM-BLUR %s hr=0x%08X (%d) %s\n",
+               SUCCEEDED(hrBlur) ? "OK" : "ERR",
+               (unsigned int)hrBlur, (int)hrBlur, HrName(hrBlur));
+        if (f != NULL) {
+            fprintf(f, "COM-PROBE-DWM-BLUR %s hr=0x%08X (%d) %s\n",
+                    SUCCEEDED(hrBlur) ? "OK" : "ERR",
+                    (unsigned int)hrBlur, (int)hrBlur, HrName(hrBlur));
+        }
+    }
+    DestroyWindow(hwnd);
+    UnregisterClassA("ComProbeBlur", GetModuleHandleA(NULL));
 }
 
 int main(void)
@@ -598,6 +750,12 @@ int main(void)
                                 (unsigned int)gle, (unsigned int)gle);
                     }
                 }
+                /* Repair-17 C: dwm.exe census + blur mechanism probe
+                 * (see header) -- same loaded dwmapi.dll, freed below.
+                 * Runs even when DwmIsCompositionEnabled itself was
+                 * missing: the census and the blur call are independent
+                 * evidence. */
+                ReportDwmExtras(f, hDwm);
                 FreeLibrary(hDwm);
             } else {
                 DWORD gle = GetLastError();
