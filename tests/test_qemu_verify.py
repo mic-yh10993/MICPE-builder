@@ -5973,9 +5973,11 @@ class TestRepair21CAudioSndvolWatchCensus(unittest.TestCase):
         # -- the repair-13 D probe-pages.txt rejection is honored
         # in code, not just in the docstring (the docstring is
         # stripped before the check because it names the
-        # rejected source to explain why it is not used).
+        # rejected source to explain why it is not used). The
+        # slice ends at the next function after it
+        # (parse_dlg_watch_text, repair-23 A), not at find_ovmf.
         body = self.src[self.src.index("def sndvol_watch_verdicts("):]
-        body = body[:body.index("def find_ovmf():")]
+        body = body[:body.index("def parse_dlg_watch_text(")]
         doc = body.index('"""')
         body = body[:doc] + body[body.index('"""', doc + 3) + 3:]
         self.assertIn('path = frames_dir / "sndvol-watch.png"', body)
@@ -6004,6 +6006,303 @@ class TestRepair21CAudioSndvolWatchCensus(unittest.TestCase):
         self.assertEqual(
             src.count('result["audio_sndvol_ldrsnaps"] = sndvol_snaps_verdicts(attempt_dir)'),
             2, "old sndvol snaps wiring untouched")
+
+
+class TestRepair23AWordDlgWatch(unittest.TestCase):
+    """Content-gates-repair-23 (worker-A): blank-Office-dialog
+    identity census.
+
+    Run 144 (head 6857bbf) changed Word's death shape again: after
+    msvcp_win.dll landed, Word/Excel run 30s to STATUS TIMEOUT,
+    EXIT UNKNOWN, LOADED-COUNT 36/31, no FAIL-LINE, and while they
+    run a blank modal dialog sits centre-screen (white, no title,
+    no visible text, one button -- office-settled.png keeps it,
+    office-closed.png proves Enter dismisses it, no Word window
+    ever appears). Nothing on the record says WHAT that dialog is,
+    and neither OCR (no text to OCR) nor the loader trace (a
+    window is not a load) can answer it. This lane adds the
+    instrument (tools/dlg-watch/dlg-watch.c: EnumWindows +
+    GetWindowTextW + GetClassNameW + GetWindowThreadProcessId,
+    WINWORD-owned marks, children, focus), a §23 probe section
+    that launches Word plain and censuses the dialog while it is
+    up, and the verifier-side dlg-watch.png frame + word_dlg_watch_*
+    diagnostic keys. Diagnostic evidence only: no gate reads it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.yml = (REPO / ".github" / "workflows"
+                   / "build.yml").read_text()
+        cls.w = (REPO / "tools" / "dlg-watch"
+                 / "dlg-watch.c").read_text()
+
+    def test_parse_dlg_watch_text_full_verdict(self):
+        """A complete OCRed verdict file parses to the winword pids,
+        the foreground window, both top-level windows, the dialog's
+        children (a Button with no label, a Static with no text),
+        the focused control, and the candidate line."""
+        text = (
+            "[BEGIN dlg-watch]\n"
+            "DLGWATCH-WINWORD pid=1234\n"
+            "DLGWATCH-FOREGROUND hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 WORD-OWNED\n"
+            "DLGWATCH-WINDOW hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 WORD-OWNED VISIBLE ENABLED rect=465,250,655,430 size=190x180 owner=0x0000000000000000 OWNER-NONE exstyle=0x00000001 DLGMODALFRAME=1\n"
+            "DLGWATCH-CHILD parent=0x0000000000001234 class=Button text=(empty) rect=520,380,620,410\n"
+            "DLGWATCH-CHILD parent=0x0000000000001234 class=Static text=(empty) rect=480,280,640,300\n"
+            "DLGWATCH-WINDOW hwnd=0x0000000000009999 class=OpusApp title=DOCUMENT1 - WORD pid=1234 WORD-OWNED HIDDEN DISABLED rect=(?) owner=0x0000000000000000 OWNER-NONE exstyle=0x00000000 DLGMODALFRAME=0\n"
+            "DLGWATCH-FOCUS window=0x0000000000001234 focus=0x0000000000005678 focus-class=Button focus-text=(empty) active=0x0000000000001234\n"
+            "DLGWATCH-COUNT top-level=5 printed=5 word-owned=2 visible-word-owned=1\n"
+            "DLGWATCH-CANDIDATE hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 rect=465,250,655,430 size=190x180 children=2 buttons=1 first-button-text=(empty)\n"
+            "[END dlg-watch]\n")
+        v = qemu_verify.parse_dlg_watch_text(text)
+        self.assertTrue(v["present"])
+        self.assertEqual(v["winword_pids"], [1234])
+        self.assertIs(v["winword_none"], False)
+        self.assertEqual(v["foreground"], "#32770")
+        self.assertEqual(v["foreground_title"], "(EMPTY)")
+        self.assertIs(v["foreground_word_owned"], True)
+        self.assertEqual(len(v["windows"]), 2)
+        self.assertEqual(v["windows"][0]["class"], "#32770")
+        self.assertEqual(v["windows"][0]["title"], "(EMPTY)")
+        self.assertEqual(v["windows"][0]["pid"], 1234)
+        self.assertIs(v["windows"][0]["word_owned"], True)
+        self.assertIs(v["windows"][0]["visible"], True)
+        self.assertEqual(v["windows"][0]["rect"], "465,250,655,430")
+        self.assertIs(v["windows"][0]["dlgmodalframe"], True)
+        self.assertEqual(v["windows"][1]["class"], "OPUSAPP")
+        self.assertEqual(v["windows"][1]["title"], "DOCUMENT1 - WORD")
+        self.assertIs(v["windows"][1]["visible"], False)
+        self.assertIsNone(v["windows"][1]["rect"])
+        self.assertEqual(len(v["children"]), 2)
+        self.assertEqual(v["children"][0]["class"], "BUTTON")
+        self.assertEqual(v["children"][0]["text"], "(EMPTY)")
+        self.assertEqual(v["children"][0]["rect"], "520,380,620,410")
+        self.assertEqual(len(v["focus"]), 1)
+        self.assertEqual(v["focus"][0]["focus_class"], "BUTTON")
+        self.assertEqual(v["focus"][0]["focus_text"], "(EMPTY)")
+        self.assertEqual(v["candidate_class"], "#32770")
+        self.assertEqual(v["candidate_title"], "(EMPTY)")
+        self.assertEqual(v["candidate_pid"], 1234)
+        self.assertEqual(v["candidate_hwnd"], "0X0000000000001234")
+        self.assertEqual(v["candidate_rect"], "465,250,655,430")
+        self.assertEqual(v["candidate_buttons"], 1)
+        self.assertEqual(v["candidate_first_button_text"], "(EMPTY)")
+        self.assertEqual(v["top_level_count"], 5)
+        self.assertEqual(v["word_owned_count"], 2)
+        self.assertEqual(v["visible_word_owned_count"], 1)
+
+    def test_parse_dlg_watch_text_no_candidate(self):
+        """Winword alive, a visible owned window with a title, no
+        empty-title Button window: candidate stays None and the
+        NONE line records why -- never a guessed identity."""
+        text = (
+            "DLGWATCH-WINWORD pid=1234\n"
+            "DLGWATCH-WINDOW hwnd=0x0000000000009999 class=OpusApp title=DOCUMENT1 - WORD pid=1234 WORD-OWNED VISIBLE ENABLED rect=100,100,900,700 size=800x600 owner=0x0000000000000000 OWNER-NONE exstyle=0x00000000 DLGMODALFRAME=0\n"
+            "DLGWATCH-COUNT top-level=3 printed=3 word-owned=1 visible-word-owned=1\n"
+            "DLGWATCH-CANDIDATE NONE -- visible WINWORD-owned windows exist but none has an empty title and a Button child\n")
+        v = qemu_verify.parse_dlg_watch_text(text)
+        self.assertTrue(v["present"])
+        self.assertEqual(v["winword_pids"], [1234])
+        self.assertIsNone(v["candidate"])
+        self.assertIsNone(v["candidate_class"])
+        self.assertIs(v["candidate_none"], True)
+        self.assertEqual(v["visible_word_owned_count"], 1)
+
+    def test_parse_dlg_watch_text_empty_and_no_winword(self):
+        """Empty text parses to present False; a census with no
+        winword at all records winword_none, never a pid."""
+        v = qemu_verify.parse_dlg_watch_text("")
+        self.assertFalse(v["present"])
+        self.assertEqual(v["winword_pids"], [])
+        self.assertIsNone(v["candidate"])
+        v = qemu_verify.parse_dlg_watch_text(
+            "DLGWATCH-WINWORD NONE -- no WINWORD.EXE process listed\n")
+        self.assertTrue(v["present"])
+        self.assertIs(v["winword_none"], True)
+        self.assertEqual(v["winword_pids"], [])
+
+    def test_dlg_watch_verdicts_missing_frames(self):
+        """No frame at all reads as source 'missing', never raises,
+        never a Word pass or fail."""
+        with tempfile.TemporaryDirectory() as d:
+            v = qemu_verify.dlg_watch_verdicts(Path(d))
+        self.assertEqual(v["word_dlg_watch_source"], "missing")
+        self.assertFalse(v["word_dlg_watch_present"])
+        self.assertIsNone(v["word_dlg_watch_candidate"])
+        self.assertEqual(v["word_dlg_watch_winword_pids"], [])
+        self.assertEqual(v["word_dlg_watch_windows"], [])
+        self.assertEqual(v["word_dlg_watch_children"], [])
+
+    def test_dlg_watch_verdicts_reads_frame_via_ocr(self):
+        """Frame present + OCR text parses to source 'frame-ocr'
+        with flat word_dlg_watch_* keys; a frame with no DLGWATCH
+        block reads as 'unreadable-by-verifier' (read by eye)."""
+        from unittest import mock
+
+        text = ("[BEGIN dlg-watch]\n"
+                "DLGWATCH-WINWORD pid=1234\n"
+                "DLGWATCH-WINDOW hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 WORD-OWNED VISIBLE ENABLED rect=465,250,655,430 size=190x180 owner=0x0000000000000000 OWNER-NONE exstyle=0x00000001 DLGMODALFRAME=1\n"
+                "DLGWATCH-CANDIDATE hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 rect=465,250,655,430 size=190x180 children=2 buttons=1 first-button-text=(empty)\n")
+        with tempfile.TemporaryDirectory() as d:
+            frames = Path(d)
+            (frames / "dlg-watch.png").write_bytes(b"fake")
+            with mock.patch.object(qemu_verify, "ocr_text",
+                                  return_value=text):
+                v = qemu_verify.dlg_watch_verdicts(frames)
+        self.assertEqual(v["word_dlg_watch_source"], "frame-ocr")
+        self.assertTrue(v["word_dlg_watch_present"])
+        self.assertEqual(v["word_dlg_watch_winword_pids"], [1234])
+        self.assertEqual(v["word_dlg_watch_candidate_class"], "#32770")
+        self.assertEqual(v["word_dlg_watch_candidate_pid"], 1234)
+        self.assertEqual(len(v["word_dlg_watch_windows"]), 1)
+        with tempfile.TemporaryDirectory() as d:
+            frames = Path(d)
+            (frames / "dlg-watch.png").write_bytes(b"fake")
+            with mock.patch.object(qemu_verify, "ocr_text",
+                                  return_value=""):
+                v = qemu_verify.dlg_watch_verdicts(frames)
+        self.assertEqual(v["word_dlg_watch_source"],
+                         "unreadable-by-verifier")
+
+    def test_dlg_watch_verdicts_never_change_any_gate(self):
+        """Diagnostic evidence only: no gate function reads the
+        dlg-watch verdicts, and content_gates() is untouched.
+        The parser is never run over probe-pages.txt (repair-13
+        D): the only caller reads the dedicated frame."""
+        start = self.src.index("def gate_office(")
+        end = self.src.index("def _probe_ran_evidence(")
+        self.assertNotIn("dlg_watch", self.src[start:end])
+        self.assertNotIn("word_dlg_watch", self.src[start:end])
+        start = self.src.index("def content_gates(")
+        end = self.src.index("def _probe_ran_evidence(")
+        self.assertNotIn("dlg_watch", self.src[start:end])
+        self.assertNotIn("word_dlg_watch", self.src[start:end])
+        # The verdict function reads the dedicated frame only:
+        # its only file access is frames_dir / "dlg-watch.png"
+        # -- the repair-13 D probe-pages.txt rejection is honored
+        # in code, not just in the docstring (the docstring is
+        # stripped before the check because it names the
+        # rejected source to explain why it is not used).
+        body = self.src[self.src.index("def dlg_watch_verdicts("):]
+        body = body[:body.index("def find_ovmf():")]
+        doc = body.index('"""')
+        body = body[:doc] + body[body.index('"""', doc + 3) + 3:]
+        self.assertIn('path = frames_dir / "dlg-watch.png"', body)
+        self.assertNotIn("probe-pages", body)
+
+    def test_verifier_office_stage_types_dlg_watch_file(self):
+        """The verifier types the boot probe's §23 verdict file
+        back for its own frame (dlg-watch.png) in the fresh cmd
+        after office-closed.png and before sxstrace stoptrace --
+        no re-launch, no gate change -- and both return paths
+        merge the new verdicts. Old keys untouched
+        (audio_sndvol_watch still wired twice)."""
+        src = self.src
+        self.assertIn('"type %WinDir%\\\\Temp\\\\dlg-watch.txt"',
+                      src)
+        self.assertIn('"dlg-watch.png"', src)
+        self.assertLess(src.index('"office-closed.png"'),
+                        src.index('"type %WinDir%\\\\Temp\\\\dlg-watch.txt"'))
+        self.assertLess(src.index('"type %WinDir%\\\\Temp\\\\dlg-watch.txt"'),
+                        src.index('"sxstrace stoptrace"'))
+        self.assertIn('result["word_dlg_watch"] = dlg_watch_verdicts(attempt_dir)',
+                      src)
+        self.assertEqual(
+            src.count('result["word_dlg_watch"] = dlg_watch_verdicts(attempt_dir)'),
+            2, "both return paths (normal + cap timeout) merge the verdicts")
+        self.assertEqual(
+            src.count('result["audio_sndvol_watch"] = sndvol_watch_verdicts(attempt_dir)'),
+            2, "old sndvol watch wiring untouched")
+
+    def test_probe_section23_launches_word_and_cleans_up(self):
+        """input-probe.cmd §23 (new, appended after §22 -- no
+        existing section renumbered) launches WINWORD.EXE plain,
+        waits ~25s for the dialog, runs the census, types the
+        verdict file back, and terminates the Word it launched
+        (wmic + tasklist verify, up to two attempts) so the office
+        stage starts clean. §20's ldr-snaps run uses
+        --kill-on-timeout, so its Word is dead by the time §20
+        ends and cannot be censused -- that is why §23 launches
+        its own Word."""
+        src = self.probe
+        self.assertIn("--- 23 Word blank-dialog census", src)
+        self.assertIn('echo [BEGIN dlg-watch-word] >> "%LOG%"', src)
+        self.assertIn('echo [END dlg-watch-word] >> "%LOG%"', src)
+        self.assertIn('if exist "%ProgramFiles%\\Office2016\\Office16\\WINWORD.EXE"',
+                      src)
+        self.assertIn("ping -n 26 127.0.0.1 >nul 2>&1", src)
+        self.assertIn('"%WinDir%\\System32\\dlg-watch.exe"', src)
+        self.assertIn('type "%DLGWATCH%" >> "%LOG%" 2>&1', src)
+        self.assertIn("process where name='WINWORD.EXE' call terminate",
+                      src)
+        self.assertIn('tasklist | find /I "WINWORD.EXE" >nul &&',
+                      src)
+        self.assertIn('tasklist | find /I "WINWORD.EXE" >nul ||',
+                      src)
+        # Section 23 is appended after §22; existing sections
+        # keep their numbers and their markers.
+        self.assertLess(src.index("echo [END ldr-snaps-sndvol]"),
+                        src.index("echo [BEGIN dlg-watch-word]"))
+        self.assertLess(src.index("echo [END dlg-watch-word]"),
+                        src.index("echo [END input-probe]"))
+        self.assertIn("echo [BEGIN ldr-snaps-word]", src)
+        self.assertIn("echo [BEGIN sndvol-watch]", src)
+        self.assertIn("echo [BEGIN ldr-snaps-sndvol]", src)
+
+    def test_dlg_watch_source_is_census_only(self):
+        """The instrument launches nothing, kills nothing and
+        touches no window (no CreateProcess / TerminateProcess /
+        SetForegroundWindow / PostMessage); it only enumerates.
+        The hard lessons are pinned: no A-suffix tlhelp
+        identifiers (PROCESSENTRY32A / MODULEENTRY32A do not
+        exist), no OUTPUT_DEBUG_STRING_DEBUG_EVENT (does not
+        exist), no switch/case on computed values (repair-13
+        C2051), user32 linked by #pragma, and the window text is
+        read wide (GetWindowTextW / GetClassNameW)."""
+        w = self.w
+        self.assertIn('#pragma comment(lib, "user32.lib")', w)
+        self.assertIn("EnumWindows(EnumWndProc, 0)", w)
+        self.assertIn("EnumChildWindows(hwnd, EnumChildProc, 0)", w)
+        self.assertIn("GetWindowTextW", w)
+        self.assertIn("GetClassNameW", w)
+        self.assertIn("GetWindowThreadProcessId", w)
+        self.assertIn("GetGUIThreadInfo", w)
+        self.assertIn("GUITHREADINFO", w)
+        self.assertIn("PROCESSENTRY32", w)
+        self.assertIn("DLGWATCH-CANDIDATE", w)
+        self.assertNotIn("PROCESSENTRY32A", w)
+        self.assertNotIn("MODULEENTRY32A", w)
+        self.assertNotIn("OUTPUT_DEBUG_STRING_DEBUG_EVENT", w)
+        self.assertNotIn("GetWindowTextA", w)
+        self.assertNotIn("GetClassNameA", w)
+        self.assertNotIn("CreateProcess(", w)
+        self.assertNotIn("TerminateProcess(", w)
+        self.assertNotIn("SetForegroundWindow(", w)
+        self.assertNotIn("PostMessage(", w)
+        self.assertIsNone(re.search(r"(?m)^\s*switch\s*\(", w))
+
+    def test_build_compiles_and_stages_dlg_watch(self):
+        """CI compiles the census (new build.yml step, same
+        hard-fail shape as the other tools) and Build-MICPE.ps1
+        stages it into System32 (missing exe throws) and asserts
+        it in the final image."""
+        self.assertIn("- name: Compile dlg-watch (repair-23 A)",
+                      self.yml)
+        self.assertIn("$src = 'tools\\dlg-watch\\dlg-watch.c'",
+                      self.yml)
+        self.assertIn("$out = 'tools\\dlg-watch\\dlg-watch.exe'",
+                      self.yml)
+        self.assertIn("cl.exe /nologo /O2 /W4 /EHsc $src /link /OUT:$out",
+                      self.yml)
+        self.assertIn("$dlgWatchExe = Join-Path $root 'tools\\dlg-watch\\dlg-watch.exe'",
+                      self.build)
+        self.assertIn("if (-not (Test-Path $dlgWatchExe)) { throw 'dlg-watch.exe missing",
+                      self.build)
+        self.assertIn("Copy-Item -LiteralPath $dlgWatchExe -Destination $system32",
+                      self.build)
+        self.assertIn("'\\Windows\\System32\\dlg-watch.exe',",
+                      self.build)
 
 
 class TestRepair20ValidatorBiosProbeTailNoDesktop(unittest.TestCase):

@@ -1381,6 +1381,244 @@ def sndvol_watch_verdicts(frames_dir):
     return verdicts
 
 
+def parse_dlg_watch_text(text):
+    """Parse one dlg-watch verdict file as OCRed from its typed-back
+    frame (dlg-watch.png, repair-23 A). Pure function over text -- no
+    OCR, no disk -- so tests feed it synthetic OCR text directly.
+    Returns a dict with None values (never raises) when a line is
+    absent or mangled: a missing DLGWATCH-CANDIDATE is "no verdict",
+    never a guessed dialog identity. Window class / title / button
+    text are kept VERBATIM (upper-cased only): frame OCR mangles
+    them beyond reliable repair ("#32770" reads fine, "bosa_sdm_"
+    may not), so no fuzzy matching is attempted -- the coordinator
+    reads the raw tokens by eye, exactly like the FAIL/GDIPLUS
+    lines in parse_word_snaps_text. Only strict-pattern fields are
+    derived: pids, hwnd hex, rect digits, counts, and the VISIBLE /
+    WORD-OWNED / DLGMODALFRAME keywords. The keyword DLGWATCH
+    itself is matched as a substring (a leading OCR "I"/"1" is
+    common). This parser reads the dedicated dlg-watch.png frame
+    ONLY -- it is never run over probe-pages.txt (repair-13 D
+    rejected that source: pager OCR is too mangled for exact
+    matching, and the same rejection holds here)."""
+    verdict = {"present": False, "winword_pids": [],
+               "winword_none": None,
+               "foreground": None, "foreground_title": None,
+               "foreground_word_owned": None,
+               "windows": [], "children": [], "focus": [],
+               "candidate": None, "candidate_class": None,
+               "candidate_title": None, "candidate_pid": None,
+               "candidate_hwnd": None, "candidate_rect": None,
+               "candidate_buttons": None,
+               "candidate_first_button_text": None,
+               "candidate_none": None,
+               "top_level_count": None, "word_owned_count": None,
+               "visible_word_owned_count": None, "truncated": None}
+    if not text:
+        return verdict
+    for raw in text.splitlines():
+        line = raw.strip().upper()
+        if "DLGWATCH" not in line:
+            continue
+        verdict["present"] = True
+        tail = line.split("DLGWATCH", 1)[1]
+        tail = tail.lstrip("- ")
+        if tail.startswith("WINWORD "):
+            if tail.startswith("WINWORD NONE"):
+                verdict["winword_none"] = True
+            else:
+                m = re.match(r"^WINWORD PID=(\d+)", tail)
+                if m:
+                    verdict["winword_pids"].append(int(m.group(1)))
+                    verdict["winword_none"] = False
+        elif tail.startswith("FOREGROUND "):
+            if tail != "FOREGROUND NONE":
+                m = re.match(
+                    r"^FOREGROUND HWND=(0X[0-9A-F]+) CLASS=(\S+) "
+                    r"TITLE=(.*?) PID=(\d+) "
+                    r"(WORD-OWNED|OTHER-PROCESS)$", tail)
+                if m:
+                    verdict["foreground"] = m.group(2)
+                    verdict["foreground_title"] = m.group(3)
+                    verdict["foreground_word_owned"] = (
+                        m.group(5) == "WORD-OWNED")
+        elif tail.startswith("WINDOW "):
+            m = re.match(
+                r"^WINDOW HWND=(0X[0-9A-F]+) CLASS=(\S+) "
+                r"TITLE=(.*?) PID=(\d+) "
+                r"(WORD-OWNED|OTHER-PROCESS) (VISIBLE|HIDDEN) "
+                r"(ENABLED|DISABLED) "
+                r"RECT=(-?\d+,-?\d+,-?\d+,-?\d+|\(\?\))", tail)
+            if m and len(verdict["windows"]) < 32:
+                dlgmodal = None
+                m2 = re.search(r"DLGMODALFRAME=([01])", tail)
+                if m2:
+                    dlgmodal = (m2.group(1) == "1")
+                verdict["windows"].append({
+                    "hwnd": m.group(1), "class": m.group(2),
+                    "title": m.group(3), "pid": int(m.group(4)),
+                    "word_owned": m.group(5) == "WORD-OWNED",
+                    "visible": m.group(6) == "VISIBLE",
+                    "enabled": m.group(7) == "ENABLED",
+                    "rect": (None if m.group(8) == "(?)"
+                             else m.group(8)),
+                    "dlgmodalframe": dlgmodal})
+        elif tail.startswith("CHILD "):
+            m = re.match(
+                r"^CHILD PARENT=(0X[0-9A-F]+) CLASS=(\S+) "
+                r"TEXT=(.*?) "
+                r"RECT=(-?\d+,-?\d+,-?\d+,-?\d+|\(\?\))", tail)
+            if m and len(verdict["children"]) < 64:
+                verdict["children"].append({
+                    "parent": m.group(1), "class": m.group(2),
+                    "text": m.group(3),
+                    "rect": (None if m.group(4) == "(?)"
+                             else m.group(4))})
+        elif tail.startswith("FOCUS "):
+            m = re.match(
+                r"^FOCUS WINDOW=(0X[0-9A-F]+) "
+                r"FOCUS=(0X[0-9A-F]+|NONE)", tail)
+            if m:
+                entry = {"window": m.group(1),
+                         "focus": (None if m.group(2) == "NONE"
+                                   else m.group(2)),
+                         "focus_class": None, "focus_text": None,
+                         "active": None}
+                m2 = re.search(r"FOCUS-CLASS=(\S+)", tail)
+                if m2:
+                    entry["focus_class"] = m2.group(1)
+                m2 = re.search(r"FOCUS-TEXT=(.*?) ACTIVE=", tail)
+                if m2:
+                    entry["focus_text"] = m2.group(1)
+                m2 = re.search(r"ACTIVE=(0X[0-9A-F]+)", tail)
+                if m2:
+                    entry["active"] = m2.group(1)
+                verdict["focus"].append(entry)
+        elif tail.startswith("CANDIDATE "):
+            if tail.startswith("CANDIDATE NONE"):
+                verdict["candidate_none"] = True
+            else:
+                m = re.match(
+                    r"^CANDIDATE HWND=(0X[0-9A-F]+) CLASS=(\S+) "
+                    r"TITLE=(.*?) PID=(\d+) "
+                    r"RECT=(-?\d+,-?\d+,-?\d+,-?\d+|\(\?\)) "
+                    r"(?:SIZE=\S+ )?CHILDREN=(\d+) BUTTONS=(\d+) "
+                    r"FIRST-BUTTON-TEXT=(.*)$", tail)
+                if m:
+                    verdict["candidate"] = {
+                        "hwnd": m.group(1), "class": m.group(2),
+                        "title": m.group(3), "pid": int(m.group(4)),
+                        "rect": (None if m.group(5) == "(?)"
+                                 else m.group(5)),
+                        "children": int(m.group(6)),
+                        "buttons": int(m.group(7)),
+                        "first_button_text": m.group(8)}
+                    verdict["candidate_class"] = m.group(2)
+                    verdict["candidate_title"] = m.group(3)
+                    verdict["candidate_pid"] = int(m.group(4))
+                    verdict["candidate_hwnd"] = m.group(1)
+                    verdict["candidate_rect"] = verdict["candidate"]["rect"]
+                    verdict["candidate_buttons"] = int(m.group(7))
+                    verdict["candidate_first_button_text"] = m.group(8)
+        elif tail.startswith("COUNT "):
+            m = re.search(r"TOP-LEVEL=(\d+)", tail)
+            if m:
+                verdict["top_level_count"] = int(m.group(1))
+            m = re.search(r"WORD-OWNED=(\d+)", tail)
+            if m:
+                verdict["word_owned_count"] = int(m.group(1))
+            m = re.search(r"VISIBLE-WORD-OWNED=(\d+)", tail)
+            if m:
+                verdict["visible_word_owned_count"] = int(m.group(1))
+        elif tail.startswith("TRUNCATED"):
+            verdict["truncated"] = True
+    return verdict
+
+
+def dlg_watch_verdicts(frames_dir):
+    """Read the repair-23 A blank-dialog census off its typed-back
+    frame (dlg-watch.png). Diagnostic evidence only -- never a
+    pass/fail gate; total (a missing frame reads as source
+    "missing", a frame with no DLGWATCH block as
+    "unreadable-by-verifier", never as a Word pass or fail). The
+    parser is parse_dlg_watch_text: the §23 census writes
+    %WinDir%\\Temp\\dlg-watch.txt (stdout + file type-back in the
+    boot probe), and the verifier stage types that same file back
+    for this frame -- no re-launch, so the frame is the boot
+    probe's §23 census, independent of the plain winword launch
+    in the office stage. Keys are flat with the word_dlg_watch_
+    prefix so the coordinator can grep them out of summary.json
+    without knowing the nesting. This is NOT read out of
+    probe-pages.txt -- repair-13 D rejected that source for
+    verdict parsing (OCR-mangled beyond exact matching), and the
+    same rejection holds here."""
+    verdicts = {"word_dlg_watch_present": False,
+                "word_dlg_watch_winword_pids": [],
+                "word_dlg_watch_winword_none": None,
+                "word_dlg_watch_foreground": None,
+                "word_dlg_watch_foreground_title": None,
+                "word_dlg_watch_foreground_word_owned": None,
+                "word_dlg_watch_windows": [],
+                "word_dlg_watch_children": [],
+                "word_dlg_watch_focus": [],
+                "word_dlg_watch_candidate": None,
+                "word_dlg_watch_candidate_class": None,
+                "word_dlg_watch_candidate_title": None,
+                "word_dlg_watch_candidate_pid": None,
+                "word_dlg_watch_candidate_hwnd": None,
+                "word_dlg_watch_candidate_rect": None,
+                "word_dlg_watch_candidate_buttons": None,
+                "word_dlg_watch_candidate_first_button_text": None,
+                "word_dlg_watch_candidate_none": None,
+                "word_dlg_watch_top_level_count": None,
+                "word_dlg_watch_word_owned_count": None,
+                "word_dlg_watch_visible_word_owned_count": None,
+                "word_dlg_watch_truncated": None,
+                "word_dlg_watch_source": "missing",
+                "word_dlg_watch_reason": None}
+    try:
+        frames_dir = Path(frames_dir)
+        path = frames_dir / "dlg-watch.png"
+        if not path.exists():
+            verdicts["word_dlg_watch_reason"] = (
+                "no dlg-watch.png in attempt dir")
+            return verdicts
+        # eng+chi_sim, not eng alone: the dialog's button label
+        # may be Chinese ("确定") and the class/title tokens are
+        # ASCII either way -- gate_office uses the same pair.
+        parsed = parse_dlg_watch_text(
+            ocr_text(path, "eng+chi_sim") or "")
+        for key in ("present", "winword_pids", "winword_none",
+                    "foreground", "foreground_title",
+                    "foreground_word_owned", "windows", "children",
+                    "focus", "candidate", "candidate_class",
+                    "candidate_title", "candidate_pid",
+                    "candidate_hwnd", "candidate_rect",
+                    "candidate_buttons",
+                    "candidate_first_button_text", "candidate_none",
+                    "top_level_count", "word_owned_count",
+                    "visible_word_owned_count", "truncated"):
+            verdicts["word_dlg_watch_" + key] = parsed[key]
+        if parsed["present"]:
+            verdicts["word_dlg_watch_source"] = "frame-ocr"
+        else:
+            verdicts["word_dlg_watch_source"] = (
+                "unreadable-by-verifier")
+            verdicts["word_dlg_watch_reason"] = (
+                "dlg-watch frame exists but no DLGWATCH block "
+                "OCRed from it; read the frame by eye")
+        log(f"dlg watch verdicts: source="
+            f"{verdicts['word_dlg_watch_source']} "
+            f"winword_pids="
+            f"{verdicts['word_dlg_watch_winword_pids']} "
+            f"candidate_class="
+            f"{verdicts['word_dlg_watch_candidate_class']} "
+            f"candidate_pid="
+            f"{verdicts['word_dlg_watch_candidate_pid']}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"dlg watch verdicts failed to parse: {exc!r}")
+    return verdicts
+
+
 def find_ovmf():
     pairs = [
         ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
@@ -2824,7 +3062,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # explorer frame, proving nothing.
         # Repair-9 stage check (300s reserve: charmap + sxstrace +
         # winword 25s + 15s settle + wevtutil + excel + repair-17 A
-        # ldr-snaps winword/excel, 35s each worst case).
+        # ldr-snaps winword/excel, 35s each worst case, + repair-23 A
+        # dlg-watch type-back ~7s).
         _check_attempt_cap(attempt_deadline, "office", reserve_s=300)
         try:
             # sxstrace evidence first (diag-word-sxs.md §4.4): start tracing
@@ -2998,6 +3237,20 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
             time.sleep(5)
+            # Content-gates-repair-23 A: the §23 census verdict
+            # file, typed back for its own frame;
+            # dlg_watch_verdicts() OCRs it into summary.json under
+            # the word_dlg_watch_* keys (dialog class / title /
+            # owner PID / children / focus). The file is the boot
+            # probe's §23 census -- no re-launch here, so the plain
+            # winword launch above is untouched. Additive, ~7s
+            # against the stage reserve above.
+            type_text(qmp, "type %WinDir%\\Temp\\dlg-watch.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            dlg_shot = qmp.screendump(attempt_dir / "dlg-watch.png")
+            if dlg_shot:
+                _save_frame(dlg_shot, "dlg-watch.png", name, summary, result, "dlg_watch_frame")
             type_text(qmp, "sxstrace stoptrace")
             qmp.key_combo(["ret"])
             time.sleep(4)
@@ -4032,6 +4285,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # (mutex / singleton / tray / DWM / registry, OCRed off
         # the sndvol-watch.png frame). Same diagnostic-only rule.
         result["audio_sndvol_watch"] = sndvol_watch_verdicts(attempt_dir)
+        # Content-gates-repair-23 A: the §23 blank-dialog census
+        # (window class / title / owner PID / children / focus,
+        # OCRed off the dlg-watch.png frame). Same
+        # diagnostic-only rule.
+        result["word_dlg_watch"] = dlg_watch_verdicts(attempt_dir)
         return result
     except _AttemptTimeout as exc:
         # Repair-9: clean end on the per-attempt hard cap. This must
@@ -4060,6 +4318,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # Content-gates-repair-21 C: same for the §21 watch census
         # (total function; a missing frame reads as "missing").
         result["audio_sndvol_watch"] = sndvol_watch_verdicts(attempt_dir)
+        # Content-gates-repair-23 A: same for the §23 blank-dialog
+        # census (total function; a missing frame reads as
+        # "missing", never as a Word pass or fail).
+        result["word_dlg_watch"] = dlg_watch_verdicts(attempt_dir)
         # Content-gates-repair-12 C: fold in any gates evaluated
         # incrementally before the cap hit (see _merge_partial_gates).
         _merge_partial_gates(result["content_gates"], partial_gates)

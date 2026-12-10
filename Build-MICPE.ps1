@@ -195,6 +195,23 @@ $sndvolWatchExe = Join-Path $root 'tools\sndvol-watch\sndvol-watch.exe'
 if (-not (Test-Path $sndvolWatchExe)) { throw 'sndvol-watch.exe missing: compile tools/sndvol-watch/sndvol-watch.c first (CI does this in build.yml "Compile sndvol watch"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/sndvol-watch/sndvol-watch.c)' }
 Copy-Item -LiteralPath $sndvolWatchExe -Destination $system32
 Log 'sndvol watch staged: System32\sndvol-watch.exe (repair-17 C, first-10-seconds replay)'
+# --- content-gates-repair-23 A: blank-Office-dialog identity census.
+# The exe is compiled in CI before this script runs (build.yml
+# "Compile dlg-watch": cl.exe on tools/dlg-watch/dlg-watch.c, x64)
+# and MUST be present: run 144 has Word/Excel at STATUS TIMEOUT
+# with a blank modal dialog (no title, no visible text, one button)
+# that OCR cannot name and the loader trace cannot see -- this
+# census (EnumWindows + GetWindowTextW + GetClassNameW +
+# GetWindowThreadProcessId, WINWORD-owned marks, children, focus)
+# is the only record of what that dialog is, so a missing exe fails
+# the build instead of shipping an image whose input-probe.cmd
+# section 23 can only report ABSENT. Local builds need the same
+# file first:
+# cl.exe /nologo /O2 /W4 /EHsc tools/dlg-watch/dlg-watch.c ---
+$dlgWatchExe = Join-Path $root 'tools\dlg-watch\dlg-watch.exe'
+if (-not (Test-Path $dlgWatchExe)) { throw 'dlg-watch.exe missing: compile tools/dlg-watch/dlg-watch.c first (CI does this in build.yml "Compile dlg-watch"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/dlg-watch/dlg-watch.c)' }
+Copy-Item -LiteralPath $dlgWatchExe -Destination $system32
+Log 'dlg-watch staged: System32\dlg-watch.exe (repair-23 A, blank-dialog window census)'
 Copy-Item -LiteralPath (Join-Path $config 'branding') -Destination (Join-Path $system32 'MICPE\Branding') -Recurse
 $prepText = Get-Content -LiteralPath (Join-Path $system32 'prep.cmd') -Raw
 if ($prepText -notmatch 'ctfmon\.exe') { throw 'prep.cmd assertion failed: ctfmon.exe launch line missing' }
@@ -920,6 +937,11 @@ $required = @(
     # above); input-probe.cmd section 21 runs it for the first-10s
     # module-load replay + exit code.
     '\Windows\System32\sndvol-watch.exe',
+    # content-gates-repair-23 A: blank-dialog census exe (compiled in
+    # CI from tools/dlg-watch/dlg-watch.c, staged into System32
+    # above); input-probe.cmd section 23 runs it while Word's blank
+    # dialog is up, for the window class / title / owner PID.
+    '\Windows\System32\dlg-watch.exe',
     # Audio stack (diag-audio-probe.md §1.8 R-A3): run 108 verified all
     # seven in the image; assert them so a regression fails the build.
     '\Windows\System32\SndVol.exe',

@@ -70,6 +70,17 @@ rem Start), so the breakpoint is sndvol's own startup -- §21
 rem (repair-17 C sndvol-watch) is the test that names it; the §18
 rem stdout/file type-back below carries the
 rem AUD-CLIENT and AUDIODG lines with no new wiring.
+rem content-gates-repair-23 A: §23 is the blank-dialog census
+rem (dlg-watch.exe): run 144 has Word/Excel at STATUS TIMEOUT with
+rem a blank modal dialog (no title, no visible text, one button)
+rem that OCR cannot name and the loader trace cannot see. §20's
+rem ldr-snaps run uses --kill-on-timeout, so its Word is dead by
+rem the time §20 ends -- §23 launches WINWORD.EXE plain (the
+rem office gate's own launch shape), waits ~25s for the dialog,
+rem runs the census, types the verdict file back, and terminates
+rem the Word it launched (wmic terminate + tasklist verify) so the
+rem office stage that follows the probe starts clean. Worst case
+rem ~40s (25s dialog wait + census + two cleanup attempts).
 setlocal
 set "LOG=%WinDir%\Temp\input-probe.log"
 set "CS=HKLM\SYSTEM\CurrentControlSet"
@@ -1309,6 +1320,66 @@ if not exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe: ABSENT -- loa
 if exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" type "%WinDir%\Temp\ldr-snaps-sndvol.txt" >> "%LOG%" 2>&1
 if not exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" echo ldr-snaps-sndvol.txt: MISSING -- loader-snaps capture produced no verdict file >> "%LOG%"
 echo [END ldr-snaps-sndvol] >> "%LOG%"
+echo --- 23 Word blank-dialog census, top-level window identity (content-gates-repair-23 A) --- >> "%LOG%"
+echo [BEGIN dlg-watch-word] >> "%LOG%"
+rem Repair-23 A: run 144 changed Word's death shape again -- after
+rem msvcp_win.dll landed, Word/Excel run 30s to STATUS TIMEOUT,
+rem EXIT UNKNOWN, LOADED-COUNT 36/31, no FAIL-LINE, and while they
+rem run a blank modal dialog sits centre-screen: white, no title,
+rem no visible text, one button (office-settled.png keeps it,
+rem office-closed.png proves Enter dismisses it, no Word window
+rem ever appears). Nothing on the record says WHAT that dialog is
+rem -- an Office dialog whose text failed to paint, a first-run /
+rem activation dialog, a loader error dialog, or a dialog from some
+rem other process entirely -- and neither OCR (no text to OCR) nor
+rem the loader trace (a window is not a load) can answer it.
+rem dlg-watch.exe is the instrument: EnumWindows +
+rem GetWindowTextW + GetClassNameW + GetWindowThreadProcessId over
+rem every top-level window, WINWORD.EXE-owned marks, children of
+rem visible windows (button label, any static text -- a label that
+rem EXISTS but does not paint is the rendering-failure signature),
+rem and the focused control per word-owned window
+rem (GetGUIThreadInfo), to %WinDir%\Temp\dlg-watch.txt.
+rem Why this section launches Word itself: section 20's ldr-snaps
+rem run uses --kill-on-timeout, so its Word is dead by the time
+rem section 20 ends and cannot be censused; this section replays
+rem the office gate's own plain launch instead (direct invocation
+rem -- cmd does not wait for a GUI program, run 111 proved that
+rem for sndvol) and waits ~25s, the office.png timing for the
+rem dialog. Guards follow the §19/§21 line shapes (bare `if
+rem exist`, no paren blocks: %errorlevel% in a block expands at
+rem parse time). The census runs whenever dlg-watch.exe exists,
+rem even if Word died before it -- its own DLGWATCH-WINWORD NONE
+rem line is the record then. Cleanup is mandatory, not polite:
+rem a Word left running here would cover the office stage's frames
+rem with its dialog, so wmic terminate (the proven IME-watchdog /
+rem charmap-close pattern; bare wmic never resolves in this PE)
+rem plus a tasklist verify, up to two attempts -- a still-listed
+rem Word after both is a loud CLEANUP-FAIL line, never a silent
+rem leftover. The verdict file is typed back below (stdout is
+rem appended to the log AND the file is typed back, so the lines
+rem survive even if the file write itself fails); the verifier
+rem stage types the same file back for its own dlg-watch.png
+rem frame (office stage, sndvol-watch.png precedent). Exit code
+rem of the tool is always 0 by design (a missing dialog is data);
+rem the verdict is the DLGWATCH lines. Worst case ~40s.
+set "DLGWATCH=%WinDir%\Temp\dlg-watch.txt"
+if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" "%ProgramFiles%\Office2016\Office16\WINWORD.EXE"
+if not exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" echo WINWORD.EXE: ABSENT -- Office install missing, blank-dialog census skipped >> "%LOG%"
+if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" ping -n 26 127.0.0.1 >nul 2>&1
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\dlg-watch.exe" echo dlg-watch.exe exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\dlg-watch.exe" echo dlg-watch.exe: ABSENT -- native blank-dialog census not in image, dialog identity unproven >> "%LOG%"
+if exist "%DLGWATCH%" type "%DLGWATCH%" >> "%LOG%" 2>&1
+if not exist "%DLGWATCH%" echo dlg-watch.txt: MISSING -- native blank-dialog census produced no verdict file >> "%LOG%"
+if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" "%WinDir%\System32\wbem\wmic.exe" process where name='WINWORD.EXE' call terminate >> "%LOG%" 2>&1
+if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" ping -n 6 127.0.0.1 >nul 2>&1
+tasklist | find /I "WINWORD.EXE" >nul && echo dlg-watch-word: WINWORD-STILL-LISTED -- WINWORD.EXE listed after first wmic terminate, retrying >> "%LOG%"
+tasklist | find /I "WINWORD.EXE" >nul && "%WinDir%\System32\wbem\wmic.exe" process where name='WINWORD.EXE' call terminate >> "%LOG%" 2>&1
+tasklist | find /I "WINWORD.EXE" >nul && ping -n 6 127.0.0.1 >nul 2>&1
+tasklist | find /I "WINWORD.EXE" >nul && echo dlg-watch-word: CLEANUP-FAIL -- WINWORD.EXE still listed after second wmic terminate, leftover Word may cover office-stage frames >> "%LOG%"
+tasklist | find /I "WINWORD.EXE" >nul || echo dlg-watch-word: WINWORD-GONE -- no WINWORD.EXE listed, office stage starts clean >> "%LOG%"
+echo [END dlg-watch-word] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
 rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main
