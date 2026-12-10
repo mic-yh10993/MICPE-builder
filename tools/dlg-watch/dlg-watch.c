@@ -38,7 +38,7 @@
  *     no Static child: a standard message dialog Word put up
  *     with no message -- the message text itself is missing.
  *   - class "bosa_sdm_Mso96" (Office SDM dialog) or another
- *     Mso*/NUI* class: an Office dialog -- then its children
+ *     Mso* / NUI* class: an Office dialog -- then its children
  *     (button labels, static text) say which one.
  *   - owner NOT WINWORD.EXE (WerFault, a broker, the shell):
  *     the dialog is not Word's at all -- the owner PID names
