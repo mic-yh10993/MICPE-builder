@@ -742,7 +742,7 @@ class TestRepair9ImeWmicPath(unittest.TestCase):
         fallbacks); no bare `wmic process where` line survives."""
         src = self.verifier_src
         full = src.count("%windir%\\\\System32\\\\wbem\\\\wmic.exe process where name=")
-        self.assertEqual(full, 4, "expected 2 watchdogs + 2 fallbacks")
+        self.assertEqual(full, 5, "expected 2 watchdogs + 2 fallbacks + 1 charmap close (repair-21 D)")
         self.assertNotIn("wmic process where name=", src)
         self.assertNotIn('"wmic process where', src)
 
@@ -6166,6 +6166,210 @@ class TestRepair20ValidatorBiosProbeTailNoDesktop(unittest.TestCase):
         click = click[:click.index("def close")]
         self.assertIn("time.sleep(0.15)", click)
         self.assertIn("time.sleep(0.25)", click)
+
+
+class TestRepair21ValidatorDCharmapBiosDblclick(unittest.TestCase):
+    """Content-gates-repair-21 (validator worker-D): three
+    verifier-side fixes, all pinned against run 142 evidence
+    (head 93b1e24, build success, verification failure, no new
+    Release -- latest still micpe-builder-26).
+
+    (1) Charmap hygiene: run 142 UEFI's charmap control failed
+    with the "charmap.exe - 系统错误 / 由于找不到 msvcp_win.dll"
+    dialog; the Alt+F4 after its frame did not dismiss it (the
+    dialog is topmost but keyboard focus sits on the cmd --
+    tasklist still lists charmap.exe), and it covered office.png
+    through audio-com-enumerator-native.png -- every later frame
+    including the IME/sndvol gates. The close is now a verified
+    wmic full-path terminate (up to two attempts) with a confirm
+    frame, recorded on the result.
+    (2) BIOS content gates: run 142 BIOS never fired
+    desktop_candidate() in 12 min although the shell had painted
+    from frame-022 -- the pager-covered desktop measures colours
+    37-39 against the dark branch's 40. A frame showing the
+    taskbar band AND probe text now counts as a desktop behind
+    the pager, feeding the same two-consecutive-candidate
+    counter.
+    (3) UEFI double-click: run 142 missed all three attempts
+    (initial + retry + 30s re-shoot, pure desktop, icon selected,
+    diff 0.11, clean desktop, trusted reference) -- the repair-20
+    jitter verdict stands (same verifier code, same Shell v0.3.5,
+    passes on runs 121/124, misses on 120/125/141/142), and the
+    miss now carries failure-only diagnostics: click timestamps,
+    an Enter keyboard-activation probe, and a shell-process
+    check. No product file is touched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def _run142_bios_metrics(self, nonblack, colors, bottom=66.7,
+                             bcolors=12, brows=67):
+        """A run-142 BIOS boot-frame metric dict: 1024x768 frames,
+        taskbar band bottom 66.7 / 12 colours / 67% rows once the
+        shell has painted."""
+        return {"width": 1024, "height": 768, "nonblack_pct": nonblack,
+                "unique_colors": colors, "bottom_nonblack_pct": bottom,
+                "bottom_unique_colors": bcolors,
+                "bottom_rows_ge50_pct": brows}
+
+    def test_desktop_behind_probe_run142_bios_frames(self):
+        """The measured run-142 BIOS frames: frame-022 (colours 37)
+        and frame-056 (colours 39) are desktops behind the pager --
+        the old rule rejects both (40-colour bar), the new branch
+        accepts both. The two-consecutive rule is unchanged, so
+        frame-022 + frame-023 would fire the candidate."""
+        m22 = self._run142_bios_metrics(11.2, 37)
+        m56 = self._run142_bios_metrics(18.4, 39)
+        self.assertFalse(qemu_verify.desktop_candidate(m22))
+        self.assertFalse(qemu_verify.desktop_candidate(m56))
+        self.assertTrue(qemu_verify.desktop_behind_probe(m22))
+        self.assertTrue(qemu_verify.desktop_behind_probe(m56))
+
+    def test_desktop_behind_probe_rejects_boot_and_pre_taskbar(self):
+        """The branch cannot fire before the shell paints: boot
+        text (frame-001: colours 6, bottom 0) and the pre-taskbar
+        frames 008-021 (colours 35-36, bottom 0) both fail the
+        bottom band, and a hypothetical taskbar-visible frame at
+        35 colours still fails the 36-colour bar."""
+        boot = self._run142_bios_metrics(1.5, 6, bottom=0.0,
+                                         bcolors=1, brows=0)
+        pre_taskbar = self._run142_bios_metrics(10.1, 36, bottom=0.0,
+                                                bcolors=1, brows=0)
+        thin_colours = self._run142_bios_metrics(12.0, 35)
+        self.assertFalse(qemu_verify.desktop_behind_probe(boot))
+        self.assertFalse(qemu_verify.desktop_behind_probe(pre_taskbar))
+        self.assertFalse(qemu_verify.desktop_behind_probe(thin_colours))
+        self.assertFalse(qemu_verify.desktop_candidate(boot))
+        self.assertFalse(qemu_verify.desktop_candidate(pre_taskbar))
+
+    def test_desktop_behind_probe_needs_a_real_frame(self):
+        """Narrow frames (width < 640) never count -- same guard
+        as desktop_candidate."""
+        m = self._run142_bios_metrics(12.0, 38)
+        m["width"] = 320
+        self.assertFalse(qemu_verify.desktop_behind_probe(m))
+
+    def _boot_loop_block(self):
+        """The boot loop: from its while line to the
+        no-desktop-candidate gate that follows it."""
+        start = self.src.index("while time.time() < boot_deadline:")
+        end = self.src.index('if not result["desktop_candidate"]:', start)
+        return self.src[start:end]
+
+    def test_boot_loop_ocr_precedes_candidate_decision(self):
+        """Wiring: the frame is OCRed BEFORE the candidate decision
+        (was: after it), so the decision can use this frame's own
+        probe text; the behind-probe frame feeds the same
+        two-consecutive counter and is flagged on the result."""
+        block = self._boot_loop_block()
+        ocr = block.index('boot_text = ocr_text(shot, "eng")')
+        decide = block.index("if desktop_candidate(m) or behind_probe:")
+        self.assertLess(ocr, decide)
+        self.assertIn("has_probe_text = bool(boot_text) and any(",
+                      block)
+        self.assertIn("behind_probe = has_probe_text and "
+                      "desktop_behind_probe(m)", block)
+        self.assertIn('result["desktop_behind_probe"] = True', block)
+
+    def test_charmap_dialog_gone_predicate(self):
+        """The confirm-frame predicate: the dialog's own strings
+        prove it is still there; a bare process name does not
+        (the typed kill lines and the wmic success line both
+        contain "charmap.exe" but no dialog marker); no OCR at
+        all reads as unknown, never as gone."""
+        dialog = ("charmap.exe - 系统错误\n由于找不到 msvcp_win.dll，"
+                  "无法继续执行代码。重新安装程序可能会解决此问题。")
+        self.assertIs(qemu_verify.charmap_dialog_gone(dialog), False)
+        self.assertIs(qemu_verify.charmap_dialog_gone(
+            "charmap.exe - 系统错误"), False)
+        self.assertIs(qemu_verify.charmap_dialog_gone(
+            "X:\\Windows\\System32>charmap.exe\nX:\\Windows\\System32>"),
+            True)
+        self.assertIs(qemu_verify.charmap_dialog_gone(
+            "SUCCESS: The process charmap.exe with PID 1234 has been "
+            "terminated."), True)
+        self.assertIs(qemu_verify.charmap_dialog_gone(""), True)
+        self.assertIs(qemu_verify.charmap_dialog_gone(None), None)
+
+    def test_charmap_close_ladder_ordering(self):
+        """Ordering: the verified close runs after the charmap
+        tasklist evidence frame and BEFORE the sxstrace trace
+        starts, so the dialog is gone before Word launches and
+        cannot cover the later gates the way run 142's did. The
+        kill is the wmic full-path terminate (up to two attempts),
+        and the outcome is recorded on the result."""
+        tasklist = self.src.index("sxs-control-charmap-tasklist.png")
+        closed = self.src.index("sxs-control-charmap-closed.png", tasklist)
+        trace = self.src.index("sxstrace trace", tasklist)
+        self.assertLess(tasklist, closed)
+        self.assertLess(closed, trace)
+        block = self.src[tasklist:trace]
+        self.assertIn(
+            "%windir%\\\\System32\\\\wbem\\\\wmic.exe process where "
+            "name='charmap.exe' call terminate", block)
+        self.assertIn("for _ in range(2):", block)
+        self.assertIn("charmap_closed = charmap_dialog_gone(closed_text)",
+                      block)
+        self.assertIn('result["sxs_control_charmap_closed"] = charmap_closed',
+                      block)
+
+    def _forced_dblclick_block(self):
+        """The forced double-click block: from its header comment
+        to the result assignment (same slice the repair-20 pin
+        uses)."""
+        start = self.src.index(
+            "# Forced This PC double-click (content-gates-repair-3")
+        end = self.src.index('result["thispc_dblclick"]', start)
+        return self.src[start:end]
+
+    def test_dblclick_failure_diagnostics_are_failure_only(self):
+        """Diagnostics run only when the 30s re-shoot confirms a
+        miss, and in the order the focus requires: the Enter probe
+        first (desktop focus, icon still selected), then the cmd
+        tasklist check. Neither feeds the verdict -- the Enter
+        result lands in dblclick_enter_probe, the process state
+        in dblclick_shell_present / dblclick_explorer_present,
+        while the verdict stays bool(dok) from dblclick_confirmed."""
+        block = self._forced_dblclick_block()
+        gate = block.index("if not dok:")
+        enter = block.index("thispc-dblclick-enter-probe.png")
+        shell = block.index("thispc-dblclick-shell-check.png")
+        self.assertLess(gate, enter)
+        self.assertLess(enter, shell)
+        self.assertIn('tasklist | find \\"MICPE-Shell\\"', block)
+        self.assertIn('tasklist | find \\"explorer\\"', block)
+        self.assertIn("dblclick_enter_probe = bool(eok)", block)
+        self.assertIn("dblclick_shell_present = ", block)
+        self.assertIn("dblclick_explorer_present = ", block)
+        self.assertIn('"enter_probe_accepted": dblclick_enter_probe',
+                      self.src)
+        self.assertIn('"shell_present": dblclick_shell_present',
+                      self.src)
+
+    def test_dblclick_click_times_recorded(self):
+        """Host timestamps are recorded for the initial click, the
+        retry (when it runs) and the 30s re-shoot, so a future
+        miss can be correlated with guest load."""
+        block = self._forced_dblclick_block()
+        self.assertIn('dblclick_times["initial"]', block)
+        self.assertIn('dblclick_times["retry"]', block)
+        self.assertIn('dblclick_times["reshoot"]', block)
+        self.assertIn('"click_times": dblclick_times', self.src)
+
+    def test_dblclick_path_still_two_clicks_one_reshoot(self):
+        """The diagnostics add no clicks and move nothing: still
+        exactly two double-clicks at (0.042, 0.045), one retry,
+        and the unconditional decisive 30s re-shoot -- the
+        repair-20 jitter pin, restated here so this round's
+        edits cannot silently widen it."""
+        block = self._forced_dblclick_block()
+        self.assertEqual(
+            block.count("qmp.mouse_click(0.042, 0.045, double=True)"), 2)
+        self.assertIn("time.sleep(30)", block)
+        self.assertIn(
+            "dblclick_confirmed(dok, dok2, desktop_reference_trusted)",
+            block)
 
 
 if __name__ == "__main__":

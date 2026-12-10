@@ -227,6 +227,63 @@ def desktop_candidate(m):
     return bright or dark
 
 
+# Content-gates-repair-21 D: the desktop behind the probe pager
+# console. Run 142 BIOS: the shell painted (taskbar + This PC +
+# clock) from frame-022 on, but the pager console covered the
+# desktop for the whole 12-min boot window, so desktop_candidate()
+# never fired: its dark branch needs unique_colors >= 40 and the
+# covered desktop measures only 37-39 (89 consecutive frames,
+# frame-022..110, nonblack 11-19, bottom 66.7, bottom-colors 12,
+# bottom-rows>=50% 67). Every other dark-branch clause already
+# passes on those frames -- the ONLY failing clause is the colour
+# count, because the console hides the wallpaper/icons that would
+# supply the extra colours. This branch is that same dark-desktop
+# shape with the colour bar at 36, and it ONLY counts when the
+# caller also OCRs a PROBE marker in the same frame (the boot loop
+# gates it on probe text): the taskbar band proves the shell
+# painted, the PROBE text proves the covering window is the pager.
+# Boot text (colours 6, bottom 0) and the pre-taskbar frames
+# 008-021 (colours 35-36, bottom 0) both fail the bottom band, so
+# they cannot pass this branch either. desktop_candidate() itself
+# is untouched: a clean desktop still has to pass its own bars,
+# and a behind-pager frame is only ever a boot-loop signal that
+# the shell is up -- the close wait + clean-reference re-shoot
+# after it still have to prove a clean desktop before any
+# diff-based verdict is trusted.
+def desktop_behind_probe(m):
+    if m["width"] < 640:
+        return False
+    return (
+        m["nonblack_pct"] >= 8
+        and m["unique_colors"] >= 36
+        and m["bottom_nonblack_pct"] >= 50
+        and m.get("bottom_unique_colors", 0) >= 8
+        and m.get("bottom_rows_ge50_pct", 0) >= 50
+    )
+
+
+# Content-gates-repair-21 D: the charmap dialog's own strings, for
+# the verified close in the Office stage. The dialog title is
+# "charmap.exe - 系统错误" and its body says "由于找不到
+# msvcp_win.dll" -- the typed kill command lines themselves
+# contain "charmap" but never these strings, so they cannot
+# false-positive the check.
+_CHARMAP_DIALOG_MARKERS = ("系统错误", "msvcp_win", "由于找不到")
+
+
+def charmap_dialog_gone(ocr_text_or_none):
+    """Whether an OCRed frame proves the charmap dialog is gone.
+
+    True when OCR ran and no dialog marker is read, False when a
+    marker is read (the dialog is still on screen), None when OCR
+    could not run at all -- unknown, never "gone": the caller must
+    try the next close method instead of trusting an unverified
+    close. Pure function, unit-tested directly."""
+    if ocr_text_or_none is None:
+        return None
+    return not any(s in ocr_text_or_none for s in _CHARMAP_DIALOG_MARKERS)
+
+
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 # Notepad chrome strings that must never count as typed Chinese: the menu
 # bar ("文件(F) 编辑(E) 格式(O) 查看(V) 帮助(H)") and the title bar
@@ -2051,18 +2108,18 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 m = image_tools.metrics(str(shot))
                 log(f"frame {frame}: {json.dumps(m)}")
                 result["frames"].append({"file": shot.name, "metrics": m})
-                if desktop_candidate(m):
-                    candidate_count += 1
-                    desktop_png = shot
-                    if candidate_count >= 2:
-                        result["desktop_candidate"] = True
-                        break
-                else:
-                    candidate_count = 0
-                # Early probe-page capture (see the note above): the
-                # frame is already on disk; one OCR tells whether the
-                # pager console is visible in it.
+                # Repair-21 D: OCR BEFORE the candidate decision
+                # (was: after it). The candidate decision now needs
+                # this frame's own probe text: a pager-covered
+                # desktop is a candidate only when a PROBE marker
+                # is actually read in the frame (see
+                # desktop_behind_probe). The OCR call itself is
+                # unchanged -- one per boot frame, same cost, just
+                # moved up; the probe-page recording below reads
+                # the same text.
                 boot_text = ocr_text(shot, "eng")
+                has_probe_text = bool(boot_text) and any(
+                    marker in boot_text for marker in _PROBE_TEXT_MARKERS)
                 if boot_text and record_probe_page(probe_pages, seen_probe_pages,
                                                    shot.name, boot_text):
                     if not probe_seen:
@@ -2070,6 +2127,34 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             f"(page {probe_page_number(boot_text)}); "
                             "switching boot poll to ~3s")
                     probe_seen = True
+                # Repair-21 D: desktop behind the pager counts.
+                # Run 142 BIOS never fired desktop_candidate() in
+                # 12 min (colours 37-39 vs the dark branch's 40)
+                # although the shell had painted from frame-022;
+                # the attempt then died in the early return with
+                # the BIOS content gates never rated. A frame that
+                # shows the taskbar band AND probe text is the
+                # shell up behind the pager, so it feeds the same
+                # two-consecutive-candidate counter -- the "two
+                # consecutive" rule itself is unchanged, and the
+                # covered frame is only a boot signal: the close
+                # wait + clean-reference re-shoot after it still
+                # have to prove a clean desktop.
+                behind_probe = has_probe_text and desktop_behind_probe(m)
+                if desktop_candidate(m) or behind_probe:
+                    candidate_count += 1
+                    desktop_png = shot
+                    if behind_probe:
+                        result["desktop_behind_probe"] = True
+                        log(f"frame {frame}: desktop behind probe console "
+                            f"(colours {m['unique_colors']}, bottom "
+                            f"{m['bottom_nonblack_pct']}); candidate "
+                            f"{candidate_count}/2")
+                    if candidate_count >= 2:
+                        result["desktop_candidate"] = True
+                        break
+                else:
+                    candidate_count = 0
             (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
             # Fast poll once the pager is seen (~3s cadence, same as
             # the probe loop: under the 5s dwell, so no page is
@@ -2545,6 +2630,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         desktop_clean_before = False
         console_closed_before = False
         dblclick_retry_used = False
+        # Repair-21 D: host timestamps + failure diagnostics (None
+        # until they run). The timestamps let the next round
+        # correlate a miss with guest load; the diagnostics below
+        # run only when the 30s re-shoot confirms a miss.
+        dblclick_times = {}
+        dblclick_enter_probe = None
+        dblclick_shell_present = None
+        dblclick_explorer_present = None
         try:
             qmp.key_combo(["esc"])
             time.sleep(2)
@@ -2575,6 +2668,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 desktop_png, desktop_reference_trusted = refresh_clean_desktop_reference(
                     qmp, attempt_dir, desktop_png, deadline=attempt_deadline)
                 result["desktop_reference_trusted"] = desktop_reference_trusted
+            dblclick_times["initial"] = time.strftime("%H:%M:%S", time.localtime())
             qmp.mouse_click(0.042, 0.045, double=True)
             time.sleep(8)
             dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced.png")
@@ -2590,6 +2684,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # manufacture a pass; thresholds are unchanged.
                 log("this-pc double-click initial frame shows no window; retrying the double-click once")
                 dblclick_retry_used = True
+                dblclick_times["retry"] = time.strftime("%H:%M:%S", time.localtime())
                 qmp.mouse_click(0.042, 0.045, double=True)
                 time.sleep(8)
                 dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced-retry.png")
@@ -2607,6 +2702,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # if it shows no file window, the double-click did not open
             # one, whatever the first frame scored.
             time.sleep(30)
+            dblclick_times["reshoot"] = time.strftime("%H:%M:%S", time.localtime())
             dbl2 = qmp.screendump(attempt_dir / "thispc-dblclick-forced-2.png")
             dd2, ds2, dok2 = explorer_score(desktop_png, start_png, dbl2)
             log(f"this-pc double-click 30s re-shoot diff_desktop={dd2} diff_start={ds2} accepted={dok2} (initial accepted={initial_accepted})")
@@ -2621,6 +2717,63 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 log("this-pc double-click initial accept OVERTURNED by 30s re-shoot; marking as failed")
             if dbl:
                 _save_frame(dbl, "thispc-dblclick.png", name, summary)
+            if not dok:
+                # Repair-21 D: failure-only diagnostics. The verdict
+                # above is already decided (the re-shoot is final)
+                # -- nothing here can manufacture a pass. Two forks
+                # are worth one probe each, run in this order because
+                # the Enter probe needs desktop focus with the icon
+                # still selected, while the cmd below steals focus:
+                # (a) keyboard activation: Enter on the selected
+                # This PC icon. If it opens the window, the shell's
+                # open path works and the suspect is click delivery
+                # / timing; if it also fails, the shell's open path
+                # itself is dead. A window it opens is closed again
+                # with Alt+F4 so the IME stage starts from a clean
+                # desktop. (b) shell process state: tasklist for
+                # MICPE-Shell.exe (alive?) and explorer.exe (did a
+                # file window ever spawn?). Both are diagnostic
+                # only; a missing OCR read records None, never a
+                # pass or a fail. ~40s, failure path only.
+                log("this-pc double-click failed; running failure diagnostics (Enter probe + shell process check)")
+                qmp.key_combo(["ret"])
+                time.sleep(8)
+                enter_shot = qmp.screendump(attempt_dir / "thispc-dblclick-enter-probe.png")
+                edd, eds, eok = explorer_score(desktop_png, start_png, enter_shot)
+                log(f"this-pc double-click failure: Enter probe diff_desktop={edd} diff_start={eds} accepted={eok}")
+                if enter_shot:
+                    _save_frame(enter_shot, "thispc-dblclick-enter-probe.png", name, summary)
+                dblclick_enter_probe = bool(eok)
+                if eok:
+                    qmp.key_combo(["alt", "f4"])
+                    time.sleep(3)
+                qmp.key_combo(["meta_l", "r"])
+                time.sleep(3)
+                for ch in "cmd":
+                    qmp.key_combo([ch])
+                    time.sleep(0.4)
+                qmp.key_combo(["ret"])
+                time.sleep(5)
+                type_text(qmp, "tasklist | find \"MICPE-Shell\"")
+                qmp.key_combo(["ret"])
+                time.sleep(3)
+                type_text(qmp, "tasklist | find \"explorer\"")
+                qmp.key_combo(["ret"])
+                time.sleep(3)
+                shell_shot = qmp.screendump(attempt_dir / "thispc-dblclick-shell-check.png")
+                if shell_shot:
+                    _save_frame(shell_shot, "thispc-dblclick-shell-check.png", name, summary)
+                shell_text = ocr_text(attempt_dir / "thispc-dblclick-shell-check.png", "eng")
+                if shell_text is None:
+                    log("this-pc double-click failure: shell-check OCR unavailable; shell state unknown")
+                else:
+                    dblclick_shell_present = "MICPE-Shell" in shell_text
+                    dblclick_explorer_present = "explorer.exe" in shell_text.lower()
+                    log(f"this-pc double-click failure: shell_present={dblclick_shell_present} "
+                        f"explorer_present={dblclick_explorer_present}")
+                type_text(qmp, "exit")
+                qmp.key_combo(["ret"])
+                time.sleep(2)
             result["thispc_dblclick"] = {"accepted": bool(dok), "diff_desktop": dd, "diff_start": ds,
                                          "initial_accepted": initial_accepted,
                                          "reshoot_accepted": bool(dok2),
@@ -2628,7 +2781,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                          "desktop_clean_before": desktop_clean_before,
                                          "console_closed_before": console_closed_before,
                                          "retry_used": dblclick_retry_used,
-                                         "reshoot_diff_desktop": dd2, "reshoot_diff_start": ds2}
+                                         "reshoot_diff_desktop": dd2, "reshoot_diff_start": ds2,
+                                         "click_times": dblclick_times,
+                                         "enter_probe_accepted": dblclick_enter_probe,
+                                         "shell_present": dblclick_shell_present,
+                                         "explorer_present": dblclick_explorer_present}
         except Exception as exc:  # noqa: BLE001
             log(f"this-pc double-click attempt failed: {exc!r}")
             result["thispc_dblclick"] = {"accepted": False, "initial_accepted": False,
@@ -2637,6 +2794,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                          "desktop_clean_before": desktop_clean_before,
                                          "console_closed_before": console_closed_before,
                                          "retry_used": dblclick_retry_used,
+                                         "click_times": dblclick_times,
+                                         "enter_probe_accepted": dblclick_enter_probe,
+                                         "shell_present": dblclick_shell_present,
+                                         "explorer_present": dblclick_explorer_present,
                                          "error": repr(exc)}
         # IME evidence: type pinyin into the Start search box and capture the
         # candidate window if the IME is alive. Recorded, not gated.
@@ -2725,6 +2886,54 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             charmap_list = qmp.screendump(attempt_dir / "sxs-control-charmap-tasklist.png")
             if charmap_list:
                 _save_frame(charmap_list, "sxs-control-charmap-tasklist.png", name, summary, result, "sxs_control_charmap_tasklist_frame")
+            # Content-gates-repair-21 D: close the charmap control's
+            # leftover window, VERIFIED -- the Alt+F4 above is not
+            # enough. Run 142: charmap failed with the
+            # "charmap.exe - 系统错误 / 由于找不到 msvcp_win.dll"
+            # dialog, the Alt+F4 did not dismiss it (the dialog is
+            # topmost but keyboard focus sits on the cmd -- the
+            # tasklist line just typed behind it executed fine),
+            # tasklist still lists charmap.exe, and the dialog then
+            # covered office.png through
+            # audio-com-enumerator-native.png -- every later frame,
+            # including the IME/sndvol gates. The Alt+F4 stays (it
+            # closes the healthy-grid case) and the tasklist above
+            # stays (it is the alive/dead evidence). What is new is
+            # a focus-independent kill + a verified confirm shot:
+            # the wmic full-path terminate (the proven IME-watchdog
+            # pattern; bare wmic never resolves in this PE,
+            # repair-9 R9-IME-1 -- and no kill-by-name binary is
+            # in this image at all, repair-7, so wmic is the only
+            # kill route). Up to two attempts: the second covers a
+            # first call that raced the dialog, or an OCR miss.
+            # The outcome is recorded on the result (True =
+            # verified gone, False = still there, None = OCR
+            # unavailable) so a failed close fails loud in
+            # summary.json instead of silently re-covering the
+            # later gates the way run 142 did.
+            charmap_closed = None
+            charmap_close_frame_saved = False
+            for _ in range(2):
+                type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='charmap.exe' call terminate")
+                qmp.key_combo(["ret"])
+                time.sleep(5)
+                closed_shot = qmp.screendump(attempt_dir / "sxs-control-charmap-closed.png")
+                if closed_shot and not charmap_close_frame_saved:
+                    _save_frame(closed_shot, "sxs-control-charmap-closed.png", name, summary, result, "sxs_control_charmap_closed_frame")
+                    charmap_close_frame_saved = True
+                closed_text = ocr_text(attempt_dir / "sxs-control-charmap-closed.png", "chi_sim+eng")
+                charmap_closed = charmap_dialog_gone(closed_text)
+                if charmap_closed is True:
+                    break
+                if charmap_closed is None:
+                    log("charmap close check: OCR unavailable; retrying the close once")
+                else:
+                    log("charmap dialog still present after close attempt; retrying the close once")
+            result["sxs_control_charmap_closed"] = charmap_closed
+            log(f"charmap dialog closed={charmap_closed}")
+            if charmap_closed is False:
+                log("WARNING: charmap dialog could not be closed (two wmic terminate attempts failed to clear it); "
+                    "later frames may still show it -- read them with that in mind")
             type_text(qmp, "sxstrace trace -logfile:x:\\sxstrace.etl")
             qmp.key_combo(["ret"])
             time.sleep(4)
