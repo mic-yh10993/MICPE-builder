@@ -554,6 +554,46 @@ foreach ($exe in @('WINWORD.EXE', 'EXCEL.EXE', 'POWERPNT.EXE')) {
 }
 if (Test-Path (Join-Path $programFiles 'Office2016\Office16\MSACCESS.EXE')) { throw 'Office slim assertion failed: MSACCESS.EXE present' }
 Log 'Office 2016 integrated to Program Files\Office2016 (WINWORD/EXCEL/POWERPNT present, Access absent)'
+# --- content-gates-repair-32 A: mso.dll + its four Mso*Win32Client
+# DLLs must ALSO live under "Program Files (x86)\Common Files\
+# Microsoft Shared\Office16" -- that is the path winword.exe
+# actually loads them from, and the 7z extraction above only puts
+# them under Program Files\Office2016\MShared\Office16.
+# Run 153 (head f15a432) convicted this by the full loader trace
+# (ldr-snaps, DEBUGSTRINGS 3604, LdrpLoadDll 176, no truncation):
+# @00199390-00199421 winword.exe probes mso20/30/40ui/99win32client.dll
+# by full path under that Common Files directory -- all 0xc0000135 --
+# then loads mso.dll by the same full path and fails 0xc0000135,
+# because the builder never created that directory at all. mso.dll's
+# static imports are exactly those four client DLLs (objdump -p:
+# import-directory size 0x1a4 = 21 descriptors = 20 DLLs), and the
+# first missing one aborts the whole load -- so the further 0xc0000135
+# at @00199437 is Mso99LWin32Client.dll, the first client in the
+# import table (everything before it -- VCRUNTIME140, MSVCP140,
+# api-ms-win-crt-*, KERNEL32, ole32, RPCRT4 -- is in place).
+# 0xc0000139 is acquitted: all 27 lines are LdrpReportError WARNINGs
+# about BTCpuNotify* exports the 64-bit wow64cpu.dll simply does not
+# export (7 BTCpu* exports, zero Notify*); the loader tolerates them
+# and Word reaches 36 DLLs / 30 s. The dialog is Word's own post-load
+# "错误" modal (class #32770, "确定" button) for the failed mso.dll
+# load -- no DLL was initializing when it appeared (last LdrpLoadDll
+# @00201890, loader phase already over). The four client DLLs are all
+# in the 7z (MSO20 1,940,136 / MSO30 3,246,464 / MSO40UI 7,435,136 /
+# MSO99L 5,877,232 bytes) -- they were never missing, only misplaced.
+# Copy (keep the Office2016 copy too -- nothing is known to read the
+# MShared path, but deleting it is a separate size decision). The
+# resource DLLs (MSORES.DLL 81 MB etc.) are NOT copied: mso.dll loads
+# without them (resources are LoadLibrary-on-demand); if UI text does
+# not paint after this round, MSORES.DLL is the next suspect.
+$officeSharedSrc = Join-Path $programFiles 'Office2016\MShared\Office16'
+$officeSharedDst = Join-Path $overlay 'Program Files (x86)\Common Files\Microsoft Shared\Office16'
+New-Item -ItemType Directory -Force -Path $officeSharedDst | Out-Null
+foreach ($f in @('MSO.DLL', 'MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO40UIWIN32CLIENT.DLL', 'MSO99LWIN32CLIENT.DLL')) {
+    $src = Join-Path $officeSharedSrc $f
+    if (-not (Test-Path -LiteralPath $src)) { throw "Office integration incomplete: $f missing from $officeSharedSrc" }
+    Copy-Item -LiteralPath $src -Destination (Join-Path $officeSharedDst $f) -Force
+}
+Log 'Office shared files staged to Program Files (x86)\Common Files\Microsoft Shared\Office16 (MSO.DLL + 4 Mso*Win32Client DLLs)'
 # --- content-gates-repair-14 A (H1): oart.dll gdiplus.dll forwarder shim.
 # Word/Excel die at 0xc0000135 on oart.dll's static gdiplus.dll import
 # (173 functions, all by name; EXCEL.EXE itself delay-imports 14 more,
@@ -1172,6 +1212,25 @@ if (Test-InFinal '\Windows\SysWOW64\comdlg32.dll') { throw 'boot.wim SxS asserti
 # gdiplus.dll anywhere -- the shim lives in Office16, not SysWOW64.
 if (-not (Test-InFinal '\Program Files\Office2016\Office16\gdiplus.dll')) { throw 'boot.wim H1 assertion failed, missing: \Program Files\Office2016\Office16\gdiplus.dll (gdiplus forwarder shim)' }
 if (-not (Test-InFinal '\Program Files\Office2016\Office16\gdiplus_sxs.dll')) { throw 'boot.wim H1 assertion failed, missing: \Program Files\Office2016\Office16\gdiplus_sxs.dll (real GdiPlus.dll for the shim to forward to)' }
+# (repair-32 A) mso.dll + the four Mso*Win32Client DLLs must be in the
+# final boot.wim at the Common Files path winword.exe loads them from
+# (run 153: full-path probes 0xc0000135, mso.dll load 0xc0000135,
+# "错误" dialog). The overlay copy above stages them there; this
+# assertion fails the build if the copy did not land.
+foreach ($f in @('MSO.DLL', 'MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO40UIWIN32CLIENT.DLL', 'MSO99LWIN32CLIENT.DLL')) {
+    if (-not (Test-InFinal "\Program Files (x86)\Common Files\Microsoft Shared\Office16\$f")) { throw "boot.wim repair-32 assertion failed, missing: \Program Files (x86)\Common Files\Microsoft Shared\Office16\$f (winword.exe loads mso.dll + its four Mso*Win32Client DLLs from this path; run 153)" }
+}
+# (repair-32 B) SysWOW64\TextShaping.dll + TextInputFramework.dll are
+# the two delay-load ERRORs in the run 153 trace: TextShaping.dll
+# fails 0xc0000135 at @00199578-00199609 (its export
+# ShapingCreateFontCacheData, needed by gdi32full.dll, is never
+# found) and TextInputFramework.dll fails 0xc0000135 at @00200859
+# (its exports InputFocusChanged / TsfOneCreate, needed by
+# MSCTF.dll, are never found). Both are in install.wim index 1 as
+# PE32 and export exactly those three names; they were simply never
+# in wow64-files.txt. Neither is one of the banned pair.
+if (-not (Test-InFinal '\Windows\SysWOW64\TextShaping.dll')) { throw 'boot.wim repair-32 assertion failed, missing: \Windows\SysWOW64\TextShaping.dll (run 153 delay-load ERROR: gdi32full.dll!ShapingCreateFontCacheData 0xc0000135)' }
+if (-not (Test-InFinal '\Windows\SysWOW64\TextInputFramework.dll')) { throw 'boot.wim repair-32 assertion failed, missing: \Windows\SysWOW64\TextInputFramework.dll (run 153 delay-load ERROR: MSCTF.dll!InputFocusChanged / TsfOneCreate 0xc0000135)' }
 Log 'SxS assertion passed: x86 SxS assembly files + manifests landed in final boot.wim; SysWOW64\sxs.dll, sxsstore.dll, sxstrace.exe present; H1 gdiplus shim + gdiplus_sxs.dll present in Office16'
 # WinSxS catalog files: the .cat that signs the assembly. The old
 # check below matched catalog file NAMES against 'common-controls'

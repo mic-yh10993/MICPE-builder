@@ -8098,5 +8098,139 @@ class TestRepair29ProbeBudget(unittest.TestCase):
         self.assertIn("no new probe page for", self.verifier_src)
 
 
+class TestRepair32MsoCommonFilesAndDelayLoadDlls(unittest.TestCase):
+    """Content-gates-repair-32: mso.dll Common Files path + two
+    delay-load DLLs.
+
+    Run 153 (head f15a432) convicted the Word "错误" dialog by the
+    full loader trace (DEBUGSTRINGS 3604, LdrpLoadDll 176, no
+    truncation): winword.exe probes mso20/30/40ui/99win32client.dll
+    by full path under "Program Files (x86)\\Common Files\\
+    Microsoft Shared\\Office16" -- all 0xc0000135 -- then loads
+    mso.dll by the same full path and fails 0xc0000135, because the
+    builder never created that directory (the 7z extraction only
+    stages Office2016\\MShared\\Office16). The dialog is Word's
+    own post-load modal -- no DLL was initializing when it
+    appeared (last LdrpLoadDll @00201890). 0xc0000139 is acquitted
+    (27 LdrpReportError WARNINGs about BTCpuNotify* exports
+    wow64cpu.dll does not export; tolerated). The same trace names
+    two delay-load ERRORs: TextShaping.dll (gdi32full.dll!
+    ShapingCreateFontCacheData) and TextInputFramework.dll
+    (MSCTF.dll!InputFocusChanged / TsfOneCreate), both failing
+    0xc0000135 because they were never in wow64-files.txt although
+    both are in install.wim index 1 as PE32 exporting exactly
+    those names. This round (a) copies MSO.DLL + the four
+    Mso*Win32Client DLLs to the Common Files path in the overlay
+    and asserts them in the final boot.wim, and (b) adds the two
+    SysWOW64 DLLs to wow64-files.txt and asserts them. Resource
+    DLLs (MSORES.DLL 81 MB etc.) are deliberately NOT copied."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.wow64 = (REPO / "config" / "wow64-files.txt").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    @staticmethod
+    def _active_lines(text):
+        return [ln.strip() for ln in text.splitlines()
+                if ln.strip() and not ln.strip().startswith("#")]
+
+    def test_build_stages_office_shared_to_common_files(self):
+        """Build-MICPE.ps1 copies MSO.DLL + the four client DLLs
+        from Office2016\\MShared\\Office16 to the overlay's
+        "Program Files (x86)\\Common Files\\Microsoft Shared\\
+        Office16", hard-failing if any source file is missing."""
+        src = self.build_src
+        self.assertIn(
+            "Join-Path $programFiles 'Office2016\\MShared\\Office16'",
+            src)
+        self.assertIn(
+            "Join-Path $overlay 'Program Files (x86)\\Common Files\\"
+            "Microsoft Shared\\Office16'",
+            src)
+        for f in ("MSO.DLL", "MSO20WIN32CLIENT.DLL",
+                  "MSO30WIN32CLIENT.DLL", "MSO40UIWIN32CLIENT.DLL",
+                  "MSO99LWIN32CLIENT.DLL"):
+            self.assertIn(f"'{f}'", src)
+        self.assertIn("Office integration incomplete: $f missing from "
+                      "$officeSharedSrc", src)
+        self.assertIn("repair-32", src.lower())
+
+    def test_build_asserts_common_files_in_final(self):
+        """The final boot.wim assertion fails the build if any of
+        the five Common Files files did not land."""
+        src = self.build_src
+        self.assertIn(
+            "Test-InFinal \"\\Program Files (x86)\\Common Files\\"
+            "Microsoft Shared\\Office16\\$f\"",
+            src)
+        self.assertIn("boot.wim repair-32 assertion failed", src)
+
+    def test_wow64_files_has_textshaping_and_textinputframework(self):
+        """wow64-files.txt gains exactly the two delay-load DLLs,
+        in the text-input section (after msctf.dll / imm32.dll)."""
+        active = self._active_lines(self.wow64)
+        self.assertIn("/Windows/SysWOW64/TextShaping.dll", active)
+        self.assertIn("/Windows/SysWOW64/TextInputFramework.dll",
+                      active)
+        self.assertLess(
+            active.index("/Windows/SysWOW64/msctf.dll"),
+            active.index("/Windows/SysWOW64/TextShaping.dll"))
+        self.assertLess(
+            active.index("/Windows/SysWOW64/TextShaping.dll"),
+            active.index("/Windows/SysWOW64/TextInputFramework.dll"))
+        self.assertLess(
+            active.index("/Windows/SysWOW64/TextInputFramework.dll"),
+            active.index("/Windows/SysWOW64/uxtheme.dll"))
+
+    def test_build_asserts_delay_load_dlls_in_final(self):
+        """The final boot.wim assertion fails the build if either
+        delay-load DLL did not land."""
+        src = self.build_src
+        self.assertIn(
+            "if (-not (Test-InFinal '\\Windows\\SysWOW64\\"
+            "TextShaping.dll')) { throw 'boot.wim repair-32 "
+            "assertion failed, missing: \\Windows\\SysWOW64\\"
+            "TextShaping.dll",
+            src)
+        self.assertIn(
+            "if (-not (Test-InFinal '\\Windows\\SysWOW64\\"
+            "TextInputFramework.dll')) { throw 'boot.wim repair-32 "
+            "assertion failed, missing: \\Windows\\SysWOW64\\"
+            "TextInputFramework.dll",
+            src)
+
+    def test_syswow64_ban_still_intact(self):
+        """This round adds no banned file: the SysWOW64
+        gdiplus.dll / comdlg32.dll ban assertions still fail the
+        build, and neither file is added to the extraction list."""
+        src = self.build_src
+        self.assertIn("FORBIDDEN file present: "
+                      "\\Windows\\SysWOW64\\gdiplus.dll", src)
+        self.assertIn("FORBIDDEN file present: "
+                      "\\Windows\\SysWOW64\\comdlg32.dll", src)
+        active = self._active_lines(self.wow64)
+        joined = "\n".join(active).lower()
+        self.assertNotIn("/windows/syswow64/gdiplus.dll", joined)
+        self.assertNotIn("/windows/syswow64/comdlg32.dll", joined)
+
+    def test_msores_not_copied(self):
+        """The 81 MB MSORES.DLL (and the other resource DLLs) are
+        NOT staged to Common Files this round -- mso.dll loads
+        without them; only the five load-time files are copied.
+        (The repair-32 comment itself names MSORES.DLL as the
+        next suspect, so the check is scoped to the staging
+        code, not the comment.)"""
+        src = self.build_src
+        start = src.index(
+            "$officeSharedSrc = Join-Path $programFiles")
+        block = src[start:src.index(
+            "Office shared files staged to Program Files (x86)",
+            start)]
+        self.assertNotIn("MSORES.DLL", block)
+        self.assertNotIn("MSO40UIRES.DLL", block)
+        self.assertNotIn("MSO99LRES.DLL", block)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -94,6 +94,20 @@
 /Windows/SysWOW64/schannel.dll
 /Windows/SysWOW64/msctf.dll
 /Windows/SysWOW64/imm32.dll
+# content-gates-repair-32 B: SysWOW64\TextShaping.dll +
+# TextInputFramework.dll. Run 153 (head f15a432) loader trace names
+# both as delay-load ERRORs (LdrpRedirectDelayLoadFailure
+# 0xc0000135): TextShaping.dll fails at @00199578-00199609, so
+# gdi32full.dll never gets ShapingCreateFontCacheData; textinput-
+# framework.dll fails at @00200859, so MSCTF.dll never gets
+# InputFocusChanged / TsfOneCreate. Both verified present in
+# install.wim index 1 as PE32 (TextShaping.dll 611,016 bytes,
+# TextInputFramework.dll 1,023,208 bytes) exporting exactly those
+# three names; they were simply never listed here. Neither is one
+# of the banned SysWOW64\gdiplus.dll / comdlg32.dll pair.
+# Expected CI effect: "Extracting N files" 276 -> 278.
+/Windows/SysWOW64/TextShaping.dll
+/Windows/SysWOW64/TextInputFramework.dll
 /Windows/SysWOW64/uxtheme.dll
 /Windows/SysWOW64/dwmapi.dll
 /Windows/SysWOW64/msimg32.dll
