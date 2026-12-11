@@ -8232,5 +8232,131 @@ class TestRepair32MsoCommonFilesAndDelayLoadDlls(unittest.TestCase):
         self.assertNotIn("MSO99LRES.DLL", block)
 
 
+class TestRepair33TaskkillFallbackAndImeBudget(unittest.TestCase):
+    """Content-gates-repair-33: expose the covered mso.dll lines +
+    rebalance the attempt budget so IME gets scheduled.
+
+    Run 154 convicted nothing new about mso.dll -- the two lines
+    between its ENTER @00195234 and its RETURN 0xc0000135 @00195421
+    are still covered by Word's own "错误" dialog -- but it proved
+    why they stay covered: §23's wmic terminate does not kill Word
+    in this PE. The dialog was still on the desktop at 04:03
+    (desktop-clean.png) and still covering the probe type-back
+    (probe-tail-251), so the pager pages the §20 trace with the
+    dialog on top of it. WMIC.exe is in the image and asserted in
+    Build-MICPE.ps1, so the binary is not the problem; the WMI
+    connect/terminate path itself does not complete here. This
+    round adds a taskkill /F fallback (TerminateProcess directly,
+    no WMI) after both wmic attempts, stages taskkill.exe from
+    install.wim via config/tools-files.txt, and asserts it in the
+    final boot.wim. The offline conviction stands on the
+    cross-check, not on a guessed file: mso.dll's 20 static
+    imports are ALL excluded (VCRUNTIME140/MSVCP140 asserted in
+    the final image; the 11 api-ms-win-crt-* names all resolve
+    during WWLIB.DLL's earlier load; KERNEL32/ole32/RPCRT4
+    RETURN 0x0 in the trace; the four Mso*Win32Client DLLs are
+    in Common Files and RETURN 0x0), its manifest dependency on
+    Common-Controls 6.0 is optional, and every transitive
+    candidate (MSIMG32/SLC/OLEAUT32/USER32/gdiplus) is present in
+    the image or provably loaded before mso.dll. The failing
+    nested load @00195406 is therefore NOT a static import of
+    mso.dll; the next run's uncovered type-back names it.
+
+    Budget: run 154's ime-notepad check had 119s left on BIOS
+    (needs 300) and ~300s on UEFI, so IME skipped a second
+    straight run. The section's fixed sleeps total 138s (45
+    sleeps), ~170-180s real cost, so the 300s reserve overstates
+    by ~120s; 90 lets both legs start, with worst-case overrun
+    ~60-90s still inside the 45-min script / 50-min job
+    timeouts. The incremental gate_ime evaluation runs right
+    after the section, so the IME verdict is recorded even if
+    content-gates then hits the cap."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.tools = (REPO / "config" / "tools-files.txt").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    @staticmethod
+    def _active_lines(text):
+        return [ln.strip() for ln in text.splitlines()
+                if ln.strip() and not ln.strip().startswith("#")]
+
+    def test_tools_files_has_taskkill(self):
+        """tools-files.txt stages taskkill.exe from install.wim
+        System32 (the file is there; the ADK WinPE base lacks it,
+        like sc.exe / tasklist.exe before it)."""
+        self.assertIn("/Windows/System32/taskkill.exe",
+                      self._active_lines(self.tools))
+        self.assertIn("repair-33", self.tools.lower())
+
+    def test_build_asserts_taskkill_in_final(self):
+        """The final boot.wim $required assertion fails the build
+        if taskkill.exe did not land -- a missing kill tool must
+        not ship silently (the wmic path already proved a silent
+        no-op is worse than a loud failure)."""
+        self.assertIn("'\\Windows\\System32\\taskkill.exe'",
+                      self.build_src)
+        self.assertIn("repair-33", self.build_src.lower())
+
+    def test_probe_23_taskkill_fallback_after_wmic(self):
+        """§23 runs taskkill /F only after both wmic attempts, in
+        the same detached shape (repair-25: the probe never waits
+        on a kill tool), and the CLEANUP-FAIL verdict names the
+        fallback so the log shows which kill was tried last."""
+        src = self.probe_src
+        wmic_retry = src.index(
+            'start "wmic-term-word" /min "%WMICTERM%"',
+            src.index("WINWORD-STILL-LISTED"))
+        fallback = src.index("taskkill /F /IM WINWORD.EXE")
+        cleanup_fail = src.index("echo dlg-watch-word: CLEANUP-FAIL")
+        self.assertLess(wmic_retry, fallback)
+        self.assertLess(fallback, cleanup_fail)
+        self.assertIn(
+            'if exist "%WinDir%\\System32\\taskkill.exe" echo '
+            'taskkill /F /IM WINWORD.EXE',
+            src)
+        self.assertIn(
+            'start "taskkill-word" /min "%WinDir%\\Temp\\taskkill-word.cmd"',
+            src)
+        self.assertIn("second wmic terminate + taskkill fallback", src)
+        self.assertIn("repair-33", src.lower())
+
+    def test_probe_23_wmic_path_untouched(self):
+        """The wmic terminate stays first (it may work on a
+        healthier WMI day); this round only appends the fallback,
+        it does not replace the existing cleanup."""
+        src = self.probe_src
+        self.assertIn("WMIC-DETACHED", src)
+        self.assertIn("WINWORD-STILL-LISTED", src)
+        self.assertIn("WINWORD-GONE", src)
+
+    def test_ime_notepad_reserve_is_90(self):
+        """The ime-notepad entry check reserves 90s, not 300s.
+        90 is still >= 60, so the all-stages entry-check test
+        (every non-final stage reserves at least its own
+        worst-case cost) still holds."""
+        self.assertIn(
+            '_check_attempt_cap(attempt_deadline, "ime-notepad", '
+            'reserve_s=90)',
+            self.verify_src)
+        self.assertNotIn(
+            '_check_attempt_cap(attempt_deadline, "ime-notepad", '
+            'reserve_s=300)',
+            self.verify_src)
+
+    def test_office_reserve_unchanged(self):
+        """The office stage keeps its 300s reserve -- only the
+        ime-notepad reserve moves. Moving ime-notepad before
+        office was rejected: office would then fail its own 300s
+        check by ~1s on BIOS."""
+        self.assertIn(
+            '_check_attempt_cap(attempt_deadline, "office", '
+            'reserve_s=300)',
+            self.verify_src)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,3 +3,14 @@
 # "sc query audiosrv" died with "'sc' 不是内部或外部命令").
 /Windows/System32/sc.exe
 /Windows/System32/tasklist.exe
+# content-gates-repair-33: taskkill.exe, the §23 Word-cleanup fallback.
+# Run 154 proved wmic terminate does not kill Word in this PE -- the
+# "错误" dialog was still on the desktop at 04:03 (desktop-clean.png)
+# and still covering the probe type-back (probe-tail-251), so the
+# mso.dll ENTER/RETURN lines stay hidden. taskkill /F calls
+# TerminateProcess directly (no WMI, no service); its 16 static
+# imports are all present in the image's System32 (verified offline
+# against run 47 boot.wim: ADVAPI32/KERNEL32/msvcrt/ntdll/VERSION/
+# USER32/MPR/OLEAUT32/WS2_32/framedynos/dbghelp/SHLWAPI/SspiCli/
+# srvcli/netutils + api-ms-win-core-com in downlevel).
+/Windows/System32/taskkill.exe

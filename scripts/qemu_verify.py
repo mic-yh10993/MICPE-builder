@@ -4412,9 +4412,24 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # ctfmon first: the IME TIP only loads once ctfmon.exe runs.
         # Builder-26 typed into Notepad with no TIP loaded at all (the
         # Shift flip changed nothing), so start it explicitly before typing.
-        # Repair-9 stage check (300s reserve: ctfmon + ChsIME exit-code
-        # probes with their 14s waits + watchdog fallbacks + notepad).
-        _check_attempt_cap(attempt_deadline, "ime-notepad", reserve_s=300)
+        # Repair-9 stage check (ctfmon + ChsIME exit-code probes
+        # with their 14s waits + watchdog fallbacks + notepad).
+        # Content-gates-repair-33: reserve 300 -> 90. Run 154 proved
+        # 300 is a ~120s overestimate: the ime-notepad section's
+        # fixed sleeps total 138s (45 sleeps), ~170-180s real cost
+        # with QMP/screenshot/OCR overhead. At the check, BIOS had
+        # 119s left and UEFI ~300s, so 300 made BIOS skip ime-notepad
+        # for the second straight run (attempt_timeout_stage=
+        # "ime-notepad"). 90 lets both legs start; worst-case overrun
+        # is ~60-90s, still inside the 45-min script timeout and the
+        # 50-min job timeout. The incremental gate_ime evaluation
+        # runs right after this section, so the IME verdict is
+        # recorded even if content-gates then hits the cap. Moving
+        # ime-notepad before office was rejected: office would then
+        # fail its own 300s check by ~1s on BIOS. Cutting the pager
+        # dwell (3s -> 2s) was rejected: the host polls every ~2.3s,
+        # so 2s would drop pages.
+        _check_attempt_cap(attempt_deadline, "ime-notepad", reserve_s=90)
         try:
             # Content-gates-repair-5 FIX-IME-5D: run ctfmon directly from
             # a cmd instead of Win+R, so a loader popup (missing DLL)

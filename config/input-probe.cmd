@@ -1513,7 +1513,30 @@ if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" ping -n 6 127.0.0.1 >n
 tasklist | find /I "WINWORD.EXE" >nul && echo dlg-watch-word: WINWORD-STILL-LISTED -- WINWORD.EXE listed after first wmic terminate, retrying >> "%LOG%"
 tasklist | find /I "WINWORD.EXE" >nul && start "wmic-term-word" /min "%WMICTERM%"
 tasklist | find /I "WINWORD.EXE" >nul && ping -n 6 127.0.0.1 >nul 2>&1
-tasklist | find /I "WINWORD.EXE" >nul && echo dlg-watch-word: CLEANUP-FAIL -- WINWORD.EXE still listed after second wmic terminate, leftover Word may cover office-stage frames >> "%LOG%"
+rem Content-gates-repair-33: wmic terminate alone does not kill Word
+rem in this PE -- run 154 proved it: the "错误" dialog was still on
+rem the desktop at 04:03 (desktop-clean.png) and still covering the
+rem probe type-back (probe-tail-251), so the mso.dll ENTER/RETURN
+rem lines (@00195234-00195421) stay hidden behind it. WMIC.exe is in
+rem the image and asserted in Build-MICPE.ps1, so the binary is not
+rem the problem; the WMI connect/terminate path itself does not
+rem complete here. Fallback, only when Word is still listed after
+rem both wmic attempts: taskkill /F /IM WINWORD.EXE, which calls
+rem TerminateProcess directly (no WMI, no service). taskkill.exe is
+rem staged from install.wim via config/tools-files.txt and asserted
+rem in Build-MICPE.ps1; its 16 static imports are all present in
+rem the image's System32 (verified offline against run 47 boot.wim).
+rem Same detached shape as the wmic terminate above (repair-25: the
+rem probe never waits on a kill tool): the command is written to
+rem %WinDir%\Temp\taskkill-word.cmd and started with `start /min`,
+rem then a 2s wait, and the tasklist verify below decides
+rem WINWORD-GONE vs CLEANUP-FAIL. If taskkill.exe is absent the
+rem .cmd is never written, the start fails at once, and the old
+rem verdict lines still run -- never a hang, never a silent leftover.
+if exist "%WinDir%\System32\taskkill.exe" echo taskkill /F /IM WINWORD.EXE ^>^> "%LOG%" 2^>^&1 > "%WinDir%\Temp\taskkill-word.cmd"
+tasklist | find /I "WINWORD.EXE" >nul && start "taskkill-word" /min "%WinDir%\Temp\taskkill-word.cmd"
+tasklist | find /I "WINWORD.EXE" >nul && ping -n 3 127.0.0.1 >nul 2>&1
+tasklist | find /I "WINWORD.EXE" >nul && echo dlg-watch-word: CLEANUP-FAIL -- WINWORD.EXE still listed after second wmic terminate + taskkill fallback, leftover Word may cover office-stage frames >> "%LOG%"
 tasklist | find /I "WINWORD.EXE" >nul || echo dlg-watch-word: WINWORD-GONE -- no WINWORD.EXE listed, office stage starts clean >> "%LOG%"
 echo [END dlg-watch-word] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"

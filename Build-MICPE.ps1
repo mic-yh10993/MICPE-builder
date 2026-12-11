@@ -969,6 +969,10 @@ $required = @(
     '\Windows\System32\wbem\WMIC.exe',
     '\Windows\System32\sc.exe',
     '\Windows\System32\tasklist.exe',
+    # content-gates-repair-33: taskkill.exe, the §23 Word-cleanup
+    # fallback (wmic terminate does not kill Word in this PE, run
+    # 154); extracted from install.wim via config/tools-files.txt.
+    '\Windows\System32\taskkill.exe',
     # content-gates-repair-8 (worker-c): the native-beep BEL file the
     # build writes to the overlay above; input-probe.cmd §12 and
     # qemu_verify.py both `type` it to trigger a real audio stream.
