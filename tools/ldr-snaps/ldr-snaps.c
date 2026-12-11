@@ -56,7 +56,9 @@
  * pattern from input-probe.cmd section 12):
  *   %WinDir%\Temp\ldr-snaps-<target>.txt       -- summary lines only
  *   %WinDir%\Temp\ldr-snaps-<target>-full.txt  -- every debug string
- *     verbatim (capped at 2000 lines, so the file stays typable)
+ *     verbatim (capped at 10000 lines, so the file stays typable;
+ *     repair-31: was 2000, which cut off the tail of run 152's
+ *     3604-line trace where the fatal load sits)
  * LDRSNAPS-EXIT is the child exit code (0xC0000135 expected);
  * LDRSNAPS-DEBUGSTRINGS is the count of loader-snaps lines the
  * capture actually received. ZERO debug strings with a fast
@@ -105,12 +107,23 @@
 #include <string.h>
 #include <ctype.h>
 
-/* Bounds: the loader trace for a full Office load is hundreds of
- * lines; the verdict file keeps only the short summary + the
- * failure/gdiplus lines, the full file keeps every debug string
- * up to this cap so it stays typable on screen. */
-#define kMaxFullLines 2000
-#define kMaxVerdictDetailLines 10
+/* Bounds: the loader trace for a full Office load is thousands
+ * of lines (run 152: 3604 debug strings for a Word that runs
+ * 30s to TIMEOUT). Repair-31 raised the full-file cap from
+ * 2000 to 10000: the old cap kept only the FIRST 2000 lines,
+ * so the tail -- where the fatal load sits, after 36 DLLs --
+ * was cut off and the find passes in input-probe.cmd §20 could
+ * never see it. The verdict file keeps only the short summary
+ * + the failure/gdiplus lines; the detail cap is 30, not 10,
+ * because early SxS manifest probing emits many "failed with
+ * status 0xc000008a" lines that would otherwise fill the first
+ * 10 FAIL-LINE slots and crowd out the late fatal line (run
+ * 152's `"Unknown" failed with status: 0xc0000139.`). The full
+ * file keeps every debug string up to the cap so it stays
+ * typable on screen (it is only ever read back through find
+ * passes, never pasted whole). */
+#define kMaxFullLines 10000
+#define kMaxVerdictDetailLines 30
 #define kMaxLineChars 512
 #define kDefaultTimeoutMs 60000
 

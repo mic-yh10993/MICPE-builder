@@ -1225,7 +1225,9 @@ rem alone captures nothing. ldr-snaps.exe IS the debugger: it
 rem launches WINWORD.EXE with DEBUG_ONLY_THIS_PROCESS and the kernel
 rem delivers the DbgPrint lines to it as debug-string events, which
 rem it writes to %WinDir%\Temp\ldr-snaps-winword.txt (summary) and
-rem ldr-snaps-winword-full.txt (every line, capped 2000). The reg
+rem ldr-snaps-winword-full.txt (every line, capped 10000 --
+rem repair-31: was 2000, which cut off the tail of run 152's
+rem 3604-line trace where the fatal load sits). The reg
 rem query below proves the flag landed at runtime: if the verdict
 rem file reports zero debug strings, that line decides whether the
 rem flag was missing (read it) or the delivery failed (flag present,
@@ -1246,7 +1248,7 @@ if exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe exit=%errorlevel% 
 if not exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe: ABSENT -- loader-snaps capture not in image, missing-DLL name unproven >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" type "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%LOG%" 2>&1
 if not exist "%WinDir%\Temp\ldr-snaps-winword.txt" echo ldr-snaps-winword.txt: MISSING -- loader-snaps capture produced no verdict file >> "%LOG%"
-rem content-gates-repair-21 (worker-a): the 2000-line full log was
+rem content-gates-repair-21 (worker-a): the 10000-line full log was
 rem never typed back (run 142 diag: it sat in
 rem %WinDir%\Temp\ldr-snaps-winword-full.txt only, so the summary
 rem could not say whether the loader ever logged msvcp_win, or
@@ -1263,13 +1265,22 @@ rem complete. A zero msvcp_win count is itself data (the loader
 rem never logged the name). Guards follow the §19 line shapes
 rem (bare `if exist`, no paren blocks: %errorlevel% in a block
 rem expands at parse time).
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full filtered回打 (msvcp_win / FAIL / LdrpLoadDll only; full file capped 2000 lines) --- >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full filtered回打 (msvcp_win / FAIL / LdrpLoadDll / 0xc0000139 only; full file capped 10000 lines) --- >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "msvcp_win" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "FAIL" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "LdrpLoadDll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: filtered回打 done -- match counts below (msvcp_win, then LdrpLoadDll) >> "%LOG%"
+rem Repair-31: run 152's fatal loader line reads `"Unknown" failed
+rem with status: 0xc0000139.` -- the loader itself names the failing
+rem DLL "Unknown", so the name is NOT in that line; it has to come
+rem from the load order around it (the LdrpLoadDll pass above shows
+rem which DLL was being loaded when Word died). This pass surfaces
+rem the fatal-status line itself, from the full log whose cap was
+rem raised to 10000 so the tail is no longer cut off.
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "0xc0000139" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: filtered回打 done -- match counts below (msvcp_win, then LdrpLoadDll, then 0xc0000139) >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "msvcp_win" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "LdrpLoadDll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "0xc0000139" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if not exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: MISSING -- full loader trace not produced, filtered回打 skipped >> "%LOG%"
 echo [END ldr-snaps-word] >> "%LOG%"
 echo --- 21 sndvol watch replay, first-10-seconds forensics (content-gates-repair-17 C) --- >> "%LOG%"
@@ -1388,7 +1399,7 @@ rem LDRSNAPS-NOTE says which. Timeout 10s (not section 20's 30s:
 rem sndvol dies in 281ms; the cap only binds a sndvol that stays
 rem alive), --kill-on-timeout like section 20 (a live sndvol must
 rem not survive into shell startup). Verdict file
-rem %WinDir%\Temp\ldr-snaps-sndvol.txt (+ -full.txt, capped 2000
+rem %WinDir%\Temp\ldr-snaps-sndvol.txt (+ -full.txt, capped 10000
 rem lines) is typed back here and OCRed by the verifier off its own
 rem ldr-snaps-sndvol.png frame (audio_sndvol_ldrsnaps_*).
 reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SNDVOL.EXE" /v GlobalFlag >> "%LOG%" 2>&1

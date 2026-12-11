@@ -6122,14 +6122,14 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
         self.assertEqual(v["visible_word_owned_count"], 1)
 
     def test_parse_dlg_watch_text_no_candidate(self):
-        """Winword alive, a visible owned window with a title, no
-        empty-title Button window: candidate stays None and the
-        NONE line records why -- never a guessed identity."""
+        """Winword alive, a visible owned OpusApp window, no
+        #32770 dialog: candidate stays None and the NONE line
+        records why -- never a guessed identity."""
         text = (
             "DLGWATCH-WINWORD pid=1234\n"
             "DLGWATCH-WINDOW hwnd=0x0000000000009999 class=OpusApp title=DOCUMENT1 - WORD pid=1234 WORD-OWNED VISIBLE ENABLED rect=100,100,900,700 size=800x600 owner=0x0000000000000000 OWNER-NONE exstyle=0x00000000 DLGMODALFRAME=0\n"
             "DLGWATCH-COUNT top-level=3 printed=3 word-owned=1 visible-word-owned=1\n"
-            "DLGWATCH-CANDIDATE NONE -- visible WINWORD-owned windows exist but none has an empty title and a Button child\n")
+            "DLGWATCH-CANDIDATE NONE -- visible WINWORD-owned windows exist but none is a #32770 dialog-class window (read the DLGWATCH-WINDOW lines: the dialog may be another class, e.g. bosa_sdm_Mso96)\n")
         v = qemu_verify.parse_dlg_watch_text(text)
         self.assertTrue(v["present"])
         self.assertEqual(v["winword_pids"], [1234])
@@ -6517,7 +6517,7 @@ class TestRepair30DlgWatchLive(unittest.TestCase):
             "DLGWATCH-CANDIDATE hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 rect=465,250,655,430 size=190x180 children=2 buttons=1 first-button-text=(empty)\n")
         live_tail = (
             "DLGWATCH-COUNT top-level=5 printed=5 word-owned=0 visible-word-owned=0\n"
-            "DLGWATCH-CANDIDATE NONE -- visible WINWORD-owned windows exist but none has an empty title and a Button child\n")
+            "DLGWATCH-CANDIDATE NONE -- visible WINWORD-owned windows exist but none is a #32770 dialog-class window (read the DLGWATCH-WINDOW lines: the dialog may be another class, e.g. bosa_sdm_Mso96)\n")
         live_fg = (
             "DLGWATCH-FOREGROUND hwnd=0x0000000000001234 class=#32770 title=(empty) pid=5678 exe=WERFAULT.EXE other-process\n")
         live_wo = (
@@ -6611,6 +6611,114 @@ class TestRepair30DlgWatchLive(unittest.TestCase):
             self.w)
         self.assertIn("exe=%s", self.w)
         self.assertIn('return "(unknown)";', self.w)
+
+class TestRepair31CandidateRuleAndSnapsCap(unittest.TestCase):
+    """Content-gates-repair-31: candidate rule + 0xc0000139 name.
+
+    Run 152 (head 30ca22e) proved the dialog's identity -- a
+    Word-owned standard dialog, class #32770, title "错误"
+    (its title text does not paint, which is why it looks
+    blank) -- and proved the candidate rule wrong: it demanded
+    an empty title and a Button child, so it reported
+    CANDIDATE NONE for a dialog that was right there. The rule
+    is now visible + WINWORD-owned + class #32770, title free.
+    The same run left Word's 0xc0000139 without a name: the
+    loader's fatal line reads `"Unknown" failed with status:
+    0xc0000139.` (the loader itself cannot name the DLL), the
+    full trace is 3604 lines but the full file kept only the
+    first 2000, and the summary's first-10 FAIL-LINE quota can
+    fill with early SxS manifest-probe "failed" lines before
+    the late fatal line arrives. This lane (a) redefines the
+    candidate rule in dlg-watch.c, (b) raises the full-log cap
+    2000 -> 10000 and the FAIL/GDIPLUS detail cap 10 -> 30 in
+    ldr-snaps.c, and (c) adds a dedicated `find /I
+    "0xc0000139"` pass (+ count) to input-probe.cmd §20, so the
+    fatal-status line surfaces from the full log and the
+    LdrpLoadDll pass shows which DLL was loading when Word
+    died. No product file is added; no name is guessed."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.w = (REPO / "tools" / "dlg-watch"
+                 / "dlg-watch.c").read_text()
+        cls.c_src = (REPO / "tools" / "ldr-snaps"
+                     / "ldr-snaps.c").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_candidate_rule_is_class_32770_not_empty_title(self):
+        """The candidate is the first visible WORD-OWNED window
+        of class #32770; the empty-title check is gone from the
+        selection, and the NONE line says so in the new words."""
+        self.assertIn('strcmp(g_wins[i].cls, "#32770") == 0', self.w)
+        self.assertNotIn('strcmp(g_wins[i].title, "(empty)") == 0',
+                         self.w)
+        self.assertIn(
+            "DLGWATCH-CANDIDATE NONE -- visible WINWORD-owned "
+            "windows exist but none is a #32770 dialog-class "
+            "window",
+            self.w)
+        self.assertIn("Repair-31", self.w)
+        self.assertIn("run 152", self.w)
+
+    def test_parse_candidate_with_titled_dialog(self):
+        """The run-152 shape parses: a #32770 dialog titled
+        "错误" is a candidate (title kept verbatim), and the
+        new NONE line parses to candidate_none."""
+        text = (
+            "[BEGIN dlg-watch]\n"
+            "DLGWATCH-WINWORD pid=1784\n"
+            "DLGWATCH-WINDOW hwnd=0x000000000005010E class=#32770 title=错误 pid=1784 WORD-OWNED VISIBLE ENABLED rect=571,330,725,493 size=154x163 owner=0x0000000000000000 OWNER-NONE exstyle=0x00000001 DLGMODALFRAME=1 exe=WINWORD.EXE\n"
+            "DLGWATCH-COUNT top-level=36 printed=32 word-owned=1 visible-word-owned=1\n"
+            "DLGWATCH-CANDIDATE hwnd=0x000000000005010E class=#32770 title=错误 pid=1784 rect=571,330,725,493 size=154x163 children=1 buttons=1 first-button-text=(empty) exe=WINWORD.EXE\n"
+            "[END dlg-watch]\n")
+        v = qemu_verify.parse_dlg_watch_text(text)
+        self.assertTrue(v["present"])
+        self.assertEqual(v["candidate_class"], "#32770")
+        self.assertEqual(v["candidate_title"], "错误")
+        self.assertEqual(v["candidate_pid"], 1784)
+        self.assertEqual(v["candidate_exe"], "WINWORD.EXE")
+        self.assertEqual(v["candidate_rect"], "571,330,725,493")
+        v = qemu_verify.parse_dlg_watch_text(
+            "DLGWATCH-WINWORD pid=1234\n"
+            "DLGWATCH-WINDOW hwnd=0x0000000000009999 class=OpusApp "
+            "title=DOCUMENT1 - WORD pid=1234 WORD-OWNED VISIBLE "
+            "ENABLED rect=100,100,900,700 size=800x600 "
+            "owner=0x0000000000000000 OWNER-NONE exstyle=0x00000000 "
+            "DLGMODALFRAME=0\n"
+            "DLGWATCH-COUNT top-level=3 printed=3 word-owned=1 "
+            "visible-word-owned=1\n"
+            "DLGWATCH-CANDIDATE NONE -- visible WINWORD-owned "
+            "windows exist but none is a #32770 dialog-class "
+            "window (read the DLGWATCH-WINDOW lines: the dialog "
+            "may be another class, e.g. bosa_sdm_Mso96)\n")
+        self.assertIs(v["candidate_none"], True)
+        self.assertIsNone(v["candidate"])
+
+    def test_snaps_caps_raised(self):
+        """The full log keeps 10000 lines (run 152's trace is
+        3604; the old 2000 cut off the tail where the fatal
+        load sits) and the FAIL/GDIPLUS detail quota is 30, so
+        early SxS probe noise cannot crowd out the late fatal
+        line; the old values survive nowhere."""
+        self.assertIn("#define kMaxFullLines 10000", self.c_src)
+        self.assertIn("#define kMaxVerdictDetailLines 30", self.c_src)
+        self.assertNotIn("#define kMaxFullLines 2000", self.c_src)
+        self.assertNotIn("#define kMaxVerdictDetailLines 10",
+                         self.c_src)
+        self.assertIn("repair-31", self.c_src.lower())
+
+    def test_probe_section20_has_0139_pass(self):
+        """§20 types back the fatal-status lines from the full
+        log (a dedicated 0xc0000139 pass + count, next to the
+        msvcp_win / FAIL / LdrpLoadDll passes) and the capped
+        comments say 10000, not 2000."""
+        probe = self.probe
+        self.assertIn('find /I "0xc0000139"', probe)
+        self.assertIn('find /I /C "0xc0000139"', probe)
+        self.assertIn("full file capped 10000 lines", probe)
+        self.assertNotIn("capped 2000", probe)
+        self.assertNotIn("2000-line full log", probe)
+
 
 class TestRepair23CAudioSndvolFreshBranch(unittest.TestCase):
     """Content-gates-repair-23 (worker-c): the mutex gate is dead,

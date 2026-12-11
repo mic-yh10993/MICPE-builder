@@ -28,10 +28,15 @@
  * (GetGUIThreadInfo on the window's thread -- the office.png
  * button shows a focus rectangle, so the focused control names
  * the default button). One DLGWATCH-CANDIDATE line names the
- * best-matching blank dialog by a mechanical rule (visible,
- * WINWORD-owned, empty title, at least one Button child); the
- * raw census underneath it is the evidence, the candidate line
- * is only a pointer into it.
+ * best-matching dialog by a mechanical rule (visible,
+ * WINWORD-owned, class #32770 -- the standard dialog class);
+ * the raw census underneath it is the evidence, the candidate
+ * line is only a pointer into it. Repair-31: the rule used to
+ * require an empty title and a Button child, which run 152
+ * proved wrong -- the dialog carries the title "错误" (its
+ * title text does not paint, which is why it looks blank),
+ * so a titled #32770 dialog is a candidate and the empty
+ * title is no longer any part of the rule.
  *
  * What the census discriminates (read the lines, do not guess):
  *   - class "#32770" + owner WINWORD.EXE + one Button child +
@@ -113,8 +118,10 @@
  *     (WM_GETTEXT, wide) and converted with
  *     WideCharToMultiByte(CP_ACP) -- the sndvol-watch precedent
  *     -- so a Chinese label ("确定") survives as console text
- *     instead of "?" bytes. Empty text prints as "(empty)", never as a bare blank (an
- *     empty title IS the signal here).
+ *     instead of "?" bytes. Empty text prints as "(empty)", never as a bare blank (it is only a
+ *     print marker now: repair-31 dropped the empty title from
+ *     the candidate rule, run 152 proved the dialog is titled
+ *     "错误").
  *   - No A-suffix identifiers anywhere (repair-15/16 lesson:
  *     tlhelp32.h declares only the plain PROCESSENTRY32 name --
  *     the plain name is used, exactly as in ctfmon-watch.c /
@@ -664,10 +671,14 @@ int main(void)
     }
 
     /* Counts and the candidate. The candidate rule is mechanical
-     * -- first visible WORD-OWNED window with an empty title and
-     * at least one Button child -- and the raw census above is
-     * the evidence; the candidate line is only a pointer into
-     * it, never a verdict on its own. */
+     * -- first visible WORD-OWNED window of dialog class #32770
+     * (repair-31: the old rule demanded an empty title and a
+     * Button child, but run 152 proved the dialog carries the
+     * title "错误" -- its text does not paint, which is why it
+     * looks blank -- so the title is no longer any part of the
+     * rule and the class is the discriminator) -- and the raw
+     * census above is the evidence; the candidate line is only
+     * a pointer into it, never a verdict on its own. */
     for (i = 0; i < g_winCount; ++i) {
         if (g_wins[i].wordOwned) {
             ++wordOwned;
@@ -677,8 +688,7 @@ int main(void)
         }
         if (candidateIdx < 0 && g_wins[i].wordOwned &&
             g_wins[i].visible &&
-            strcmp(g_wins[i].title, "(empty)") == 0 &&
-            g_wins[i].buttons >= 1) {
+            strcmp(g_wins[i].cls, "#32770") == 0) {
             candidateIdx = i;
         }
     }
@@ -720,7 +730,7 @@ int main(void)
     } else if (visibleWordOwned == 0) {
         Emit("DLGWATCH-CANDIDATE NONE -- WINWORD.EXE owns top-level windows but none is visible");
     } else {
-        Emit("DLGWATCH-CANDIDATE NONE -- visible WINWORD-owned windows exist but none has an empty title and a Button child (read the DLGWATCH-WINDOW lines: the dialog may carry a title, or its button may not be a Button-class child)");
+        Emit("DLGWATCH-CANDIDATE NONE -- visible WINWORD-owned windows exist but none is a #32770 dialog-class window (read the DLGWATCH-WINDOW lines: the dialog may be another class, e.g. bosa_sdm_Mso96)");
     }
 
     printf("[END dlg-watch]\n");
