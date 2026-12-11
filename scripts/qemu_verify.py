@@ -1604,17 +1604,23 @@ def parse_dlg_watch_text(text):
     common). This parser reads the dedicated dlg-watch.png frame
     ONLY -- it is never run over probe-pages.txt (repair-13 D
     rejected that source: pager OCR is too mangled for exact
-    matching, and the same rejection holds here)."""
+    matching, and the same rejection holds here). Repair-30: every
+    WINDOW / FOREGROUND / CANDIDATE line may carry an exe= token
+    (the owning process's module name, repair-30 C change) -- it
+    is parsed into the exe fields below, and a line without it
+    (pre-repair-30 frames) still parses with exe None."""
     verdict = {"present": False, "winword_pids": [],
                "winword_none": None,
                "foreground": None, "foreground_title": None,
                "foreground_word_owned": None,
+               "foreground_exe": None,
                "windows": [], "children": [], "focus": [],
                "candidate": None, "candidate_class": None,
                "candidate_title": None, "candidate_pid": None,
                "candidate_hwnd": None, "candidate_rect": None,
                "candidate_buttons": None,
                "candidate_first_button_text": None,
+               "candidate_exe": None,
                "candidate_none": None,
                "top_level_count": None, "word_owned_count": None,
                "visible_word_owned_count": None, "truncated": None}
@@ -1639,13 +1645,14 @@ def parse_dlg_watch_text(text):
             if tail != "FOREGROUND NONE":
                 m = re.match(
                     r"^FOREGROUND HWND=(0X[0-9A-F]+) CLASS=(\S+) "
-                    r"TITLE=(.*?) PID=(\d+) "
+                    r"TITLE=(.*?) PID=(\d+) (?:EXE=(\S+) )?"
                     r"(WORD-OWNED|OTHER-PROCESS)$", tail)
                 if m:
                     verdict["foreground"] = m.group(2)
                     verdict["foreground_title"] = m.group(3)
+                    verdict["foreground_exe"] = m.group(5)
                     verdict["foreground_word_owned"] = (
-                        m.group(5) == "WORD-OWNED")
+                        m.group(6) == "WORD-OWNED")
         elif tail.startswith("WINDOW "):
             m = re.match(
                 r"^WINDOW HWND=(0X[0-9A-F]+) CLASS=(\S+) "
@@ -1658,6 +1665,10 @@ def parse_dlg_watch_text(text):
                 m2 = re.search(r"DLGMODALFRAME=([01])", tail)
                 if m2:
                     dlgmodal = (m2.group(1) == "1")
+                exe = None
+                m_exe = re.search(r"EXE=(\S+)", tail)
+                if m_exe:
+                    exe = m_exe.group(1)
                 verdict["windows"].append({
                     "hwnd": m.group(1), "class": m.group(2),
                     "title": m.group(3), "pid": int(m.group(4)),
@@ -1666,6 +1677,7 @@ def parse_dlg_watch_text(text):
                     "enabled": m.group(7) == "ENABLED",
                     "rect": (None if m.group(8) == "(?)"
                              else m.group(8)),
+                    "exe": exe,
                     "dlgmodalframe": dlgmodal})
         elif tail.startswith("CHILD "):
             m = re.match(
@@ -1707,7 +1719,7 @@ def parse_dlg_watch_text(text):
                     r"TITLE=(.*?) PID=(\d+) "
                     r"RECT=(-?\d+,-?\d+,-?\d+,-?\d+|\(\?\)) "
                     r"(?:SIZE=\S+ )?CHILDREN=(\d+) BUTTONS=(\d+) "
-                    r"FIRST-BUTTON-TEXT=(.*)$", tail)
+                    r"FIRST-BUTTON-TEXT=(.*?)(?: EXE=(\S+))?$", tail)
                 if m:
                     verdict["candidate"] = {
                         "hwnd": m.group(1), "class": m.group(2),
@@ -1716,7 +1728,8 @@ def parse_dlg_watch_text(text):
                                  else m.group(5)),
                         "children": int(m.group(6)),
                         "buttons": int(m.group(7)),
-                        "first_button_text": m.group(8)}
+                        "first_button_text": m.group(8),
+                        "exe": m.group(9)}
                     verdict["candidate_class"] = m.group(2)
                     verdict["candidate_title"] = m.group(3)
                     verdict["candidate_pid"] = int(m.group(4))
@@ -1724,6 +1737,7 @@ def parse_dlg_watch_text(text):
                     verdict["candidate_rect"] = verdict["candidate"]["rect"]
                     verdict["candidate_buttons"] = int(m.group(7))
                     verdict["candidate_first_button_text"] = m.group(8)
+                    verdict["candidate_exe"] = m.group(9)
         elif tail.startswith("COUNT "):
             m = re.search(r"TOP-LEVEL=(\d+)", tail)
             if m:
@@ -1739,9 +1753,40 @@ def parse_dlg_watch_text(text):
     return verdict
 
 
+def _merge_dlg_watch(dst, src):
+    """Merge one parse_dlg_watch_text dict into another, first
+    non-empty wins (repair-30). The live type-back frame
+    (dlg-watch-live.png) is primary; the two find-output frames
+    (dlg-watch-live-fg.png, dlg-watch-live-wordowned.png) fill
+    only what it missed -- a full type-back shows only its console
+    tail, so the FOREGROUND line (head of the file) and the
+    topmost WINDOW lines are typically only on the find frames.
+    Pure function over the two dicts, so tests feed it synthetic
+    parses directly. Booleans merge first-non-None (a False is a
+    verdict, not a miss); lists merge first-non-empty; scalars
+    merge first-non-None."""
+    if not src:
+        return
+    if src.get("present"):
+        dst["present"] = True
+    for key, val in src.items():
+        if key == "present" or val is None:
+            continue
+        if isinstance(val, bool):
+            if dst[key] is None:
+                dst[key] = val
+        elif isinstance(val, list):
+            if not dst[key]:
+                dst[key] = val
+        elif dst[key] is None:
+            dst[key] = val
+
+
 def dlg_watch_verdicts(frames_dir):
     """Read the repair-23 A blank-dialog census off its typed-back
-    frame (dlg-watch.png). Diagnostic evidence only -- never a
+    frame (dlg-watch.png), and the repair-30 LIVE census off its
+    three frames (dlg-watch-live.png, dlg-watch-live-fg.png,
+    dlg-watch-live-wordowned.png). Diagnostic evidence only -- never a
     pass/fail gate; total (a missing frame reads as source
     "missing", a frame with no DLGWATCH block as
     "unreadable-by-verifier", never as a Word pass or fail). The
@@ -1750,10 +1795,15 @@ def dlg_watch_verdicts(frames_dir):
     boot probe), and the verifier stage types that same file back
     for this frame -- no re-launch, so the frame is the boot
     probe's §23 census, independent of the plain winword launch
-    in the office stage. Keys are flat with the word_dlg_watch_
-    prefix so the coordinator can grep them out of summary.json
-    without knowing the nesting. This is NOT read out of
-    probe-pages.txt -- repair-13 D rejected that source for
+    in the office stage. The live census is the opposite: run in
+    the office stage itself, after office-settled.png and before
+    the Enter dismiss, while the dialog is visibly up -- the §23
+    census can never name the dialog's owner (run 151: no
+    WINWORD process listed, dialog still on screen). Live keys
+    mirror the §23 set with a live_ infix. Keys are flat with the
+    word_dlg_watch_ prefix so the coordinator can grep them out
+    of summary.json without knowing the nesting. This is NOT read
+    out of probe-pages.txt -- repair-13 D rejected that source for
     verdict parsing (OCR-mangled beyond exact matching), and the
     same rejection holds here."""
     verdicts = {"word_dlg_watch_present": False,
@@ -1762,6 +1812,7 @@ def dlg_watch_verdicts(frames_dir):
                 "word_dlg_watch_foreground": None,
                 "word_dlg_watch_foreground_title": None,
                 "word_dlg_watch_foreground_word_owned": None,
+                "word_dlg_watch_foreground_exe": None,
                 "word_dlg_watch_windows": [],
                 "word_dlg_watch_children": [],
                 "word_dlg_watch_focus": [],
@@ -1773,52 +1824,150 @@ def dlg_watch_verdicts(frames_dir):
                 "word_dlg_watch_candidate_rect": None,
                 "word_dlg_watch_candidate_buttons": None,
                 "word_dlg_watch_candidate_first_button_text": None,
+                "word_dlg_watch_candidate_exe": None,
                 "word_dlg_watch_candidate_none": None,
                 "word_dlg_watch_top_level_count": None,
                 "word_dlg_watch_word_owned_count": None,
                 "word_dlg_watch_visible_word_owned_count": None,
                 "word_dlg_watch_truncated": None,
                 "word_dlg_watch_source": "missing",
-                "word_dlg_watch_reason": None}
+                "word_dlg_watch_reason": None,
+                "word_dlg_watch_live_present": False,
+                "word_dlg_watch_live_winword_pids": [],
+                "word_dlg_watch_live_winword_none": None,
+                "word_dlg_watch_live_foreground": None,
+                "word_dlg_watch_live_foreground_title": None,
+                "word_dlg_watch_live_foreground_word_owned": None,
+                "word_dlg_watch_live_foreground_exe": None,
+                "word_dlg_watch_live_windows": [],
+                "word_dlg_watch_live_children": [],
+                "word_dlg_watch_live_focus": [],
+                "word_dlg_watch_live_candidate": None,
+                "word_dlg_watch_live_candidate_class": None,
+                "word_dlg_watch_live_candidate_title": None,
+                "word_dlg_watch_live_candidate_pid": None,
+                "word_dlg_watch_live_candidate_hwnd": None,
+                "word_dlg_watch_live_candidate_rect": None,
+                "word_dlg_watch_live_candidate_buttons": None,
+                "word_dlg_watch_live_candidate_first_button_text": None,
+                "word_dlg_watch_live_candidate_exe": None,
+                "word_dlg_watch_live_candidate_none": None,
+                "word_dlg_watch_live_top_level_count": None,
+                "word_dlg_watch_live_word_owned_count": None,
+                "word_dlg_watch_live_visible_word_owned_count": None,
+                "word_dlg_watch_live_truncated": None,
+                "word_dlg_watch_live_source": "missing",
+                "word_dlg_watch_live_reason": None}
     try:
         frames_dir = Path(frames_dir)
         path = frames_dir / "dlg-watch.png"
         if not path.exists():
             verdicts["word_dlg_watch_reason"] = (
                 "no dlg-watch.png in attempt dir")
-            return verdicts
-        # eng+chi_sim, not eng alone: the dialog's button label
-        # may be Chinese ("确定") and the class/title tokens are
-        # ASCII either way -- gate_office uses the same pair.
-        parsed = parse_dlg_watch_text(
-            ocr_text(path, "eng+chi_sim") or "")
+        else:
+            # eng+chi_sim, not eng alone: the dialog's button label
+            # may be Chinese ("确定") and the class/title tokens are
+            # ASCII either way -- gate_office uses the same pair.
+            parsed = parse_dlg_watch_text(
+                ocr_text(path, "eng+chi_sim") or "")
+            for key in ("present", "winword_pids", "winword_none",
+                        "foreground", "foreground_title",
+                        "foreground_word_owned", "foreground_exe",
+                        "windows", "children",
+                        "focus", "candidate", "candidate_class",
+                        "candidate_title", "candidate_pid",
+                        "candidate_hwnd", "candidate_rect",
+                        "candidate_buttons",
+                        "candidate_first_button_text", "candidate_exe",
+                        "candidate_none",
+                        "top_level_count", "word_owned_count",
+                        "visible_word_owned_count", "truncated"):
+                verdicts["word_dlg_watch_" + key] = parsed[key]
+            if parsed["present"]:
+                verdicts["word_dlg_watch_source"] = "frame-ocr"
+            else:
+                verdicts["word_dlg_watch_source"] = (
+                    "unreadable-by-verifier")
+                verdicts["word_dlg_watch_reason"] = (
+                    "dlg-watch frame exists but no DLGWATCH block "
+                    "OCRed from it; read the frame by eye")
+            log(f"dlg watch verdicts: source="
+                f"{verdicts['word_dlg_watch_source']} "
+                f"winword_pids="
+                f"{verdicts['word_dlg_watch_winword_pids']} "
+                f"candidate_class="
+                f"{verdicts['word_dlg_watch_candidate_class']} "
+                f"candidate_pid="
+                f"{verdicts['word_dlg_watch_candidate_pid']} "
+                f"candidate_exe="
+                f"{verdicts['word_dlg_watch_candidate_exe']}")
+        # Repair-30: the LIVE census (office stage, while the
+        # dialog is up) -- dlg-watch-live.png is the full
+        # type-back, and the two find-output frames surface the
+        # decisive lines a full type-back hides above the console
+        # fold (FOREGROUND is at the head of the file, the topmost
+        # WINDOW lines with it). Merged first-non-empty-wins
+        # (_merge_dlg_watch): the live frame is primary, the find
+        # frames fill only what it missed. Keys mirror the §23
+        # set with a live_ infix. A missing live census reads as
+        # source "missing" (skipped or never run), never as a
+        # dialog identity.
+        live_parsed = parse_dlg_watch_text("")
+        live_frames_seen = 0
+        live_frames_present = 0
+        for fname in ("dlg-watch-live.png", "dlg-watch-live-fg.png",
+                      "dlg-watch-live-wordowned.png"):
+            fpath = frames_dir / fname
+            if not fpath.exists():
+                continue
+            live_frames_seen += 1
+            try:
+                fparsed = parse_dlg_watch_text(
+                    ocr_text(fpath, "eng+chi_sim") or "")
+            except Exception as exc:  # noqa: BLE001
+                log(f"live dlg-watch frame {fname} failed to "
+                    f"parse: {exc!r}")
+                continue
+            if fparsed["present"]:
+                live_frames_present += 1
+            _merge_dlg_watch(live_parsed, fparsed)
         for key in ("present", "winword_pids", "winword_none",
                     "foreground", "foreground_title",
-                    "foreground_word_owned", "windows", "children",
+                    "foreground_word_owned", "foreground_exe",
+                    "windows", "children",
                     "focus", "candidate", "candidate_class",
                     "candidate_title", "candidate_pid",
                     "candidate_hwnd", "candidate_rect",
                     "candidate_buttons",
-                    "candidate_first_button_text", "candidate_none",
+                    "candidate_first_button_text", "candidate_exe",
+                    "candidate_none",
                     "top_level_count", "word_owned_count",
                     "visible_word_owned_count", "truncated"):
-            verdicts["word_dlg_watch_" + key] = parsed[key]
-        if parsed["present"]:
-            verdicts["word_dlg_watch_source"] = "frame-ocr"
-        else:
-            verdicts["word_dlg_watch_source"] = (
+            verdicts["word_dlg_watch_live_" + key] = live_parsed[key]
+        if live_frames_present:
+            verdicts["word_dlg_watch_live_source"] = "frame-ocr"
+        elif live_frames_seen:
+            verdicts["word_dlg_watch_live_source"] = (
                 "unreadable-by-verifier")
-            verdicts["word_dlg_watch_reason"] = (
-                "dlg-watch frame exists but no DLGWATCH block "
-                "OCRed from it; read the frame by eye")
-        log(f"dlg watch verdicts: source="
-            f"{verdicts['word_dlg_watch_source']} "
+            verdicts["word_dlg_watch_live_reason"] = (
+                "live dlg-watch frames exist but no DLGWATCH block "
+                "OCRed from them; read the frames by eye")
+        else:
+            verdicts["word_dlg_watch_live_reason"] = (
+                "no dlg-watch-live*.png in attempt dir (live census "
+                "skipped or not run)")
+        log(f"live dlg watch verdicts: source="
+            f"{verdicts['word_dlg_watch_live_source']} "
             f"winword_pids="
-            f"{verdicts['word_dlg_watch_winword_pids']} "
+            f"{verdicts['word_dlg_watch_live_winword_pids']} "
             f"candidate_class="
-            f"{verdicts['word_dlg_watch_candidate_class']} "
+            f"{verdicts['word_dlg_watch_live_candidate_class']} "
             f"candidate_pid="
-            f"{verdicts['word_dlg_watch_candidate_pid']}")
+            f"{verdicts['word_dlg_watch_live_candidate_pid']} "
+            f"candidate_exe="
+            f"{verdicts['word_dlg_watch_live_candidate_exe']} "
+            f"foreground_exe="
+            f"{verdicts['word_dlg_watch_live_foreground_exe']}")
     except Exception as exc:  # noqa: BLE001
         log(f"dlg watch verdicts failed to parse: {exc!r}")
     return verdicts
@@ -3844,7 +3993,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # after the IME step) and its screenshot was pixel-identical to the
         # explorer frame, proving nothing.
         # Repair-9 stage check (300s reserve: charmap + sxstrace +
-        # winword 25s + 15s settle + wevtutil + excel + repair-17 A
+        # winword 25s + 15s settle + repair-30 live dlg-watch census
+        # ~60s + wevtutil + excel + repair-17 A
         # ldr-snaps winword/excel, 35s each worst case, + repair-23 A
         # dlg-watch type-back ~7s).
         _check_attempt_cap(attempt_deadline, "office", reserve_s=300)
@@ -4001,6 +4151,86 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # gate frame (content_gates prefers office-settled.png
                 # over office.png); the 25s frame stays as office.png.
                 _save_frame(office_settled, "office-settled.png", name, summary)
+            # Content-gates-repair-30: LIVE dlg-watch census while
+            # the dialog is still up. Run 151 proved the §23 census
+            # is stale by the time it is read: its verdict file
+            # says "no WINWORD.EXE process was listed" (the
+            # probe's Word had already died) while the blank dialog
+            # was still on screen at desktop-clean -- so the §23
+            # census can never name the dialog's owner. The dialog
+            # IS up right now (office-settled.png, just taken) and
+            # Word was launched 40s ago; run the census live in a
+            # fresh cmd, then type the verdict back for
+            # dlg-watch-live.png, then surface the two decisive
+            # lines (FOREGROUND + WORD-OWNED) with find so they are
+            # readable even though a full type-back only shows the
+            # console tail. The §23 file is copied aside first
+            # (dlg-watch-probe.txt) so the dlg-watch.png type-back
+            # below still shows the probe census, not the live one.
+            # Guard: the Run dialog may not surface over the modal
+            # dialog, and the keystrokes would then land on the
+            # dialog itself -- so the cmd is verified on screen
+            # (a prompt / cmd.exe in the OCR text) BEFORE anything
+            # is typed into it; on failure Escape and skip the live
+            # census, and the normal flow below (Enter dismiss
+            # etc.) proceeds exactly as run 151. The cmd is closed
+            # with `exit` afterwards so focus returns to the dialog
+            # before the Repair-10 Enter below -- an Enter typed
+            # into the cmd would only submit an empty command and
+            # leave the dialog covering the later frames (run 126
+            # lesson). Worst case ~60s against the stage reserve
+            # above; a failure here never aborts the stage.
+            dlg_live_ran = False
+            try:
+                qmp.key_combo(["meta_l", "r"])
+                time.sleep(3)
+                for ch in "cmd":
+                    qmp.key_combo([ch])
+                    time.sleep(0.4)
+                qmp.key_combo(["ret"])
+                time.sleep(5)
+                dlg_cmd_shot = qmp.screendump(attempt_dir / "dlg-watch-cmd.png")
+                if dlg_cmd_shot:
+                    _save_frame(dlg_cmd_shot, "dlg-watch-cmd.png", name, summary, result, "dlg_watch_cmd_frame")
+                dlg_cmd_text = ocr_text(attempt_dir / "dlg-watch-cmd.png", "eng") or ""
+                dlg_cmd_low = dlg_cmd_text.lower()
+                if "system32" not in dlg_cmd_low and "cmd.exe" not in dlg_cmd_low:
+                    log("live dlg-watch skipped: no cmd prompt visible after Win+R (Run dialog did not surface over the modal dialog?) -- continuing with the normal dismiss flow")
+                    qmp.key_combo(["esc"])
+                    time.sleep(2)
+                else:
+                    type_text(qmp, "copy %WinDir%\\Temp\\dlg-watch.txt %WinDir%\\Temp\\dlg-watch-probe.txt")
+                    qmp.key_combo(["ret"])
+                    time.sleep(2)
+                    type_text(qmp, "%WinDir%\\System32\\dlg-watch.exe")
+                    qmp.key_combo(["ret"])
+                    time.sleep(30)
+                    type_text(qmp, "type %WinDir%\\Temp\\dlg-watch.txt")
+                    qmp.key_combo(["ret"])
+                    time.sleep(3)
+                    dlg_live_shot = qmp.screendump(attempt_dir / "dlg-watch-live.png")
+                    if dlg_live_shot:
+                        _save_frame(dlg_live_shot, "dlg-watch-live.png", name, summary, result, "dlg_watch_live_frame")
+                    type_text(qmp, "find /I \"DLGWATCH-FOREGROUND\" %WinDir%\\Temp\\dlg-watch.txt")
+                    qmp.key_combo(["ret"])
+                    time.sleep(3)
+                    dlg_fg_shot = qmp.screendump(attempt_dir / "dlg-watch-live-fg.png")
+                    if dlg_fg_shot:
+                        _save_frame(dlg_fg_shot, "dlg-watch-live-fg.png", name, summary, result, "dlg_watch_live_fg_frame")
+                    type_text(qmp, "find /I \"WORD-OWNED\" %WinDir%\\Temp\\dlg-watch.txt")
+                    qmp.key_combo(["ret"])
+                    time.sleep(3)
+                    dlg_wo_shot = qmp.screendump(attempt_dir / "dlg-watch-live-wordowned.png")
+                    if dlg_wo_shot:
+                        _save_frame(dlg_wo_shot, "dlg-watch-live-wordowned.png", name, summary, result, "dlg_watch_live_wordowned_frame")
+                    type_text(qmp, "exit")
+                    qmp.key_combo(["ret"])
+                    time.sleep(2)
+                    dlg_live_ran = True
+            except Exception as exc:  # noqa: BLE001
+                log(f"live dlg-watch census failed: {exc!r} -- continuing with the normal dismiss flow")
+            result["dlg_watch_live_ran"] = dlg_live_ran
+            log(f"live dlg-watch ran={dlg_live_ran}")
             # Repair-10: close the Word dialog NOW (Enter = OK on the
             # SxS 14001 dialog; harmless in a real Word window -- one
             # paragraph). Run 126 proved an unclosed control dialog
@@ -4024,11 +4254,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # file, typed back for its own frame;
             # dlg_watch_verdicts() OCRs it into summary.json under
             # the word_dlg_watch_* keys (dialog class / title /
-            # owner PID / children / focus). The file is the boot
-            # probe's §23 census -- no re-launch here, so the plain
-            # winword launch above is untouched. Additive, ~7s
-            # against the stage reserve above.
-            type_text(qmp, "type %WinDir%\\Temp\\dlg-watch.txt")
+            # owner PID / exe / children / focus). Repair-30: this
+            # is the PRESERVED probe copy (dlg-watch-probe.txt,
+            # copied aside before the live census above overwrote
+            # dlg-watch.txt) -- the frame is still the boot
+            # probe's §23 census, independent of the plain winword
+            # launch in the office stage. The live census has its
+            # own frames (dlg-watch-live*.png) and word_dlg_watch_
+            # live_* keys. Additive, ~7s against the stage reserve
+            # above.
+            type_text(qmp, "type %WinDir%\\Temp\\dlg-watch-probe.txt")
             qmp.key_combo(["ret"])
             time.sleep(3)
             dlg_shot = qmp.screendump(attempt_dir / "dlg-watch.png")

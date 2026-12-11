@@ -6226,14 +6226,18 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
         after office-closed.png and before sxstrace stoptrace --
         no re-launch, no gate change -- and both return paths
         merge the new verdicts. Old keys untouched
-        (audio_sndvol_watch still wired twice)."""
+        (audio_sndvol_watch still wired twice). Repair-30: the
+        file typed back is the PRESERVED probe copy
+        (dlg-watch-probe.txt, copied aside before the live census
+        above overwrote dlg-watch.txt) -- the frame is still the
+        §23 census, and the live census has its own frames."""
         src = self.src
-        self.assertIn('"type %WinDir%\\\\Temp\\\\dlg-watch.txt"',
+        self.assertIn('"type %WinDir%\\\\Temp\\\\dlg-watch-probe.txt"',
                       src)
         self.assertIn('"dlg-watch.png"', src)
         self.assertLess(src.index('"office-closed.png"'),
-                        src.index('"type %WinDir%\\\\Temp\\\\dlg-watch.txt"'))
-        self.assertLess(src.index('"type %WinDir%\\\\Temp\\\\dlg-watch.txt"'),
+                        src.index('"type %WinDir%\\\\Temp\\\\dlg-watch-probe.txt"'))
+        self.assertLess(src.index('"type %WinDir%\\\\Temp\\\\dlg-watch-probe.txt"'),
                         src.index('"sxstrace stoptrace"'))
         self.assertIn('result["word_dlg_watch"] = dlg_watch_verdicts(attempt_dir)',
                       src)
@@ -6398,6 +6402,215 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
                       self.build)
         self.assertIn("'\\Windows\\System32\\dlg-watch.exe',",
                       self.build)
+
+
+class TestRepair30DlgWatchLive(unittest.TestCase):
+    """Content-gates-repair-30: give the blank dialog its identity.
+
+    Run 151 proved the §23 census alone cannot name the dialog:
+    its verdict file says "no WINWORD.EXE process was listed"
+    (the probe's Word had already died) while the blank dialog
+    was still on screen at desktop-clean -- and the office stage
+    only typed that stale file back. This lane runs the census
+    LIVE in the office stage (after office-settled.png, before
+    the Enter dismiss) while the dialog is visibly up, preserves
+    the §23 file aside first (dlg-watch-probe.txt), surfaces the
+    decisive lines with find (a full type-back only shows its
+    console tail), and has dlg-watch.exe name the owning module
+    (exe= per window, from the Toolhelp snapshot) -- a pid alone
+    does not say whose dialog it is."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.w = (REPO / "tools" / "dlg-watch"
+                 / "dlg-watch.c").read_text()
+
+    def test_parse_dlg_watch_text_exe_token(self):
+        """FOREGOUND / WINDOW / CANDIDATE lines carrying the
+        repair-30 exe= token parse to the owning module name;
+        first-button-text stays clean (the exe token does not
+        leak into it)."""
+        text = (
+            "[BEGIN dlg-watch]\n"
+            "DLGWATCH-WINWORD pid=1234\n"
+            "DLGWATCH-FOREGROUND hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 exe=WINWORD.EXE WORD-OWNED\n"
+            "DLGWATCH-WINDOW hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 WORD-OWNED VISIBLE ENABLED rect=465,250,655,430 size=190x180 owner=0x0000000000000000 OWNER-NONE exstyle=0x00000001 DLGMODALFRAME=1 exe=WINWORD.EXE\n"
+            "DLGWATCH-CHILD parent=0x0000000000001234 class=Button text=(empty) rect=520,380,620,410\n"
+            "DLGWATCH-COUNT top-level=5 printed=5 word-owned=2 visible-word-owned=1\n"
+            "DLGWATCH-CANDIDATE hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 rect=465,250,655,430 size=190x180 children=2 buttons=1 first-button-text=(empty) exe=WINWORD.EXE\n"
+            "[END dlg-watch]\n")
+        v = qemu_verify.parse_dlg_watch_text(text)
+        self.assertTrue(v["present"])
+        self.assertEqual(v["foreground_exe"], "WINWORD.EXE")
+        self.assertEqual(v["windows"][0]["exe"], "WINWORD.EXE")
+        self.assertEqual(v["candidate"]["exe"], "WINWORD.EXE")
+        self.assertEqual(v["candidate_exe"], "WINWORD.EXE")
+        self.assertEqual(v["candidate_first_button_text"], "(EMPTY)")
+
+    def test_parse_dlg_watch_text_no_exe_still_parses(self):
+        """Pre-repair-30 lines without exe= still parse exactly
+        as before, with the exe fields None -- old frames are
+        not invalidated by the new token."""
+        text = (
+            "[BEGIN dlg-watch]\n"
+            "DLGWATCH-WINWORD pid=1234\n"
+            "DLGWATCH-FOREGROUND hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 WORD-OWNED\n"
+            "DLGWATCH-WINDOW hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 WORD-OWNED VISIBLE ENABLED rect=465,250,655,430 size=190x180 owner=0x0000000000000000 OWNER-NONE exstyle=0x00000001 DLGMODALFRAME=1\n"
+            "DLGWATCH-COUNT top-level=5 printed=5 word-owned=2 visible-word-owned=1\n"
+            "DLGWATCH-CANDIDATE hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 rect=465,250,655,430 size=190x180 children=2 buttons=1 first-button-text=(empty)\n"
+            "[END dlg-watch]\n")
+        v = qemu_verify.parse_dlg_watch_text(text)
+        self.assertTrue(v["present"])
+        self.assertIsNone(v["foreground_exe"])
+        self.assertIsNone(v["windows"][0]["exe"])
+        self.assertIsNone(v["candidate"]["exe"])
+        self.assertIsNone(v["candidate_exe"])
+        self.assertEqual(v["candidate_first_button_text"], "(EMPTY)")
+        self.assertEqual(v["candidate_pid"], 1234)
+
+    def test_merge_dlg_watch_first_non_empty_wins(self):
+        """The live-frame merge fills only what the primary
+        missed: a foreground from the find frame, windows from
+        the word-owned find frame; the primary's own values are
+        never overwritten, and a False verdict is kept (not
+        treated as a miss)."""
+        dst = qemu_verify.parse_dlg_watch_text("")
+        primary = qemu_verify.parse_dlg_watch_text(
+            "DLGWATCH-COUNT top-level=5 printed=5 word-owned=0 "
+            "visible-word-owned=0\n"
+            "DLGWATCH-CANDIDATE NONE -- no WINWORD.EXE process was "
+            "listed\n")
+        qemu_verify._merge_dlg_watch(dst, primary)
+        self.assertTrue(dst["present"])
+        self.assertIs(dst["candidate_none"], True)
+        self.assertEqual(dst["top_level_count"], 5)
+        self.assertIsNone(dst["foreground"])
+        fg = qemu_verify.parse_dlg_watch_text(
+            "DLGWATCH-FOREGROUND hwnd=0x0000000000001234 "
+            "class=#32770 title=(empty) pid=5678 exe=WERFAULT.EXE "
+            "other-process\n")
+        qemu_verify._merge_dlg_watch(dst, fg)
+        self.assertEqual(dst["foreground"], "#32770")
+        self.assertEqual(dst["foreground_exe"], "WERFAULT.EXE")
+        self.assertIs(dst["foreground_word_owned"], False)
+        # A second merge never overwrites the primary's values.
+        other = qemu_verify.parse_dlg_watch_text(
+            "DLGWATCH-FOREGROUND hwnd=0x0000000000009999 "
+            "class=OpusApp title=X pid=1234 exe=WINWORD.EXE "
+            "WORD-OWNED\n")
+        qemu_verify._merge_dlg_watch(dst, other)
+        self.assertEqual(dst["foreground"], "#32770")
+        self.assertEqual(dst["foreground_exe"], "WERFAULT.EXE")
+
+    def test_dlg_watch_verdicts_live_frames(self):
+        """Live frames parse into the word_dlg_watch_live_* keys
+        (merged first-non-empty-wins across the three frames)
+        while the §23 keys still come from dlg-watch.png; with
+        no live frames the live source reads 'missing'."""
+        from unittest import mock
+
+        section23 = (
+            "[BEGIN dlg-watch]\n"
+            "DLGWATCH-WINWORD pid=1234\n"
+            "DLGWATCH-WINDOW hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 WORD-OWNED VISIBLE ENABLED rect=465,250,655,430 size=190x180 owner=0x0000000000000000 OWNER-NONE exstyle=0x00000001 DLGMODALFRAME=1\n"
+            "DLGWATCH-CANDIDATE hwnd=0x0000000000001234 class=#32770 title=(empty) pid=1234 rect=465,250,655,430 size=190x180 children=2 buttons=1 first-button-text=(empty)\n")
+        live_tail = (
+            "DLGWATCH-COUNT top-level=5 printed=5 word-owned=0 visible-word-owned=0\n"
+            "DLGWATCH-CANDIDATE NONE -- visible WINWORD-owned windows exist but none has an empty title and a Button child\n")
+        live_fg = (
+            "DLGWATCH-FOREGROUND hwnd=0x0000000000001234 class=#32770 title=(empty) pid=5678 exe=WERFAULT.EXE other-process\n")
+        live_wo = (
+            "DLGWATCH-WINDOW hwnd=0x0000000000001234 class=#32770 title=(empty) pid=5678 other-process VISIBLE ENABLED rect=465,250,655,430 size=190x180 owner=0x0000000000000000 OWNER-NONE exstyle=0x00000001 DLGMODALFRAME=1 exe=WERFAULT.EXE\n")
+        texts = {"dlg-watch.png": section23,
+                 "dlg-watch-live.png": live_tail,
+                 "dlg-watch-live-fg.png": live_fg,
+                 "dlg-watch-live-wordowned.png": live_wo}
+
+        def fake_ocr(path, langs):
+            return texts.get(Path(path).name, "")
+
+        with tempfile.TemporaryDirectory() as d:
+            frames = Path(d)
+            for name in texts:
+                (frames / name).write_bytes(b"fake")
+            with mock.patch.object(qemu_verify, "ocr_text",
+                                  side_effect=fake_ocr):
+                v = qemu_verify.dlg_watch_verdicts(frames)
+        self.assertEqual(v["word_dlg_watch_source"], "frame-ocr")
+        self.assertEqual(v["word_dlg_watch_candidate_pid"], 1234)
+        self.assertEqual(v["word_dlg_watch_live_source"], "frame-ocr")
+        self.assertTrue(v["word_dlg_watch_live_present"])
+        self.assertEqual(v["word_dlg_watch_live_foreground"], "#32770")
+        self.assertEqual(v["word_dlg_watch_live_foreground_exe"],
+                         "WERFAULT.EXE")
+        self.assertIs(v["word_dlg_watch_live_foreground_word_owned"],
+                      False)
+        self.assertEqual(len(v["word_dlg_watch_live_windows"]), 1)
+        self.assertEqual(v["word_dlg_watch_live_windows"][0]["exe"],
+                         "WERFAULT.EXE")
+        self.assertIs(v["word_dlg_watch_live_candidate_none"], True)
+        self.assertEqual(v["word_dlg_watch_live_top_level_count"], 5)
+        with tempfile.TemporaryDirectory() as d:
+            frames = Path(d)
+            (frames / "dlg-watch.png").write_bytes(b"fake")
+            with mock.patch.object(qemu_verify, "ocr_text",
+                                  side_effect=fake_ocr):
+                v = qemu_verify.dlg_watch_verdicts(frames)
+        self.assertEqual(v["word_dlg_watch_live_source"], "missing")
+        self.assertFalse(v["word_dlg_watch_live_present"])
+        self.assertEqual(v["word_dlg_watch_live_windows"], [])
+
+    def test_office_stage_runs_live_dlg_watch_before_dismiss(self):
+        """The office stage censuses the dialog LIVE -- after
+        office-settled.png, before the Repair-10 Enter that
+        dismisses it -- in a fresh cmd that is verified on screen
+        first (skip + Escape if the Run dialog did not surface
+        over the modal dialog), preserves the §23 file aside, and
+        closes the cmd with `exit` so focus returns to the dialog
+        before the dismissing Enter."""
+        src = self.src
+        live_start = src.index(
+            "Content-gates-repair-30: LIVE dlg-watch census")
+        repair10 = src.index("Repair-10: close the Word dialog NOW")
+        settled_save = src.index(
+            '_save_frame(office_settled, "office-settled.png", name, summary)')
+        self.assertLess(settled_save, live_start)
+        self.assertLess(live_start, repair10)
+        self.assertIn('"dlg-watch-live-fg.png"', src)
+        self.assertIn('"dlg-watch-live-wordowned.png"', src)
+        self.assertIn('"dlg-watch-cmd.png"', src)
+        self.assertIn("live dlg-watch skipped", src)
+        self.assertIn('"copy %WinDir%\\\\Temp\\\\dlg-watch.txt '
+                      '%WinDir%\\\\Temp\\\\dlg-watch-probe.txt"', src)
+        self.assertIn('find /I \\"DLGWATCH-FOREGROUND\\"',
+                      src)
+        self.assertIn('find /I \\"WORD-OWNED\\"', src)
+        self.assertIn('result["dlg_watch_live_ran"]', src)
+        live_block = src[live_start:repair10]
+        self.assertIn('type_text(qmp, "exit")', live_block)
+        # The §23 frame is still typed back after the dismiss,
+        # from the preserved copy -- never from the overwritten
+        # live file.
+        after_closed = src[src.index('"office-closed.png"'):]
+        self.assertIn('"type %WinDir%\\\\Temp\\\\dlg-watch-probe.txt"',
+                      after_closed)
+        self.assertNotIn('"type %WinDir%\\\\Temp\\\\dlg-watch.txt"',
+                         after_closed)
+
+    def test_dlg_watch_c_records_exe_per_pid(self):
+        """The census names the owning module per window: the
+        Toolhelp snapshot records every pid's szExeFile into a
+        pid->exe map, and the WINDOW / FOREGROUND / CANDIDATE
+        lines carry exe= (a pid the snapshot never saw prints
+        exe=(unknown))."""
+        self.assertIn("ExeNameForPid", self.w)
+        self.assertIn("g_exeNames", self.w)
+        self.assertIn(
+            "strncpy(g_exeNames[g_exeMapCount], pe.szExeFile",
+            self.w)
+        self.assertIn("exe=%s", self.w)
+        self.assertIn('return "(unknown)";', self.w)
 
 class TestRepair23CAudioSndvolFreshBranch(unittest.TestCase):
     """Content-gates-repair-23 (worker-c): the mutex gate is dead,

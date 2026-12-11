@@ -67,6 +67,22 @@
  * 0 by design (a missing dialog is data, not a probe failure);
  * the verdict lives in the DLGWATCH lines.
  *
+ * Repair-30: run 151 proved the §23 census alone cannot name
+ * the dialog -- its verdict file says "no WINWORD.EXE process
+ * was listed" (the probe's Word had already died) while the
+ * blank dialog was still on screen at desktop-clean, and the
+ * office stage only typed that stale file back. The census is
+ * therefore ALSO run live in the office stage (qemu_verify.py,
+ * after office-settled.png, before the Enter dismiss) while the
+ * dialog is visibly up and Word was launched 40s ago; that live
+ * run writes the same %WinDir%\Temp\dlg-watch.txt (the probe
+ * copy is preserved as dlg-watch-probe.txt first). Every
+ * WINDOW / FOREGROUND / CANDIDATE line now also carries exe=
+ * (the owning process's module name from the Toolhelp snapshot
+ * in main, not a pid alone -- a pid does not say whose dialog
+ * it is, and the run-151 dialog's owner is precisely what is
+ * unknown). A pid the snapshot never saw prints exe=(unknown).
+ *
  * Guards (same proven shapes as ctfmon-watch / sndvol-watch):
  *   - This tool launches NOTHING and touches NO window: no
  *     SetForegroundWindow, no input, no close. The only messages
@@ -265,6 +281,7 @@ typedef struct {
     DWORD tid;
     char cls[64];
     char title[128];
+    char exe[64];
     int visible;
     int enabled;
     LONG left;
@@ -293,6 +310,33 @@ static int g_winTrunc = 0;
 #define kMaxWordPids 8
 static DWORD g_wordPids[kMaxWordPids];
 static int g_wordPidCount = 0;
+
+/* pid -> exe-name map (repair-30): the snapshot in main already
+ * lists every process; record each pid's szExeFile so every
+ * WINDOW / FOREGROUND / CANDIDATE line can name the owning
+ * module -- a pid alone does not say whose dialog it is (run 151's
+ * §23 census found no WINWORD process at all while the dialog
+ * was still on screen at desktop-clean, so the owner can only be
+ * named by exe). Cap 256 processes; overflow is counted, not
+ * stored (a PE desktop holds far fewer). Names are the snapshot's
+ * szExeFile (ANSI build, no /DUNICODE -- the same char type as
+ * the WINWORD compare in main, no psapi needed). */
+#define kMaxExeMap 256
+static DWORD g_exePids[kMaxExeMap];
+static char g_exeNames[kMaxExeMap][64];
+static int g_exeMapCount = 0;
+static int g_exeMapTrunc = 0;
+
+static const char *ExeNameForPid(DWORD pid)
+{
+    int i;
+    for (i = 0; i < g_exeMapCount; ++i) {
+        if (g_exePids[i] == pid) {
+            return g_exeNames[i];
+        }
+    }
+    return "(unknown)";
+}
 
 static int IsWordPid(DWORD pid)
 {
@@ -375,6 +419,8 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
     tid = GetWindowThreadProcessId(hwnd, &pid);
     rec->pid = pid;
     rec->tid = tid;
+    strncpy(rec->exe, ExeNameForPid(pid), sizeof(rec->exe) - 1);
+    rec->exe[sizeof(rec->exe) - 1] = '\0';
     WindowClass(hwnd, rec->cls, sizeof(rec->cls));
     WindowText(hwnd, rec->title, sizeof(rec->title));
     rec->visible = IsWindowVisible(hwnd) ? 1 : 0;
@@ -409,7 +455,7 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
         /* The WINDOW line goes first so a reader (and the
          * parser) sees the parent before its children. */
         if (rec->hasRect) {
-            Emit("DLGWATCH-WINDOW hwnd=0x%p class=%s title=%s pid=%lu %s %s %s rect=%ld,%ld,%ld,%ld size=%ldx%ld owner=0x%p %s exstyle=0x%08X DLGMODALFRAME=%d",
+            Emit("DLGWATCH-WINDOW hwnd=0x%p class=%s title=%s pid=%lu %s %s %s rect=%ld,%ld,%ld,%ld size=%ldx%ld owner=0x%p %s exstyle=0x%08X DLGMODALFRAME=%d exe=%s",
                  (void *)hwnd, rec->cls, rec->title,
                  (unsigned long)pid,
                  rec->wordOwned ? "WORD-OWNED" : "other-process",
@@ -423,9 +469,10 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
                  rec->owner == NULL ? "OWNER-NONE" :
                      (rec->ownerEnabled ? "OWNER-ENABLED" : "OWNER-DISABLED"),
                  (unsigned int)rec->exstyle,
-                 (rec->exstyle & WS_EX_DLGMODALFRAME) != 0 ? 1 : 0);
+                 (rec->exstyle & WS_EX_DLGMODALFRAME) != 0 ? 1 : 0,
+                 rec->exe);
         } else {
-            Emit("DLGWATCH-WINDOW hwnd=0x%p class=%s title=%s pid=%lu %s %s %s rect=(?) owner=0x%p %s exstyle=0x%08X DLGMODALFRAME=%d",
+            Emit("DLGWATCH-WINDOW hwnd=0x%p class=%s title=%s pid=%lu %s %s %s rect=(?) owner=0x%p %s exstyle=0x%08X DLGMODALFRAME=%d exe=%s",
                  (void *)hwnd, rec->cls, rec->title,
                  (unsigned long)pid,
                  rec->wordOwned ? "WORD-OWNED" : "other-process",
@@ -435,7 +482,8 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
                  rec->owner == NULL ? "OWNER-NONE" :
                      (rec->ownerEnabled ? "OWNER-ENABLED" : "OWNER-DISABLED"),
                  (unsigned int)rec->exstyle,
-                 (rec->exstyle & WS_EX_DLGMODALFRAME) != 0 ? 1 : 0);
+                 (rec->exstyle & WS_EX_DLGMODALFRAME) != 0 ? 1 : 0,
+                 rec->exe);
         }
         EnumChildWindows(hwnd, EnumChildProc, 0);
         rec->children = g_childCount;
@@ -446,7 +494,7 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
     } else {
         /* Hidden window: one line, no child scan. */
         if (rec->hasRect) {
-            Emit("DLGWATCH-WINDOW hwnd=0x%p class=%s title=%s pid=%lu %s %s %s rect=%ld,%ld,%ld,%ld size=%ldx%ld owner=0x%p %s exstyle=0x%08X DLGMODALFRAME=%d",
+            Emit("DLGWATCH-WINDOW hwnd=0x%p class=%s title=%s pid=%lu %s %s %s rect=%ld,%ld,%ld,%ld size=%ldx%ld owner=0x%p %s exstyle=0x%08X DLGMODALFRAME=%d exe=%s",
                  (void *)hwnd, rec->cls, rec->title,
                  (unsigned long)pid,
                  rec->wordOwned ? "WORD-OWNED" : "other-process",
@@ -460,9 +508,10 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
                  rec->owner == NULL ? "OWNER-NONE" :
                      (rec->ownerEnabled ? "OWNER-ENABLED" : "OWNER-DISABLED"),
                  (unsigned int)rec->exstyle,
-                 (rec->exstyle & WS_EX_DLGMODALFRAME) != 0 ? 1 : 0);
+                 (rec->exstyle & WS_EX_DLGMODALFRAME) != 0 ? 1 : 0,
+                 rec->exe);
         } else {
-            Emit("DLGWATCH-WINDOW hwnd=0x%p class=%s title=%s pid=%lu %s %s %s rect=(?) owner=0x%p %s exstyle=0x%08X DLGMODALFRAME=%d",
+            Emit("DLGWATCH-WINDOW hwnd=0x%p class=%s title=%s pid=%lu %s %s %s rect=(?) owner=0x%p %s exstyle=0x%08X DLGMODALFRAME=%d exe=%s",
                  (void *)hwnd, rec->cls, rec->title,
                  (unsigned long)pid,
                  rec->wordOwned ? "WORD-OWNED" : "other-process",
@@ -472,7 +521,8 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
                  rec->owner == NULL ? "OWNER-NONE" :
                      (rec->ownerEnabled ? "OWNER-ENABLED" : "OWNER-DISABLED"),
                  (unsigned int)rec->exstyle,
-                 (rec->exstyle & WS_EX_DLGMODALFRAME) != 0 ? 1 : 0);
+                 (rec->exstyle & WS_EX_DLGMODALFRAME) != 0 ? 1 : 0,
+                 rec->exe);
         }
         rec->children = 0;
         rec->buttons = 0;
@@ -526,6 +576,19 @@ int main(void)
             pe.dwSize = sizeof(pe);
             if (Process32First(snap, &pe)) {
                 do {
+                    /* Repair-30: record every process's module
+                     * name for the exe= token on the WINDOW /
+                     * FOREGROUND / CANDIDATE lines (the WINWORD
+                     * mark below is a subset of this map). */
+                    if (g_exeMapCount < kMaxExeMap) {
+                        g_exePids[g_exeMapCount] = pe.th32ProcessID;
+                        strncpy(g_exeNames[g_exeMapCount], pe.szExeFile,
+                                sizeof(g_exeNames[0]) - 1);
+                        g_exeNames[g_exeMapCount][sizeof(g_exeNames[0]) - 1] = '\0';
+                        ++g_exeMapCount;
+                    } else {
+                        g_exeMapTrunc = 1;
+                    }
                     if (_stricmp(pe.szExeFile, "WINWORD.EXE") == 0) {
                         if (g_wordPidCount < kMaxWordPids) {
                             g_wordPids[g_wordPidCount] = pe.th32ProcessID;
@@ -557,8 +620,9 @@ int main(void)
             WindowClass(fg, cls, sizeof(cls));
             WindowText(fg, title, sizeof(title));
             GetWindowThreadProcessId(fg, &pid);
-            Emit("DLGWATCH-FOREGROUND hwnd=0x%p class=%s title=%s pid=%lu %s",
+            Emit("DLGWATCH-FOREGROUND hwnd=0x%p class=%s title=%s pid=%lu exe=%s %s",
                  (void *)fg, cls, title, (unsigned long)pid,
+                 ExeNameForPid(pid),
                  IsWordPid(pid) ? "WORD-OWNED" : "other-process");
         }
     }
@@ -628,22 +692,26 @@ int main(void)
         Emit("DLGWATCH-TRUNCATED child scan hit its cap (%d per window / %d total) -- some children unlisted",
              kMaxChildrenPerWindow, kMaxChildLines);
     }
+    if (g_exeMapTrunc) {
+        Emit("DLGWATCH-TRUNCATED exe map beyond %d processes, counted only -- some window owners print as exe=(unknown)",
+             kMaxExeMap);
+    }
     if (candidateIdx >= 0) {
         WinRec *c = &g_wins[candidateIdx];
         if (c->hasRect) {
-            Emit("DLGWATCH-CANDIDATE hwnd=0x%p class=%s title=%s pid=%lu rect=%ld,%ld,%ld,%ld size=%ldx%ld children=%d buttons=%d first-button-text=%s",
+            Emit("DLGWATCH-CANDIDATE hwnd=0x%p class=%s title=%s pid=%lu rect=%ld,%ld,%ld,%ld size=%ldx%ld children=%d buttons=%d first-button-text=%s exe=%s",
                  (void *)c->hwnd, c->cls, c->title,
                  (unsigned long)c->pid,
                  (long)c->left, (long)c->top,
                  (long)c->right, (long)c->bottom,
                  (long)(c->right - c->left),
                  (long)(c->bottom - c->top),
-                 c->children, c->buttons, c->firstButton);
+                 c->children, c->buttons, c->firstButton, c->exe);
         } else {
-            Emit("DLGWATCH-CANDIDATE hwnd=0x%p class=%s title=%s pid=%lu rect=(?) children=%d buttons=%d first-button-text=%s",
+            Emit("DLGWATCH-CANDIDATE hwnd=0x%p class=%s title=%s pid=%lu rect=(?) children=%d buttons=%d first-button-text=%s exe=%s",
                  (void *)c->hwnd, c->cls, c->title,
                  (unsigned long)c->pid,
-                 c->children, c->buttons, c->firstButton);
+                 c->children, c->buttons, c->firstButton, c->exe);
         }
     } else if (g_wordPidCount == 0) {
         Emit("DLGWATCH-CANDIDATE NONE -- no WINWORD.EXE process was listed, so no Word-owned dialog could exist");
