@@ -1526,16 +1526,29 @@ rem TerminateProcess directly (no WMI, no service). taskkill.exe is
 rem staged from install.wim via config/tools-files.txt and asserted
 rem in Build-MICPE.ps1; its 16 static imports are all present in
 rem the image's System32 (verified offline against run 47 boot.wim).
-rem Same detached shape as the wmic terminate above (repair-25: the
-rem probe never waits on a kill tool): the command is written to
-rem %WinDir%\Temp\taskkill-word.cmd and started with `start /min`,
-rem then a 2s wait, and the tasklist verify below decides
-rem WINWORD-GONE vs CLEANUP-FAIL. If taskkill.exe is absent the
-rem .cmd is never written, the start fails at once, and the old
-rem verdict lines still run -- never a hang, never a silent leftover.
-if exist "%WinDir%\System32\taskkill.exe" echo taskkill /F /IM WINWORD.EXE ^>^> "%LOG%" 2^>^&1 > "%WinDir%\Temp\taskkill-word.cmd"
-tasklist | find /I "WINWORD.EXE" >nul && start "taskkill-word" /min "%WinDir%\Temp\taskkill-word.cmd"
-tasklist | find /I "WINWORD.EXE" >nul && ping -n 3 127.0.0.1 >nul 2>&1
+rem Content-gates-repair-34: the fallback now runs in the FOREGROUND,
+rem not detached. Repair-33's detached shape (`start /min` + a 2s
+rem guess-wait) hid its own outcome: run 155 proved Word was still
+rem alive at 05:31 with the dialog up, and nothing anywhere said
+rem whether taskkill had run, what its exit code was, or why it
+rem failed -- its output went to the log, which the covered pager
+rem never showed. Foreground is safe here where it was not for
+rem wmic: repair-25's "the probe never waits on a kill tool" is
+rem about WMI connect, which can hang indefinitely in this PE;
+rem taskkill /F is TerminateProcess straight through -- no WMI, no
+rem service, no network -- just DLL loads, a process enumeration
+rem and a handle kill, all bounded. So the probe waits for it and
+rem records the exit code in the log: 0 = killed, 128 = no such
+rem process (wmic already got it), anything else = taskkill itself
+rem failed (a missing-DLL loader popup would then name the file --
+rem evidence, not a disaster). The tasklist verify below still
+rem decides WINWORD-GONE vs CLEANUP-FAIL; that verdict is
+rem authoritative, the exit code is the diagnosis. If taskkill.exe
+rem is absent the ABSENT line below says so -- never a silent
+rem leftover.
+if exist "%WinDir%\System32\taskkill.exe" taskkill /F /IM WINWORD.EXE >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\taskkill.exe" echo taskkill /F /IM WINWORD.EXE exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\taskkill.exe" echo taskkill.exe: ABSENT -- fallback kill unavailable, wmic attempts are the only cleanup >> "%LOG%"
 tasklist | find /I "WINWORD.EXE" >nul && echo dlg-watch-word: CLEANUP-FAIL -- WINWORD.EXE still listed after second wmic terminate + taskkill fallback, leftover Word may cover office-stage frames >> "%LOG%"
 tasklist | find /I "WINWORD.EXE" >nul || echo dlg-watch-word: WINWORD-GONE -- no WINWORD.EXE listed, office stage starts clean >> "%LOG%"
 echo [END dlg-watch-word] >> "%LOG%"

@@ -192,8 +192,21 @@ rem probe second (detached). A detached DISPLAY console / detached
 rem probe is not a detached shell (run 49 lesson does not apply:
 rem the shell is still the last LaunchApps item and holds the session
 rem open).
+rem Content-gates-repair-34: the probe console starts MINIMIZED
+rem (`start /min`). Z-order puts the later-started window on top, so
+rem the probe console (started second) covered the pager for the
+rem whole probe run -- run 150 UEFI shot 348 frames with ZERO
+rem distinct pages and run 155 BIOS shot 245 probe-tail frames with
+rem probe_pages=[] and no PROBE-PAGE header in any of them, because
+rem the pager was paging behind the probe console the entire time.
+rem Minimized, the probe console is only a taskbar icon and cannot
+rem cover anything; the pager (started first, normal window) is
+rem then the visible window, and the probe's own output goes to the
+rem log file anyway, so nothing is lost. This holds even when the
+rem probe itself is stuck: the pager keeps paging its partial log
+rem + segments digest, so the stuck point stays readable.
 if exist "%WinDir%\System32\input-probe-show.cmd" start "" "%WinDir%\System32\input-probe-show.cmd"
-if exist "%WinDir%\System32\input-probe.cmd" start "" "%WinDir%\System32\input-probe.cmd"
+if exist "%WinDir%\System32\input-probe.cmd" start /min "" "%WinDir%\System32\input-probe.cmd"
 rem content-gates-repair-5 FIX-IME-5B: second ctfmon survival checkpoint
 rem (~+35s after the probe is LAUNCHED -- repair-28: the probe runs
 rem detached, so this check no longer waits for the probe to return;

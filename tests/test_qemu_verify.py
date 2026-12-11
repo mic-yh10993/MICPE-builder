@@ -7987,9 +7987,15 @@ class TestRepair28ProbeDecoupled(unittest.TestCase):
         cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
 
     def test_probe_runs_detached(self):
-        """prep.cmd starts input-probe.cmd detached, not via call."""
+        """prep.cmd starts input-probe.cmd detached, not via call.
+        Repair-34: the detached start is minimized (`start /min`)
+        so the probe console cannot cover the pager -- run 150
+        UEFI and run 155 BIOS both proved a normal probe console
+        hides the pager for the whole run (348 / 245 frames, zero
+        distinct pages). Minimized is still detached, never a
+        synchronous call."""
         self.assertIn(
-            'if exist "%WinDir%\\System32\\input-probe.cmd" start "" '
+            'if exist "%WinDir%\\System32\\input-probe.cmd" start /min "" '
             '"%WinDir%\\System32\\input-probe.cmd"',
             self.prep_src)
 
@@ -8006,12 +8012,18 @@ class TestRepair28ProbeDecoupled(unittest.TestCase):
     def test_probe_detach_does_not_mention_shell(self):
         """The detached probe line must not name MICPE-Shell.exe, or
         Build-MICPE.ps1's `start \"\" ... MICPE-Shell.exe` guard
-        (shell must NOT be launched detached) would throw on it."""
+        (shell must NOT be launched detached) would throw on it.
+        Repair-34: the line is `start /min \"\" ...`, so the match
+        is on the start + input-probe.cmd pair, not the bare
+        `start \"\"` spelling."""
         probe_starts = [ln.strip() for ln in self.prep_src.splitlines()
-                        if 'start ""' in ln and "input-probe.cmd" in ln]
+                        if ln.strip().startswith("if exist")
+                        and "start" in ln and "input-probe.cmd" in ln
+                        and "input-probe-show.cmd" not in ln]
         self.assertEqual(len(probe_starts), 1,
                          f"expected exactly one detached probe launch: {probe_starts}")
         self.assertNotIn("MICPE-Shell.exe", probe_starts[0])
+        self.assertIn("start /min", probe_starts[0])
         self.assertIn(
             "start\\s+\"\"\\s+.*MICPE-Shell\\.exe", self.build_src)
 
@@ -8303,8 +8315,12 @@ class TestRepair33TaskkillFallbackAndImeBudget(unittest.TestCase):
 
     def test_probe_23_taskkill_fallback_after_wmic(self):
         """§23 runs taskkill /F only after both wmic attempts, in
-        the same detached shape (repair-25: the probe never waits
-        on a kill tool), and the CLEANUP-FAIL verdict names the
+        the FOREGROUND (repair-34: the repair-33 detached shape --
+        `start /min` + a 2s guess-wait -- hid its own outcome; run
+        155 proved Word still alive at 05:31 with nothing anywhere
+        saying whether taskkill ran or what its exit code was), and
+        the exit code is echoed to the log so the next run names
+        the kill result. The CLEANUP-FAIL verdict still names the
         fallback so the log shows which kill was tried last."""
         src = self.probe_src
         wmic_retry = src.index(
@@ -8315,14 +8331,19 @@ class TestRepair33TaskkillFallbackAndImeBudget(unittest.TestCase):
         self.assertLess(wmic_retry, fallback)
         self.assertLess(fallback, cleanup_fail)
         self.assertIn(
-            'if exist "%WinDir%\\System32\\taskkill.exe" echo '
-            'taskkill /F /IM WINWORD.EXE',
+            'if exist "%WinDir%\\System32\\taskkill.exe" taskkill '
+            '/F /IM WINWORD.EXE >> "%LOG%" 2>&1',
             src)
         self.assertIn(
-            'start "taskkill-word" /min "%WinDir%\\Temp\\taskkill-word.cmd"',
+            'if exist "%WinDir%\\System32\\taskkill.exe" echo '
+            'taskkill /F /IM WINWORD.EXE exit=%errorlevel% >> "%LOG%"',
             src)
+        self.assertIn("taskkill.exe: ABSENT -- fallback kill unavailable",
+                      src)
+        self.assertNotIn("taskkill-word.cmd", src)
+        self.assertNotIn('start "taskkill-word"', src)
         self.assertIn("second wmic terminate + taskkill fallback", src)
-        self.assertIn("repair-33", src.lower())
+        self.assertIn("repair-34", src.lower())
 
     def test_probe_23_wmic_path_untouched(self):
         """The wmic terminate stays first (it may work on a
@@ -8356,6 +8377,85 @@ class TestRepair33TaskkillFallbackAndImeBudget(unittest.TestCase):
             '_check_attempt_cap(attempt_deadline, "office", '
             'reserve_s=300)',
             self.verify_src)
+
+
+class TestRepair34ProbeConsoleMinimizedAndForegroundTaskkill(unittest.TestCase):
+    """Repair-34: unblock the two channels that kept the mso.dll
+    lines covered in run 155. (1) The pager was never visible:
+    245 probe-tail frames, probe_pages=[], zero PROBE-PAGE
+    headers -- the probe console (started second, so on top in
+    z-order) covered the pager for the whole run, and run 150
+    UEFI was the same disease (348 frames, zero distinct pages).
+    The probe console now starts minimized so the pager (started
+    first, normal window) is the visible window. (2) The
+    repair-33 detached taskkill hid its own outcome: Word was
+    still alive at 05:31 with nothing saying whether taskkill ran
+    or what its exit code was. taskkill /F now runs in the
+    foreground and its exit code is echoed to the log -- safe
+    where wmic was not, because TerminateProcess never touches
+    WMI. No product change: only the two channel shapes move."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_probe_starts_minimized(self):
+        """prep.cmd starts the probe console minimized; the
+        repair-34 marker comment records why (z-order cover,
+        run 150 + run 155 frame counts)."""
+        self.assertIn(
+            'if exist "%WinDir%\\System32\\input-probe.cmd" start /min "" '
+            '"%WinDir%\\System32\\input-probe.cmd"',
+            self.prep_src)
+        self.assertIn("repair-34", self.prep_src.lower())
+
+    def test_pager_starts_normal_window(self):
+        """The pager itself stays a normal (non-minimized) window:
+        minimizing it too would leave no visible console at all."""
+        pager = [ln for ln in self.prep_src.splitlines()
+                 if "input-probe-show.cmd" in ln
+                 and ln.strip().startswith("if exist")]
+        self.assertEqual(len(pager), 1)
+        self.assertIn('start "" "%WinDir%\\System32\\input-probe-show.cmd"',
+                      pager[0])
+        self.assertNotIn("/min", pager[0])
+
+    def test_taskkill_runs_foreground_with_exit_echo(self):
+        """§23 taskkill is a foreground command whose exit code is
+        echoed to the log on the next line; the old detached
+        .cmd file and its start line are gone entirely."""
+        src = self.probe_src
+        self.assertIn(
+            'if exist "%WinDir%\\System32\\taskkill.exe" taskkill '
+            '/F /IM WINWORD.EXE >> "%LOG%" 2>&1',
+            src)
+        self.assertIn(
+            'if exist "%WinDir%\\System32\\taskkill.exe" echo '
+            'taskkill /F /IM WINWORD.EXE exit=%errorlevel% >> "%LOG%"',
+            src)
+        self.assertNotIn("taskkill-word.cmd", src)
+        self.assertNotIn('start "taskkill-word"', src)
+
+    def test_taskkill_absent_line_recorded(self):
+        """A missing taskkill.exe is a loud ABSENT line, never a
+        silent skip -- the old shape silently never wrote the
+        .cmd and the verdict lines were the only record."""
+        self.assertIn("taskkill.exe: ABSENT -- fallback kill unavailable",
+                      self.probe_src)
+
+    def test_cleanup_verdicts_and_wmic_path_untouched(self):
+        """The ordering and verdicts are unchanged: two detached
+        wmic attempts first, taskkill fallback, then the tasklist
+        verdict -- WINWORD-GONE on success, CLEANUP-FAIL naming
+        the fallback on failure."""
+        src = self.probe_src
+        self.assertIn("WMIC-DETACHED", src)
+        self.assertIn("WINWORD-STILL-LISTED", src)
+        self.assertIn("WINWORD-GONE", src)
+        self.assertIn("second wmic terminate + taskkill fallback", src)
+        self.assertLess(src.index("taskkill /F /IM WINWORD.EXE"),
+                        src.index("echo dlg-watch-word: CLEANUP-FAIL"))
 
 
 if __name__ == "__main__":
