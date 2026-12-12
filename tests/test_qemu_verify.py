@@ -8714,5 +8714,102 @@ class TestRepair39MsiDelayLoad(unittest.TestCase):
         self.assertNotIn("/Windows/SysWOW64/comdlg32.dll", lines)
 
 
+class TestRepair40AvFaultCapture(unittest.TestCase):
+    """Repair-40: run 161's msi.dll fix closed Word's delay-load
+    gate (0xC06D007E gone, LOADED-COUNT 38->47), then Word died
+    0xC0000005 with the faulting module unnamed -- the trace
+    ends at gdiplus SxS redirect lines, which are only the last
+    loader activity. ldr-snaps now records EXCEPTION_DEBUG_EVENTs
+    against a CREATE_PROCESS/LOAD_DLL module table (names via
+    GetFinalPathNameByHandleA, falling back to the documented
+    double-indirection lpImageName read), emits
+    LDRSNAPS-EXCEPTION / LDRSNAPS-STACK lines, and summarizes
+    the unhandled exception as LDRSNAPS-FAULT module+offset.
+    Continue semantics stay DBG_EXCEPTION_NOT_HANDLED: the
+    capture observes the death, it does not alter it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.c_src = (REPO / "tools" / "ldr-snaps" /
+                     "ldr-snaps.c").read_text()
+        cls.probe_src = (
+            REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_ldr_snaps_records_exceptions_and_fault(self):
+        """The C tool resolves exceptions via the module table
+        and emits the FAULT summary; the invented-constant
+        lesson (run 140) stays honored."""
+        src = self.c_src
+        self.assertIn("LDRSNAPS-EXCEPTION", src)
+        self.assertIn("LDRSNAPS-FAULT", src)
+        self.assertIn("LDRSNAPS-STACK", src)
+        self.assertIn("Wow64GetThreadContext", src)
+        self.assertIn("WOW64_CONTEXT_CONTROL", src)
+        self.assertIn("GetFinalPathNameByHandleA", src)
+        self.assertIn("RecordModule", src)
+        self.assertIn("ResolveModule", src)
+        self.assertIn("dwFirstChance", src)
+        # The run-140 invented constant must not reappear in
+        # CODE (the header comment names it as a lesson, which
+        # is fine -- strip /* */ comments before checking).
+        code = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+        self.assertNotIn("OUTPUT_DEBUG_STRING_DEBUG_EVENT", code)
+
+    def test_parse_word_snaps_text_fault_lines(self):
+        """FAULT/EXCEPTION/STACK lines land verbatim in
+        fault_lines; the FAULT module/offset/code parse
+        strict-hex; FAULT NONE is a real verdict, not a
+        missing line."""
+        text = (
+            "LDRSNAPS-STATUS OK\n"
+            "LDRSNAPS-EXIT 0xC0000005\n"
+            "LDRSNAPS-EXIT-NAME STATUS_ACCESS_VIOLATION\n"
+            "LDRSNAPS-DEBUGSTRINGS 4884\n"
+            "LDRSNAPS-LOADED-COUNT 47\n"
+            "LDRSNAPS-MODULES 47\n"
+            "LDRSNAPS-EXCEPTIONS 3\n"
+            "LDRSNAPS-EXCEPTION code=0xC0000005 first-chance=1 "
+            "addr=0x0000000073A01234 module=MSO.DLL "
+            "offset=0x1234 contained=1 access=read "
+            "fault-addr=0x0000000000000000\n"
+            "LDRSNAPS-EXCEPTION code=0xC0000005 first-chance=0 "
+            "addr=0x0000000073A01234 module=MSO.DLL "
+            "offset=0x1234 contained=1 access=read "
+            "fault-addr=0x0000000000000000\n"
+            "LDRSNAPS-STACK 0 addr=0x0000000073B05678 "
+            "module=WINWORD.EXE offset=0x5678\n"
+            "LDRSNAPS-FAULT module=MSO.DLL offset=0x1234 "
+            "code=0xC0000005 addr=0x0000000073A01234 "
+            "contained=1 second-chance=1 access=read "
+            "fault-addr=0x0000000000000000\n")
+        v = qemu_verify.parse_word_snaps_text(text)
+        self.assertTrue(v["present"])
+        self.assertEqual(v["exit"], "0XC0000005")
+        self.assertEqual(v["exceptions"], 3)
+        self.assertEqual(v["modules"], 47)
+        self.assertFalse(v["fault_none"])
+        self.assertEqual(v["fault"]["module"], "MSO.DLL")
+        self.assertEqual(v["fault"]["offset"], "0X1234")
+        self.assertEqual(v["fault"]["code"], "0XC0000005")
+        self.assertTrue(v["fault"]["second_chance"])
+        self.assertEqual(len(v["fault_lines"]), 4)
+        v = qemu_verify.parse_word_snaps_text(
+            "LDRSNAPS-STATUS OK\nLDRSNAPS-EXIT 0x00000000\n"
+            "LDRSNAPS-FAULT NONE\n")
+        self.assertTrue(v["fault_none"])
+        self.assertIsNone(v["fault"])
+        self.assertEqual(v["fault_lines"], ["NONE"])
+
+    def test_probe_echoes_fault_lines_to_segments(self):
+        """Section 20 sends the FAULT/EXCEPTION/STACK lines to
+        the segments digest (paged first), so the fault
+        evidence survives tail-paging truncation."""
+        src = self.probe_src
+        self.assertIn('find /I "LDRSNAPS-FAULT"', src)
+        self.assertIn('find /I "LDRSNAPS-EXCEPTION"', src)
+        self.assertIn('find /I "LDRSNAPS-STACK"', src)
+        self.assertIn("Repair-40", src)
+
+
 if __name__ == "__main__":
     unittest.main()

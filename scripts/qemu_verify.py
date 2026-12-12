@@ -1084,11 +1084,17 @@ def parse_word_snaps_text(text):
     with None values (never raises) when a line is absent or mangled:
     a missing LDRSNAPS-EXIT is "no verdict", never a guessed exit
     code. The FAIL/GDIPLUS lines are kept verbatim (capped) because
-    the missing DLL's name lives in them, not in any code."""
+    the missing DLL's name lives in them, not in any code. The
+    repair-40 FAULT/EXCEPTION/STACK lines are likewise kept
+    verbatim in fault_lines, with the FAULT line's module/offset/
+    code parsed strict-hex into fault (None when absent or
+    mangled; fault_none marks an explicit LDRSNAPS-FAULT NONE)."""
     verdict = {"present": False, "exit": None, "exit_name": None,
                "status": None, "debugstrings": None, "loaded_count": None,
                "gdiplus_loaded": None, "fail_lines": [],
-               "gdiplus_lines": [], "zero_debug_strings": False}
+               "gdiplus_lines": [], "zero_debug_strings": False,
+               "fault_lines": [], "fault": None, "fault_none": False,
+               "exceptions": None, "modules": None}
     if not text:
         return verdict
     for raw in text.splitlines():
@@ -1137,6 +1143,46 @@ def parse_word_snaps_text(text):
             tail = line.split("LDRSNAPS-GDIPLUS-LINE", 1)[1].strip()
             if tail and len(verdict["gdiplus_lines"]) < 10:
                 verdict["gdiplus_lines"].append(tail)
+        elif "LDRSNAPS-FAULT " in line:
+            # Repair-40: the unhandled exception's module+offset.
+            # Kept verbatim in fault_lines (the module name is the
+            # evidence) and parsed strict-hex into fault -- a
+            # mangled offset/code is unproven, never guessed.
+            # "NONE" is a real verdict (no unhandled exception
+            # seen), distinct from a missing FAULT line.
+            tail = line.split("LDRSNAPS-FAULT", 1)[1].strip()
+            if tail and len(verdict["fault_lines"]) < 20:
+                verdict["fault_lines"].append(tail)
+            if tail.startswith("NONE"):
+                verdict["fault_none"] = True
+            else:
+                m = re.search(
+                    r"MODULE=(\S+)\s+OFFSET=0X([0-9A-F]+)\s+"
+                    r"CODE=0X([0-9A-F]+)", tail)
+                if m:
+                    verdict["fault"] = {
+                        "module": m.group(1),
+                        "offset": "0X" + m.group(2),
+                        "code": "0X" + m.group(3),
+                        "second_chance": (
+                            "SECOND-CHANCE=1" in tail),
+                    }
+        elif "LDRSNAPS-EXCEPTION " in line:
+            tail = line.split("LDRSNAPS-EXCEPTION", 1)[1].strip()
+            if tail and len(verdict["fault_lines"]) < 20:
+                verdict["fault_lines"].append(tail)
+        elif "LDRSNAPS-STACK " in line:
+            tail = line.split("LDRSNAPS-STACK", 1)[1].strip()
+            if tail and len(verdict["fault_lines"]) < 20:
+                verdict["fault_lines"].append(tail)
+        elif "LDRSNAPS-EXCEPTIONS " in line:
+            tail = line.split("LDRSNAPS-EXCEPTIONS", 1)[1].strip()
+            if tail.split() and tail.split()[0].isdigit():
+                verdict["exceptions"] = int(tail.split()[0])
+        elif "LDRSNAPS-MODULES " in line:
+            tail = line.split("LDRSNAPS-MODULES", 1)[1].strip()
+            if tail.split() and tail.split()[0].isdigit():
+                verdict["modules"] = int(tail.split()[0])
     return verdict
 
 
@@ -1177,6 +1223,7 @@ def word_snaps_verdicts(frames_dir):
         log(f"word snaps verdicts: source={verdicts['word_snaps_verdicts_source']} "
             f"word_exit={verdicts['word']['exit']} "
             f"word_gdiplus_loaded={verdicts['word']['gdiplus_loaded']} "
+            f"word_fault={verdicts['word']['fault']} "
             f"excel_exit={verdicts['excel']['exit']} "
             f"excel_gdiplus_loaded={verdicts['excel']['gdiplus_loaded']}")
     except Exception as exc:  # noqa: BLE001

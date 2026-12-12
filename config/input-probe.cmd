@@ -1302,6 +1302,22 @@ if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "0xc0000135" "%WinDi
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "mso.dll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 echo === SEGMENT 20 DONE %TIME% === >> "%SEGMENTS%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "0xc0000135" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%SEGMENTS%" 2>&1
+rem Repair-40: run 161 dies 0xC0000005 with the faulting module
+rem unnamed -- the debug-string trace ends at the gdiplus SxS
+rem redirect lines, which are only the last loader activity.
+rem ldr-snaps now records EXCEPTION_DEBUG_EVENTs against a
+rem CREATE_PROCESS/LOAD_DLL module table and emits
+rem LDRSNAPS-EXCEPTION / LDRSNAPS-STACK / LDRSNAPS-FAULT lines
+rem into the verdict file (typed back above). The FAULT line
+rem names the unhandled exception's module+offset; send it and
+rem the EXCEPTION/STACK lines to the segments digest, which
+rem the pager pages FIRST, so the fault evidence survives even
+rem if tail paging is truncated by the probe-loop reserve
+rem (run 161 BIOS tail capture stopped at 142/168 pages).
+if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-FAULT" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-EXCEPTION" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-STACK" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
+if not exist "%WinDir%\Temp\ldr-snaps-winword.txt" echo SEGMENT-20 ldr-snaps-winword.txt: MISSING >> "%SEGMENTS%"
 if not exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo SEGMENT-20 ldr-snaps-winword-full.txt: MISSING >> "%SEGMENTS%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: filtered回打 done -- match counts below (msvcp_win, then LdrpLoadDll, then 0xc0000139, then 0xc0000135, then mso.dll) >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "msvcp_win" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
