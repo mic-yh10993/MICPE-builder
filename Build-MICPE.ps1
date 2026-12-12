@@ -1294,6 +1294,17 @@ if (-not (Test-InFinal '\Windows\SysWOW64\TextInputFramework.dll')) { throw 'boo
 # of silently shipping the run-159 failure again.
 if (-not (Test-InFinal '\Windows\SysWOW64\SLC.dll')) { throw 'boot.wim repair-38 assertion failed, missing: \Windows\SysWOW64\SLC.dll (Mso99LWin32Client.dll statically imports SLC.dll; run 159)' }
 if (-not (Test-InFinal '\Windows\SysWOW64\sppc.dll')) { throw 'boot.wim repair-38 assertion failed, missing: \Windows\SysWOW64\sppc.dll (slc.dll exports forward to SPPC.*; run 159 named SPPC.DLL 0xc0000135)' }
+# (repair-39) SysWOW64\msi.dll must be in the final boot.wim. Run
+# 160 proved the repair-38 SPPC fix closed Word's static chain
+# (UEFI probe-page-204: MSO.dll and all four clients RETURN
+# 0x00000000), then named the next failure as a delay load:
+# ENTER msi.dll RETURN 0xc0000135 (@00203203), with Word exiting
+# 0xC06D007E (STATUS_DELAY_LOAD_FAILED) on both legs. MSO.DLL's
+# delay-import table includes msi.dll; the 32-bit msi.dll's own
+# physical static imports are already in the image and it has no
+# forwarders or delay imports. wow64-files.txt now lists it; this
+# assertion fails the build if it did not land.
+if (-not (Test-InFinal '\Windows\SysWOW64\msi.dll')) { throw 'boot.wim repair-39 assertion failed, missing: \Windows\SysWOW64\msi.dll (MSO.DLL delay-imports msi.dll; run 160 named msi.dll 0xc0000135 / exit 0xC06D007E)' }
 Log 'SxS assertion passed: x86 SxS assembly files + manifests landed in final boot.wim; SysWOW64\sxs.dll, sxsstore.dll, sxstrace.exe present; H1 gdiplus shim + gdiplus_sxs.dll present in Office16'
 # WinSxS catalog files: the .cat that signs the assembly. The old
 # check below matched catalog file NAMES against 'common-controls'

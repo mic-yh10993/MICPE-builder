@@ -8662,5 +8662,57 @@ class TestRepair38SppcForSlcForwarders(unittest.TestCase):
         self.assertNotIn("/Windows/SysWOW64/comdlg32.dll", lines)
 
 
+class TestRepair39MsiDelayLoad(unittest.TestCase):
+    """Repair-39: run 160 proved the repair-38 SPPC fix closed
+    Word's static chain (UEFI probe-page-204: MSO.dll and all
+    four clients RETURN 0x00000000), then named the next failure
+    as a delay load: ENTER msi.dll RETURN 0xc0000135, with Word
+    exiting 0xC06D007E (STATUS_DELAY_LOAD_FAILED) on both legs.
+    MSO.DLL's 42-entry delay-import table includes msi.dll. The
+    32-bit SysWOW64\\msi.dll from install.wim is PE32, 2,806,272
+    bytes; its physical static imports (msvcrt/ntdll/ADVAPI32/
+    KERNEL32/USER32/SHELL32/GDI32/RPCRT4/ole32/bcrypt) are
+    already listed in wow64-files.txt, its remaining import is
+    the api-ms-win-security-base API-set contract, and it has
+    no forwarders or delay imports. This round lists only
+    SysWOW64\\msi.dll and asserts it in the final boot.wim; the
+    other MSO delay imports are not added without evidence."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.wow64_src = (
+            REPO / "config" / "wow64-files.txt").read_text()
+
+    def test_wow64_list_includes_msi_and_keeps_slc_sppc(self):
+        """wow64-files.txt lists SysWOW64\\msi.dll, and the
+        repair-38 SLC.dll/sppc.dll entries that closed the
+        static chain stay."""
+        lines = [ln.strip() for ln in self.wow64_src.splitlines()
+                 if ln.strip() and not ln.strip().startswith("#")]
+        self.assertIn("/Windows/SysWOW64/msi.dll", lines)
+        self.assertIn("/Windows/SysWOW64/SLC.dll", lines)
+        self.assertIn("/Windows/SysWOW64/sppc.dll", lines)
+        self.assertIn("repair-39", self.wow64_src)
+
+    def test_build_asserts_msi_in_final(self):
+        """The final boot.wim assertions fail the build if
+        SysWOW64\\msi.dll did not land, instead of silently
+        shipping the run-160 delay-load failure again."""
+        src = self.build_src
+        self.assertIn(
+            "Test-InFinal '\\Windows\\SysWOW64\\msi.dll'", src)
+        self.assertIn("boot.wim repair-39 assertion failed", src)
+
+    def test_banned_pair_stays_out(self):
+        """SysWOW64\\gdiplus.dll / comdlg32.dll (proven
+        0xC000021A bluescreen triggers) are still not listed
+        as extraction entries."""
+        lines = [ln.strip() for ln in self.wow64_src.splitlines()
+                 if ln.strip() and not ln.strip().startswith("#")]
+        self.assertNotIn("/Windows/SysWOW64/gdiplus.dll", lines)
+        self.assertNotIn("/Windows/SysWOW64/comdlg32.dll", lines)
+
+
 if __name__ == "__main__":
     unittest.main()

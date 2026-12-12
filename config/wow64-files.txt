@@ -175,6 +175,27 @@
 # SysWOW64\gdiplus.dll / comdlg32.dll stay out (proven 0xC000021A
 # triggers). Expected CI effect: "Extracting N files" 279 -> 280.
 /Windows/SysWOW64/sppc.dll
+# content-gates-repair-39: SysWOW64\msi.dll. Run 160 (head a3e961e)
+# proved the repair-38 SPPC fix closed Word's static chain: UEFI
+# probe-page-204 (PROBE-PAGE 132/151) shows MSO.dll and all four
+# clients RETURN 0x00000000, then the failure moved to a delay load:
+# ENTER msi.dll RETURN 0xc0000135 (@00203203). Both office.png
+# frames show LDRSNAPS-EXIT 0xC06D007E (STATUS_DELAY_LOAD_FAILED),
+# DEBUGSTRINGS 3308, LOADED-COUNT 38, no Word window. Offline
+# check against install.wim index 1 (same file as CI): MSO.DLL's
+# 42-entry delay-import table includes msi.dll; SysWOW64\msi.dll is
+# PE32, 2,806,272 bytes uncompressed, SHA256
+# 2679f2829f70776905f3fbca9ddfda88173c9969c748dfd8ee19a0ee9b1a0039.
+# Its physical static imports are msvcrt/ntdll/ADVAPI32/KERNEL32/
+# USER32/SHELL32/GDI32/RPCRT4/ole32/bcrypt, all already listed in
+# this file, plus api-ms-win-security-base-l1-1-0 (an API-set
+# contract resolved by the schema, not a file to extract). It has
+# no export forwarders and no delay-import directory, so this one
+# file closes the named delay-load failure. The other 41 MSO delay
+# imports are deliberately not added without frame evidence. Not
+# one of the banned pair: SysWOW64\gdiplus.dll / comdlg32.dll stay
+# out. Expected CI effect: "Extracting N files" 280 -> 281.
+/Windows/SysWOW64/msi.dll
 /Windows/SysWOW64/query.dll
 /Windows/SysWOW64/windows.storage.dll
 /Windows/SysWOW64/twinapi.appcore.dll
