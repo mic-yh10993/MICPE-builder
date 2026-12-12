@@ -1463,9 +1463,8 @@ rem (GetGUIThreadInfo), to %WinDir%\Temp\dlg-watch.txt.
 rem Why this section launches Word itself: section 20's ldr-snaps
 rem run uses --kill-on-timeout, so its Word is dead by the time
 rem section 20 ends and cannot be censused; this section replays
-rem the office gate's own plain launch instead (direct invocation
-rem -- cmd does not wait for a GUI program, run 111 proved that
-rem for sndvol) and waits ~25s, the office.png timing for the
+rem the office gate's own launch instead and waits ~25s, the
+rem office.png timing for the
 rem dialog. Guards follow the §19/§21 line shapes (bare `if
 rem exist`, no paren blocks: %errorlevel% in a block expands at
 rem parse time). The census runs whenever dlg-watch.exe exists,
@@ -1483,8 +1482,24 @@ rem stage types the same file back for its own dlg-watch.png
 rem frame (office stage, sndvol-watch.png precedent). Exit code
 rem of the tool is always 0 by design (a missing dialog is data);
 rem the verdict is the DLGWATCH lines. Worst case ~40s.
+rem Content-gates-repair-35: the launch is DETACHED (start ""),
+rem never a plain direct invocation. Run 156 proved the plain
+rem shape hangs the whole probe: the log stopped exactly at
+rem [BEGIN dlg-watch-word] and nothing after it ever ran -- no
+rem census, no wmic, no taskkill, no verdict. A batch script
+rem that directly invokes a GUI program waits for it to exit;
+rem Word sits on its error dialog and never exits, so the probe
+rem waited forever (the old comment here claimed cmd does not
+rem wait, citing sndvol -- sndvol exits by itself in ~0.4s, so
+rem it never distinguished waiting from not waiting). start ""
+rem returns at once; the ping below is the dialog wait, exactly
+rem as before. This also unblocks the pager: the probe now
+rem reaches [END input-probe], so input-probe-show.cmd pages
+rem the full log instead of burning its whole 300s [END]-wait
+rem cap on a hung probe and paging a partial log (run 156) --
+rem that wait was eating the IME gate's budget.
 set "DLGWATCH=%WinDir%\Temp\dlg-watch.txt"
-if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" "%ProgramFiles%\Office2016\Office16\WINWORD.EXE"
+if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" start "" "%ProgramFiles%\Office2016\Office16\WINWORD.EXE"
 if not exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" echo WINWORD.EXE: ABSENT -- Office install missing, blank-dialog census skipped >> "%LOG%"
 if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" ping -n 26 127.0.0.1 >nul 2>&1
 if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" >> "%LOG%" 2>&1

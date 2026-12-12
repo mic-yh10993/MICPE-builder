@@ -2990,7 +2990,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 summary["probe_pages_captured"] = True
         elif not summary.get("probe_pages_captured"):
             try:
-                probe_deadline = min(time.time() + 25 * 60, attempt_deadline - 7 * 60)
+                # Content-gates-repair-35: reserve 7 -> 15 min.
+                # Run 156 capped before ime-notepad on BOTH legs:
+                # with the pager visible again (repair-34) the
+                # loop pages the full ~146 pages, and 7 min left
+                # for interactions+netaudio+sndvol+office+IME
+                # (~15 min of stages) starves the last gate.
+                # 15 min still lets a normal run page to
+                # PROBE-END (paging ends ~14 min into the
+                # attempt); the bound only bites when paging runs
+                # pathologically long, where protecting the IME
+                # gate matters more than the last probe pages
+                # (the segments digest pages first either way).
+                probe_deadline = min(time.time() + 25 * 60, attempt_deadline - 15 * 60)
                 pidx = 0
                 probe_end_seen = False
                 # Repair-29: dead-channel guard (see

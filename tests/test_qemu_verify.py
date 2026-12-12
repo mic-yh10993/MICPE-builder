@@ -8458,5 +8458,45 @@ class TestRepair34ProbeConsoleMinimizedAndForegroundTaskkill(unittest.TestCase):
                         src.index("echo dlg-watch-word: CLEANUP-FAIL"))
 
 
+class TestRepair35DetachedWordLaunchAndProbeReserve(unittest.TestCase):
+    """Repair-35: run 156 proved the §23 plain WINWORD launch
+    hangs the whole probe -- the log stopped exactly at
+    [BEGIN dlg-watch-word], so census/wmic/taskkill/verdict
+    never ran, and the pager burned its 300s [END]-wait cap
+    before paging a partial log. The launch is now detached
+    (start ""), and the UEFI probe loop reserve grows 7 -> 15
+    min so full paging cannot starve the IME gate (run 156
+    capped before ime-notepad on both legs)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_section23_word_launch_detached(self):
+        self.assertIn(
+            'if exist "%ProgramFiles%\\Office2016\\Office16\\WINWORD.EXE" '
+            'start "" "%ProgramFiles%\\Office2016\\Office16\\WINWORD.EXE"',
+            self.probe_src)
+        # The plain direct-invocation shape is gone.
+        self.assertNotIn(
+            'WINWORD.EXE" "%ProgramFiles%', self.probe_src)
+        self.assertIn("Content-gates-repair-35", self.probe_src)
+
+    def test_section23_cleanup_still_after_launch(self):
+        src = self.probe_src
+        launch = src.index('start "" "%ProgramFiles%')
+        self.assertLess(launch, src.index("ping -n 26 127.0.0.1"))
+        self.assertLess(launch, src.index("taskkill /F /IM WINWORD.EXE"))
+        self.assertLess(src.index("taskkill /F /IM WINWORD.EXE"),
+                        src.index("echo [END dlg-watch-word]"))
+
+    def test_probe_loop_reserve_fifteen_minutes(self):
+        self.assertIn(
+            "probe_deadline = min(time.time() + 25 * 60, "
+            "attempt_deadline - 15 * 60)", self.src)
+        self.assertNotIn("attempt_deadline - 7 * 60", self.src)
+
+
 if __name__ == "__main__":
     unittest.main()
