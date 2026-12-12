@@ -8603,5 +8603,64 @@ class TestRepair37MsoClientsInAppDir(unittest.TestCase):
         self.assertIn("boot.wim repair-32 assertion failed", src)
 
 
+class TestRepair38SppcForSlcForwarders(unittest.TestCase):
+    """Repair-38: run 159 named the next layer down. With the
+    repair-37 clients in the app dir, Mso99LWin32Client.dll is
+    found and loads, and the failure moved to SLC.dll (UEFI
+    probe-page-225, PROBE-PAGE 138/156): LdrpProcessWork ERROR
+    Unable to load DLL "SPPC.DLL", Parent Module
+    "X:\\windows\\SYSTEM32\\SLC.dll", Status 0xc0000135, then
+    "SLC.dll" (Parent Mso99LWin32Client.dll), then "mso.dll".
+    SysWOW64\\SLC.dll has shipped since builder-27; offline
+    check against install.wim index 1 shows 32-bit slc.dll does
+    not statically import SPPC -- 31 of its exports are
+    forwarders to SPPC.* and it delay-imports sppc.dll.
+    Forwarder resolution is load-time, so the client's SLC.dll
+    import fails whole without the 32-bit SPPC.dll beside it.
+    This round lists SysWOW64\\sppc.dll in wow64-files.txt and
+    asserts both files in the final boot.wim. sppc.dll's own
+    static imports (msvcrt/api-ms-win-*/RPCRT4/KERNEL32) are
+    already in the image; it has no forwarders or delay
+    imports, so this one file closes the chain."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.wow64_src = (
+            REPO / "config" / "wow64-files.txt").read_text()
+
+    def test_wow64_list_includes_sppc_next_to_slc(self):
+        """wow64-files.txt lists SysWOW64\\sppc.dll (the file
+        slc.dll's export forwarders resolve against), and the
+        long-standing SLC.dll/slcext.dll entries stay."""
+        lines = [ln.strip() for ln in self.wow64_src.splitlines()
+                 if ln.strip() and not ln.strip().startswith("#")]
+        self.assertIn("/Windows/SysWOW64/sppc.dll", lines)
+        self.assertIn("/Windows/SysWOW64/SLC.dll", lines)
+        self.assertIn("/Windows/SysWOW64/slcext.dll", lines)
+        self.assertIn("repair-38", self.wow64_src)
+
+    def test_build_asserts_slc_and_sppc_in_final(self):
+        """The final boot.wim assertions fail the build if
+        either SysWOW64\\SLC.dll or SysWOW64\\sppc.dll did not
+        land, instead of silently shipping the run-159
+        failure again."""
+        src = self.build_src
+        self.assertIn(
+            "Test-InFinal '\\Windows\\SysWOW64\\SLC.dll'", src)
+        self.assertIn(
+            "Test-InFinal '\\Windows\\SysWOW64\\sppc.dll'", src)
+        self.assertIn("boot.wim repair-38 assertion failed", src)
+
+    def test_banned_pair_stays_out(self):
+        """SysWOW64\\gdiplus.dll / comdlg32.dll (proven
+        0xC000021A bluescreen triggers) are still not listed
+        as extraction entries."""
+        lines = [ln.strip() for ln in self.wow64_src.splitlines()
+                 if ln.strip() and not ln.strip().startswith("#")]
+        self.assertNotIn("/Windows/SysWOW64/gdiplus.dll", lines)
+        self.assertNotIn("/Windows/SysWOW64/comdlg32.dll", lines)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1278,6 +1278,22 @@ foreach ($f in @('MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO40UIWIN32CL
 # in wow64-files.txt. Neither is one of the banned pair.
 if (-not (Test-InFinal '\Windows\SysWOW64\TextShaping.dll')) { throw 'boot.wim repair-32 assertion failed, missing: \Windows\SysWOW64\TextShaping.dll (run 153 delay-load ERROR: gdi32full.dll!ShapingCreateFontCacheData 0xc0000135)' }
 if (-not (Test-InFinal '\Windows\SysWOW64\TextInputFramework.dll')) { throw 'boot.wim repair-32 assertion failed, missing: \Windows\SysWOW64\TextInputFramework.dll (run 153 delay-load ERROR: MSCTF.dll!InputFocusChanged / TsfOneCreate 0xc0000135)' }
+# (repair-38) SysWOW64\SLC.dll + SysWOW64\sppc.dll must both be in
+# the final boot.wim. SLC.dll has been listed in wow64-files.txt
+# since builder-27 and extracts fine, but run 159 named the next
+# layer by frame (UEFI probe-page-225, PROBE-PAGE 138/156):
+# LdrpProcessWork - ERROR: Unable to load DLL: "SPPC.DLL", Parent
+# Module: "X:\windows\SYSTEM32\SLC.dll", Status: 0xc0000135, then
+# "SLC.dll" (Parent Mso99LWin32Client.dll), then "mso.dll".
+# Offline: 32-bit slc.dll does not statically import SPPC -- 31
+# of its exports are forwarders to SPPC.* and it delay-imports
+# sppc.dll; forwarder resolution is load-time, so the client's
+# SLC.dll import fails whole without the 32-bit SPPC.dll beside
+# it. wow64-files.txt now lists sppc.dll too (repair-38); these
+# assertions fail the build if either file did not land, instead
+# of silently shipping the run-159 failure again.
+if (-not (Test-InFinal '\Windows\SysWOW64\SLC.dll')) { throw 'boot.wim repair-38 assertion failed, missing: \Windows\SysWOW64\SLC.dll (Mso99LWin32Client.dll statically imports SLC.dll; run 159)' }
+if (-not (Test-InFinal '\Windows\SysWOW64\sppc.dll')) { throw 'boot.wim repair-38 assertion failed, missing: \Windows\SysWOW64\sppc.dll (slc.dll exports forward to SPPC.*; run 159 named SPPC.DLL 0xc0000135)' }
 Log 'SxS assertion passed: x86 SxS assembly files + manifests landed in final boot.wim; SysWOW64\sxs.dll, sxsstore.dll, sxstrace.exe present; H1 gdiplus shim + gdiplus_sxs.dll present in Office16'
 # WinSxS catalog files: the .cat that signs the assembly. The old
 # check below matched catalog file NAMES against 'common-controls'

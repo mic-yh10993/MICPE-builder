@@ -151,6 +151,30 @@
 /Windows/SysWOW64/spoolss.dll
 /Windows/SysWOW64/SLC.dll
 /Windows/SysWOW64/slcext.dll
+# content-gates-repair-38: SysWOW64\sppc.dll. SLC.dll has shipped
+# since builder-27, but run 159 (head 27a8c6e) proved that is not
+# enough: with the repair-37 clients in the app dir,
+# Mso99LWin32Client.dll is found and loads, and the failure moved
+# one layer down -- UEFI probe-page-225 (PROBE-PAGE 138/156):
+# LdrpProcessWork - ERROR: Unable to load DLL: "SPPC.DLL", Parent
+# Module: "X:\windows\SYSTEM32\SLC.dll", Status: 0xc0000135, then
+# "SLC.dll" (Parent Mso99LWin32Client.dll), then "mso.dll".
+# Offline check against install.wim index 1 (same file as CI,
+# SHA256 3d0723a1...): SysWOW64\slc.dll is PE32, 166,400 bytes,
+# SHA256 daccbe0064238ba3e8ec01b3fc61003993b1b63c551b3b8da87fd8d9
+# e25fe9f8; it does NOT statically import SPPC -- 31 of its
+# exports are forwarders to SPPC.* (SPPC.SLOpen, SPPC.SLClose,
+# ...) and it also delay-imports sppc.dll. Forwarder resolution
+# is load-time, so the client's SLC.dll import cannot resolve
+# without the 32-bit SPPC.dll next to it. SysWOW64\sppc.dll is
+# PE32, 112,640 bytes, SHA256 37c860fb03468bcf111b04ad10a2e599c3
+# ee17dbd9ea613f6ebf6aec4a40c20e; its static imports are only
+# msvcrt/api-ms-win-*/RPCRT4/KERNEL32 (all already in the image
+# or apisetschema-resolved), no forwarders, no delay imports --
+# so this one file closes the chain. Not one of the banned pair:
+# SysWOW64\gdiplus.dll / comdlg32.dll stay out (proven 0xC000021A
+# triggers). Expected CI effect: "Extracting N files" 279 -> 280.
+/Windows/SysWOW64/sppc.dll
 /Windows/SysWOW64/query.dll
 /Windows/SysWOW64/windows.storage.dll
 /Windows/SysWOW64/twinapi.appcore.dll
