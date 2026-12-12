@@ -594,6 +594,36 @@ foreach ($f in @('MSO.DLL', 'MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO
     Copy-Item -LiteralPath $src -Destination (Join-Path $officeSharedDst $f) -Force
 }
 Log 'Office shared files staged to Program Files (x86)\Common Files\Microsoft Shared\Office16 (MSO.DLL + 4 Mso*Win32Client DLLs)'
+# --- content-gates-repair-37: the four Mso*Win32Client DLLs must
+# ALSO live in the Office application directory
+# (Program Files\Office2016\Office16). Run 158 (head 1a3118f)
+# named the failing import by frame (UEFI probe-page-212,
+# PROBE-PAGE 138/155): LdrpProcessWork - ERROR: Unable to load
+# DLL: "Mso99LWin32Client.dll", Parent Module: "X:\Program Files
+# (x86)\Common Files\Microsoft Shared\Office16\mso.dll", Status:
+# 0xc0000135, after LdrpSearchPath RETURN 0xc0000135. Mechanism:
+# winword.exe loads mso.dll by full path from Common Files, but
+# the standard dependency search for mso.dll's client imports
+# does NOT include mso.dll's own directory -- it looks in the
+# application directory first, and Office16 held no client DLLs,
+# so the search failed and the whole mso.dll load aborted. The
+# repair-32 reading that the clients "RETURN 0x0" in Common
+# Files was a misread: those were full-path handle probes
+# (LdrGetDllHandleEx RETURN 0xc0000135); no client was ever
+# actually loaded. Copy the four clients into the application
+# directory too (first in the search order, same trick as the
+# gdiplus shim below). MSO.DLL itself is NOT copied: it is
+# loaded by full path from Common Files and that load reaches
+# import resolution -- only its dependency resolution is broken.
+# The Common Files copies stay (winword probes them by full
+# path). Resource DLLs still NOT copied (repair-32 reasoning).
+$officeAppDir = Join-Path $programFiles 'Office2016\Office16'
+foreach ($f in @('MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO40UIWIN32CLIENT.DLL', 'MSO99LWIN32CLIENT.DLL')) {
+    $src = Join-Path $officeSharedSrc $f
+    if (-not (Test-Path -LiteralPath $src)) { throw "Office integration incomplete: $f missing from $officeSharedSrc" }
+    Copy-Item -LiteralPath $src -Destination (Join-Path $officeAppDir $f) -Force
+}
+Log 'Office client DLLs also staged to Program Files\Office2016\Office16 (app dir, first in mso.dll dependency search; repair-37)'
 # --- content-gates-repair-14 A (H1): oart.dll gdiplus.dll forwarder shim.
 # Word/Excel die at 0xc0000135 on oart.dll's static gdiplus.dll import
 # (173 functions, all by name; EXCEL.EXE itself delay-imports 14 more,
@@ -1223,6 +1253,19 @@ if (-not (Test-InFinal '\Program Files\Office2016\Office16\gdiplus_sxs.dll')) { 
 # assertion fails the build if the copy did not land.
 foreach ($f in @('MSO.DLL', 'MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO40UIWIN32CLIENT.DLL', 'MSO99LWIN32CLIENT.DLL')) {
     if (-not (Test-InFinal "\Program Files (x86)\Common Files\Microsoft Shared\Office16\$f")) { throw "boot.wim repair-32 assertion failed, missing: \Program Files (x86)\Common Files\Microsoft Shared\Office16\$f (winword.exe loads mso.dll + its four Mso*Win32Client DLLs from this path; run 153)" }
+}
+# (repair-37) The four Mso*Win32Client DLLs must ALSO be in the
+# final boot.wim in the Office application directory. Run 158
+# named Mso99LWin32Client.dll as the failing import: mso.dll is
+# loaded by full path from Common Files, and the dependency
+# search for its client imports does not include mso.dll's own
+# directory, so the clients must sit in the app dir (first in
+# the standard search order) or LdrpSearchPath fails 0xc0000135
+# and the whole mso.dll load aborts. The overlay copy above
+# stages them there; this assertion fails the build if the copy
+# did not land.
+foreach ($f in @('MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO40UIWIN32CLIENT.DLL', 'MSO99LWIN32CLIENT.DLL')) {
+    if (-not (Test-InFinal "\Program Files\Office2016\Office16\$f")) { throw "boot.wim repair-37 assertion failed, missing: \Program Files\Office2016\Office16\$f (mso.dll client dependency search does not include Common Files; run 158 named Mso99LWin32Client.dll)" }
 }
 # (repair-32 B) SysWOW64\TextShaping.dll + TextInputFramework.dll are
 # the two delay-load ERRORs in the run 153 trace: TextShaping.dll

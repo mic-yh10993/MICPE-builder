@@ -8541,5 +8541,67 @@ class TestRepair36MsoNamingPassesAndProbeReserve(unittest.TestCase):
         self.assertNotIn("attempt_deadline - 15 * 60", self.src)
 
 
+class TestRepair37MsoClientsInAppDir(unittest.TestCase):
+    """Repair-37: run 158 named the failing import --
+    Mso99LWin32Client.dll (UEFI probe-page-212: LdrpProcessWork
+    ERROR Unable to load DLL "Mso99LWin32Client.dll", Parent
+    Module "...\\Common Files\\Microsoft Shared\\Office16\\
+    mso.dll", Status 0xc0000135, after LdrpSearchPath RETURN
+    0xc0000135). mso.dll is loaded by full path from Common
+    Files, but the standard dependency search for its client
+    imports does not include mso.dll's own directory; the
+    application directory (Office16) held no client DLLs, so
+    the search failed and the whole mso.dll load aborted. The
+    repair-32 reading that the clients returned 0x0 in Common
+    Files was a misread of full-path handle probes -- no client
+    was ever loaded. This round also copies the four client
+    DLLs into the application directory (first in the search
+    order) and asserts them in the final boot.wim. MSO.DLL
+    itself is not copied: it loads by full path and reaches
+    import resolution; only its dependency resolution is
+    broken."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_build_stages_clients_to_app_dir(self):
+        """Build-MICPE.ps1 copies the four client DLLs (not
+        MSO.DLL) into Program Files\\Office2016\\Office16."""
+        src = self.build_src
+        self.assertIn(
+            "Join-Path $programFiles 'Office2016\\Office16'", src)
+        start = src.index("$officeAppDir = Join-Path $programFiles")
+        block = src[start:src.index(
+            "Office client DLLs also staged", start)]
+        for f in ("MSO20WIN32CLIENT.DLL", "MSO30WIN32CLIENT.DLL",
+                  "MSO40UIWIN32CLIENT.DLL",
+                  "MSO99LWIN32CLIENT.DLL"):
+            self.assertIn(f"'{f}'", block)
+        self.assertNotIn("'MSO.DLL'", block)
+        self.assertIn("repair-37", src.lower())
+
+    def test_build_asserts_clients_in_final_app_dir(self):
+        """The final boot.wim assertion fails the build if any
+        of the four app-dir client DLLs did not land."""
+        src = self.build_src
+        self.assertIn(
+            "Test-InFinal \"\\Program Files\\Office2016\\"
+            "Office16\\$f\"",
+            src)
+        self.assertIn("boot.wim repair-37 assertion failed", src)
+
+    def test_common_files_copies_kept(self):
+        """The repair-32 Common Files staging + assertion stay:
+        winword probes the clients and loads mso.dll by full
+        path from there."""
+        src = self.build_src
+        self.assertIn(
+            "Join-Path $overlay 'Program Files (x86)\\Common "
+            "Files\\Microsoft Shared\\Office16'",
+            src)
+        self.assertIn("boot.wim repair-32 assertion failed", src)
+
+
 if __name__ == "__main__":
     unittest.main()
