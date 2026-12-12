@@ -720,24 +720,13 @@ static void ReportDwmExtras(FILE *f, HMODULE hDwm)
 /* ---- Repair-43 C: LanguageBar E_FAIL mechanism forensics ----
  * IID_IClassFactory {00000001-0000-0000-C000-000000000046},
  * hand-written like every other GUID in this file. The
- * IClassFactory vtable (QueryInterface/AddRef/Release/
- * CreateInstance/LockServer) is the documented objidl.h
- * order; only CreateInstance is called. */
+ * IClassFactory type itself comes from the SDK (objbase.h
+ * pulls unknwn.h); a hand-written struct redefinition here
+ * failed CI with C2011 (run 166), so only the GUID is ours.
+ * Only CreateInstance is called, via lpVtbl. */
 static const GUID kIID_IClassFactory = {
     0x00000001, 0x0000, 0x0000,
     { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 }
-};
-
-typedef struct IClassFactoryVtbl IClassFactoryVtbl;
-typedef struct IClassFactory {
-    const IClassFactoryVtbl *lpVtbl;
-} IClassFactory;
-struct IClassFactoryVtbl {
-    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IClassFactory *This, REFIID riid, void **ppvObject);
-    ULONG (STDMETHODCALLTYPE *AddRef)(IClassFactory *This);
-    ULONG (STDMETHODCALLTYPE *Release)(IClassFactory *This);
-    HRESULT (STDMETHODCALLTYPE *CreateInstance)(IClassFactory *This, IUnknown *pUnkOuter, REFIID riid, void **ppvObject);
-    HRESULT (STDMETHODCALLTYPE *LockServer)(IClassFactory *This, BOOL fLock);
 };
 
 /* One forensic line, identical on stdout and in the file. */
