@@ -200,6 +200,39 @@ jobs:
           if (-not (Test-Path $out)) { throw "GDI+ shim dll missing after cl.exe exit 0: $out" }
           Write-Host "gdiplus shim: $((Get-Item $out).Length) bytes"
 
+      - name: Compile oartgrfserver-stub (repair-43 B)
+        shell: pwsh
+        run: |
+          # content-gates-repair-43 B: oartgrfserver.dll A/B stub.
+          # Run 165: Word's last load attempt before its clean
+          # self-exit is OART.DLL lazily loading oartgrfserver.dll,
+          # which does not exist in the slim Office package. The
+          # stub (tools/oartgrfserver-stub/) provides exactly the
+          # two exports OART resolves, both by ordinal (1 = init,
+          # 2 = shutdown; offline disassembly, see the stub source
+          # header), each returning success and emitting an
+          # OARTGRFSERVER-STUB debug-string marker for ldr-snaps.
+          # It MUST be x86 (Office 2016 slim is entirely PE32) --
+          # vcvarsall x86, not x64. Diagnostic only, not the
+          # formal fix. Same hard-fail rule as the COM probe step
+          # above: a compile failure here must fail this step,
+          # never silently skip -- Build-MICPE.ps1 stages the dll
+          # into Office16 and throws if it is missing or not I386.
+          $src = 'tools\oartgrfserver-stub\oartgrfserver.c'
+          $out = 'tools\oartgrfserver-stub\oartgrfserver.dll'
+          if (-not (Test-Path $src)) { throw "oartgrfserver stub source missing: $src" }
+          $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found: $vswhere" }
+          $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $install) { throw 'No Visual Studio install with C++ tools found (vswhere -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64)' }
+          $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvarsall.bat'
+          if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat not found: $vcvars" }
+          Write-Host "MSVC: $install"
+          cmd /c "`"$vcvars`" x86 && cl.exe /nologo /O2 /W4 /LD $src /link /OUT:$out /MACHINE:X86"
+          if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE) -- oartgrfserver stub did not compile, build stops here" }
+          if (-not (Test-Path $out)) { throw "oartgrfserver stub dll missing after cl.exe exit 0: $out" }
+          Write-Host "oartgrfserver stub: $((Get-Item $out).Length) bytes"
+
       - name: Compile ctfmon watch (repair-14 C)
         shell: pwsh
         run: |
