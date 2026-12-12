@@ -613,15 +613,30 @@ foreach ($f in @('MSO.DLL', 'MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO
 # Files\Microsoft Shared\Office16; this staging restores that
 # layout in full. WIM single-instance storage makes the second
 # copy of the MShared tree cost ~nothing in boot.wim size.
-$officeSharedSrcFiles = @(Get-ChildItem -LiteralPath $officeSharedSrc -Recurse -File)
+# Run 163 (head f0ec459) died at the repair-32 assertion (MSO.DLL
+# missing under Common Files) although this staging logged 45
+# files: $officeSharedSrc is RELATIVE in CI (-OutDir out, never
+# resolved), Get-ChildItem FullName is absolute, and
+# Substring($officeSharedSrc.Length) chopped the absolute path
+# mid-string -- every file landed in a garbage subtree
+# (Office16\hared\Office16\...) while the count check still
+# passed 45==45. Resolve the source to an absolute path before
+# computing relative paths, and assert the five named files sit
+# at the destination root so this class of bug fails here with a
+# clear message instead of at the final-WIM assertion.
+$officeSharedSrcAbs = (Resolve-Path -LiteralPath $officeSharedSrc).Path
+$officeSharedSrcFiles = @(Get-ChildItem -LiteralPath $officeSharedSrcAbs -Recurse -File)
 foreach ($srcFile in $officeSharedSrcFiles) {
-    $rel = $srcFile.FullName.Substring($officeSharedSrc.Length).TrimStart('\')
+    $rel = $srcFile.FullName.Substring($officeSharedSrcAbs.Length).TrimStart('\')
     $dstFile = Join-Path $officeSharedDst $rel
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dstFile) | Out-Null
     Copy-Item -LiteralPath $srcFile.FullName -Destination $dstFile -Force
 }
 $officeSharedDstFiles = @(Get-ChildItem -LiteralPath $officeSharedDst -Recurse -File)
 if ($officeSharedDstFiles.Count -ne $officeSharedSrcFiles.Count) { throw "Office shared staging incomplete (repair-41): $($officeSharedDstFiles.Count) of $($officeSharedSrcFiles.Count) MShared files staged to Common Files" }
+foreach ($f in @('MSO.DLL', 'MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO40UIWIN32CLIENT.DLL', 'MSO99LWIN32CLIENT.DLL', 'MSO40UIRES.DLL', 'MSO99LRES.DLL', 'MSORES.DLL')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $officeSharedDst $f))) { throw "Office shared staging misplaced (repair-41): $f not at Common Files Office16 root after staging (relative-path Substring misalignment; run 163)" }
+}
 Log "Office shared tree staged to Program Files (x86)\Common Files\Microsoft Shared\Office16 ($($officeSharedDstFiles.Count) files, full MShared\Office16 mirror; repair-41)"
 # --- content-gates-repair-41 (supersedes repair-37): the four
 # Mso*Win32Client DLLs must NOT live in the Office application

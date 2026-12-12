@@ -8243,7 +8243,7 @@ class TestRepair32MsoCommonFilesAndDelayLoadDlls(unittest.TestCase):
             "Office shared tree staged to Program Files (x86)",
             start)]
         self.assertIn("Get-ChildItem -LiteralPath"
-                      " $officeSharedSrc -Recurse -File", block)
+                      " $officeSharedSrcAbs -Recurse -File", block)
         self.assertIn("Office shared staging incomplete"
                       " (repair-41)", block)
         self.assertIn("MSORES.DLL", src)
@@ -8848,11 +8848,36 @@ class TestRepair41OfficeLayout(unittest.TestCase):
         not just mso.dll + the four clients."""
         src = self.build_src
         self.assertIn("content-gates-repair-41", src)
-        self.assertIn("Get-ChildItem -LiteralPath $officeSharedSrc"
+        self.assertIn("Get-ChildItem -LiteralPath $officeSharedSrcAbs"
                       " -Recurse -File", src)
         self.assertIn("Office shared staging incomplete"
                       " (repair-41)", src)
         self.assertIn("MSO40UIRES.DLL", src)
+
+    def test_staging_resolves_absolute_source_path(self):
+        """Run 163 (head f0ec459) died at the repair-32
+        assertion although staging logged 45 files: in CI
+        $officeSharedSrc is relative (-OutDir out, never
+        resolved) while Get-ChildItem FullName is absolute, so
+        Substring($officeSharedSrc.Length) chopped the absolute
+        path mid-string and every file landed in a garbage
+        subtree (Office16\\hared\\Office16\\...) with the count
+        gate still passing 45==45. The staging must resolve the
+        source to an absolute path before computing relative
+        paths, and assert the named files at the destination
+        root so this fails at staging, not at the final WIM."""
+        src = self.build_src
+        self.assertIn(
+            "$officeSharedSrcAbs = (Resolve-Path -LiteralPath"
+            " $officeSharedSrc).Path", src)
+        self.assertIn(
+            "$srcFile.FullName.Substring($officeSharedSrcAbs.Length)",
+            src)
+        self.assertNotIn(
+            "$srcFile.FullName.Substring($officeSharedSrc.Length)",
+            src)
+        self.assertIn("Office shared staging misplaced"
+                      " (repair-41)", src)
 
     def test_no_client_copies_in_app_dir(self):
         """The repair-37 app-dir copy loop is gone and the
