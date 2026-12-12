@@ -46,17 +46,22 @@
 // gdiplus shim uses in forwards.h), not a .def file: OART
 // resolves by ordinal only, so the export table must place
 // OartGrfServerInit at 1 and OartGrfServerShutdown at 2.
+// x86 __cdecl decorates the symbols to _OartGrfServerInit /
+// _OartGrfServerShutdown, so each pragma maps the clean export
+// name to the decorated internal name (=internal form); a bare
+// /export:OartGrfServerInit,@1 fails LNK2001 (run 167), and
+// __declspec(dllexport) would double-export the decorated name.
 #include <windows.h>
 
-#pragma comment(linker, "/export:OartGrfServerInit,@1")
-#pragma comment(linker, "/export:OartGrfServerShutdown,@2")
+#pragma comment(linker, "/export:OartGrfServerInit=_OartGrfServerInit,@1")
+#pragma comment(linker, "/export:OartGrfServerShutdown=_OartGrfServerShutdown,@2")
 
-__declspec(dllexport) int __cdecl OartGrfServerInit(void) {
+int __cdecl OartGrfServerInit(void) {
     OutputDebugStringA("OARTGRFSERVER-STUB ordinal 1 (init) called");
     return 1;
 }
 
-__declspec(dllexport) int __cdecl OartGrfServerShutdown(void) {
+int __cdecl OartGrfServerShutdown(void) {
     OutputDebugStringA("OARTGRFSERVER-STUB ordinal 2 (shutdown) called");
     return 1;
 }

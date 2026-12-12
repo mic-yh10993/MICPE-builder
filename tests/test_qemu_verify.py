@@ -9363,9 +9363,10 @@ class TestRepair43OartStub(unittest.TestCase):
     def test_stub_exports_match_offline_ordinals(self):
         # OART resolves ordinals 1 and 2 only, never by name;
         # the /export pragmas must pin exactly those ordinals.
-        self.assertIn("/export:OartGrfServerInit,@1", self.c_src)
-        self.assertIn("/export:OartGrfServerShutdown,@2",
+        self.assertIn("/export:OartGrfServerInit=_OartGrfServerInit,@1",
                       self.c_src)
+        self.assertIn("/export:OartGrfServerShutdown="
+                      "_OartGrfServerShutdown,@2", self.c_src)
         self.assertIn("OartGrfServerInit(void)", self.c_src)
         self.assertIn("OartGrfServerShutdown(void)", self.c_src)
 
