@@ -110,8 +110,36 @@ if exist "%SEGMENTS%" echo === PROBE-PAGE SEGMENTS ===
 if exist "%SEGMENTS%" type "%SEGMENTS%"
 if exist "%SEGMENTS%" ping -n 6 127.0.0.1 >nul 2>&1
 if exist "%SEGMENTS%" cls
+rem Repair-42: page the log TAIL (last 60 lines = 3 screens)
+rem right after the segments digest, BEFORE paging from
+rem page 1. The deciding sections (§20 Word tail, §23
+rem verdicts, [END input-probe]) sit at the log's end, and
+rem full paging truncates exactly there when the probe
+rem loop's reserve bites (run 164 BIOS: 96/173 pages, the
+rem ldr-snaps full-text tail never captured). Tail-first
+rem guarantees the end of the log is photographed inside
+rem the first minute of paging; the full pass below still
+rem pages everything for completeness. The TAIL header
+rem carries no page number, so the verifier's recorder
+rem always keeps these frames (same as SEGMENTS). skip=
+rem takes the computed count because the options string
+rem expands before FOR runs; echo inside the FOR body
+rem keeps '&' safe, no delayed expansion keeps '!' safe.
 set LINES=0
 for /f "delims=" %%L in ('type "%LOG%"') do set /a LINES+=1
+if %LINES% LEQ 60 goto :full_paging
+set /a TSKIP=LINES-60
+set TCOUNT=0
+set TPAGE=1
+echo === PROBE-PAGE TAIL 1/3 ===
+for /f "skip=%TSKIP% delims=" %%L in ('type "%LOG%"') do (
+  echo(%%L
+  set /a TCOUNT+=1
+  call :tail_break
+)
+ping -n 4 127.0.0.1 >nul 2>&1
+cls
+:full_paging
 set /a PAGES=(LINES+19)/20
 if %PAGES% LSS 1 set PAGES=1
 set PAGE=1
@@ -131,6 +159,18 @@ exit
 :maybe_break
 set /a R=COUNT %% 20
 if %R%==0 if %COUNT% LSS %LINES% call :nextpage
+exit /b 0
+
+:tail_break
+set /a TR=TCOUNT %% 20
+if %TR%==0 if %TCOUNT% LSS 60 call :tail_next
+exit /b 0
+
+:tail_next
+ping -n 4 127.0.0.1 >nul 2>&1
+cls
+set /a TPAGE+=1
+echo === PROBE-PAGE TAIL %TPAGE%/3 ===
 exit /b 0
 
 :nextpage

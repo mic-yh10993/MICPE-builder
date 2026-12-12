@@ -1265,10 +1265,18 @@ rem complete. A zero msvcp_win count is itself data (the loader
 rem never logged the name). Guards follow the §19 line shapes
 rem (bare `if exist`, no paren blocks: %errorlevel% in a block
 rem expands at parse time).
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full filtered回打 (msvcp_win / FAIL / LdrpLoadDll / 0xc0000139 / 0xc0000135 / mso.dll only; full file capped 10000 lines) --- >> "%LOG%"
+rem Repair-42: the load-order pass now takes ENTER lines only
+rem ("LdrpLoadDllInternal - ENTER" carries the DLL name; the
+rem RETURN statuses of failures are already covered by the
+rem FAIL / 0xc0000135 passes below). Run 164's log ran to 173
+rem pager pages and BIOS capture truncated at 96 -- the
+rem ENTER+RETURN pairs were most of those pages, and the
+rem truncation ate exactly this section. ENTER-only keeps the
+rem load order and roughly halves the pass.
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full filtered回打 (msvcp_win / FAIL / LdrpLoadDll ENTER / 0xc0000139 / 0xc0000135 / mso.dll only; full file capped 10000 lines) --- >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "msvcp_win" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "FAIL" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "LdrpLoadDll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "LdrpLoadDllInternal - ENTER" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 rem Repair-31: run 152's fatal loader line reads `"Unknown" failed
 rem with status: 0xc0000139.` -- the loader itself names the failing
 rem DLL "Unknown", so the name is NOT in that line; it has to come
@@ -1317,11 +1325,36 @@ rem (run 161 BIOS tail capture stopped at 142/168 pages).
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-FAULT" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-EXCEPTION" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-STACK" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
+rem Repair-42: run 164's Word self-exits clean (STATUS OK,
+rem EXIT-0, FAULT NONE) -- the deciding evidence is the exit
+rem tail: lifetime, last-loaded modules, final debug strings.
+rem ldr-snaps now emits LDRSNAPS-ELAPSED-MS /
+rem LDRSNAPS-LAST-MODULES / LDRSNAPS-TAIL into the verdict
+rem file; send them to the segments digest (paged FIRST) and
+rem type back the full file's last 80 lines verbatim into
+rem the log, so the exit tail survives even if full paging
+rem truncates again. The tail type-back uses for /f skip=
+rem with a computed count (the options string expands before
+rem FOR runs); echo inside the FOR body keeps '&' in lines
+rem from re-parsing as a separator, and no delayed expansion
+rem keeps '!' intact. Lines starting with ';' are skipped by
+rem for /f's default eol -- loader/Office lines start with
+rem timestamps or text, never ';', so nothing deciding is
+rem lost that way.
+if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-ELAPSED-MS" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-LAST-MODULES" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-TAIL" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
+set FUL=0
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" for /f "delims=" %%L in ('type "%WinDir%\Temp\ldr-snaps-winword-full.txt"') do set /a FUL+=1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full TAIL (last 80 lines verbatim, of %FUL%) --- >> "%LOG%"
+set /a FSKIP=FUL-80
+if %FUL% LEQ 80 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" type "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if %FUL% GTR 80 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" for /f "skip=%FSKIP% delims=" %%L in ('type "%WinDir%\Temp\ldr-snaps-winword-full.txt"') do echo(%%L >> "%LOG%"
 if not exist "%WinDir%\Temp\ldr-snaps-winword.txt" echo SEGMENT-20 ldr-snaps-winword.txt: MISSING >> "%SEGMENTS%"
 if not exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo SEGMENT-20 ldr-snaps-winword-full.txt: MISSING >> "%SEGMENTS%"
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: filtered回打 done -- match counts below (msvcp_win, then LdrpLoadDll, then 0xc0000139, then 0xc0000135, then mso.dll) >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: filtered回打 done -- match counts below (msvcp_win, then LdrpLoadDll ENTER, then 0xc0000139, then 0xc0000135, then mso.dll) >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "msvcp_win" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "LdrpLoadDll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "LdrpLoadDllInternal - ENTER" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "0xc0000139" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "0xc0000135" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "mso.dll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
@@ -1509,7 +1542,12 @@ rem run uses --kill-on-timeout, so its Word is dead by the time
 rem section 20 ends and cannot be censused; this section replays
 rem the office gate's own launch instead and waits ~25s, the
 rem office.png timing for the
-rem dialog. Guards follow the §19/§21 line shapes (bare `if
+rem dialog. Repair-42: the fixed wait is now a lifetime poll
+rem (WORD-ALIVE-POLLS), followed after cleanup by a
+rem document-launch control (WORD-DOC-*) and a bounded
+rem post-exit state dump -- run 164's Word self-exits clean
+rem with no window, so lifetime + document-vs-bare +
+rem leftover state are the deciding evidence. Guards follow the §19/§21 line shapes (bare `if
 rem exist`, no paren blocks: %errorlevel% in a block expands at
 rem parse time). The census runs whenever dlg-watch.exe exists,
 rem even if Word died before it -- its own DLGWATCH-WINWORD NONE
@@ -1545,7 +1583,41 @@ rem that wait was eating the IME gate's budget.
 set "DLGWATCH=%WinDir%\Temp\dlg-watch.txt"
 if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" start "" "%ProgramFiles%\Office2016\Office16\WINWORD.EXE"
 if not exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" echo WINWORD.EXE: ABSENT -- Office install missing, blank-dialog census skipped >> "%LOG%"
-if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" ping -n 26 127.0.0.1 >nul 2>&1
+rem Repair-42: lifetime poll replaces the fixed 25s wait.
+rem Run 164's Word self-exits clean with no window -- WHEN
+rem it leaves is deciding evidence (instant death vs
+rem seconds of init), and the fixed wait never recorded it.
+rem Poll tasklist every ~1s (ping -n 2) up to 30 polls; a
+rem disappearance only counts after the process was SEEN
+rem alive (start "" returns before the process registers,
+rem so poll 1 can miss a live Word). WORD-ALIVE-POLLS is
+rem ~seconds alive; WORD-NEVER-SEEN means the process never
+rem registered in 30 polls (instant death or launch failure
+rem -- ldr-snaps ELAPSED-MS in §20 gives the precise
+rem lifetime for the debugger launch). The census below
+rem runs right after the poll either way, so a Word still
+rem alive at 30 polls is censused at ~30s, close to the
+rem old 25s office.png timing. errorlevel is captured into
+rem WERR at once: SET resets ERRORLEVEL, so reading it
+rem after the WSEEN set would lie.
+set WPOLL=0
+set WSEEN=0
+set WGONE=0
+if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" goto :word_poll
+goto :word_poll_done
+:word_poll
+ping -n 2 127.0.0.1 >nul 2>&1
+set /a WPOLL+=1
+tasklist | find /I "WINWORD.EXE" >nul 2>&1
+set WERR=%errorlevel%
+if %WERR%==0 set WSEEN=1
+if %WERR% NEQ 0 if %WSEEN%==1 set WGONE=1
+if %WGONE%==1 goto :word_poll_done
+if %WPOLL% LSS 30 goto :word_poll
+:word_poll_done
+if %WGONE%==1 echo WORD-ALIVE-POLLS %WPOLL% -- WINWORD.EXE seen alive, gone by poll %WPOLL% (~1s/poll) >> "%LOG%"
+if %WSEEN%==1 if %WGONE%==0 echo WORD-ALIVE-POLLS %WPOLL%+ STILL-ALIVE -- WINWORD.EXE still listed after %WPOLL% polls >> "%LOG%"
+if %WSEEN%==0 if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" echo WORD-NEVER-SEEN -- WINWORD.EXE never listed in %WPOLL% polls after detached launch >> "%LOG%"
 if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\dlg-watch.exe" echo dlg-watch.exe exit=%errorlevel% >> "%LOG%"
 if not exist "%WinDir%\System32\dlg-watch.exe" echo dlg-watch.exe: ABSENT -- native blank-dialog census not in image, dialog identity unproven >> "%LOG%"
@@ -1610,6 +1682,75 @@ if exist "%WinDir%\System32\taskkill.exe" echo taskkill /F /IM WINWORD.EXE exit=
 if not exist "%WinDir%\System32\taskkill.exe" echo taskkill.exe: ABSENT -- fallback kill unavailable, wmic attempts are the only cleanup >> "%LOG%"
 tasklist | find /I "WINWORD.EXE" >nul && echo dlg-watch-word: CLEANUP-FAIL -- WINWORD.EXE still listed after second wmic terminate + taskkill fallback, leftover Word may cover office-stage frames >> "%LOG%"
 tasklist | find /I "WINWORD.EXE" >nul || echo dlg-watch-word: WINWORD-GONE -- no WINWORD.EXE listed, office stage starts clean >> "%LOG%"
+rem Repair-42 doc-control: run 164's bare Word self-exits
+rem with no window. Two candidate families: (a) the Start
+rem screen / first-run path (a bare launch shows Start; a
+rem document launch skips it), (b) deep init failure (any
+rem launch dies). Relaunch WITH a document and poll again:
+rem stays alive -> Start/first-run path convicted; dies
+rem the same way -> deep init. The document is a plain
+rem .txt (Word opens it natively; no docx crafting
+rem needed). Cleanup is taskkill-only (repair-33 proved
+rem wmic does not kill Word here; taskkill is the
+rem effective path and is bounded), with its own loud
+rem verdict lines. The census runs again so a document
+rem window (or its absence) is on record either way.
+set "WORDDOC=%WinDir%\Temp\word-probe.txt"
+echo MICPE Word document-launch control probe. > "%WORDDOC%"
+echo If Word opened this file, the document path works. >> "%WORDDOC%"
+if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" start "" "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" "%WORDDOC%"
+set DPOLL=0
+set DSEEN=0
+set DGONE=0
+if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" goto :word_doc_poll
+goto :word_doc_poll_done
+:word_doc_poll
+ping -n 2 127.0.0.1 >nul 2>&1
+set /a DPOLL+=1
+tasklist | find /I "WINWORD.EXE" >nul 2>&1
+set DERR=%errorlevel%
+if %DERR%==0 set DSEEN=1
+if %DERR% NEQ 0 if %DSEEN%==1 set DGONE=1
+if %DGONE%==1 goto :word_doc_poll_done
+if %DPOLL% LSS 30 goto :word_doc_poll
+:word_doc_poll_done
+if %DGONE%==1 echo WORD-DOC-ALIVE-POLLS %DPOLL% -- document-launch WINWORD.EXE seen alive, gone by poll %DPOLL% >> "%LOG%"
+if %DSEEN%==1 if %DGONE%==0 echo WORD-DOC-ALIVE-POLLS %DPOLL%+ STILL-ALIVE -- document-launch WINWORD.EXE still listed after %DPOLL% polls >> "%LOG%"
+if %DSEEN%==0 if exist "%ProgramFiles%\Office2016\Office16\WINWORD.EXE" echo WORD-DOC-NEVER-SEEN -- document-launch WINWORD.EXE never listed in %DPOLL% polls >> "%LOG%"
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" >> "%LOG%" 2>&1
+if exist "%DLGWATCH%" type "%DLGWATCH%" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\taskkill.exe" taskkill /F /IM WINWORD.EXE >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\taskkill.exe" echo word-doc taskkill /F /IM WINWORD.EXE exit=%errorlevel% >> "%LOG%"
+tasklist | find /I "WINWORD.EXE" >nul && echo dlg-watch-word: WORD-DOC-CLEANUP-FAIL -- WINWORD.EXE still listed after doc-control taskkill >> "%LOG%"
+tasklist | find /I "WINWORD.EXE" >nul || echo dlg-watch-word: WORD-DOC-GONE -- no WINWORD.EXE listed after doc-control cleanup >> "%LOG%"
+rem Repair-42 post-exit state: what did the two launches
+rem leave behind? First-run/licensing state lives in
+rem HKCU\Software\Microsoft\Office and %APPDATA%; a
+rem missing profile dir or an untouched FirstRun key
+rem discriminates "exited before first-run" from
+rem "first-run ran and decided to leave". Bounded lines
+rem only (top-level key list, one subkey query, one dir
+rem listing, two service finds) -- evidence, not a dump.
+echo --- word post-exit state --- >> "%LOG%"
+echo APPDATA=%APPDATA% >> "%LOG%"
+if exist "%APPDATA%" echo APPDATA-DIR EXISTS >> "%LOG%"
+if not exist "%APPDATA%" echo APPDATA-DIR MISSING >> "%LOG%"
+if exist "%APPDATA%" dir /b "%APPDATA%" >> "%LOG%" 2>&1
+reg query "HKCU\Software\Microsoft\Office" >> "%LOG%" 2>&1
+reg query "HKCU\Software\Microsoft\Office\16.0\Common\FirstRun" >> "%LOG%" 2>&1
+tasklist | find /I "OfficeClickToRun" >> "%LOG%" 2>&1
+tasklist | find /I "OfficeClickToRun" >nul || echo OFFICECLICKTORUN ABSENT >> "%LOG%"
+tasklist | find /I "osppsvc" >> "%LOG%" 2>&1
+tasklist | find /I "osppsvc" >nul || echo OSPPSVC ABSENT >> "%LOG%"
+echo --- end word post-exit state --- >> "%LOG%"
+rem Repair-42: §23 verdicts into the segments digest
+rem (paged FIRST), so the lifetime/doc-control evidence
+rem survives pager truncation like the §20 lines do.
+if exist "%LOG%" find /I "WORD-ALIVE" "%LOG%" >> "%SEGMENTS%" 2>&1
+if exist "%LOG%" find /I "WORD-DOC" "%LOG%" >> "%SEGMENTS%" 2>&1
+if exist "%LOG%" find /I "WINWORD-GONE" "%LOG%" >> "%SEGMENTS%" 2>&1
+if exist "%LOG%" find /I "DLGWATCH-WINWORD" "%LOG%" >> "%SEGMENTS%" 2>&1
+echo === SEGMENT 23 DONE %TIME% === >> "%SEGMENTS%"
 echo [END dlg-watch-word] >> "%LOG%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written

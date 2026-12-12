@@ -1088,13 +1088,20 @@ def parse_word_snaps_text(text):
     repair-40 FAULT/EXCEPTION/STACK lines are likewise kept
     verbatim in fault_lines, with the FAULT line's module/offset/
     code parsed strict-hex into fault (None when absent or
-    mangled; fault_none marks an explicit LDRSNAPS-FAULT NONE)."""
+    mangled; fault_none marks an explicit LDRSNAPS-FAULT NONE).
+    Repair-42 adds the clean-exit tail: elapsed_ms (launch ->
+    exit lifetime), last_modules (last 8 loads verbatim) and
+    tail_lines (final debug strings verbatim) -- run 164's
+    Word self-exits with FAULT NONE, so when it left and what
+    loaded last are the deciding evidence."""
     verdict = {"present": False, "exit": None, "exit_name": None,
                "status": None, "debugstrings": None, "loaded_count": None,
                "gdiplus_loaded": None, "fail_lines": [],
                "gdiplus_lines": [], "zero_debug_strings": False,
                "fault_lines": [], "fault": None, "fault_none": False,
-               "exceptions": None, "modules": None}
+               "exceptions": None, "modules": None,
+               "elapsed_ms": None, "last_modules": None,
+               "tail_lines": []}
     if not text:
         return verdict
     for raw in text.splitlines():
@@ -1183,6 +1190,27 @@ def parse_word_snaps_text(text):
             tail = line.split("LDRSNAPS-MODULES", 1)[1].strip()
             if tail.split() and tail.split()[0].isdigit():
                 verdict["modules"] = int(tail.split()[0])
+        elif "LDRSNAPS-ELAPSED-MS " in line:
+            # Repair-42: launch -> exit lifetime. A clean
+            # self-exit (run 164) is convicted by when it
+            # left; a mangled number stays None, never guessed.
+            tail = line.split("LDRSNAPS-ELAPSED-MS", 1)[1].strip()
+            if tail.split() and tail.split()[0].isdigit():
+                verdict["elapsed_ms"] = int(tail.split()[0])
+        elif "LDRSNAPS-LAST-MODULES " in line:
+            # Repair-42: last 8 loads in order, kept verbatim
+            # (the module names are the evidence).
+            tail = line.split("LDRSNAPS-LAST-MODULES", 1)[1].strip()
+            if tail:
+                verdict["last_modules"] = tail
+        elif "LDRSNAPS-TAIL " in line:
+            # Repair-42: final debug strings verbatim (capped
+            # at the tool's 8; the index prefix is stripped).
+            tail = line.split("LDRSNAPS-TAIL", 1)[1].strip()
+            if tail and len(verdict["tail_lines"]) < 12:
+                parts = tail.split(None, 1)
+                verdict["tail_lines"].append(
+                    parts[1] if len(parts) > 1 else tail)
     return verdict
 
 
@@ -3571,495 +3599,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             time.sleep(2)
         except Exception as exc:  # noqa: BLE001
             log(f"ime frame attempt failed: {exc!r}")
-        # Content-gates-repair-23 D: STAGE REORDER -- netaudio +
-        # sndvol now run HERE, right after the IME search frame and
-        # BEFORE Office/IME-notepad (they used to run last). Run 144
-        # proved the old order cannot hold all six gates in the
-        # 40-minute attempt cap: UEFI capped before sndvol, BIOS
-        # capped before netaudio, so sndvol_window stayed null /
-        # unverified on both lanes. The time account (fixed sleeps
-        # + 0.15s/char typing, before screendump/OCR overhead):
-        # boot ~7-9m, probe paging ~6.6m (132 pages x 3s dwell;
-        # repair-29 cut it from ~11m at 5s, and added the long-loop
-        # dead-channel early break so a hidden pager cannot burn the
-        # loop's 25-min deadline as run 150 UEFI did), settling +
-        # interactions ~5m, office ~6m, ime-notepad ~5m, netaudio
-        # ~4m, sndvol ~5m -- ~38-41m of work in a 40m cap, tight even
-        # before overhead. The pager wait itself cannot
-        # be skipped (the console must close before interactions;
-        # dropping the BIOS tail would only burn the same minutes
-        # in the close wait and contaminate the reference), and
-        # the cap itself is NOT raised. So the fix is order, not
-        # budget: the audio stages are independent of Office/IME
-        # (each opens its own console, each gate is evaluated
-        # incrementally right after its stage, and the audio
-        # verdict files come from the boot probe, not from
-        # Office/IME) -- running them first guarantees the sndvol
-        # gate is evaluated inside the cap even when Office/IME
-        # eat the rest. If the cap then hits during Office or
-        # IME-notepad, those gates stay as they are today (false
-        # from their frames, or unverified when never reached);
-        # no verdict logic, threshold, or result key changes.
-        # Measured run-144 anchors for the next round: UEFI
-        # double-click ended ~05:47, cap ~06:03 -- audio-first
-        # finishes sndvol by ~06:00; BIOS double-click ended
-        # ~05:50, cap ~06:03 -- audio-first finishes sndvol by
-        # ~06:02, tight but inside.
-        # Network + audio evidence. All lowercase (see type_text): the old
-        # inline typer dropped uppercase letters. Audio: sc.exe prints
-        # nothing in this PE (run 111 audio.png: `sc query audiosrv` zero
-        # output + errorlevel 0; run 108 probe §4 the same), so sc query
-        # can neither prove nor disprove anything here -- evidence is reg
-        # query (service Start values, Enum tree) + tasklist + pnputil
-        # (diag-audio-probe.md §1.8 R-A2). `where` and `findstr` are also
-        # gone: where.exe / findstr.exe do not exist in the image.
-        # Repair-9 stage check (360s reserve: the longest single stage
-        # -- a dozen reg queries + tasklists + pnputil + COM probes,
-        # each with its own 4-6s wait and screenshot).
-        _check_attempt_cap(attempt_deadline, "netaudio", reserve_s=360)
-        try:
-            qmp.key_combo(["meta_l", "r"])
-            time.sleep(3)
-            for ch in "cmd":
-                qmp.key_combo([ch])
-                time.sleep(0.4)
-            qmp.key_combo(["ret"])
-            time.sleep(5)
-            type_text(qmp, "ipconfig & ping -n 1 10.0.2.2")
-            qmp.key_combo(["ret"])
-            time.sleep(12)
-            net_shot = qmp.screendump(attempt_dir / "netaudio.png")
-            if net_shot:
-                _save_frame(net_shot, "netaudio.png", name, summary, result, "netaudio_frame")
-            type_text(qmp, "cls")
-            qmp.key_combo(["ret"])
-            time.sleep(2)
-            # One command per line, one screenshot of the tail. No sc query,
-            # no where, no findstr, no errorlevel: none of them mean anything
-            # in this PE (see the comment above).
-            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\services\\audiosrv /v start")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\services\\audioendpointbuilder /v start")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\enum\\hdaudio /s")
-            qmp.key_combo(["ret"])
-            time.sleep(6)
-            # content-gates-repair-4 FIX-AUD-1: this output scrolled off
-            # before audio.png in run 118 (Enum\HDAUDIO device state /
-            # problem code never seen). Screenshot immediately.
-            hdaudio_shot = qmp.screendump(attempt_dir / "audio-hdaudio.png")
-            if hdaudio_shot:
-                _save_frame(hdaudio_shot, "audio-hdaudio.png", name, summary, result, "audio_hdaudio_frame")
-            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\enum\\pci")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            # content-gates-repair-7 R-A5/W-3: full tasklist, not /FI.
-            type_text(qmp, "tasklist")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            # content-gates-repair-7 R-A5/W-6: the old FIX-IME-5E note
-            # claimed an INFO line makes the absence visible. This PE's
-            # tasklist never prints an INFO line -- /FI is systemically
-            # unusable here (run 120/121: "无法识别搜索/筛选器" on every
-            # /FI line, lowercase included); the full table is the only
-            # visible evidence.
-            ctfmon_shot = qmp.screendump(attempt_dir / "audio-ctfmon.png")
-            if ctfmon_shot:
-                _save_frame(ctfmon_shot, "audio-ctfmon.png", name, summary, result, "audio_ctfmon_frame")
-            type_text(qmp, "pnputil /enum-devices /class media")
-            qmp.key_combo(["ret"])
-            time.sleep(6)
-            # content-gates-repair-4 FIX-AUD-1: same scroll-off loss as the
-            # HDAUDIO query above (run 118: pnputil media list never seen).
-            pnputil_shot = qmp.screendump(attempt_dir / "audio-pnputil.png")
-            if pnputil_shot:
-                _save_frame(pnputil_shot, "audio-pnputil.png", name, summary, result, "audio_pnputil_frame")
-            # SCM / svchost liveness: sc query prints nothing in this PE,
-            # so the evidence is the process list itself -- services.exe
-            # plus one svchost line per hosted group (TextInputManagement
-            # Service and Audiosrv both run under svchost groups).
-            type_text(qmp, 'tasklist | find "svchost"')
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            type_text(qmp, 'tasklist | find "services"')
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            # Service-to-process mapping (content-gates-repair-3): this is
-            # the check that prep.cmd's `sc start` lines actually took
-            # effect -- a service listed under a svchost PID is hosted and
-            # running; absent means the sc start silently failed. Read
-            # together with input-probe §5 (same mapping, probe channel).
-            type_text(qmp, "tasklist /svc | find /i \"audiosrv\"")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            type_text(qmp, "tasklist /svc | find /i \"audioendpointbuilder\"")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            # Content-gates-repair-5 FIX-AUD-5A: AudioSrv launch path on
-            # record -- the full service key (ImagePath, ServiceDll,
-            # DependOnService) tells whether audiodg even has a valid
-            # host to be spawned from. Screenshot immediately: this
-            # output scrolls off before audio.png.
-            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\services\\audiosrv")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            audiosrv_shot = qmp.screendump(attempt_dir / "audio-audiosrv.png")
-            if audiosrv_shot:
-                _save_frame(audiosrv_shot, "audio-audiosrv.png", name, summary, result, "audio_audiosrv_frame")
-            # Content-gates-repair-7 R-A3 P-COM-1: MMDeviceEnumerator COM
-            # registration on record (worker-b §1.4 L1 -- the most
-            # suspicious new breakpoint). Edit-MICPEHives.ps1 only ever
-            # copied 4 IME CLSIDs; this CLSID was never copied (repo
-            # grep: zero hits), so if it is absent every COM audio
-            # client fails at CoCreateInstance with REGDB_E_CLASSNOTREG
-            # -- one root cause for sndvol exiting at once AND audiodg
-            # never spawning. Expected output (factory SOFTWARE, verified
-            # offline via regipy): (Default) = "MMDeviceEnumerator
-            # class", InProcServer32 = %SystemRoot%\System32\MMDevApi.dll,
-            # ThreadingModel = Both. IPolicyConfig
-            # {294935CE-F637-4E7C-A41B-AB255460B862} (the SetDefaultEndpoint
-            # side) is queried in the same frame; factory value:
-            # InProcServer32 = X:\Windows\System32\AudioSes.dll,
-            # ThreadingModel = Both. Branch table: key missing / "unable
-            # to find" = L1 confirmed, registration is the fix; key
-            # present but InProcServer32 missing = same failure shape;
-            # key + server present = L1 excluded, move to P-COM-2/3/4.
-            type_text(qmp, "reg query hklm\\software\\classes\\clsid\\{BCDE0395-E52F-467C-8E3D-C4579291692E}")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            type_text(qmp, "reg query hklm\\software\\classes\\clsid\\{294935CE-F637-4E7C-A41B-AB255460B862}")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            com_clsid = qmp.screendump(attempt_dir / "audio-com-clsid.png")
-            if com_clsid:
-                _save_frame(com_clsid, "audio-com-clsid.png", name, summary, result, "audio_com_clsid_frame")
-            # Content-gates-repair-7 R-A3 P-COM-4: APO registration for
-            # the Render endpoint. probe §10 already shows the endpoint
-            # FxProperties complete, but that only proves the endpoint
-            # key exists -- not that each APO CLSID it names is
-            # registered or its DLL is in the image (an APO that fails
-            # to load can make audiodg exit as soon as a stream starts).
-            # The /s dump below puts the FxProperties CLSIDs on screen;
-            # the AudioVolume APO {06587E71-F043-403A-BF49-CB591BA6E103}
-            # is then checked explicitly (factory: InProcServer32 =
-            # %SystemRoot%\System32\audioeng.dll, ThreadingModel Both;
-            # it is the one APO the build asserts via -Critical copy),
-            # plus an if-exist check that its DLL is actually in the
-            # image. Other FxProperties CLSIDs on the frame are read by
-            # hand against the same reg query pattern next round.
-            type_text(qmp, "reg query hklm\\software\\microsoft\\windows\\currentversion\\mmdevices\\audio\\render /s")
-            qmp.key_combo(["ret"])
-            time.sleep(6)
-            render_shot = qmp.screendump(attempt_dir / "audio-mmdevices-render.png")
-            if render_shot:
-                _save_frame(render_shot, "audio-mmdevices-render.png", name, summary, result, "audio_mmdevices_render_frame")
-            type_text(qmp, "reg query hklm\\software\\classes\\clsid\\{06587E71-F043-403A-BF49-CB591BA6E103}")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            type_text(qmp, "if exist \"%WinDir%\\System32\\audioeng.dll\" (echo audioeng.dll: PRESENT) else (echo audioeng.dll: ABSENT)")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            apo_shot = qmp.screendump(attempt_dir / "audio-apo-clsid.png")
-            if apo_shot:
-                _save_frame(apo_shot, "audio-apo-clsid.png", name, summary, result, "audio_apo_clsid_frame")
-            # Content-gates-repair-5 FIX-AUD-5B: run audiodg.exe directly.
-            # Run 119 proved the endpoint is now active (DeviceState=0x1,
-            # FxProperties complete) yet audiodg never spawns -- the
-            # breakpoint moved to the spawn itself. A direct run shows a
-            # loader popup if a dependency is missing; the +5s frame is
-            # decisive (prompt back = it exited; still waiting = alive),
-            # the full-table check after is secondary (it may queue behind
-            # a resident audiodg in the same console -- harmless).
-            type_text(qmp, "audiodg.exe")
-            qmp.key_combo(["ret"])
-            time.sleep(5)
-            audiodg_run = qmp.screendump(attempt_dir / "audio-audiodg-run.png")
-            if audiodg_run:
-                _save_frame(audiodg_run, "audio-audiodg-run.png", name, summary, result, "audio_audiodg_run_frame")
-            # content-gates-repair-7 R-A5/W-4: full tasklist, not /FI.
-            type_text(qmp, "tasklist")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            audiodg_alive = qmp.screendump(attempt_dir / "audio-audiodg-tasklist.png")
-            if audiodg_alive:
-                _save_frame(audiodg_alive, "audio-audiodg-tasklist.png", name, summary, result, "audio_audiodg_tasklist_frame")
-            # audiodg check LAST, immediately before the screenshot (run
-            # 115: it scrolled off-screen and was never captured).
-            # Content-gates-repair-7 R-A5/W-5 + W-6: full tasklist, not
-            # /FI -- the old Repair-5 note claimed an INFO line makes
-            # the absence visible; this PE's tasklist never prints one
-            # (see the W-6 note at the ctfmon check above).
-            type_text(qmp, "tasklist")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            audio_shot = qmp.screendump(attempt_dir / "audio.png")
-            if audio_shot:
-                _save_frame(audio_shot, "audio.png", name, summary, result, "audio_frame")
-            # Content-gates-repair-7 R-A3 P-COM-3: AudioSrv host cross-
-            # check (worker-b §1.4 L3). tasklist /svc only proves SCM
-            # hung the service under some svchost PID, not that
-            # audiosrv.dll is actually loaded in it (sc.exe prints
-            # nothing usable here, so /svc is the best evidence so far
-            # -- and it is weak). tasklist /m audiosrv.dll lists every
-            # process with the DLL loaded: a svchost.exe line here =
-            # AudioSrv is really hosted and running; no line at all =
-            # the service never actually started despite the /svc
-            # mapping, and the spawn path is dead above audiodg.
-            type_text(qmp, "tasklist /m audiosrv.dll")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            host_shot = qmp.screendump(attempt_dir / "audio-audiosrv-host.png")
-            if host_shot:
-                _save_frame(host_shot, "audio-audiosrv-host.png", name, summary, result, "audio_audiosrv_host_frame")
-        except Exception as exc:  # noqa: BLE001
-            log(f"netaudio attempt failed: {exc!r}")
-        # sndvol from cmd. Do NOT trust the errorlevel: sndvol.exe is a GUI
-        # program, so cmd does not wait for it -- `sndvol & call echo
-        # %errorlevel%` printed 0 in run 111 while no window ever appeared
-        # (diag-audio-probe.md §1.1). Evidence is the window itself (8s
-        # screenshot) plus a tasklist check and a second screenshot.
-        # Repair-9 stage check (180s reserve: sndvol + beep four-beat
-        # + COM enumerator probe with its 12s wait).
-        _check_attempt_cap(attempt_deadline, "sndvol", reserve_s=180)
-        try:
-            qmp.key_combo(["meta_l", "r"])
-            time.sleep(3)
-            for ch in "cmd":
-                qmp.key_combo([ch])
-                time.sleep(0.4)
-            qmp.key_combo(["ret"])
-            time.sleep(5)
-            # Content-gates-repair-20 C: loader-snaps sndvol capture.
-            # Run 141 proved sndvol exits 0 in 281ms with a full
-            # static module list and no audio-stack DLL ever loaded
-            # (section 21 watch) -- the loader trace is the next
-            # evidence, and ldr-snaps.exe takes any target, so the
-            # Word instrument runs unchanged on sndvol: the IFEO
-            # GlobalFlag=2 for SNDVOL.EXE (Edit-MICPEHives.ps1)
-            # makes the loader emit DbgPrint, ldr-snaps.exe IS the
-            # debugger that receives it. ADDITIVE: the plain sndvol
-            # launch below is untouched, so the sndvol gate flow
-            # cannot regress on this step. No --kill-on-timeout
-            # here (unlike the boot probe section 22): the tool
-            # detaches at the 10s cap and leaves a healthy sndvol
-            # running, exactly like the Word verifier stage -- the
-            # plain launch below then finds it already up and the
-            # sndvol.png screenshot still captures the window.
-            # Worst case +16s against the stage reserve above;
-            # typical case (fast 281ms exit) ~5s. The verdict file
-            # is typed back for its own frame;
-            # sndvol_snaps_verdicts() OCRs it into summary.json
-            # under the audio_sndvol_ldrsnaps_* keys.
-            type_text(qmp, "ldr-snaps.exe --timeout 10000 sndvol")
-            qmp.key_combo(["ret"])
-            time.sleep(13)
-            type_text(qmp, "type %WinDir%\\Temp\\ldr-snaps-sndvol.txt")
-            qmp.key_combo(["ret"])
-            time.sleep(3)
-            snaps_shot = qmp.screendump(attempt_dir / "ldr-snaps-sndvol.png")
-            if snaps_shot:
-                _save_frame(snaps_shot, "ldr-snaps-sndvol.png", name, summary, result, "ldr_snaps_sndvol_frame")
-            # Content-gates-repair-21 C: the §21 watch verdict file,
-            # typed back for its own frame; sndvol_watch_verdicts()
-            # OCRs it into summary.json under the
-            # audio_sndvol_watch_* keys (mutex / singleton-window /
-            # tray / DWM / registry census + final modules). The
-            # file is the boot probe's §21 replay -- no re-launch
-            # here, so a live sndvol is impossible at this point
-            # (the watch terminates a STILL-ALIVE instance itself)
-            # and the plain sndvol launch below is untouched.
-            # Additive, ~7s against the stage reserve above.
-            type_text(qmp, "type %WinDir%\\Temp\\sndvol-watch.txt")
-            qmp.key_combo(["ret"])
-            time.sleep(3)
-            watch_shot = qmp.screendump(attempt_dir / "sndvol-watch.png")
-            if watch_shot:
-                _save_frame(watch_shot, "sndvol-watch.png", name, summary, result, "sndvol_watch_frame")
-            type_text(qmp, "sndvol")
-            qmp.key_combo(["ret"])
-            time.sleep(8)
-            vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
-            if vol_shot:
-                _save_frame(vol_shot, "sndvol.png", name, summary, result, "sndvol_frame")
-            type_text(qmp, "tasklist | find \"sndvol\"")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            vol_shot2 = qmp.screendump(attempt_dir / "sndvol-tasklist.png")
-            if vol_shot2:
-                _save_frame(vol_shot2, "sndvol-tasklist.png", name, summary, result, "sndvol_tasklist_frame")
-            # Content-gates-repair-6 FIX-AUD-6A: actually trigger an
-            # audio stream. Run 120 proved audiodg.exe loads and exits
-            # cleanly on a direct run, AudioSrv is hosted, and the
-            # Render endpoint is active -- the open question is whether
-            # AudioSrv spawns audiodg only when a stream starts.
-            # Content-gates-repair-8 (worker-c): the beep is now NATIVE
-            # cmd -- no PowerShell anywhere in this block. Run 122
-            # proved powershell.exe ABSENT in this PE (the guard line),
-            # so the old [console]::Beep(440,500) route can never run;
-            # run 121's beep evidence was void anyway (the comma was
-            # never typed, the guest got a single-arg call with no
-            # .NET overload and threw, so no stream was ever sent).
-            # Two routes, each a real stream trigger by itself:
-            # (B1) `type` the BEL file the build baked in
-            # (X:\Windows\Temp\bel.txt, one 0x07 byte + CRLF):
-            # conhost sounds the console bell when BEL reaches a
-            # console, and since Windows 7 that bell is re-routed to
-            # the default sound device (MS Beep-driver blog: "when
-            # you ... type (or grep) through a file containing 0x07
-            # characters ... the beeps are played through the PC
-            # speakers"). All characters are QMP-typeable.
-            # (B2) rundll32 user32.dll,MessageBeep: MessageBeep
-            # "plays a waveform sound" and, if the named sound cannot
-            # play, "attempts to play the system default sound" and
-            # finally "produces a standard beep sound using the Beep
-            # function ... Starting in Windows 7, this plays a simple
-            # tone on the default sound device" (MSDN MessageBeep) --
-            # so even the garbage uType rundll32 passes (the command
-            # line pointer) ends at the default sound device through
-            # the documented fallback chain. Guarded: rundll32.exe is
-            # NOT confirmed in this PE (0 hits in build-122.log), so
-            # an ABSENT line is the record. The two lines use the
-            # bare `if exist X command` form (no paren block): the
-            # MessageBeep argument contains a comma, which cmd's
-            # block parser mangles.
-            # Four beats, each with its own frame, as before: B1 the
-            # BEL guard (bel.txt ABSENT line if the build file did
-            # not land), B2 the commands on screen within 2s, B3
-            # after 12s with NO tasklist yet (prompt back, no error),
-            # B4 full tasklist + a find for audiodg (spawn positive
-            # needs the full table AND the find -- either alone can
-            # miss it: the table can scroll the line off, the find
-            # prints nothing if audiodg already exited).
-            type_text(qmp, "if not exist \"%WinDir%\\Temp\\bel.txt\" echo bel.txt: ABSENT -- native beep skipped")
-            qmp.key_combo(["ret"])
-            time.sleep(2)
-            type_text(qmp, "if not exist \"%WinDir%\\System32\\rundll32.exe\" echo rundll32.exe: ABSENT -- MessageBeep skipped")
-            qmp.key_combo(["ret"])
-            time.sleep(2)
-            guard_shot = qmp.screendump(attempt_dir / "beep-guard.png")
-            if guard_shot:
-                _save_frame(guard_shot, "beep-guard.png", name, summary, result, "beep_guard_frame")
-            type_text(qmp, "if exist \"%WinDir%\\Temp\\bel.txt\" type \"%WinDir%\\Temp\\bel.txt\"")
-            qmp.key_combo(["ret"])
-            time.sleep(2)
-            type_text(qmp, "if exist \"%WinDir%\\System32\\rundll32.exe\" rundll32 user32.dll,MessageBeep")
-            qmp.key_combo(["ret"])
-            time.sleep(2)
-            console_shot = qmp.screendump(attempt_dir / "beep-console.png")
-            if console_shot:
-                _save_frame(console_shot, "beep-console.png", name, summary, result, "beep_console_frame")
-            time.sleep(10)
-            after_shot = qmp.screendump(attempt_dir / "beep-after.png")
-            if after_shot:
-                _save_frame(after_shot, "beep-after.png", name, summary, result, "beep_after_frame")
-            type_text(qmp, "tasklist")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            beep_shot = qmp.screendump(attempt_dir / "audio-after-beep.png")
-            if beep_shot:
-                _save_frame(beep_shot, "audio-after-beep.png", name, summary, result, "audio_after_beep_frame")
-            type_text(qmp, "tasklist | find \"audiodg\"")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            beep_find = qmp.screendump(attempt_dir / "audio-after-beep-find.png")
-            if beep_find:
-                _save_frame(beep_find, "audio-after-beep-find.png", name, summary, result, "audio_after_beep_find_frame")
-            # Content-gates-repair-7 R-A3 P-COM-2: instantiate the
-            # MMDeviceEnumerator COM class from PowerShell -- the exact
-            # L1 failure point, exercised instead of inferred from reg
-            # query output. CreateInstance on an unregistered CLSID
-            # throws "Retrieving the COM class factory ... failed ...
-            # 80040154" (REGDB_E_CLASSNOTREG); success prints the
-            # enumerator object. Guarded (PowerShell may be ABSENT).
-            # Content-gates-repair-8 note: run 122 proved
-            # powershell.exe ABSENT in this PE, so this line is
-            # currently a DORMANT no-op -- it types nothing when the
-            # guard fails and the beep-guard ABSENT record above is
-            # the evidence. It is kept, not deleted: if a later image
-            # ships PowerShell, this probe wakes up unchanged. The
-            # native (non-PowerShell) COM probe is now the block
-            # below (content-gates-repair-9: input-probe.cmd section
-            # 14 + audio-com-enumerator-native.png); this PowerShell
-            # line stays as the dormant fallback, not the only COM
-            # exercise in the verifier.
-            # The one-liner uses no $ variables (untypable) and no
-            # semicolons; the braced GUID is typed via the
-            # "shift-bracket_left" / "shift-bracket_right" _TYPE_MAP
-            # entries (repair-8: bare brace_left / brace_right qcodes
-            # are rejected by QEMU, run 122 transcript).
-            type_text(qmp, "if exist \"%WinDir%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" powershell -NoProfile -Command \"[Activator]::CreateInstance([System.Runtime.InteropServices.Marshal]::GetTypeFromCLSID('{BCDE0395-E52F-467C-8E3D-C4579291692E}'))\"")
-            qmp.key_combo(["ret"])
-            time.sleep(12)
-            enum_shot = qmp.screendump(attempt_dir / "audio-com-enumerator.png")
-            if enum_shot:
-                _save_frame(enum_shot, "audio-com-enumerator.png", name, summary, result, "audio_com_enumerator_frame")
-            # Content-gates-repair-9 (worker-c): P-COM-2 NATIVE -- the
-            # PowerShell line above stays dormant (powershell.exe is
-            # ABSENT), but the same CoCreateInstance is now exercised
-            # without PowerShell: input-probe.cmd section 14 generates
-            # %WinDir%\\Temp\\audio-com-enum.vbs at startup, runs it
-            # under cscript.exe (offline verified present in
-            # micpe-image-123/boot.wim with vbscript.dll registered),
-            # and writes the Render-endpoint verdict to
-            # %WinDir%\\Temp\\audio-com-enum.txt (already typed into
-            # the probe log at startup). This block types that file
-            # back in the interaction console for a dedicated frame,
-            # so the verdict is readable even if the probe pager
-            # pages scrolled past it. The braced CLSID never goes
-            # through QMP typing -- it lives inside the .vbs file.
-            # CREATE-ENUM-ERR = CoCreateInstance failed (registration
-            # or loader break, not an endpoint problem); ENUM-ERR =
-            # EnumAudioEndpoints failed; RENDER-ACTIVE-COUNT 0 with a
-            # DEFAULT-ERR = endpoints registered but none active.
-            type_text(qmp, "if exist \"%WinDir%\\Temp\\audio-com-enum.txt\" type \"%WinDir%\\Temp\\audio-com-enum.txt\"")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            type_text(qmp, "if not exist \"%WinDir%\\Temp\\audio-com-enum.txt\" echo audio-com-enum.txt: MISSING -- native COM enum produced no verdict file")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            enum_native_shot = qmp.screendump(attempt_dir / "audio-com-enumerator-native.png")
-            if enum_native_shot:
-                _save_frame(enum_native_shot, "audio-com-enumerator-native.png", name, summary, result, "audio_com_enumerator_native_frame")
-            # Content-gates-repair-10: MMDevAPI DllGetClassObject path
-            # (probe §15). Type the verdict file back for a dedicated
-            # frame: regsvr32 exit code (DLL load + DllRegisterServer)
-            # + FSO control + the same 429, all in one place. The
-            # braced CLSID never goes through QMP typing -- it lives
-            # inside the .vbs file.
-            type_text(qmp, "if exist \"%WinDir%\\Temp\\audio-mmdevapi-probe.txt\" type \"%WinDir%\\Temp\\audio-mmdevapi-probe.txt\"")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            type_text(qmp, "if not exist \"%WinDir%\\Temp\\audio-mmdevapi-probe.txt\" echo audio-mmdevapi-probe.txt: MISSING -- MMDevAPI probe produced no verdict file")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            mmdevapi_shot = qmp.screendump(attempt_dir / "audio-mmdevapi-dll.png")
-            # Content-gates-repair-23 D: the audio stages now run
-            # BEFORE Office/IME (see the reorder note at the head
-            # of this block), so close this console afterwards --
-            # the Office stage opens a fresh cmd, and a leftover
-            # console behind it is harmless, but a clean desktop is
-            # cheaper to reason about (the same `exit` pattern the
-            # startnet-retype, shell-check and IME stages already
-            # use). The sndvol mixer window itself is left alone:
-            # it is a background, non-modal window once this cmd
-            # closes, and the Office stage's fresh foreground cmd
-            # covers the centre of the screen.
-            type_text(qmp, "exit")
-            qmp.key_combo(["ret"])
-            time.sleep(2)
-            if mmdevapi_shot:
-                _save_frame(mmdevapi_shot, "audio-mmdevapi-dll.png", name, summary, result, "audio_mmdevapi_dll_frame")
-        except Exception as exc:  # noqa: BLE001
-            log(f"sndvol attempt failed: {exc!r}")
-        # Content-gates-repair-12 C: evaluate the sndvol gate NOW (same
-        # reasoning as the Office hook above).
-        try:
-            partial_gates.update(gate_sndvol(attempt_dir))
-            log(f"sndvol gate evaluated incrementally: sndvol_window={partial_gates.get('sndvol_window')}")
-        except Exception as exc:  # noqa: BLE001
-            log(f"incremental sndvol gate failed: {exc!r}")
         # Office evidence: launch Word from Run (Office16 is on the system
         # PATH) and capture the real application window. Recorded, not gated.
         # The old Start-search step never opened Start (toggle-state race
@@ -4502,6 +4041,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # fail its own 300s check by ~1s on BIOS. Cutting the pager
         # dwell (3s -> 2s) was rejected: the host polls every ~2.3s,
         # so 2s would drop pages.
+        # Content-gates-repair-42: this stage now runs right
+        # after Office and BEFORE sndvol/netaudio (see the
+        # repair-42 reorder note at the netaudio stage). The
+        # repair-33 rejection above was about swapping these
+        # two stages in place at the tail; moving BOTH ahead
+        # of the audio stages gives office's 300s check ~9 min
+        # more headroom, so the rejection no longer binds.
         _check_attempt_cap(attempt_deadline, "ime-notepad", reserve_s=90)
         try:
             # Content-gates-repair-5 FIX-IME-5D: run ctfmon directly from
@@ -4914,6 +4460,481 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             log(f"ime gates evaluated incrementally: ime_chinese={partial_gates.get('ime_chinese')} ime_candidate={partial_gates.get('ime_candidate')}")
         except Exception as exc:  # noqa: BLE001
             log(f"incremental ime gates failed: {exc!r}")
+        # sndvol from cmd. Do NOT trust the errorlevel: sndvol.exe is a GUI
+        # program, so cmd does not wait for it -- `sndvol & call echo
+        # %errorlevel%` printed 0 in run 111 while no window ever appeared
+        # (diag-audio-probe.md §1.1). Evidence is the window itself (8s
+        # screenshot) plus a tasklist check and a second screenshot.
+        # Repair-9 stage check (180s reserve: sndvol + beep four-beat
+        # + COM enumerator probe with its 12s wait).
+        _check_attempt_cap(attempt_deadline, "sndvol", reserve_s=180)
+        try:
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(3)
+            for ch in "cmd":
+                qmp.key_combo([ch])
+                time.sleep(0.4)
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            # Content-gates-repair-20 C: loader-snaps sndvol capture.
+            # Run 141 proved sndvol exits 0 in 281ms with a full
+            # static module list and no audio-stack DLL ever loaded
+            # (section 21 watch) -- the loader trace is the next
+            # evidence, and ldr-snaps.exe takes any target, so the
+            # Word instrument runs unchanged on sndvol: the IFEO
+            # GlobalFlag=2 for SNDVOL.EXE (Edit-MICPEHives.ps1)
+            # makes the loader emit DbgPrint, ldr-snaps.exe IS the
+            # debugger that receives it. ADDITIVE: the plain sndvol
+            # launch below is untouched, so the sndvol gate flow
+            # cannot regress on this step. No --kill-on-timeout
+            # here (unlike the boot probe section 22): the tool
+            # detaches at the 10s cap and leaves a healthy sndvol
+            # running, exactly like the Word verifier stage -- the
+            # plain launch below then finds it already up and the
+            # sndvol.png screenshot still captures the window.
+            # Worst case +16s against the stage reserve above;
+            # typical case (fast 281ms exit) ~5s. The verdict file
+            # is typed back for its own frame;
+            # sndvol_snaps_verdicts() OCRs it into summary.json
+            # under the audio_sndvol_ldrsnaps_* keys.
+            type_text(qmp, "ldr-snaps.exe --timeout 10000 sndvol")
+            qmp.key_combo(["ret"])
+            time.sleep(13)
+            type_text(qmp, "type %WinDir%\\Temp\\ldr-snaps-sndvol.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            snaps_shot = qmp.screendump(attempt_dir / "ldr-snaps-sndvol.png")
+            if snaps_shot:
+                _save_frame(snaps_shot, "ldr-snaps-sndvol.png", name, summary, result, "ldr_snaps_sndvol_frame")
+            # Content-gates-repair-21 C: the §21 watch verdict file,
+            # typed back for its own frame; sndvol_watch_verdicts()
+            # OCRs it into summary.json under the
+            # audio_sndvol_watch_* keys (mutex / singleton-window /
+            # tray / DWM / registry census + final modules). The
+            # file is the boot probe's §21 replay -- no re-launch
+            # here, so a live sndvol is impossible at this point
+            # (the watch terminates a STILL-ALIVE instance itself)
+            # and the plain sndvol launch below is untouched.
+            # Additive, ~7s against the stage reserve above.
+            type_text(qmp, "type %WinDir%\\Temp\\sndvol-watch.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            watch_shot = qmp.screendump(attempt_dir / "sndvol-watch.png")
+            if watch_shot:
+                _save_frame(watch_shot, "sndvol-watch.png", name, summary, result, "sndvol_watch_frame")
+            type_text(qmp, "sndvol")
+            qmp.key_combo(["ret"])
+            time.sleep(8)
+            vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
+            if vol_shot:
+                _save_frame(vol_shot, "sndvol.png", name, summary, result, "sndvol_frame")
+            type_text(qmp, "tasklist | find \"sndvol\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            vol_shot2 = qmp.screendump(attempt_dir / "sndvol-tasklist.png")
+            if vol_shot2:
+                _save_frame(vol_shot2, "sndvol-tasklist.png", name, summary, result, "sndvol_tasklist_frame")
+            # Content-gates-repair-6 FIX-AUD-6A: actually trigger an
+            # audio stream. Run 120 proved audiodg.exe loads and exits
+            # cleanly on a direct run, AudioSrv is hosted, and the
+            # Render endpoint is active -- the open question is whether
+            # AudioSrv spawns audiodg only when a stream starts.
+            # Content-gates-repair-8 (worker-c): the beep is now NATIVE
+            # cmd -- no PowerShell anywhere in this block. Run 122
+            # proved powershell.exe ABSENT in this PE (the guard line),
+            # so the old [console]::Beep(440,500) route can never run;
+            # run 121's beep evidence was void anyway (the comma was
+            # never typed, the guest got a single-arg call with no
+            # .NET overload and threw, so no stream was ever sent).
+            # Two routes, each a real stream trigger by itself:
+            # (B1) `type` the BEL file the build baked in
+            # (X:\Windows\Temp\bel.txt, one 0x07 byte + CRLF):
+            # conhost sounds the console bell when BEL reaches a
+            # console, and since Windows 7 that bell is re-routed to
+            # the default sound device (MS Beep-driver blog: "when
+            # you ... type (or grep) through a file containing 0x07
+            # characters ... the beeps are played through the PC
+            # speakers"). All characters are QMP-typeable.
+            # (B2) rundll32 user32.dll,MessageBeep: MessageBeep
+            # "plays a waveform sound" and, if the named sound cannot
+            # play, "attempts to play the system default sound" and
+            # finally "produces a standard beep sound using the Beep
+            # function ... Starting in Windows 7, this plays a simple
+            # tone on the default sound device" (MSDN MessageBeep) --
+            # so even the garbage uType rundll32 passes (the command
+            # line pointer) ends at the default sound device through
+            # the documented fallback chain. Guarded: rundll32.exe is
+            # NOT confirmed in this PE (0 hits in build-122.log), so
+            # an ABSENT line is the record. The two lines use the
+            # bare `if exist X command` form (no paren block): the
+            # MessageBeep argument contains a comma, which cmd's
+            # block parser mangles.
+            # Four beats, each with its own frame, as before: B1 the
+            # BEL guard (bel.txt ABSENT line if the build file did
+            # not land), B2 the commands on screen within 2s, B3
+            # after 12s with NO tasklist yet (prompt back, no error),
+            # B4 full tasklist + a find for audiodg (spawn positive
+            # needs the full table AND the find -- either alone can
+            # miss it: the table can scroll the line off, the find
+            # prints nothing if audiodg already exited).
+            type_text(qmp, "if not exist \"%WinDir%\\Temp\\bel.txt\" echo bel.txt: ABSENT -- native beep skipped")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            type_text(qmp, "if not exist \"%WinDir%\\System32\\rundll32.exe\" echo rundll32.exe: ABSENT -- MessageBeep skipped")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            guard_shot = qmp.screendump(attempt_dir / "beep-guard.png")
+            if guard_shot:
+                _save_frame(guard_shot, "beep-guard.png", name, summary, result, "beep_guard_frame")
+            type_text(qmp, "if exist \"%WinDir%\\Temp\\bel.txt\" type \"%WinDir%\\Temp\\bel.txt\"")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            type_text(qmp, "if exist \"%WinDir%\\System32\\rundll32.exe\" rundll32 user32.dll,MessageBeep")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            console_shot = qmp.screendump(attempt_dir / "beep-console.png")
+            if console_shot:
+                _save_frame(console_shot, "beep-console.png", name, summary, result, "beep_console_frame")
+            time.sleep(10)
+            after_shot = qmp.screendump(attempt_dir / "beep-after.png")
+            if after_shot:
+                _save_frame(after_shot, "beep-after.png", name, summary, result, "beep_after_frame")
+            type_text(qmp, "tasklist")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            beep_shot = qmp.screendump(attempt_dir / "audio-after-beep.png")
+            if beep_shot:
+                _save_frame(beep_shot, "audio-after-beep.png", name, summary, result, "audio_after_beep_frame")
+            type_text(qmp, "tasklist | find \"audiodg\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            beep_find = qmp.screendump(attempt_dir / "audio-after-beep-find.png")
+            if beep_find:
+                _save_frame(beep_find, "audio-after-beep-find.png", name, summary, result, "audio_after_beep_find_frame")
+            # Content-gates-repair-7 R-A3 P-COM-2: instantiate the
+            # MMDeviceEnumerator COM class from PowerShell -- the exact
+            # L1 failure point, exercised instead of inferred from reg
+            # query output. CreateInstance on an unregistered CLSID
+            # throws "Retrieving the COM class factory ... failed ...
+            # 80040154" (REGDB_E_CLASSNOTREG); success prints the
+            # enumerator object. Guarded (PowerShell may be ABSENT).
+            # Content-gates-repair-8 note: run 122 proved
+            # powershell.exe ABSENT in this PE, so this line is
+            # currently a DORMANT no-op -- it types nothing when the
+            # guard fails and the beep-guard ABSENT record above is
+            # the evidence. It is kept, not deleted: if a later image
+            # ships PowerShell, this probe wakes up unchanged. The
+            # native (non-PowerShell) COM probe is now the block
+            # below (content-gates-repair-9: input-probe.cmd section
+            # 14 + audio-com-enumerator-native.png); this PowerShell
+            # line stays as the dormant fallback, not the only COM
+            # exercise in the verifier.
+            # The one-liner uses no $ variables (untypable) and no
+            # semicolons; the braced GUID is typed via the
+            # "shift-bracket_left" / "shift-bracket_right" _TYPE_MAP
+            # entries (repair-8: bare brace_left / brace_right qcodes
+            # are rejected by QEMU, run 122 transcript).
+            type_text(qmp, "if exist \"%WinDir%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" powershell -NoProfile -Command \"[Activator]::CreateInstance([System.Runtime.InteropServices.Marshal]::GetTypeFromCLSID('{BCDE0395-E52F-467C-8E3D-C4579291692E}'))\"")
+            qmp.key_combo(["ret"])
+            time.sleep(12)
+            enum_shot = qmp.screendump(attempt_dir / "audio-com-enumerator.png")
+            if enum_shot:
+                _save_frame(enum_shot, "audio-com-enumerator.png", name, summary, result, "audio_com_enumerator_frame")
+            # Content-gates-repair-9 (worker-c): P-COM-2 NATIVE -- the
+            # PowerShell line above stays dormant (powershell.exe is
+            # ABSENT), but the same CoCreateInstance is now exercised
+            # without PowerShell: input-probe.cmd section 14 generates
+            # %WinDir%\\Temp\\audio-com-enum.vbs at startup, runs it
+            # under cscript.exe (offline verified present in
+            # micpe-image-123/boot.wim with vbscript.dll registered),
+            # and writes the Render-endpoint verdict to
+            # %WinDir%\\Temp\\audio-com-enum.txt (already typed into
+            # the probe log at startup). This block types that file
+            # back in the interaction console for a dedicated frame,
+            # so the verdict is readable even if the probe pager
+            # pages scrolled past it. The braced CLSID never goes
+            # through QMP typing -- it lives inside the .vbs file.
+            # CREATE-ENUM-ERR = CoCreateInstance failed (registration
+            # or loader break, not an endpoint problem); ENUM-ERR =
+            # EnumAudioEndpoints failed; RENDER-ACTIVE-COUNT 0 with a
+            # DEFAULT-ERR = endpoints registered but none active.
+            type_text(qmp, "if exist \"%WinDir%\\Temp\\audio-com-enum.txt\" type \"%WinDir%\\Temp\\audio-com-enum.txt\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "if not exist \"%WinDir%\\Temp\\audio-com-enum.txt\" echo audio-com-enum.txt: MISSING -- native COM enum produced no verdict file")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            enum_native_shot = qmp.screendump(attempt_dir / "audio-com-enumerator-native.png")
+            if enum_native_shot:
+                _save_frame(enum_native_shot, "audio-com-enumerator-native.png", name, summary, result, "audio_com_enumerator_native_frame")
+            # Content-gates-repair-10: MMDevAPI DllGetClassObject path
+            # (probe §15). Type the verdict file back for a dedicated
+            # frame: regsvr32 exit code (DLL load + DllRegisterServer)
+            # + FSO control + the same 429, all in one place. The
+            # braced CLSID never goes through QMP typing -- it lives
+            # inside the .vbs file.
+            type_text(qmp, "if exist \"%WinDir%\\Temp\\audio-mmdevapi-probe.txt\" type \"%WinDir%\\Temp\\audio-mmdevapi-probe.txt\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "if not exist \"%WinDir%\\Temp\\audio-mmdevapi-probe.txt\" echo audio-mmdevapi-probe.txt: MISSING -- MMDevAPI probe produced no verdict file")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            mmdevapi_shot = qmp.screendump(attempt_dir / "audio-mmdevapi-dll.png")
+            # Content-gates-repair-23 D: the audio stages now run
+            # BEFORE Office/IME (see the reorder note at the head
+            # of this block), so close this console afterwards --
+            # the Office stage opens a fresh cmd, and a leftover
+            # console behind it is harmless, but a clean desktop is
+            # cheaper to reason about (the same `exit` pattern the
+            # startnet-retype, shell-check and IME stages already
+            # use). The sndvol mixer window itself is left alone:
+            # it is a background, non-modal window once this cmd
+            # closes, and the Office stage's fresh foreground cmd
+            # covers the centre of the screen.
+            type_text(qmp, "exit")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            if mmdevapi_shot:
+                _save_frame(mmdevapi_shot, "audio-mmdevapi-dll.png", name, summary, result, "audio_mmdevapi_dll_frame")
+        except Exception as exc:  # noqa: BLE001
+            log(f"sndvol attempt failed: {exc!r}")
+        # Content-gates-repair-12 C: evaluate the sndvol gate NOW (same
+        # reasoning as the Office hook above).
+        try:
+            partial_gates.update(gate_sndvol(attempt_dir))
+            log(f"sndvol gate evaluated incrementally: sndvol_window={partial_gates.get('sndvol_window')}")
+        except Exception as exc:  # noqa: BLE001
+            log(f"incremental sndvol gate failed: {exc!r}")
+        # Content-gates-repair-42: STAGE REORDER (supersedes
+        # repair-23 D) -- Office + IME-notepad now run FIRST
+        # after the IME search frame, then sndvol, and this
+        # netaudio diagnostic battery runs LAST. Repair-23 put
+        # audio first so the sndvol gate always evaluated; run
+        # 164 proved the cost: UEFI capped before office, BIOS
+        # capped before ime-notepad, so the user's two headline
+        # gates (Word opens? Chinese types?) went unevaluated
+        # while a dozen diagnostic audio frames burned the
+        # budget. The total work is unchanged (~38-41m in a
+        # 40m cap; the cap is still NOT raised) -- order now
+        # decides that the four key gates (Word, IME, volume,
+        # double-click) schedule first and pure diagnostics
+        # (this stage) take the truncation. Netaudio frames
+        # feed no gate verdict (sndvol_window reads sndvol.png;
+        # audio COM evidence also exists in boot-probe
+        # §16-§18), so truncating here loses diagnosis depth,
+        # never a gate. Repair-42 also trims the pager side
+        # (LdrpLoadDll ENTER-only回打 + tail-first paging), so
+        # interactions start minutes earlier than run 164.
+        # Network + audio evidence. All lowercase (see type_text): the old
+        # inline typer dropped uppercase letters. Audio: sc.exe prints
+        # nothing in this PE (run 111 audio.png: `sc query audiosrv` zero
+        # output + errorlevel 0; run 108 probe §4 the same), so sc query
+        # can neither prove nor disprove anything here -- evidence is reg
+        # query (service Start values, Enum tree) + tasklist + pnputil
+        # (diag-audio-probe.md §1.8 R-A2). `where` and `findstr` are also
+        # gone: where.exe / findstr.exe do not exist in the image.
+        # Repair-9 stage check (360s reserve: the longest single stage
+        # -- a dozen reg queries + tasklists + pnputil + COM probes,
+        # each with its own 4-6s wait and screenshot).
+        _check_attempt_cap(attempt_deadline, "netaudio", reserve_s=360)
+        try:
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(3)
+            for ch in "cmd":
+                qmp.key_combo([ch])
+                time.sleep(0.4)
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            type_text(qmp, "ipconfig & ping -n 1 10.0.2.2")
+            qmp.key_combo(["ret"])
+            time.sleep(12)
+            net_shot = qmp.screendump(attempt_dir / "netaudio.png")
+            if net_shot:
+                _save_frame(net_shot, "netaudio.png", name, summary, result, "netaudio_frame")
+            type_text(qmp, "cls")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            # One command per line, one screenshot of the tail. No sc query,
+            # no where, no findstr, no errorlevel: none of them mean anything
+            # in this PE (see the comment above).
+            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\services\\audiosrv /v start")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\services\\audioendpointbuilder /v start")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\enum\\hdaudio /s")
+            qmp.key_combo(["ret"])
+            time.sleep(6)
+            # content-gates-repair-4 FIX-AUD-1: this output scrolled off
+            # before audio.png in run 118 (Enum\HDAUDIO device state /
+            # problem code never seen). Screenshot immediately.
+            hdaudio_shot = qmp.screendump(attempt_dir / "audio-hdaudio.png")
+            if hdaudio_shot:
+                _save_frame(hdaudio_shot, "audio-hdaudio.png", name, summary, result, "audio_hdaudio_frame")
+            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\enum\\pci")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            # content-gates-repair-7 R-A5/W-3: full tasklist, not /FI.
+            type_text(qmp, "tasklist")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            # content-gates-repair-7 R-A5/W-6: the old FIX-IME-5E note
+            # claimed an INFO line makes the absence visible. This PE's
+            # tasklist never prints an INFO line -- /FI is systemically
+            # unusable here (run 120/121: "无法识别搜索/筛选器" on every
+            # /FI line, lowercase included); the full table is the only
+            # visible evidence.
+            ctfmon_shot = qmp.screendump(attempt_dir / "audio-ctfmon.png")
+            if ctfmon_shot:
+                _save_frame(ctfmon_shot, "audio-ctfmon.png", name, summary, result, "audio_ctfmon_frame")
+            type_text(qmp, "pnputil /enum-devices /class media")
+            qmp.key_combo(["ret"])
+            time.sleep(6)
+            # content-gates-repair-4 FIX-AUD-1: same scroll-off loss as the
+            # HDAUDIO query above (run 118: pnputil media list never seen).
+            pnputil_shot = qmp.screendump(attempt_dir / "audio-pnputil.png")
+            if pnputil_shot:
+                _save_frame(pnputil_shot, "audio-pnputil.png", name, summary, result, "audio_pnputil_frame")
+            # SCM / svchost liveness: sc query prints nothing in this PE,
+            # so the evidence is the process list itself -- services.exe
+            # plus one svchost line per hosted group (TextInputManagement
+            # Service and Audiosrv both run under svchost groups).
+            type_text(qmp, 'tasklist | find "svchost"')
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, 'tasklist | find "services"')
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            # Service-to-process mapping (content-gates-repair-3): this is
+            # the check that prep.cmd's `sc start` lines actually took
+            # effect -- a service listed under a svchost PID is hosted and
+            # running; absent means the sc start silently failed. Read
+            # together with input-probe §5 (same mapping, probe channel).
+            type_text(qmp, "tasklist /svc | find /i \"audiosrv\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "tasklist /svc | find /i \"audioendpointbuilder\"")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            # Content-gates-repair-5 FIX-AUD-5A: AudioSrv launch path on
+            # record -- the full service key (ImagePath, ServiceDll,
+            # DependOnService) tells whether audiodg even has a valid
+            # host to be spawned from. Screenshot immediately: this
+            # output scrolls off before audio.png.
+            type_text(qmp, "reg query hklm\\system\\currentcontrolset\\services\\audiosrv")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            audiosrv_shot = qmp.screendump(attempt_dir / "audio-audiosrv.png")
+            if audiosrv_shot:
+                _save_frame(audiosrv_shot, "audio-audiosrv.png", name, summary, result, "audio_audiosrv_frame")
+            # Content-gates-repair-7 R-A3 P-COM-1: MMDeviceEnumerator COM
+            # registration on record (worker-b §1.4 L1 -- the most
+            # suspicious new breakpoint). Edit-MICPEHives.ps1 only ever
+            # copied 4 IME CLSIDs; this CLSID was never copied (repo
+            # grep: zero hits), so if it is absent every COM audio
+            # client fails at CoCreateInstance with REGDB_E_CLASSNOTREG
+            # -- one root cause for sndvol exiting at once AND audiodg
+            # never spawning. Expected output (factory SOFTWARE, verified
+            # offline via regipy): (Default) = "MMDeviceEnumerator
+            # class", InProcServer32 = %SystemRoot%\System32\MMDevApi.dll,
+            # ThreadingModel = Both. IPolicyConfig
+            # {294935CE-F637-4E7C-A41B-AB255460B862} (the SetDefaultEndpoint
+            # side) is queried in the same frame; factory value:
+            # InProcServer32 = X:\Windows\System32\AudioSes.dll,
+            # ThreadingModel = Both. Branch table: key missing / "unable
+            # to find" = L1 confirmed, registration is the fix; key
+            # present but InProcServer32 missing = same failure shape;
+            # key + server present = L1 excluded, move to P-COM-2/3/4.
+            type_text(qmp, "reg query hklm\\software\\classes\\clsid\\{BCDE0395-E52F-467C-8E3D-C4579291692E}")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "reg query hklm\\software\\classes\\clsid\\{294935CE-F637-4E7C-A41B-AB255460B862}")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            com_clsid = qmp.screendump(attempt_dir / "audio-com-clsid.png")
+            if com_clsid:
+                _save_frame(com_clsid, "audio-com-clsid.png", name, summary, result, "audio_com_clsid_frame")
+            # Content-gates-repair-7 R-A3 P-COM-4: APO registration for
+            # the Render endpoint. probe §10 already shows the endpoint
+            # FxProperties complete, but that only proves the endpoint
+            # key exists -- not that each APO CLSID it names is
+            # registered or its DLL is in the image (an APO that fails
+            # to load can make audiodg exit as soon as a stream starts).
+            # The /s dump below puts the FxProperties CLSIDs on screen;
+            # the AudioVolume APO {06587E71-F043-403A-BF49-CB591BA6E103}
+            # is then checked explicitly (factory: InProcServer32 =
+            # %SystemRoot%\System32\audioeng.dll, ThreadingModel Both;
+            # it is the one APO the build asserts via -Critical copy),
+            # plus an if-exist check that its DLL is actually in the
+            # image. Other FxProperties CLSIDs on the frame are read by
+            # hand against the same reg query pattern next round.
+            type_text(qmp, "reg query hklm\\software\\microsoft\\windows\\currentversion\\mmdevices\\audio\\render /s")
+            qmp.key_combo(["ret"])
+            time.sleep(6)
+            render_shot = qmp.screendump(attempt_dir / "audio-mmdevices-render.png")
+            if render_shot:
+                _save_frame(render_shot, "audio-mmdevices-render.png", name, summary, result, "audio_mmdevices_render_frame")
+            type_text(qmp, "reg query hklm\\software\\classes\\clsid\\{06587E71-F043-403A-BF49-CB591BA6E103}")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "if exist \"%WinDir%\\System32\\audioeng.dll\" (echo audioeng.dll: PRESENT) else (echo audioeng.dll: ABSENT)")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            apo_shot = qmp.screendump(attempt_dir / "audio-apo-clsid.png")
+            if apo_shot:
+                _save_frame(apo_shot, "audio-apo-clsid.png", name, summary, result, "audio_apo_clsid_frame")
+            # Content-gates-repair-5 FIX-AUD-5B: run audiodg.exe directly.
+            # Run 119 proved the endpoint is now active (DeviceState=0x1,
+            # FxProperties complete) yet audiodg never spawns -- the
+            # breakpoint moved to the spawn itself. A direct run shows a
+            # loader popup if a dependency is missing; the +5s frame is
+            # decisive (prompt back = it exited; still waiting = alive),
+            # the full-table check after is secondary (it may queue behind
+            # a resident audiodg in the same console -- harmless).
+            type_text(qmp, "audiodg.exe")
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            audiodg_run = qmp.screendump(attempt_dir / "audio-audiodg-run.png")
+            if audiodg_run:
+                _save_frame(audiodg_run, "audio-audiodg-run.png", name, summary, result, "audio_audiodg_run_frame")
+            # content-gates-repair-7 R-A5/W-4: full tasklist, not /FI.
+            type_text(qmp, "tasklist")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            audiodg_alive = qmp.screendump(attempt_dir / "audio-audiodg-tasklist.png")
+            if audiodg_alive:
+                _save_frame(audiodg_alive, "audio-audiodg-tasklist.png", name, summary, result, "audio_audiodg_tasklist_frame")
+            # audiodg check LAST, immediately before the screenshot (run
+            # 115: it scrolled off-screen and was never captured).
+            # Content-gates-repair-7 R-A5/W-5 + W-6: full tasklist, not
+            # /FI -- the old Repair-5 note claimed an INFO line makes
+            # the absence visible; this PE's tasklist never prints one
+            # (see the W-6 note at the ctfmon check above).
+            type_text(qmp, "tasklist")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            audio_shot = qmp.screendump(attempt_dir / "audio.png")
+            if audio_shot:
+                _save_frame(audio_shot, "audio.png", name, summary, result, "audio_frame")
+            # Content-gates-repair-7 R-A3 P-COM-3: AudioSrv host cross-
+            # check (worker-b §1.4 L3). tasklist /svc only proves SCM
+            # hung the service under some svchost PID, not that
+            # audiosrv.dll is actually loaded in it (sc.exe prints
+            # nothing usable here, so /svc is the best evidence so far
+            # -- and it is weak). tasklist /m audiosrv.dll lists every
+            # process with the DLL loaded: a svchost.exe line here =
+            # AudioSrv is really hosted and running; no line at all =
+            # the service never actually started despite the /svc
+            # mapping, and the spawn path is dead above audiodg.
+            type_text(qmp, "tasklist /m audiosrv.dll")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            host_shot = qmp.screendump(attempt_dir / "audio-audiosrv-host.png")
+            if host_shot:
+                _save_frame(host_shot, "audio-audiosrv-host.png", name, summary, result, "audio_audiosrv_host_frame")
+        except Exception as exc:  # noqa: BLE001
+            log(f"netaudio attempt failed: {exc!r}")
         # Content gates (builder-27): OCR the three outcome screenshots and
         # record per-attempt pass/fail in the result. A gate that cannot run
         # counts as failed; only all-three-True lets the run pass.

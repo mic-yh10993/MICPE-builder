@@ -76,7 +76,12 @@
  * candidates at the first unhandled exception, and the
  * LDRSNAPS-FAULT summary names the unhandled exception's
  * module and offset (or NONE). See the repair-40 block above
- * the module table for the full design.
+ * the module table for the full design. Repair-42 adds the
+ * clean-exit tail for run 164 (STATUS OK, EXIT-0, FAULT
+ * NONE -- Word self-exits after init): LDRSNAPS-ELAPSED-MS
+ * (launch -> exit), LDRSNAPS-LAST-MODULES (last 8 loads, in
+ * order), LDRSNAPS-TAIL (last 8 debug strings verbatim,
+ * emitted before the STATUS summary).
  *
  * Timeout: the loader trace is all emitted during load (the first
  * seconds). If the child is still alive at the cap, the tool
@@ -334,6 +339,66 @@ static int g_faultIsAv = 0;
 static DWORD g_faultAccessType = 0;
 static ULONGLONG g_faultAccessAddr = 0;
 static char g_faultModule[300] = "";
+
+/* Repair-42: run 164's Word dies clean (EXIT-0, FAULT NONE)
+ * after init -- the deciding evidence is what happened LAST:
+ * how long the process lived, which modules loaded last, and
+ * the final debug strings before exit. These rings keep the
+ * last kMaxLastModules loaded-module names (load order) and
+ * the last kMaxTailLines debug strings (truncated to
+ * kMaxTailChars); the summary emits them as
+ * LDRSNAPS-LAST-MODULES / LDRSNAPS-TAIL plus
+ * LDRSNAPS-ELAPSED-MS, so the typed-back verdict frame
+ * carries the exit tail even when pager tail capture
+ * truncates (run 164 BIOS stopped at 96/173 pages). */
+#define kMaxLastModules 8
+#define kMaxTailLines 8
+#define kMaxTailChars 120
+static char g_lastModules[kMaxLastModules][260];
+static int g_lastModuleCount = 0;
+static char g_tailLines[kMaxTailLines][kMaxTailChars + 1];
+static int g_tailCount = 0;
+
+static void NoteLoadedModule(const char *name)
+{
+    int i = 0;
+    if (name == NULL || name[0] == '\0') {
+        return;
+    }
+    if (g_lastModuleCount == kMaxLastModules) {
+        for (i = 1; i < kMaxLastModules; i++) {
+            strcpy(g_lastModules[i - 1], g_lastModules[i]);
+        }
+        g_lastModuleCount = kMaxLastModules - 1;
+    }
+    strncpy(g_lastModules[g_lastModuleCount], name,
+            sizeof(g_lastModules[0]) - 1);
+    g_lastModules[g_lastModuleCount][sizeof(g_lastModules[0]) - 1] = '\0';
+    g_lastModuleCount++;
+}
+
+static void NoteTailLine(const char *line)
+{
+    int i = 0;
+    size_t j = 0;
+    char *dst = NULL;
+    if (line == NULL) {
+        return;
+    }
+    if (g_tailCount == kMaxTailLines) {
+        for (i = 1; i < kMaxTailLines; i++) {
+            strcpy(g_tailLines[i - 1], g_tailLines[i]);
+        }
+        g_tailCount = kMaxTailLines - 1;
+    }
+    dst = g_tailLines[g_tailCount];
+    for (j = 0; j < kMaxTailChars && line[j] != '\0'; j++) {
+        char c = line[j];
+        dst[j] = (c == '\r' || c == '\n') ? ' ' : c;
+    }
+    dst[j] = '\0';
+    g_tailCount++;
+}
 
 static void CopyBasename(const char *path, char *out, size_t outSize)
 {
@@ -820,6 +885,8 @@ int main(int argc, char **argv)
     long gdiplusLines = 0;
     int verdictOpen = 0;
     int fullOpen = 0;
+    ULONGLONG launchTick = 0;
+    ULONGLONG exitTick = 0;
     size_t pos = 0;
     int i = 0;
 
@@ -939,7 +1006,8 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    deadline = GetTickCount64() + timeoutMs;
+    launchTick = GetTickCount64();
+    deadline = launchTick + timeoutMs;
     while (!done) {
         DEBUG_EVENT ev;
         ULONGLONG now = GetTickCount64();
@@ -963,15 +1031,19 @@ int main(int argc, char **argv)
             break;
         }
         if (ev.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
+            ModuleInfo *mainMod = NULL;
             /* Repair-40: record the main module before closing
              * the file handle (GetFinalPathNameByHandleA needs
              * it open). */
-            RecordModule(pi.hProcess,
+            mainMod = RecordModule(pi.hProcess,
                          (ULONGLONG)(ULONG_PTR)
                              ev.u.CreateProcessInfo.lpBaseOfImage,
                          ev.u.CreateProcessInfo.hFile,
                          ev.u.CreateProcessInfo.lpImageName,
                          ev.u.CreateProcessInfo.fUnicode);
+            if (mainMod != NULL) {
+                NoteLoadedModule(mainMod->name);
+            }
             if (ev.u.CreateProcessInfo.hFile != NULL) {
                 CloseHandle(ev.u.CreateProcessInfo.hFile);
             }
@@ -1005,8 +1077,11 @@ int main(int argc, char **argv)
                                ev.u.LoadDll.fUnicode);
             if (mod == NULL || mod->name[0] == '\0') {
                 loadedUnknown++;
-            } else if (ContainsCI(mod->path, "gdiplus.dll")) {
-                gdiplusLoaded = 1;
+            } else {
+                NoteLoadedModule(mod->name);
+                if (ContainsCI(mod->path, "gdiplus.dll")) {
+                    gdiplusLoaded = 1;
+                }
             }
             if (ev.u.LoadDll.hFile != NULL) {
                 CloseHandle(ev.u.LoadDll.hFile);
@@ -1047,6 +1122,7 @@ int main(int argc, char **argv)
                         if (fullOpen && debugStrings <= kMaxFullLines) {
                             fprintf(g_fullFile, "%s\n", line);
                         }
+                        NoteTailLine(line);
                         if (ContainsCI(line, "fail") &&
                             failLines < kMaxVerdictDetailLines) {
                             Emit("LDRSNAPS-FAIL-LINE %s", line);
@@ -1075,6 +1151,7 @@ int main(int argc, char **argv)
                     if (fullOpen && debugStrings <= kMaxFullLines) {
                         fprintf(g_fullFile, "%s\n", line);
                     }
+                    NoteTailLine(line);
                     if (ContainsCI(line, "fail") &&
                         failLines < kMaxVerdictDetailLines) {
                         Emit("LDRSNAPS-FAIL-LINE %s", line);
@@ -1181,17 +1258,30 @@ int main(int argc, char **argv)
         } else if (ev.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT) {
             childExit = ev.u.ExitProcess.dwExitCode;
             childExited = 1;
+            exitTick = GetTickCount64();
             done = 1;
             cont = DBG_CONTINUE;
         } else if (ev.dwDebugEventCode == RIP_EVENT) {
             childExit = 0xC0000000u + (DWORD)ev.u.RipInfo.dwType;
             childExited = 1;
+            exitTick = GetTickCount64();
             done = 1;
             cont = DBG_CONTINUE;
         } else {
             cont = DBG_CONTINUE;
         }
         ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, cont);
+    }
+
+    /* Repair-42: the exit tail, emitted BEFORE the STATUS
+     * summary so the summary stays on the typed-back frame's
+     * final screen (the tail also reaches the segments digest
+     * and the probe log tail type-back). */
+    {
+        int ti = 0;
+        for (ti = 0; ti < g_tailCount; ti++) {
+            Emit("LDRSNAPS-TAIL %d %s", ti + 1, g_tailLines[ti]);
+        }
     }
 
     if (timedOut) {
@@ -1227,6 +1317,36 @@ int main(int argc, char **argv)
         Emit("LDRSNAPS-GDIPLUS-LOADED YES");
     } else {
         Emit("LDRSNAPS-GDIPLUS-LOADED NO");
+    }
+    /* Repair-42: process lifetime + last-loaded modules. A
+     * clean self-exit (run 164: STATUS OK, EXIT-0, FAULT
+     * NONE) is convicted by WHEN it left and WHAT loaded
+     * last, not by any fault line. ELAPSED is launch ->
+     * EXIT_PROCESS (or -> summary on timeout, where it reads
+     * ~the cap: the process outlived it). */
+    {
+        ULONGLONG elapsed = (exitTick != 0 ? exitTick
+                                           : GetTickCount64()) -
+                            launchTick;
+        int mi = 0;
+        char joined[kMaxLineChars];
+        size_t jpos = 0;
+        Emit("LDRSNAPS-ELAPSED-MS %llu",
+             (unsigned long long)elapsed);
+        joined[0] = '\0';
+        for (mi = 0; mi < g_lastModuleCount; mi++) {
+            size_t nlen = strlen(g_lastModules[mi]);
+            if (jpos + nlen + 2 >= sizeof(joined)) {
+                break;
+            }
+            if (mi > 0) {
+                joined[jpos++] = ',';
+            }
+            strcpy(joined + jpos, g_lastModules[mi]);
+            jpos += nlen;
+        }
+        Emit("LDRSNAPS-LAST-MODULES %s",
+             g_lastModuleCount > 0 ? joined : "NONE");
     }
     /* Repair-40 summary: the fault line names the unhandled
      * (second-chance) exception's module+offset. The

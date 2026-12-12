@@ -2636,25 +2636,27 @@ class TestRepair12ValidatorTime(unittest.TestCase):
     def test_incremental_gate_hooks_in_order(self):
         """Each gate is evaluated right after the stage that produces
         its frame, and the timeout handler folds the partial verdicts
-        into the gate record. Repair-23 D: the stages were reordered
-        (netaudio/sndvol now run BEFORE Office/IME-notepad, so the
-        sndvol gate is evaluated inside the 40-minute cap -- run 144
-        capped before sndvol on UEFI and before netaudio on BIOS),
-        so the order pinned here is the new one: sndvol is
-        evaluated before Office starts, Office before IME-notepad,
-        IME before the final content-gates re-evaluation. The
-        invariant -- each hook sits right after its own stage --
-        is unchanged; only the stage order moved."""
+        into the gate record. Repair-42: the stages were reordered
+        again (Office/IME-notepad now run BEFORE sndvol/netaudio,
+        so the Word and IME gates are evaluated inside the
+        40-minute cap -- run 164 capped before office on UEFI
+        and before ime-notepad on BIOS under repair-23's
+        audio-first order), so the order pinned here is the new
+        one: Office is evaluated before IME-notepad starts, IME
+        before sndvol, sndvol before the final content-gates
+        re-evaluation. The invariant -- each hook sits right
+        after its own stage -- is unchanged; only the stage
+        order moved."""
         self.assertIn("partial_gates.update(gate_office(attempt_dir))", self.src)
         self.assertIn("partial_gates.update(gate_ime(attempt_dir))", self.src)
         self.assertIn("partial_gates.update(gate_sndvol(attempt_dir))", self.src)
         self.assertIn('_merge_partial_gates(result["content_gates"], partial_gates)',
                       self.src)
-        self.assertLess(self.src.index("partial_gates.update(gate_sndvol(attempt_dir))"),
-                        self.src.index('_check_attempt_cap(attempt_deadline, "office"'))
         self.assertLess(self.src.index("partial_gates.update(gate_office(attempt_dir))"),
                         self.src.index('_check_attempt_cap(attempt_deadline, "ime-notepad"'))
         self.assertLess(self.src.index("partial_gates.update(gate_ime(attempt_dir))"),
+                        self.src.index('_check_attempt_cap(attempt_deadline, "sndvol"'))
+        self.assertLess(self.src.index("partial_gates.update(gate_sndvol(attempt_dir))"),
                         self.src.index('_check_attempt_cap(attempt_deadline, "content-gates"'))
 
     def test_merge_partial_gates_subset(self):
@@ -6251,20 +6253,35 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
     def test_probe_section23_launches_word_and_cleans_up(self):
         """input-probe.cmd §23 (new, appended after §22 -- no
         existing section renumbered) launches WINWORD.EXE plain,
-        waits ~25s for the dialog, runs the census, types the
+        waits for the dialog, runs the census, types the
         verdict file back, and terminates the Word it launched
         (wmic + tasklist verify, up to two attempts) so the office
         stage starts clean. §20's ldr-snaps run uses
         --kill-on-timeout, so its Word is dead by the time §20
         ends and cannot be censused -- that is why §23 launches
-        its own Word."""
+        its own Word. Repair-42: the fixed 25s wait is a
+        lifetime poll (WORD-ALIVE-POLLS, seen-alive guarded),
+        and after cleanup a document-launch control
+        (WORD-DOC-*) plus a bounded post-exit state dump run --
+        run 164's Word self-exits clean with no window, so
+        lifetime + document-vs-bare + leftover state are the
+        deciding evidence."""
         src = self.probe
         self.assertIn("--- 23 Word blank-dialog census", src)
         self.assertIn('echo [BEGIN dlg-watch-word] >> "%LOG%"', src)
         self.assertIn('echo [END dlg-watch-word] >> "%LOG%"', src)
         self.assertIn('if exist "%ProgramFiles%\\Office2016\\Office16\\WINWORD.EXE"',
                       src)
-        self.assertIn("ping -n 26 127.0.0.1 >nul 2>&1", src)
+        self.assertNotIn("ping -n 26 127.0.0.1 >nul 2>&1", src)
+        self.assertIn("WORD-ALIVE-POLLS", src)
+        self.assertIn("WORD-NEVER-SEEN", src)
+        self.assertIn(":word_poll", src)
+        self.assertIn("WORD-DOC-ALIVE-POLLS", src)
+        self.assertIn("word-probe.txt", src)
+        self.assertIn("WORD-DOC-GONE", src)
+        self.assertIn("word post-exit state", src)
+        self.assertIn('reg query "HKCU\\Software\\Microsoft\\Office\\16.0\\Common\\FirstRun"',
+                      src)
         self.assertIn('"%WinDir%\\System32\\dlg-watch.exe"', src)
         self.assertIn('type "%DLGWATCH%" >> "%LOG%" 2>&1', src)
         self.assertIn("process where name='WINWORD.EXE' call terminate",
@@ -7802,35 +7819,38 @@ class TestRepair23ValidatorD(unittest.TestCase):
             qemu_verify._GATE_KEYS,
             ("ime_chinese", "ime_candidate", "office_word", "sndvol_window"))
 
-    def test_audio_stages_run_before_office(self):
-        """Stage order after the repair-23 reorder: netaudio and
-        sndvol run right after the IME search frame and BEFORE
-        Office/IME-notepad, so the sndvol gate is evaluated
-        inside the 40-minute cap (run 144 capped before sndvol
-        on UEFI and before netaudio on BIOS). The cap itself is
-        NOT raised, and every stage still has its own entry
-        check with its own reserve."""
+    def test_key_gate_stages_run_before_diagnostics(self):
+        """Stage order after the repair-42 reorder: Office and
+        IME-notepad run right after the IME search frame, then
+        sndvol, and the netaudio diagnostic battery runs LAST,
+        so the Word/IME/volume gates are evaluated inside the
+        40-minute cap (run 164 capped before office on UEFI
+        and before ime-notepad on BIOS under repair-23's
+        audio-first order, while a dozen diagnostic audio
+        frames burned the budget). The cap itself is NOT
+        raised, and every stage still has its own entry check
+        with its own reserve."""
         self.assertIn("ATTEMPT_BUDGET_SECONDS = 40 * 60", self.src)
         order = ['_check_attempt_cap(attempt_deadline, "ime-search-frame"',
-                 '_check_attempt_cap(attempt_deadline, "netaudio"',
-                 '_check_attempt_cap(attempt_deadline, "sndvol"',
                  '_check_attempt_cap(attempt_deadline, "office"',
                  '_check_attempt_cap(attempt_deadline, "ime-notepad"',
+                 '_check_attempt_cap(attempt_deadline, "sndvol"',
+                 '_check_attempt_cap(attempt_deadline, "netaudio"',
                  '_check_attempt_cap(attempt_deadline, "content-gates"']
         idx = [self.src.index(a) for a in order]
         self.assertEqual(idx, sorted(idx))
-        for stage in ("netaudio", "sndvol", "office", "ime-notepad",
+        for stage in ("office", "ime-notepad", "sndvol", "netaudio",
                       "content-gates"):
             self.assertIn(
                 f'_check_attempt_cap(attempt_deadline, "{stage}"', self.src)
 
     def test_sndvol_stage_closes_console(self):
-        """The sndvol stage now runs mid-attempt (before Office),
-        so it closes its own console at the end -- the Office
-        stage still opens a fresh foreground cmd, as before."""
+        """The sndvol stage closes its own console at the end --
+        the netaudio stage after it opens a fresh foreground
+        cmd, as the Office stage did before repair-42."""
         audio = self.src[self.src.index(
             '_check_attempt_cap(attempt_deadline, "sndvol"'):
-            self.src.index('_check_attempt_cap(attempt_deadline, "office"')]
+            self.src.index('_check_attempt_cap(attempt_deadline, "netaudio"')]
         mmdevapi = audio.index("audio-mmdevapi-dll.png")
         self.assertIn('type_text(qmp, "exit")', audio[mmdevapi:])
 
@@ -8491,7 +8511,12 @@ class TestRepair35DetachedWordLaunchAndProbeReserve(unittest.TestCase):
     def test_section23_cleanup_still_after_launch(self):
         src = self.probe_src
         launch = src.index('start "" "%ProgramFiles%')
-        self.assertLess(launch, src.index("ping -n 26 127.0.0.1"))
+        # Repair-42: the fixed ping -n 26 wait is a lifetime
+        # poll now; the poll (and its WORD-ALIVE verdict)
+        # still sits between launch and cleanup.
+        self.assertLess(launch, src.index("echo WORD-ALIVE-POLLS %WPOLL%"))
+        self.assertLess(src.index("echo WORD-ALIVE-POLLS %WPOLL%"),
+                        src.index("taskkill /F /IM WINWORD.EXE"))
         self.assertLess(launch, src.index("taskkill /F /IM WINWORD.EXE"))
         self.assertLess(src.index("taskkill /F /IM WINWORD.EXE"),
                         src.index("echo [END dlg-watch-word]"))
@@ -8901,6 +8926,105 @@ class TestRepair41OfficeLayout(unittest.TestCase):
             " Shared\\Office16", src)
         self.assertIn("repair-41 PATH assertion failed", src)
         self.assertIn("content-gates-repair-41", src)
+
+
+class TestRepair42WordSelfExitEvidence(unittest.TestCase):
+    """Repair-42: repair-41's layout fix eliminated the
+    failfast (run 164: LDRSNAPS-FAULT NONE, EXIT-0, LOADED
+    47 -> 50), but Word/Excel now self-exit clean after init
+    with no window. The deciding evidence is the exit tail
+    -- lifetime, last-loaded modules, final debug strings --
+    which run 164 never captured (BIOS pager truncated at
+    96/173 pages; the ldr-snaps full-text tail never reached
+    a frame). This round: ldr-snaps emits ELAPSED-MS /
+    LAST-MODULES / TAIL; §20 types back the full file's last
+    80 lines and sends the new lines to the segments digest;
+    the pager pages the log tail right after the digest;
+    §23 polls Word's lifetime and adds a document-launch
+    control; the verifier runs Office/IME before the
+    netaudio diagnostics so the headline gates schedule."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.c_src = (REPO / "tools" / "ldr-snaps" /
+                     "ldr-snaps.c").read_text()
+        cls.probe_src = (REPO / "config" /
+                         "input-probe.cmd").read_text()
+        cls.show_src = (REPO / "config" /
+                        "input-probe-show.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_ldr_snaps_emits_exit_tail(self):
+        src = self.c_src
+        self.assertIn("LDRSNAPS-ELAPSED-MS", src)
+        self.assertIn("LDRSNAPS-LAST-MODULES", src)
+        self.assertIn("LDRSNAPS-TAIL", src)
+        self.assertIn("NoteTailLine", src)
+        self.assertIn("NoteLoadedModule", src)
+        self.assertIn("GetTickCount64", src)
+        # TAIL lines emit BEFORE the STATUS summary so the
+        # summary stays on the typed-back frame's last screen.
+        self.assertLess(src.index('Emit("LDRSNAPS-TAIL'),
+                        src.index('Emit("LDRSNAPS-STATUS OK")'))
+
+    def test_parse_word_snaps_exit_tail(self):
+        text = (
+            "LDRSNAPS-STATUS OK\n"
+            "LDRSNAPS-EXIT 0x00000000\n"
+            "LDRSNAPS-ELAPSED-MS 4321\n"
+            "LDRSNAPS-LAST-MODULES WINWORD.EXE,MSO.DLL,MSI.DLL\n"
+            "LDRSNAPS-TAIL 1 04d4:05b8 @ 00185875 - LdrpLoadDll\n"
+            "LDRSNAPS-TAIL 2 Office debug tail line\n"
+            "LDRSNAPS-FAULT NONE\n")
+        v = qemu_verify.parse_word_snaps_text(text)
+        self.assertEqual(v["elapsed_ms"], 4321)
+        self.assertIn("MSI.DLL", v["last_modules"])
+        self.assertEqual(len(v["tail_lines"]), 2)
+        # Kept uppercased like the FAIL/GDIPLUS lines (OCR case
+        # is unreliable; the names are what matter).
+        self.assertIn("OFFICE DEBUG TAIL LINE", v["tail_lines"][1])
+        self.assertTrue(v["fault_none"])
+        # Mangled numbers stay None, never guessed.
+        v2 = qemu_verify.parse_word_snaps_text(
+            "LDRSNAPS-ELAPSED-MS 43O1\n")
+        self.assertIsNone(v2["elapsed_ms"])
+
+    def test_section20_tail_typeback_and_digest(self):
+        src = self.probe_src
+        self.assertIn("ldr-snaps-winword-full TAIL", src)
+        self.assertIn('for /f "skip=%FSKIP% delims="', src)
+        self.assertIn('find /I "LDRSNAPS-ELAPSED-MS"', src)
+        self.assertIn('find /I "LDRSNAPS-LAST-MODULES"', src)
+        self.assertIn('find /I "LDRSNAPS-TAIL"', src)
+        # Load-order pass is ENTER-only now (run 164's
+        # ENTER+RETURN pairs were most of the 173 pages).
+        self.assertIn('find /I "LdrpLoadDllInternal - ENTER"', src)
+        self.assertNotIn('find /I "LdrpLoadDll" ', src)
+
+    def test_pager_pages_log_tail_after_segments(self):
+        src = self.show_src
+        self.assertIn("PROBE-PAGE TAIL", src)
+        self.assertIn(":tail_break", src)
+        seg = src.index("PROBE-PAGE SEGMENTS")
+        tail = src.index("PROBE-PAGE TAIL")
+        full = src.index("PROBE-PAGE 1/%PAGES%")
+        self.assertLess(seg, tail)
+        self.assertLess(tail, full)
+
+    def test_section23_lifetime_poll_and_doc_control(self):
+        src = self.probe_src
+        s23 = src[src.index("echo [BEGIN dlg-watch-word]"):]
+        self.assertIn("WORD-ALIVE-POLLS", s23)
+        self.assertIn("WSEEN", s23)
+        self.assertIn("WORD-DOC-ALIVE-POLLS", s23)
+        self.assertIn("word-probe.txt", s23)
+        self.assertIn("WORD-DOC-GONE", s23)
+        self.assertIn("word post-exit state", s23)
+        # Doc-control launch passes the document argument.
+        self.assertIn('WINWORD.EXE" "%WORDDOC%"', s23)
+        # §23 verdicts reach the segments digest.
+        self.assertIn('find /I "WORD-ALIVE"', s23)
+        self.assertIn("=== SEGMENT 23 DONE", s23)
 
 
 if __name__ == "__main__":
