@@ -87,6 +87,38 @@
  * (§20) instruments with lifetime + exit code + module first-seen.
  * This file's audio phase is unchanged by repair-17 C.
  *
+ * Repair-43 C deepens the LanguageBar E_FAIL (run 165: TIP OK,
+ * MsCtfMonitor/ClassicLangBar OK, LanguageBar E_FAIL via
+ * msutb.dll; ctfmon dies ~5s later -- LanguageBar construction
+ * is the nearest known failure point). CoCreateInstance alone
+ * cannot say WHERE inside msutb the E_FAIL is born, so this
+ * round splits the activation into its real steps, all in
+ * this probe process (no product file touched):
+ *   - COM-PROBE-REG lines: the LanguageBar and ClassicLangBar
+ *     CLSID subtrees read back value by value (InProcServer32
+ *     default + ThreadingModel + every other value, subkey
+ *     list) -- a registration difference the offline check
+ *     missed would show as a line diff between the twins.
+ *   - COM-PROBE-MODS-BEFORE/AFTER lines: GetModuleHandleA
+ *     census (msutb/msctf/dwmapi/winsta/MsCtfMonitor) around
+ *     each twin's activation -- which delay-loads the
+ *     construction actually pulled in before failing.
+ *   - COM-PROBE-DIRECT lines: LoadLibraryA(msutb.dll) ->
+ *     DllGetClassObject(CLSID, IID_IClassFactory) ->
+ *     IClassFactory::CreateInstance(IUnknown), raw HRESULT
+ *     per step for both twins. DllGetClassObject OK +
+ *     CreateInstance E_FAIL convicts construction itself;
+ *     DllGetClassObject E_FAIL moves the fault earlier.
+ *   - COM-PROBE-TF-LANGBARMGR line: msctf.dll's
+ *     TF_CreateLangBarMgr called directly (msutb delay-loads
+ *     it; the LanguageBar construction reaches the langbar
+ *     manager through msctf). Its HRESULT separates "msctf
+ *     cannot create the manager" from "msutb fails around a
+ *     working manager".
+ * Evidence only -- no fix is guessed here; a missing/askew
+ * registration would be fixed narrowly in the hive round
+ * with a read-back assertion, not from this probe.
+ *
  * Run: no arguments. Prints two lines per CLSID to stdout AND
 
  * Repair-14 D adds a second phase AFTER the five CLSID probes (but
@@ -132,9 +164,12 @@
 #include <initguid.h>
 #include <tlhelp32.h>
 #include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "advapi32.lib") /* repair-43 C: Reg* read-back */
 
 /* IUnknown IID, hand-written literal (so no uuid.lib is needed):
  * {00000000-0000-0000-C000-000000000046}. */
@@ -681,6 +716,240 @@ static void ReportDwmExtras(FILE *f, HMODULE hDwm)
     UnregisterClassA("ComProbeBlur", GetModuleHandleA(NULL));
 }
 
+
+/* ---- Repair-43 C: LanguageBar E_FAIL mechanism forensics ----
+ * IID_IClassFactory {00000001-0000-0000-C000-000000000046},
+ * hand-written like every other GUID in this file. The
+ * IClassFactory vtable (QueryInterface/AddRef/Release/
+ * CreateInstance/LockServer) is the documented objidl.h
+ * order; only CreateInstance is called. */
+static const GUID kIID_IClassFactory = {
+    0x00000001, 0x0000, 0x0000,
+    { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 }
+};
+
+typedef struct IClassFactoryVtbl IClassFactoryVtbl;
+typedef struct IClassFactory {
+    const IClassFactoryVtbl *lpVtbl;
+} IClassFactory;
+struct IClassFactoryVtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IClassFactory *This, REFIID riid, void **ppvObject);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IClassFactory *This);
+    ULONG (STDMETHODCALLTYPE *Release)(IClassFactory *This);
+    HRESULT (STDMETHODCALLTYPE *CreateInstance)(IClassFactory *This, IUnknown *pUnkOuter, REFIID riid, void **ppvObject);
+    HRESULT (STDMETHODCALLTYPE *LockServer)(IClassFactory *This, BOOL fLock);
+};
+
+/* One forensic line, identical on stdout and in the file. */
+static void EmitLang(FILE *f, const char *fmt, ...)
+{
+    char buf[640];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    printf("%s\n", buf);
+    if (f != NULL) {
+        fprintf(f, "%s\n", buf);
+    }
+}
+
+/* CLSID subtree read-back: subkey names + every value of the
+ * CLSID key and of InProcServer32. String values print
+ * verbatim (truncated); non-string values print type+size.
+ * A missing key is a line, never silence. */
+static void ReportClsidReg(FILE *f, const char *tag, const char *clsidText)
+{
+    char keyPath[160];
+    HKEY hClsid = NULL;
+    LONG rc;
+    DWORD idx = 0;
+    snprintf(keyPath, sizeof(keyPath), "CLSID\\%s", clsidText);
+    rc = RegOpenKeyExA(HKEY_CLASSES_ROOT, keyPath, 0, KEY_READ, &hClsid);
+    if (rc != ERROR_SUCCESS) {
+        EmitLang(f, "COM-PROBE-REG %s CLSID-KEY MISSING rc=%ld", tag, (long)rc);
+        return;
+    }
+    for (idx = 0; idx < 16; idx++) {
+        char subName[128];
+        DWORD subLen = sizeof(subName);
+        rc = RegEnumKeyExA(hClsid, idx, subName, &subLen,
+                           NULL, NULL, NULL, NULL);
+        if (rc != ERROR_SUCCESS) {
+            break;
+        }
+        EmitLang(f, "COM-PROBE-REG %s SUBKEY %s", tag, subName);
+    }
+    {
+        const char *subs[2];
+        int si = 0;
+        subs[0] = "";
+        subs[1] = "InProcServer32";
+        for (si = 0; si < 2; si++) {
+            HKEY hSub = NULL;
+            const char *subLabel = subs[si][0] == '\0' ? "(CLSID)" : subs[si];
+            if (subs[si][0] == '\0') {
+                hSub = hClsid;
+            } else {
+                rc = RegOpenKeyExA(hClsid, subs[si], 0, KEY_READ, &hSub);
+                if (rc != ERROR_SUCCESS) {
+                    EmitLang(f, "COM-PROBE-REG %s %s MISSING rc=%ld",
+                             tag, subLabel, (long)rc);
+                    continue;
+                }
+            }
+            for (idx = 0; idx < 16; idx++) {
+                char valName[128];
+                DWORD valLen = sizeof(valName);
+                DWORD valType = 0;
+                BYTE valData[256];
+                DWORD valSize = sizeof(valData);
+                rc = RegEnumValueA(hSub, idx, valName, &valLen,
+                                   NULL, &valType, valData, &valSize);
+                if (rc != ERROR_SUCCESS) {
+                    break;
+                }
+                if (valType == REG_SZ || valType == REG_EXPAND_SZ) {
+                    valData[valSize < sizeof(valData) ? valSize
+                                                      : sizeof(valData) - 1] = '\0';
+                    EmitLang(f, "COM-PROBE-REG %s %s %s=%s",
+                             tag, subLabel,
+                             valName[0] == '\0' ? "(Default)" : valName,
+                             (const char *)valData);
+                } else {
+                    EmitLang(f, "COM-PROBE-REG %s %s %s type=%lu size=%lu",
+                             tag, subLabel,
+                             valName[0] == '\0' ? "(Default)" : valName,
+                             (unsigned long)valType,
+                             (unsigned long)valSize);
+                }
+            }
+            if (subs[si][0] != '\0') {
+                RegCloseKey(hSub);
+            }
+        }
+    }
+    RegCloseKey(hClsid);
+}
+
+/* Module census in THIS process: which of the CTF delay-load
+ * set is resident at this instant. */
+static void ReportMods(FILE *f, const char *when, const char *tag)
+{
+    EmitLang(f, "COM-PROBE-MODS-%s %s msutb=%d msctf=%d dwmapi=%d winsta=%d MsCtfMonitor=%d",
+             when, tag,
+             GetModuleHandleA("msutb.dll") != NULL ? 1 : 0,
+             GetModuleHandleA("msctf.dll") != NULL ? 1 : 0,
+             GetModuleHandleA("dwmapi.dll") != NULL ? 1 : 0,
+             GetModuleHandleA("winsta.dll") != NULL ? 1 : 0,
+             GetModuleHandleA("MsCtfMonitor.dll") != NULL ? 1 : 0);
+}
+
+/* Direct activation split: LoadLibrary -> DllGetClassObject
+ * -> CreateInstance, raw HRESULT per step. The DLL is freed
+ * only after both twins are done by the caller keeping the
+ * handle; here each call loads (refcounted) and frees. */
+static void ReportDirect(FILE *f, const ProbeEntry *e)
+{
+    typedef HRESULT (WINAPI *PFN_DllGetClassObject)(REFCLSID rclsid,
+                                                    REFIID riid,
+                                                    LPVOID *ppv);
+    HMODULE hMsutb = LoadLibraryA("msutb.dll");
+    PFN_DllGetClassObject pfn = NULL;
+    IClassFactory *factory = NULL;
+    IUnknown *unk = NULL;
+    HRESULT hrLoad = S_OK;
+    HRESULT hrGet = E_FAIL;
+    HRESULT hrCreate = E_FAIL;
+    if (hMsutb == NULL) {
+        hrLoad = HRESULT_FROM_WIN32(GetLastError());
+        EmitLang(f, "COM-PROBE-DIRECT %s load ERR hr=0x%08X %s",
+                 e->tag, (unsigned int)hrLoad, HrName(hrLoad));
+        return;
+    }
+    pfn = (PFN_DllGetClassObject)GetProcAddress(hMsutb,
+                                                "DllGetClassObject");
+    if (pfn == NULL) {
+        hrGet = HRESULT_FROM_WIN32(GetLastError());
+        EmitLang(f, "COM-PROBE-DIRECT %s load OK getclass ERR hr=0x%08X %s (proc missing)",
+                 e->tag, (unsigned int)hrGet, HrName(hrGet));
+        FreeLibrary(hMsutb);
+        return;
+    }
+    hrGet = pfn(&e->clsid, &kIID_IClassFactory, (void **)&factory);
+    if (SUCCEEDED(hrGet) && factory != NULL) {
+        hrCreate = factory->lpVtbl->CreateInstance(
+            factory, NULL, &kIID_IUnknown, (void **)&unk);
+        if (unk != NULL) {
+            unk->lpVtbl->Release(unk);
+        }
+        factory->lpVtbl->Release(factory);
+        EmitLang(f, "COM-PROBE-DIRECT %s load OK getclass OK hr=0x%08X create %s hr=0x%08X %s",
+                 e->tag, (unsigned int)hrGet,
+                 SUCCEEDED(hrCreate) ? "OK" : "ERR",
+                 (unsigned int)hrCreate, HrName(hrCreate));
+    } else {
+        EmitLang(f, "COM-PROBE-DIRECT %s load OK getclass ERR hr=0x%08X %s",
+                 e->tag, (unsigned int)hrGet, HrName(hrGet));
+    }
+    FreeLibrary(hMsutb);
+}
+
+/* msctf's TF_CreateLangBarMgr, called directly: the manager
+ * the LanguageBar construction reaches through msctf. */
+static void ReportTfLangBarMgr(FILE *f)
+{
+    typedef HRESULT (WINAPI *PFN_TF_CreateLangBarMgr)(void **ppMgr);
+    HMODULE hMsctf = LoadLibraryA("msctf.dll");
+    PFN_TF_CreateLangBarMgr pfn = NULL;
+    void *mgr = NULL;
+    HRESULT hr;
+    if (hMsctf == NULL) {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        EmitLang(f, "COM-PROBE-TF-LANGBARMGR ERR msctf-load hr=0x%08X %s",
+                 (unsigned int)hr, HrName(hr));
+        return;
+    }
+    pfn = (PFN_TF_CreateLangBarMgr)GetProcAddress(
+        hMsctf, "TF_CreateLangBarMgr");
+    if (pfn == NULL) {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        EmitLang(f, "COM-PROBE-TF-LANGBARMGR ERR proc-missing hr=0x%08X %s",
+                 (unsigned int)hr, HrName(hr));
+        FreeLibrary(hMsctf);
+        return;
+    }
+    hr = pfn(&mgr);
+    EmitLang(f, "COM-PROBE-TF-LANGBARMGR %s hr=0x%08X %s mgr=%s",
+             SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+             HrName(hr), mgr != NULL ? "nonnull" : "null");
+    if (mgr != NULL) {
+        ((IUnknown *)mgr)->lpVtbl->Release((IUnknown *)mgr);
+    }
+    FreeLibrary(hMsctf);
+}
+
+static void RunLangBarForensics(FILE *f)
+{
+    printf("[BEGIN langbar-forensics]\n");
+    if (f != NULL) { fprintf(f, "[BEGIN langbar-forensics]\n"); }
+    ReportClsidReg(f, "ClassicLangBar",
+                   "{3318360C-1AFC-4D09-A86B-9F9CB6DCEB9C}");
+    ReportClsidReg(f, "LanguageBar",
+                   "{540D8A8B-1C3F-4E32-8132-530F6A502090}");
+    ReportClsidReg(f, "MsCtfMonitor",
+                   "{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}");
+    ReportTfLangBarMgr(f);
+    ReportMods(f, "BEFORE-DIRECT", "ClassicLangBar");
+    ReportDirect(f, &kEntries[2]);
+    ReportMods(f, "AFTER-DIRECT", "ClassicLangBar");
+    ReportMods(f, "BEFORE-DIRECT", "LanguageBar");
+    ReportDirect(f, &kEntries[3]);
+    ReportMods(f, "AFTER-DIRECT", "LanguageBar");
+    printf("[END langbar-forensics]\n");
+    if (f != NULL) { fprintf(f, "[END langbar-forensics]\n"); }
+}
+
 int main(void)
 {
     char winDir[MAX_PATH];
@@ -778,6 +1047,15 @@ int main(void)
              * the TIP can never delay the audio verdict. */
             if (e->ctx == CLSCTX_LOCAL_SERVER) {
                 RunAudioClientProbe(f);
+                /* Repair-43 C: LanguageBar forensics after the
+                 * four in-proc probes (both twins' CoCreate
+                 * results already on record), before the TIP. */
+                RunLangBarForensics(f);
+            }
+            if (e->ctx == CLSCTX_INPROC_SERVER &&
+                (strcmp(e->tag, "ClassicLangBar") == 0 ||
+                 strcmp(e->tag, "LanguageBar") == 0)) {
+                ReportMods(f, "BEFORE", e->tag);
             }
             hr = CoCreateInstance(&e->clsid, NULL, e->ctx,
                                           &kIID_IUnknown, (void **)&unk);
@@ -789,6 +1067,11 @@ int main(void)
             }
             ReportLine(stdout, "COM-PROBE", e, hr);
             if (f != NULL) { ReportLine(f, "COM-PROBE", e, hr); }
+            if (e->ctx == CLSCTX_INPROC_SERVER &&
+                (strcmp(e->tag, "ClassicLangBar") == 0 ||
+                 strcmp(e->tag, "LanguageBar") == 0)) {
+                ReportMods(f, "AFTER", e->tag);
+            }
             /* Repair-14 B, IDispatch arm: same CLSID, same context,
              * but the interface the script engines actually request.
              * Released through the IUnknown pointer: IDispatch shares

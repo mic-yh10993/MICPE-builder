@@ -4418,9 +4418,13 @@ class TestRepair14AudioDownstream(unittest.TestCase):
         self.assertNotIn("#include <mmdeviceapi.h>", self.c)
         self.assertNotIn("#include <audioclient.h>", self.c)
         includes = re.findall(r'#include <([^>]+)>', self.c)
+        # Repair-43 C adds stdarg.h/string.h (EmitLang varargs +
+        # strcmp tag checks) -- CRT headers only, still no SDK
+        # header beyond the original list.
         self.assertEqual(includes, ["windows.h", "objbase.h",
                                     "initguid.h", "tlhelp32.h",
-                                    "stdio.h"])
+                                    "stdio.h", "stdarg.h",
+                                    "string.h"])
 
     def test_no_switch_case_on_hresult_from_win32(self):
         """C2051 regression guard (repair-13): HRESULT_FROM_WIN32()
@@ -5295,9 +5299,36 @@ class TestRepair17CAudioSndvolWatch(unittest.TestCase):
         # Hand-written struct, no dwmapi.h (include list unchanged).
         self.assertNotIn("#include <dwmapi.h>", self.c)
         includes = re.findall(r'#include <([^>]+)>', self.c)
+        # Repair-43 C adds stdarg.h/string.h (EmitLang varargs +
+        # strcmp tag checks) -- CRT headers only, still no SDK
+        # header beyond the original list.
         self.assertEqual(includes, ["windows.h", "objbase.h",
                                     "initguid.h", "tlhelp32.h",
-                                    "stdio.h"])
+                                    "stdio.h", "stdarg.h",
+                                    "string.h"])
+
+    def test_com_probe_langbar_forensics_present(self):
+        """Repair-43 C: the LanguageBar E_FAIL is split into its
+        real steps -- CLSID registry read-back for both twins
+        (COM-PROBE-REG), module census around the activations
+        (COM-PROBE-MODS-BEFORE/AFTER), the direct
+        LoadLibrary/DllGetClassObject/CreateInstance split
+        (COM-PROBE-DIRECT), and msctf's TF_CreateLangBarMgr
+        called directly (COM-PROBE-TF-LANGBARMGR). Runs after
+        the four in-proc probes, before the TIP. Hand-written
+        IClassFactory vtable, no msctf.h."""
+        c = self.c
+        for token in ("COM-PROBE-REG", "COM-PROBE-MODS-%s",
+                      "COM-PROBE-DIRECT", "COM-PROBE-TF-LANGBARMGR",
+                      "DllGetClassObject", "TF_CreateLangBarMgr",
+                      "RegOpenKeyExA", "RegEnumValueA",
+                      "RegEnumKeyExA", "GetModuleHandleA",
+                      "kIID_IClassFactory", "RunLangBarForensics(f);",
+                      "{540D8A8B-1C3F-4E32-8132-530F6A502090}",
+                      "{3318360C-1AFC-4D09-A86B-9F9CB6DCEB9C}"):
+            self.assertIn(token, c)
+        self.assertNotIn("#include <msctf.h>", c)
+        self.assertIn('#pragma comment(lib, "advapi32.lib")', c)
 
     def test_com_probe_blur_window_is_hidden(self):
         """The blur window is a WS_POPUP with no WS_VISIBLE and
@@ -7498,6 +7529,76 @@ class TestRepair23BIMEFaultModuleDebugger(unittest.TestCase):
         self.assertIn("600ms", self.dbg)
         self.assertIn("WER does not run for the debugged", self.dbg)
 
+    def test_dbg_repair43_module_table_and_fault_capture(self):
+        """Repair-43 C: the module table (base + SizeOfImage +
+        GetFinalPathNameByHandleA name, double-indirection
+        fallback), AV access/fault-addr, contained flag,
+        lastmod, native x64 stack scan (GetThreadContext, no
+        WOW64), and the exit-tail lines FAULT/LAST-MODULES/
+        ELAPSED-MS/TAIL. The verifier's " module=X offset="
+        adjacency must survive in every EXCEPTION format."""
+        c = self.dbg
+        for token in ("GetFinalPathNameByHandleA",
+                      "FILE_NAME_NORMALIZED", "VOLUME_NAME_DOS",
+                      "IMAGE_DOS_SIGNATURE", "IMAGE_NT_SIGNATURE",
+                      "ReadSizeOfImage", "RecordTableModule",
+                      "ResolveTable", "NumberParameters",
+                      "ExceptionInformation", "AvAccessName",
+                      "CTFDBG-FAULT", "CTFDBG-LAST-MODULES",
+                      "CTFDBG-ELAPSED-MS", "CTFDBG-TAIL",
+                      "CTFDBG-STACK", "CTFDBG-STACK-REG",
+                      "GetThreadContext", "CONTEXT_CONTROL",
+                      "OpenThread", "THREAD_GET_CONTEXT",
+                      "lastmod=%s", "contained=1", "second-chance=1",
+                      "second-chance=0", "CTFDBG-FAULT NONE"):
+            self.assertIn(token, c)
+        self.assertNotIn("Wow64GetThreadContext", c)
+        self.assertNotIn("WOW64_CONTEXT", c)
+        self.assertNotIn("IsWow64Process", c)
+        for line in c.splitlines():
+            if "CTFDBG-EXCEPTION pid=" in line:
+                self.assertRegex(line, r" module=\S+ offset=")
+
+    def test_dbg_repair43_verifier_parses_exit_tail(self):
+        """probe_ime_verdicts parses the repair-43 exit tail:
+        FAULT record, STACK candidates, LAST-MODULES csv,
+        ELAPSED-MS, plus the §18 LanguageBar forensic lines
+        (DIRECT split + TF_CreateLangBarMgr)."""
+        serial = (
+            "[BEGIN com-probe]\n"
+            "COM-PROBE LanguageBar ERR hr=0x80004005 (-2147467259) E_FAIL [Language bar via msutb.dll]\n"
+            "COM-PROBE-TF-LANGBARMGR OK hr=0x00000000 S_OK mgr=nonnull\n"
+            "COM-PROBE-DIRECT LanguageBar load OK getclass OK hr=0x00000000 create ERR hr=0x80004005 E_FAIL\n"
+            "[END com-probe]\n"
+            "[BEGIN ctfmon-dbg]\n"
+            "CTFDBG-EXCEPTION pid=1084 tid=2100 code=0xC0000005 ACCESS_VIOLATION addr=0x00007FF800101234 chance=2ND module=msctf.dll offset=0x1234 +3105ms contained=1 access=write fault-addr=0x0000000000000010 lastmod=msctf.dll\n"
+            "CTFDBG-STACK-REG pid=1084 rip=0x00007FF800101234 rsp=0x000000000014F000 rbp=0x000000000014F080\n"
+            "CTFDBG-STACK 0 pid=1084 addr=0x00007FF800102000 module=msctf.dll offset=0x2000\n"
+            "CTFDBG-TAIL 1 msutb: langbar init failed\n"
+            "CTFDBG-FAULT pid=1084 code=0xC0000005 ACCESS_VIOLATION addr=0x00007FF800101234 module=msctf.dll offset=0x1234 contained=1 second-chance=1\n"
+            "CTFDBG-LAST-MODULES 1084:ctfmon.exe,1084:msutb.dll,1084:msctf.dll\n"
+            "CTFDBG-ELAPSED-MS 5109\n"
+            "CTFDBG-STATUS OK\n"
+            "CTFDBG-EXIT 0xC0000005 ACCESS_VIOLATION LIFETIME 5109ms\n"
+            "CTFDBG-EXCEPTIONS 1\n"
+            "CTFDBG-LOADED-COUNT 24\n"
+            "[END ctfmon-dbg]\n"
+        )
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(serial)
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertIn("module=msctf.dll", v["ime_ctfmon_dbg_fault"])
+        self.assertIn("second-chance=1", v["ime_ctfmon_dbg_fault"])
+        self.assertEqual(len(v["ime_ctfmon_dbg_stack"]), 1)
+        self.assertIn("module=msctf.dll", v["ime_ctfmon_dbg_stack"][0])
+        self.assertIn("1084:msctf.dll", v["ime_ctfmon_dbg_last_modules"])
+        self.assertEqual(v["ime_ctfmon_dbg_elapsed_ms"], 5109)
+        self.assertIn("create ERR", v["ime_langbar_direct"])
+        self.assertIn("OK hr=0x00000000", v["ime_langbar_tf_mgr"])
+        self.assertEqual(v["ime_ctfmon_dbg_exception_modules"],
+                         ["msctf.dll"])
+
     def test_build_yml_compiles_ctfmon_dbg(self):
         """CI compiles tools/ctfmon-dbg/ctfmon-dbg.c with cl.exe
         (x64, hard fail -- a compile failure stops the build,
@@ -7933,6 +8034,14 @@ class TestRepair27SegmentedTypeBack(unittest.TestCase):
                         "CTFWATCH-WER-QUEUE-FAULT-MODULE",
                         "CTFDBG-EXIT", "CTFDBG-EXCEPTIONS",
                         "CTFDBG-NO-EXCEPTION",
+                        "CTFDBG-FAULT", "CTFDBG-EXCEPTION",
+                        "CTFDBG-STACK", "CTFDBG-LAST-MODULES",
+                        "CTFDBG-ELAPSED-MS", "CTFDBG-TAIL",
+                        "COM-PROBE LanguageBar",
+                        "COM-PROBE ClassicLangBar",
+                        "COM-PROBE-REG", "COM-PROBE-MODS",
+                        "COM-PROBE-DIRECT",
+                        "COM-PROBE-TF-LANGBARMGR",
                         "SNDVOLWATCH-EXIT", "SNDVOLWATCH-MUTEX-",
                         "SNDVOLWATCH-TRAY", "SNDVOLWATCH-DWM",
                         "LDRSNAPS-STATUS", "LDRSNAPS-EXIT",
@@ -7940,6 +8049,7 @@ class TestRepair27SegmentedTypeBack(unittest.TestCase):
             self.assertIn(f'find /I "{literal}"', self.probe)
         for missing in ("SEGMENT-19 ctfmon-watch.txt: MISSING",
                         "SEGMENT-19 ctfmon-dbg.txt: MISSING",
+                        "SEGMENT-18 com-probe.txt: MISSING",
                         "SEGMENT-21 sndvol-watch.txt: MISSING",
                         "SEGMENT-22 ldr-snaps-sndvol.txt: MISSING"):
             self.assertIn(missing, self.probe)

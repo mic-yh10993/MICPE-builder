@@ -1057,6 +1057,19 @@ if not exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe: ABSENT -- nat
 if exist "%COMPROBE%" type "%COMPROBE%" >> "%LOG%" 2>&1
 if not exist "%COMPROBE%" echo com-probe.txt: MISSING -- native COM probe produced no verdict file >> "%LOG%"
 echo [END com-probe] >> "%LOG%"
+rem Repair-43 C: SEGMENT 18 digest -- the LanguageBar forensics
+rem lines (registry read-back, module census, direct activation
+rem split, TF_CreateLangBarMgr) plus both twins' verdicts, so the
+rem paged segments frame carries the E_FAIL mechanism evidence
+rem even when the full LOG tail is truncated.
+echo === SEGMENT 18 DONE %TIME% === >> "%SEGMENTS%"
+if exist "%COMPROBE%" find /I "COM-PROBE LanguageBar" "%COMPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%COMPROBE%" find /I "COM-PROBE ClassicLangBar" "%COMPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%COMPROBE%" find /I "COM-PROBE-REG" "%COMPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%COMPROBE%" find /I "COM-PROBE-MODS" "%COMPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%COMPROBE%" find /I "COM-PROBE-DIRECT" "%COMPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%COMPROBE%" find /I "COM-PROBE-TF-LANGBARMGR" "%COMPROBE%" >> "%SEGMENTS%" 2>&1
+if not exist "%COMPROBE%" echo SEGMENT-18 com-probe.txt: MISSING >> "%SEGMENTS%"
 echo --- 19 ctfmon watch replay, first-8-seconds forensics (content-gates-repair-14 C) --- >> "%LOG%"
 echo [BEGIN ctfmon-watch] >> "%LOG%"
 rem Repair-14 C: the §10 snapshots start ~8s after prep.cmd starts
@@ -1205,6 +1218,16 @@ if not exist "%CTFWATCH%" echo SEGMENT-19 ctfmon-watch.txt: MISSING >> "%SEGMENT
 if exist "%CTFDBG%" find /I "CTFDBG-EXIT" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-EXCEPTIONS" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-NO-EXCEPTION" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+rem Repair-43 C: the abnormal-termination evidence (fault verdict,
+rem exception detail, stack candidates, last-loaded modules,
+rem elapsed lifetime, debug-string tail) rides the segments digest
+rem -- run 165's paged OCR never carried the exception line whole.
+if exist "%CTFDBG%" find /I "CTFDBG-FAULT" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-EXCEPTION" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-STACK" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-LAST-MODULES" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-ELAPSED-MS" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-TAIL" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
 if not exist "%CTFDBG%" echo SEGMENT-19 ctfmon-dbg.txt: MISSING >> "%SEGMENTS%"
 echo --- 20 loader-snaps Word capture, missing-DLL name (content-gates-repair-17 A) --- >> "%LOG%"
 echo [BEGIN ldr-snaps-word] >> "%LOG%"

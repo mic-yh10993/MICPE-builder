@@ -123,6 +123,43 @@
  * (repair-13 C2051 lesson: HRESULT_FROM_WIN32 is not a constant
  * expression -- not used here at all).
  *
+ * Repair-43 C (run 165: ctfmon EXIT 255, LIFETIME ~5109ms BIOS,
+ * WER NOFAULT, LanguageBar E_FAIL the nearest known failure
+ * point): the repair-23 skeleton already had the debugger loop,
+ * first/second-chance recording and a ToolHelp32 snapshot at
+ * fault time, but three gaps kept the abnormal-termination line
+ * from ever landing complete in the paged OCR: (1) LOAD_DLL
+ * names were read AT lpImageName -- ldr-snaps repair-40 proved
+ * lpImageName points to a POINTER to the name, so names mostly
+ * failed; (2) no AV access-type/fault-address, no contained flag,
+ * no FAULT summary, no last-loaded-module record, so even a
+ * caught exception lacked its context; (3) no stack scan, so a
+ * second-chance fault named one frame only. This round ports
+ * the ldr-snaps repair-40/42 shapes to this 64-bit target: a
+ * per-pid module table (CREATE_PROCESS/LOAD_DLL base +
+ * PE SizeOfImage + name via GetFinalPathNameByHandleA, falling
+ * back to the double-indirection lpImageName read), exception
+ * lines carrying contained= plus AV access=/fault-addr= plus
+ * lastmod= (last module loaded in that pid before the
+ * exception), a native 64-bit stack scan at the first
+ * second-chance exception (GetThreadContext Rip/Rsp/Rbp chain
+ * + linear scan, contained candidates only -- ctfmon is a
+ * native x64 process, the WOW64 scan shape is Word's, not
+ * used here), debug-string tail capture, and the exit-tail
+ * summary CTFDBG-FAULT / CTFDBG-LAST-MODULES /
+ * CTFDBG-ELAPSED-MS / CTFDBG-TAIL emitted before STATUS so
+ * the segments digest and the final typed-back screen carry
+ * them. The ToolHelp32 snapshot at fault time stays as the
+ * cross-check (CTFDBG-MODULES) and as the module-name fallback
+ * when the table cannot contain the address. New identifiers
+ * (GetFinalPathNameByHandleA, FILE_NAME_NORMALIZED,
+ * VOLUME_NAME_DOS, IMAGE_DOS_SIGNATURE, IMAGE_NT_SIGNATURE,
+ * OpenThread, THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION,
+ * PROCESS_QUERY_INFORMATION, GetThreadContext,
+ * CONTEXT_CONTROL) are the same SDK declarations ldr-snaps.c
+ * already builds against in CI; the local stub-header syntax
+ * check covers this file's own syntax only.
+ *
  * NOTE (repair-13 C2051 lesson, repeated): this file has NEVER
  * been compiled. gcc -fsyntax-only on Linux cannot even parse
  * windows.h, so it is reference-only noise; MSVC in CI is the
@@ -158,9 +195,15 @@
 
 #define kCapMs 15000
 #define kMaxLoadLines 64
-#define kMaxExceptionDetail 8
+#define kMaxExceptionDetail 20
 #define kMaxBpPids 8
 #define kMaxModulesCsv 1024
+#define kMaxTableModules 256
+#define kMaxLastModules 8
+#define kMaxTailLines 8
+#define kMaxTailChars 120
+#define kMaxStackLines 16
+#define kMaxFrameWalk 32
 
 static FILE *g_outFile = NULL;
 
@@ -221,6 +264,462 @@ static const char *ExceptionName(DWORD code)
         return "EXIT-255";
     }
     return "UNKNOWN";
+}
+
+
+/* ---- Repair-43 C: per-pid module table (ldr-snaps repair-40
+ * shape, native x64). The table resolves exception/stack
+ * addresses even when the fault-time ToolHelp32 snapshot fails,
+ * and its contained flag keeps a nearest-base guess from ever
+ * reading as proof. ---- */
+typedef struct TableModule {
+    DWORD pid;
+    ULONGLONG base;
+    DWORD size;
+    int active;
+    char name[64];
+    char path[260];
+} TableModule;
+
+static TableModule g_table[kMaxTableModules];
+static int g_tableCount = 0;
+static long g_tableOverflow = 0;
+static char g_lastMods[kMaxLastModules][96];
+static int g_lastModCount = 0;
+static char g_tail[kMaxTailLines][kMaxTailChars + 1];
+static int g_tailCount = 0;
+static long g_debugStrings = 0;
+static int g_stackScanned = 0;
+/* Last exception (any chance) and last second-chance one: the
+ * CTFDBG-FAULT summary prefers the second-chance record and
+ * falls back to the last exception only when the process
+ * exited with an NTSTATUS-shaped code. */
+static int g_lastExc = 0;
+static DWORD g_lastExcCode = 0;
+static ULONGLONG g_lastExcAddr = 0;
+static ULONGLONG g_lastExcOff = 0;
+static int g_lastExcContained = 0;
+static DWORD g_lastExcPid = 0;
+static char g_lastExcModule[64] = "";
+static int g_fault = 0;
+static DWORD g_faultCode = 0;
+static ULONGLONG g_faultAddr = 0;
+static ULONGLONG g_faultOff = 0;
+static int g_faultContained = 0;
+static DWORD g_faultPid = 0;
+static char g_faultModule[64] = "";
+
+static void NoteLastModule(DWORD pid, const char *name)
+{
+    int i = 0;
+    if (name == NULL || name[0] == '\0') {
+        return;
+    }
+    if (g_lastModCount == kMaxLastModules) {
+        for (i = 1; i < kMaxLastModules; i++) {
+            strcpy(g_lastMods[i - 1], g_lastMods[i]);
+        }
+        g_lastModCount = kMaxLastModules - 1;
+    }
+    snprintf(g_lastMods[g_lastModCount], sizeof(g_lastMods[0]),
+             "%lu:%s", (unsigned long)pid, name);
+    g_lastModCount++;
+}
+
+static const char *LastModuleForPid(DWORD pid)
+{
+    char prefix[24];
+    int i = 0;
+    snprintf(prefix, sizeof(prefix), "%lu:", (unsigned long)pid);
+    for (i = g_lastModCount - 1; i >= 0; i--) {
+        if (strncmp(g_lastMods[i], prefix, strlen(prefix)) == 0) {
+            return g_lastMods[i] + strlen(prefix);
+        }
+    }
+    return "(none)";
+}
+
+static void NoteTailLine(const char *line)
+{
+    int i = 0;
+    size_t j = 0;
+    char *dst = NULL;
+    if (line == NULL) {
+        return;
+    }
+    if (g_tailCount == kMaxTailLines) {
+        for (i = 1; i < kMaxTailLines; i++) {
+            strcpy(g_tail[i - 1], g_tail[i]);
+        }
+        g_tailCount = kMaxTailLines - 1;
+    }
+    dst = g_tail[g_tailCount];
+    for (j = 0; j < kMaxTailChars && line[j] != '\0'; j++) {
+        char c = line[j];
+        dst[j] = (c == '\r' || c == '\n') ? ' ' : c;
+    }
+    dst[j] = '\0';
+    g_tailCount++;
+}
+
+static void CopyBasename(const char *path, char *out, size_t outSize)
+{
+    const char *base = path;
+    const char *p = NULL;
+    size_t i = 0;
+    if (outSize == 0) {
+        return;
+    }
+    for (p = path; *p != '\0'; p++) {
+        if (*p == '\\' || *p == '/') {
+            base = p + 1;
+        }
+    }
+    for (i = 0; i + 1 < outSize && base[i] != '\0'; i++) {
+        out[i] = base[i];
+    }
+    out[i] = '\0';
+}
+
+/* SizeOfImage from the debuggee's PE headers, 0 on any doubt
+ * (ldr-snaps shape; OptionalHeader.SizeOfImage sits at
+ * NT+24+56 in both PE32 and PE32+). */
+static DWORD ReadSizeOfImage(HANDLE hProcess, ULONGLONG base)
+{
+    IMAGE_DOS_HEADER dos;
+    SIZE_T rd = 0;
+    DWORD sig = 0;
+    DWORD sizeOfImage = 0;
+    ULONGLONG ntAddr = 0;
+    memset(&dos, 0, sizeof(dos));
+    if (!ReadProcessMemory(hProcess, (LPVOID)(ULONG_PTR)base,
+                           &dos, sizeof(dos), &rd) ||
+        rd != sizeof(dos)) {
+        return 0;
+    }
+    if (dos.e_magic != IMAGE_DOS_SIGNATURE) {
+        return 0;
+    }
+    if (dos.e_lfanew <= 0 || dos.e_lfanew > 4096) {
+        return 0;
+    }
+    ntAddr = base + (ULONGLONG)(DWORD)dos.e_lfanew;
+    if (!ReadProcessMemory(hProcess, (LPVOID)(ULONG_PTR)ntAddr,
+                           &sig, sizeof(sig), &rd) ||
+        rd != sizeof(sig)) {
+        return 0;
+    }
+    if (sig != IMAGE_NT_SIGNATURE) {
+        return 0;
+    }
+    if (!ReadProcessMemory(hProcess,
+                           (LPVOID)(ULONG_PTR)(ntAddr + 24 + 56),
+                           &sizeOfImage, sizeof(sizeOfImage), &rd) ||
+        rd != sizeof(sizeOfImage)) {
+        return 0;
+    }
+    if (sizeOfImage == 0 || sizeOfImage >= 0x80000000u) {
+        return 0;
+    }
+    return sizeOfImage;
+}
+
+/* Module name for a CREATE_PROCESS / LOAD_DLL event: hFile via
+ * GetFinalPathNameByHandleA first, then the documented
+ * double-indirection read of lpImageName (it points to a
+ * POINTER to the name string). The pre-repair-43 code read the
+ * string AT lpImageName, which is why LOAD names mostly
+ * failed. Returns 1 when a non-empty name was read. */
+static int ReadTableName(HANDLE hProcess, HANDLE hFile,
+                         LPVOID lpImageName, WORD fUnicode,
+                         char *out, size_t outSize)
+{
+    if (outSize == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    if (hFile != NULL && hFile != INVALID_HANDLE_VALUE) {
+        DWORD n = GetFinalPathNameByHandleA(
+            hFile, out, (DWORD)outSize,
+            FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+        if (n > 0 && n < (DWORD)outSize) {
+            if (strncmp(out, "\\\\?\\UNC\\", 8) == 0) {
+                memmove(out + 1, out + 7, strlen(out + 7) + 1);
+                out[0] = '\\';
+            } else if (strncmp(out, "\\\\?\\", 4) == 0) {
+                memmove(out, out + 4, strlen(out + 4) + 1);
+            }
+            if (out[0] != '\0') {
+                return 1;
+            }
+        }
+        out[0] = '\0';
+    }
+    if (lpImageName != NULL) {
+        LPVOID namePtr = NULL;
+        SIZE_T rd = 0;
+        if (ReadProcessMemory(hProcess, lpImageName, &namePtr,
+                              sizeof(namePtr), &rd) &&
+            rd == sizeof(namePtr) && namePtr != NULL) {
+            if (fUnicode) {
+                WCHAR wname[260];
+                int n = 0;
+                memset(wname, 0, sizeof(wname));
+                rd = 0;
+                if (ReadProcessMemory(hProcess, namePtr, wname,
+                                      sizeof(wname) - 2, &rd)) {
+                    wname[(sizeof(wname) / sizeof(WCHAR)) - 1] = L'\0';
+                    n = WideCharToMultiByte(CP_ACP, 0, wname, -1,
+                                            out, (int)outSize - 1,
+                                            NULL, NULL);
+                    if (n > 0) {
+                        out[outSize - 1] = '\0';
+                        return 1;
+                    }
+                }
+            } else {
+                rd = 0;
+                if (ReadProcessMemory(hProcess, namePtr, out,
+                                      outSize - 1, &rd)) {
+                    out[outSize - 1] = '\0';
+                    if (out[0] != '\0') {
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+    out[0] = '\0';
+    return 0;
+}
+
+static TableModule *RecordTableModule(DWORD pid, HANDLE hProcess,
+                                      ULONGLONG base, HANDLE hFile,
+                                      LPVOID lpImageName,
+                                      WORD fUnicode)
+{
+    TableModule *m = NULL;
+    char path[260];
+    int i = 0;
+    for (i = 0; i < g_tableCount; i++) {
+        if (g_table[i].pid == pid && g_table[i].base == base) {
+            m = &g_table[i];
+            break;
+        }
+    }
+    if (m == NULL) {
+        if (g_tableCount >= kMaxTableModules) {
+            g_tableOverflow++;
+            return NULL;
+        }
+        m = &g_table[g_tableCount++];
+    }
+    m->pid = pid;
+    m->base = base;
+    m->active = 1;
+    m->size = ReadSizeOfImage(hProcess, base);
+    if (ReadTableName(hProcess, hFile, lpImageName, fUnicode,
+                      path, sizeof(path))) {
+        strncpy(m->path, path, sizeof(m->path) - 1);
+        m->path[sizeof(m->path) - 1] = '\0';
+        CopyBasename(path, m->name, sizeof(m->name));
+    } else {
+        m->path[0] = '\0';
+        m->name[0] = '\0';
+    }
+    return m;
+}
+
+static void MarkTableUnloaded(DWORD pid, ULONGLONG base)
+{
+    int i = 0;
+    for (i = 0; i < g_tableCount; i++) {
+        if (g_table[i].pid == pid && g_table[i].base == base) {
+            g_table[i].active = 0;
+        }
+    }
+}
+
+/* Contained (base <= addr < base+size) wins; otherwise the
+ * nearest base at or below addr in the same pid, flagged
+ * contained=0. NULL when no base is <= addr. */
+static const TableModule *ResolveTable(DWORD pid, ULONGLONG addr,
+                                       ULONGLONG *offsetOut,
+                                       int *containedOut)
+{
+    const TableModule *best = NULL;
+    ULONGLONG bestOffset = 0;
+    int i = 0;
+    *offsetOut = 0;
+    *containedOut = 0;
+    for (i = 0; i < g_tableCount; i++) {
+        const TableModule *m = &g_table[i];
+        if (!m->active || m->pid != pid || m->base == 0) {
+            continue;
+        }
+        if (addr >= m->base && m->size > 0 &&
+            addr < m->base + (ULONGLONG)m->size) {
+            *offsetOut = addr - m->base;
+            *containedOut = 1;
+            return m;
+        }
+        if (addr >= m->base &&
+            (best == NULL || m->base > best->base)) {
+            best = m;
+            bestOffset = addr - m->base;
+        }
+    }
+    if (best != NULL) {
+        *offsetOut = bestOffset;
+    }
+    return best;
+}
+
+static void TableDisplayName(const TableModule *m, char *out,
+                             size_t outSize)
+{
+    if (outSize == 0) {
+        return;
+    }
+    if (m == NULL) {
+        snprintf(out, outSize, "UNRESOLVED");
+    } else if (m->name[0] != '\0') {
+        snprintf(out, outSize, "%s", m->name);
+    } else {
+        snprintf(out, outSize, "base-0x%llX",
+                 (unsigned long long)m->base);
+    }
+    out[outSize - 1] = '\0';
+}
+
+static const char *AvAccessName(DWORD accessType)
+{
+    if (accessType == 0) {
+        return "read";
+    }
+    if (accessType == 1) {
+        return "write";
+    }
+    if (accessType == 8) {
+        return "exec";
+    }
+    return "unknown";
+}
+
+static void EmitStackCandidate(DWORD pid, ULONGLONG addr,
+                               int *emitted, ULONGLONG skipAddr)
+{
+    ULONGLONG off = 0;
+    int contained = 0;
+    const TableModule *m = NULL;
+    char disp[96];
+    if (*emitted >= kMaxStackLines) {
+        return;
+    }
+    if (addr == 0 || addr == skipAddr) {
+        return;
+    }
+    m = ResolveTable(pid, addr, &off, &contained);
+    if (m == NULL || !contained) {
+        return;
+    }
+    TableDisplayName(m, disp, sizeof(disp));
+    Emit("CTFDBG-STACK %d pid=%lu addr=0x%016llX module=%s offset=0x%llX",
+         *emitted, (unsigned long)pid, (unsigned long long)addr,
+         disp, (unsigned long long)off);
+    (*emitted)++;
+}
+
+/* Bounded native x64 stack scan at the first second-chance
+ * exception, while the faulting thread is stopped at the
+ * debug event: Rbp chain first, then a linear scan from Rsp.
+ * ctfmon is a native 64-bit process -- no WOW64 context here.
+ * Every failure is a NOTE, never a voided capture. */
+static void ScanStack64(DWORD pid, DWORD threadId)
+{
+    HANDLE hProcess = NULL;
+    HANDLE hThread = NULL;
+    CONTEXT ctx;
+    ULONGLONG rip = 0;
+    ULONGLONG sp = 0;
+    ULONGLONG frame = 0;
+    int emitted = 0;
+    int i = 0;
+    hProcess = OpenProcess(PROCESS_VM_READ |
+                           PROCESS_QUERY_INFORMATION, FALSE, pid);
+    if (hProcess == NULL) {
+        Emit("CTFDBG-NOTE stack scan: OpenProcess failed %lu",
+             (unsigned long)GetLastError());
+        return;
+    }
+    hThread = OpenThread(THREAD_GET_CONTEXT |
+                         THREAD_QUERY_INFORMATION, FALSE, threadId);
+    if (hThread == NULL) {
+        Emit("CTFDBG-NOTE stack scan: OpenThread failed %lu",
+             (unsigned long)GetLastError());
+        CloseHandle(hProcess);
+        return;
+    }
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.ContextFlags = CONTEXT_CONTROL;
+    if (!GetThreadContext(hThread, &ctx)) {
+        Emit("CTFDBG-NOTE stack scan: GetThreadContext failed %lu",
+             (unsigned long)GetLastError());
+        CloseHandle(hThread);
+        CloseHandle(hProcess);
+        return;
+    }
+    rip = (ULONGLONG)ctx.Rip;
+    sp = (ULONGLONG)ctx.Rsp;
+    frame = (ULONGLONG)ctx.Rbp;
+    Emit("CTFDBG-STACK-REG pid=%lu rip=0x%016llX rsp=0x%016llX rbp=0x%016llX",
+         (unsigned long)pid, (unsigned long long)rip,
+         (unsigned long long)sp, (unsigned long long)frame);
+    for (i = 0; i < kMaxFrameWalk && frame != 0 &&
+         emitted < kMaxStackLines; i++) {
+        ULONGLONG prev = 0;
+        ULONGLONG ret = 0;
+        SIZE_T rd = 0;
+        if (!ReadProcessMemory(hProcess,
+                               (LPVOID)(ULONG_PTR)frame,
+                               &prev, sizeof(prev), &rd) ||
+            rd != sizeof(prev)) {
+            break;
+        }
+        if (!ReadProcessMemory(hProcess,
+                               (LPVOID)(ULONG_PTR)(frame + 8),
+                               &ret, sizeof(ret), &rd) ||
+            rd != sizeof(ret)) {
+            break;
+        }
+        EmitStackCandidate(pid, ret, &emitted, rip);
+        if (prev <= frame) {
+            break;
+        }
+        frame = prev;
+    }
+    for (i = 0; i < 8 && emitted < kMaxStackLines; i++) {
+        ULONGLONG buf[64];
+        SIZE_T rd = 0;
+        ULONGLONG chunkAddr = sp + (ULONGLONG)(i * 64) * sizeof(ULONGLONG);
+        int j = 0;
+        int words = 0;
+        if (!ReadProcessMemory(hProcess,
+                               (LPVOID)(ULONG_PTR)chunkAddr,
+                               buf, sizeof(buf), &rd) ||
+            rd == 0) {
+            break;
+        }
+        words = (int)(rd / sizeof(ULONGLONG));
+        for (j = 0; j < words && emitted < kMaxStackLines; j++) {
+            EmitStackCandidate(pid, buf[j], &emitted, rip);
+        }
+        if (rd < sizeof(buf)) {
+            break;
+        }
+    }
+    CloseHandle(hThread);
+    CloseHandle(hProcess);
 }
 
 /* One ToolHelp32 module snapshot of pid, serving two verdicts at
@@ -291,50 +790,6 @@ static int SnapshotModules(DWORD pid, void *faultAddr,
         csv[pos] = '\0';
     }
     return found ? 1 : 0;
-}
-
-/* The LOAD_DLL name lives in the debuggee's address space (ANSI or
- * Unicode per fUnicode). Read it out the ldr-snaps.c way; a name
- * that cannot be read counts as unknown, never as proof the DLL
- * did not load. hProc must be a handle to the process that owns
- * the event pid (the caller opens it per event; the replay's own
- * handle is not reused so children need no special case). */
-static int ReadLoadName(HANDLE hProc, LPVOID lpImageName, int fUnicode,
-                        char *name, size_t cap)
-{
-    if (lpImageName == NULL) {
-        return 0;
-    }
-    if (fUnicode) {
-        WCHAR wname[260];
-        SIZE_T rd = 0;
-        int n = 0;
-        memset(wname, 0, sizeof(wname));
-        if (!ReadProcessMemory(hProc, lpImageName, wname,
-                               sizeof(wname) - 2, &rd)) {
-            return 0;
-        }
-        wname[(sizeof(wname) / sizeof(WCHAR)) - 1] = L'\0';
-        n = WideCharToMultiByte(CP_ACP, 0, wname, -1, name,
-                                (int)cap - 1, NULL, NULL);
-        if (n <= 0) {
-            return 0;
-        }
-        name[cap - 1] = '\0';
-        return 1;
-    } else {
-        char aname[260];
-        SIZE_T rd = 0;
-        memset(aname, 0, sizeof(aname));
-        if (!ReadProcessMemory(hProc, lpImageName, aname,
-                               sizeof(aname) - 1, &rd)) {
-            return 0;
-        }
-        aname[sizeof(aname) - 1] = '\0';
-        strncpy(name, aname, cap - 1);
-        name[cap - 1] = '\0';
-        return 1;
-    }
 }
 
 int main(void)
@@ -475,6 +930,24 @@ int main(void)
                 break;
             }
             if (ev.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
+                {
+                    HANDLE hProc = OpenProcess(
+                        PROCESS_VM_READ | PROCESS_QUERY_INFORMATION,
+                        FALSE, ev.dwProcessId);
+                    if (hProc != NULL) {
+                        TableModule *mainMod = RecordTableModule(
+                            ev.dwProcessId, hProc,
+                            (ULONGLONG)(ULONG_PTR)
+                                ev.u.CreateProcessInfo.lpBaseOfImage,
+                            ev.u.CreateProcessInfo.hFile,
+                            ev.u.CreateProcessInfo.lpImageName,
+                            ev.u.CreateProcessInfo.fUnicode);
+                        if (mainMod != NULL) {
+                            NoteLastModule(ev.dwProcessId, mainMod->name);
+                        }
+                        CloseHandle(hProc);
+                    }
+                }
                 if (ev.u.CreateProcessInfo.hFile != NULL) {
                     CloseHandle(ev.u.CreateProcessInfo.hFile);
                 }
@@ -492,27 +965,41 @@ int main(void)
             } else if (ev.dwDebugEventCode == EXIT_THREAD_DEBUG_EVENT) {
                 cont = DBG_CONTINUE;
             } else if (ev.dwDebugEventCode == LOAD_DLL_DEBUG_EVENT) {
+                TableModule *mod = NULL;
                 loadedCount++;
-                if (loadLines < kMaxLoadLines) {
-                    HANDLE hProc = OpenProcess(PROCESS_VM_READ, FALSE,
-                                               ev.dwProcessId);
-                    char name[260];
-                    loadLines++;
-                    if (hProc != NULL &&
-                        ReadLoadName(hProc, ev.u.LoadDll.lpImageName,
-                                     ev.u.LoadDll.fUnicode,
-                                     name, sizeof(name))) {
-                        Emit("CTFDBG-LOAD %s pid=%lu base=0x%p",
-                             name, (unsigned long)ev.dwProcessId,
-                             ev.u.LoadDll.lpBaseOfDll);
-                    } else {
-                        loadedUnknown++;
-                        Emit("CTFDBG-LOAD (unknown) pid=%lu base=0x%p",
-                             (unsigned long)ev.dwProcessId,
-                             ev.u.LoadDll.lpBaseOfDll);
-                    }
+                {
+                    HANDLE hProc = OpenProcess(
+                        PROCESS_VM_READ | PROCESS_QUERY_INFORMATION,
+                        FALSE, ev.dwProcessId);
                     if (hProc != NULL) {
+                        mod = RecordTableModule(
+                            ev.dwProcessId, hProc,
+                            (ULONGLONG)(ULONG_PTR)
+                                ev.u.LoadDll.lpBaseOfDll,
+                            ev.u.LoadDll.hFile,
+                            ev.u.LoadDll.lpImageName,
+                            ev.u.LoadDll.fUnicode);
                         CloseHandle(hProc);
+                    }
+                }
+                if (mod == NULL || mod->name[0] == '\0') {
+                    loadedUnknown++;
+                } else {
+                    NoteLastModule(ev.dwProcessId, mod->name);
+                }
+                if (loadLines < kMaxLoadLines) {
+                    loadLines++;
+                    if (mod != NULL && mod->name[0] != '\0') {
+                        Emit("CTFDBG-LOAD %s pid=%lu base=0x%p size=0x%lX +%llums",
+                             mod->name, (unsigned long)ev.dwProcessId,
+                             ev.u.LoadDll.lpBaseOfDll,
+                             (unsigned long)mod->size,
+                             (unsigned long long)(GetTickCount64() - t0));
+                    } else {
+                        Emit("CTFDBG-LOAD (unknown) pid=%lu base=0x%p +%llums",
+                             (unsigned long)ev.dwProcessId,
+                             ev.u.LoadDll.lpBaseOfDll,
+                             (unsigned long long)(GetTickCount64() - t0));
                     }
                 }
                 if (ev.u.LoadDll.hFile != NULL) {
@@ -520,10 +1007,59 @@ int main(void)
                 }
                 cont = DBG_CONTINUE;
             } else if (ev.dwDebugEventCode == UNLOAD_DLL_DEBUG_EVENT) {
+                MarkTableUnloaded(ev.dwProcessId,
+                                  (ULONGLONG)(ULONG_PTR)
+                                      ev.u.UnloadDll.lpBaseOfDll);
                 cont = DBG_CONTINUE;
             } else if (ev.dwDebugEventCode == OUTPUT_DEBUG_STRING_EVENT) {
-                /* Not the target: ctfmon emits no loader-snaps
-                 * trace. Continued without logging. */
+                /* Repair-43 C: capture the last debug strings as
+                 * the exit tail (msutb/msctf may OutputDebugString
+                 * on the failure path); counted, never verdict
+                 * lines of their own until the summary. */
+                DWORD nchars = ev.u.DebugString.nDebugStringLength;
+                LPVOID dsAddr = ev.u.DebugString.lpDebugStringData;
+                HANDLE hProc = OpenProcess(PROCESS_VM_READ, FALSE,
+                                           ev.dwProcessId);
+                g_debugStrings++;
+                if (hProc != NULL && dsAddr != NULL && nchars > 0) {
+                    if (ev.u.DebugString.fUnicode) {
+                        WCHAR wbuf[256];
+                        DWORD want = nchars;
+                        SIZE_T rd = 0;
+                        if (want > 255) {
+                            want = 255;
+                        }
+                        if (ReadProcessMemory(hProc, dsAddr, wbuf,
+                                              want * sizeof(WCHAR), &rd)) {
+                            char line[256];
+                            int n = 0;
+                            DWORD gotChars = (DWORD)(rd / sizeof(WCHAR));
+                            wbuf[gotChars < 255 ? gotChars : 255] = L'\0';
+                            n = WideCharToMultiByte(CP_ACP, 0, wbuf, -1,
+                                                    line, sizeof(line) - 1,
+                                                    NULL, NULL);
+                            if (n > 0) {
+                                line[sizeof(line) - 1] = '\0';
+                                NoteTailLine(line);
+                            }
+                        }
+                    } else {
+                        char line[256];
+                        DWORD want = nchars;
+                        SIZE_T rd = 0;
+                        if (want > 255) {
+                            want = 255;
+                        }
+                        if (ReadProcessMemory(hProc, dsAddr, line,
+                                              want, &rd)) {
+                            line[rd < 255 ? rd : 255] = '\0';
+                            NoteTailLine(line);
+                        }
+                    }
+                }
+                if (hProc != NULL) {
+                    CloseHandle(hProc);
+                }
                 cont = DBG_CONTINUE;
             } else if (ev.dwDebugEventCode == EXCEPTION_DEBUG_EVENT) {
                 DWORD code = ev.u.Exception.ExceptionRecord.ExceptionCode;
@@ -552,7 +1088,42 @@ int main(void)
                 if (startupBp) {
                     cont = DBG_CONTINUE;
                 } else {
+                    const EXCEPTION_RECORD *er =
+                        &ev.u.Exception.ExceptionRecord;
+                    ULONGLONG addr64 = (ULONGLONG)(ULONG_PTR)addr;
+                    ULONGLONG toff = 0;
+                    int tcontained = 0;
+                    const TableModule *tm = ResolveTable(
+                        ev.dwProcessId, addr64, &toff, &tcontained);
+                    int isAv = (code == 0xC0000005 &&
+                                er->NumberParameters >= 2);
+                    DWORD avAccess = isAv ?
+                        (DWORD)er->ExceptionInformation[0] : 0;
+                    ULONGLONG avAddr = isAv ?
+                        (ULONGLONG)er->ExceptionInformation[1] : 0;
+                    char disp[96];
                     exceptions++;
+                    TableDisplayName(tm, disp, sizeof(disp));
+                    g_lastExc = 1;
+                    g_lastExcCode = code;
+                    g_lastExcAddr = addr64;
+                    g_lastExcOff = toff;
+                    g_lastExcContained = tcontained;
+                    g_lastExcPid = ev.dwProcessId;
+                    strncpy(g_lastExcModule, disp,
+                            sizeof(g_lastExcModule) - 1);
+                    g_lastExcModule[sizeof(g_lastExcModule) - 1] = '\0';
+                    if (!ev.u.Exception.dwFirstChance) {
+                        g_fault = 1;
+                        g_faultCode = code;
+                        g_faultAddr = addr64;
+                        g_faultOff = toff;
+                        g_faultContained = tcontained;
+                        g_faultPid = ev.dwProcessId;
+                        strncpy(g_faultModule, disp,
+                                sizeof(g_faultModule) - 1);
+                        g_faultModule[sizeof(g_faultModule) - 1] = '\0';
+                    }
                     if (exceptions <= kMaxExceptionDetail) {
                         char modName[64];
                         char csv[kMaxModulesCsv];
@@ -560,33 +1131,69 @@ int main(void)
                         int res = SnapshotModules(
                             ev.dwProcessId, addr, modName,
                             sizeof(modName), &offset, csv, sizeof(csv));
-                        if (res == 1) {
-                            Emit("CTFDBG-EXCEPTION pid=%lu tid=%lu code=0x%08lX %s addr=0x%p chance=%s module=%s offset=0x%llx +%llums",
+                        /* Table-contained wins for the module
+                         * field; the snapshot stays the fallback
+                         * and the MODULES cross-check. The
+                         * " module=X offset=" adjacency is the
+                         * verifier parser's contract -- extra
+                         * fields go after the +ms field. */
+                        if (tm != NULL && tcontained) {
+                            if (isAv) {
+                                Emit("CTFDBG-EXCEPTION pid=%lu tid=%lu code=0x%08lX %s addr=0x%p chance=%s module=%s offset=0x%llx +%llums contained=1 access=%s fault-addr=0x%016llX lastmod=%s",
+                                     (unsigned long)ev.dwProcessId,
+                                     (unsigned long)ev.dwThreadId,
+                                     (unsigned long)code, ExceptionName(code),
+                                     addr,
+                                     ev.u.Exception.dwFirstChance ? "1ST" : "2ND",
+                                     disp, (unsigned long long)toff,
+                                     (unsigned long long)(GetTickCount64() - t0),
+                                     AvAccessName(avAccess),
+                                     (unsigned long long)avAddr,
+                                     LastModuleForPid(ev.dwProcessId));
+                            } else {
+                                Emit("CTFDBG-EXCEPTION pid=%lu tid=%lu code=0x%08lX %s addr=0x%p chance=%s module=%s offset=0x%llx +%llums contained=1 lastmod=%s",
+                                     (unsigned long)ev.dwProcessId,
+                                     (unsigned long)ev.dwThreadId,
+                                     (unsigned long)code, ExceptionName(code),
+                                     addr,
+                                     ev.u.Exception.dwFirstChance ? "1ST" : "2ND",
+                                     disp, (unsigned long long)toff,
+                                     (unsigned long long)(GetTickCount64() - t0),
+                                     LastModuleForPid(ev.dwProcessId));
+                            }
+                        } else if (res == 1) {
+                            Emit("CTFDBG-EXCEPTION pid=%lu tid=%lu code=0x%08lX %s addr=0x%p chance=%s module=%s offset=0x%llx +%llums contained=0 table=%s lastmod=%s",
                                  (unsigned long)ev.dwProcessId,
                                  (unsigned long)ev.dwThreadId,
                                  (unsigned long)code, ExceptionName(code),
                                  addr,
                                  ev.u.Exception.dwFirstChance ? "1ST" : "2ND",
                                  modName, offset,
-                                 (unsigned long long)(GetTickCount64() - t0));
+                                 (unsigned long long)(GetTickCount64() - t0),
+                                 disp,
+                                 LastModuleForPid(ev.dwProcessId));
                         } else if (res == 0) {
                             outside++;
-                            Emit("CTFDBG-EXCEPTION pid=%lu tid=%lu code=0x%08lX %s addr=0x%p chance=%s module=(none) offset=0x0 +%llums",
+                            Emit("CTFDBG-EXCEPTION pid=%lu tid=%lu code=0x%08lX %s addr=0x%p chance=%s module=(none) offset=0x0 +%llums contained=0 table=%s lastmod=%s",
                                  (unsigned long)ev.dwProcessId,
                                  (unsigned long)ev.dwThreadId,
                                  (unsigned long)code, ExceptionName(code),
                                  addr,
                                  ev.u.Exception.dwFirstChance ? "1ST" : "2ND",
-                                 (unsigned long long)(GetTickCount64() - t0));
+                                 (unsigned long long)(GetTickCount64() - t0),
+                                 disp,
+                                 LastModuleForPid(ev.dwProcessId));
                         } else {
                             unresolved++;
-                            Emit("CTFDBG-EXCEPTION pid=%lu tid=%lu code=0x%08lX %s addr=0x%p chance=%s module=SNAPSHOT-FAIL offset=0x0 +%llums",
+                            Emit("CTFDBG-EXCEPTION pid=%lu tid=%lu code=0x%08lX %s addr=0x%p chance=%s module=SNAPSHOT-FAIL offset=0x0 +%llums contained=0 table=%s lastmod=%s",
                                  (unsigned long)ev.dwProcessId,
                                  (unsigned long)ev.dwThreadId,
                                  (unsigned long)code, ExceptionName(code),
                                  addr,
                                  ev.u.Exception.dwFirstChance ? "1ST" : "2ND",
-                                 (unsigned long long)(GetTickCount64() - t0));
+                                 (unsigned long long)(GetTickCount64() - t0),
+                                 disp,
+                                 LastModuleForPid(ev.dwProcessId));
                         }
                         if (res >= 0) {
                             if (csv[0] != '\0') {
@@ -600,6 +1207,11 @@ int main(void)
                             Emit("CTFDBG-MODULES pid=%lu SNAPSHOT-FAIL",
                                  (unsigned long)ev.dwProcessId);
                         }
+                    }
+                    if (!ev.u.Exception.dwFirstChance &&
+                        !g_stackScanned) {
+                        g_stackScanned = 1;
+                        ScanStack64(ev.dwProcessId, ev.dwThreadId);
                     }
                     cont = DBG_EXCEPTION_NOT_HANDLED;
                 }
@@ -629,6 +1241,65 @@ int main(void)
                 cont = DBG_CONTINUE;
             }
             ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, cont);
+        }
+    }
+
+    /* Repair-43 C exit tail, BEFORE the STATUS summary so the
+     * summary stays on the final typed-back screen: last debug
+     * strings, the FAULT verdict (second-chance preferred;
+     * second-chance=0 marks the fallback to the last
+     * first-chance exception when the process exited with an
+     * NTSTATUS-shaped code; NONE when no exception at all),
+     * last-loaded modules, and elapsed lifetime. */
+    {
+        int ti = 0;
+        int mi = 0;
+        ULONGLONG elapsed = (exitTick != 0 ? exitTick
+                                           : GetTickCount64()) - t0;
+        for (ti = 0; ti < g_tailCount; ti++) {
+            Emit("CTFDBG-TAIL %d %s", ti + 1, g_tail[ti]);
+        }
+        if (g_fault) {
+            Emit("CTFDBG-FAULT pid=%lu code=0x%08lX %s addr=0x%016llX module=%s offset=0x%llX contained=%d second-chance=1",
+                 (unsigned long)g_faultPid,
+                 (unsigned long)g_faultCode, ExceptionName(g_faultCode),
+                 (unsigned long long)g_faultAddr, g_faultModule,
+                 (unsigned long long)g_faultOff, g_faultContained);
+        } else if (g_lastExc && childExited &&
+                   (childExit & 0xF0000000u) == 0xC0000000u) {
+            Emit("CTFDBG-FAULT pid=%lu code=0x%08lX %s addr=0x%016llX module=%s offset=0x%llX contained=%d second-chance=0",
+                 (unsigned long)g_lastExcPid,
+                 (unsigned long)g_lastExcCode, ExceptionName(g_lastExcCode),
+                 (unsigned long long)g_lastExcAddr, g_lastExcModule,
+                 (unsigned long long)g_lastExcOff, g_lastExcContained);
+        } else {
+            Emit("CTFDBG-FAULT NONE");
+        }
+        if (g_lastModCount > 0) {
+            char joined[512];
+            size_t pos = 0;
+            joined[0] = '\0';
+            for (mi = 0; mi < g_lastModCount; mi++) {
+                size_t len = strlen(g_lastMods[mi]);
+                if (pos > 0 && pos + 1 < sizeof(joined)) {
+                    joined[pos++] = ',';
+                    joined[pos] = '\0';
+                }
+                if (pos + len < sizeof(joined)) {
+                    memcpy(joined + pos, g_lastMods[mi], len);
+                    pos += len;
+                    joined[pos] = '\0';
+                }
+            }
+            Emit("CTFDBG-LAST-MODULES %s", joined);
+        } else {
+            Emit("CTFDBG-LAST-MODULES (none)");
+        }
+        Emit("CTFDBG-ELAPSED-MS %llu", (unsigned long long)elapsed);
+        Emit("CTFDBG-DEBUGSTRINGS %ld", g_debugStrings);
+        if (g_tableOverflow > 0) {
+            Emit("CTFDBG-NOTE module table overflow %ld -- resolution degraded for late modules",
+                 g_tableOverflow);
         }
     }
 
