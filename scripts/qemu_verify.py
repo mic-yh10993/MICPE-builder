@@ -767,6 +767,23 @@ def probe_ime_verdicts(attempt_dir):
         "ime_ctfmon_dbg_exception_modules": [],
         "ime_ctfmon_dbg_no_exception": False,
         "ime_ctfmon_dbg_loaded_count": None,
+        # Repair-43 C: the dbg exit tail. ime_ctfmon_dbg_fault is
+        # the CTFDBG-FAULT line minus its prefix ("NONE" or the
+        # pid/code/module/offset/second-chance record);
+        # ime_ctfmon_dbg_stack holds the CTFDBG-STACK candidate
+        # lines; ime_ctfmon_dbg_last_modules is the
+        # CTFDBG-LAST-MODULES csv; ime_ctfmon_dbg_elapsed_ms is
+        # CTFDBG-ELAPSED-MS. ime_langbar_direct /
+        # ime_langbar_tf_mgr carry the §18 LanguageBar forensic
+        # verdicts (COM-PROBE-DIRECT LanguageBar line and
+        # COM-PROBE-TF-LANGBARMGR line, minus prefixes). All
+        # diagnostic, never a pass/fail gate.
+        "ime_ctfmon_dbg_fault": None,
+        "ime_ctfmon_dbg_stack": [],
+        "ime_ctfmon_dbg_last_modules": None,
+        "ime_ctfmon_dbg_elapsed_ms": None,
+        "ime_langbar_direct": None,
+        "ime_langbar_tf_mgr": None,
         "ime_probe_verdicts_present": False,
         "ime_probe_verdicts_source": "missing",
         "ime_probe_verdicts_reason": None,
@@ -1028,6 +1045,18 @@ def probe_ime_verdicts(attempt_dir):
                                 verdicts["ime_ctfmon_dbg_exception_modules"].append(mod)
                 elif s.startswith("CTFDBG-NO-EXCEPTION"):
                     verdicts["ime_ctfmon_dbg_no_exception"] = True
+                elif s.startswith("CTFDBG-FAULT "):
+                    verdicts["ime_ctfmon_dbg_fault"] = s[len("CTFDBG-FAULT "):]
+                elif s.startswith("CTFDBG-STACK "):
+                    verdicts["ime_ctfmon_dbg_stack"].append(
+                        s[len("CTFDBG-STACK "):])
+                elif s.startswith("CTFDBG-LAST-MODULES "):
+                    verdicts["ime_ctfmon_dbg_last_modules"] = s[
+                        len("CTFDBG-LAST-MODULES "):]
+                elif s.startswith("CTFDBG-ELAPSED-MS "):
+                    m = re.search(r"CTFDBG-ELAPSED-MS (\d+)", s)
+                    if m:
+                        verdicts["ime_ctfmon_dbg_elapsed_ms"] = int(m.group(1))
                 elif s.startswith("CTFDBG-LOADED-COUNT "):
                     m = re.search(r"CTFDBG-LOADED-COUNT (\d+)", s)
                     if m:
@@ -1048,6 +1077,20 @@ def probe_ime_verdicts(attempt_dir):
                     m = re.search(r"LIFETIME (\d+)ms", s)
                     if m:
                         verdicts["ime_ctfmon_dbg_lifetime_ms"] = int(m.group(1))
+        # §18 repair-43 C LanguageBar forensics: the DIRECT
+        # activation split for LanguageBar and the
+        # TF_CreateLangBarMgr verdict, from the com-probe block.
+        block18 = _verdict_block(lines, "[BEGIN com-probe]",
+                                 "[END com-probe]")
+        if block18 is not None:
+            for ln in block18:
+                s18 = ln.strip()
+                if s18.startswith("COM-PROBE-DIRECT LanguageBar "):
+                    verdicts["ime_langbar_direct"] = s18[
+                        len("COM-PROBE-DIRECT LanguageBar "):]
+                elif s18.startswith("COM-PROBE-TF-LANGBARMGR "):
+                    verdicts["ime_langbar_tf_mgr"] = s18[
+                        len("COM-PROBE-TF-LANGBARMGR "):]
         log(f"ctfmon dbg verdicts: present={verdicts['ime_ctfmon_dbg_present']} "
             f"status={verdicts['ime_ctfmon_dbg_status']} "
             f"exit={verdicts['ime_ctfmon_dbg_exit_code']} "
