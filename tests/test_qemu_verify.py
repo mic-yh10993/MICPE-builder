@@ -9027,5 +9027,72 @@ class TestRepair42WordSelfExitEvidence(unittest.TestCase):
         self.assertIn("=== SEGMENT 23 DONE", s23)
 
 
+class TestRepair43OartStub(unittest.TestCase):
+    """Repair-43 B: run 165 left Word's clean self-exit
+    narrowed to (A) oartgrfserver.dll missing -- Word's last
+    load attempt, OART.DLL lazy-loading a DLL that exists
+    nowhere in the slim Office package -- vs (B) TSF/CTF
+    session init failure. Offline disassembly of OART.DLL
+    16.0.5449.1000 (oart-offline/REPORT.md): the lazy loader
+    at 0x10005d28 resolves exactly two exports, both by
+    ordinal (1 = init from 0x10004e43, 2 = shutdown from
+    0x10070222), no arguments, returns ignored; OART
+    tolerates the load failing (fallback 0x100283f0 is a
+    plain ret 0). The stub returns success from both
+    ordinals, marks itself with OARTGRFSERVER-STUB debug
+    strings for ldr-snaps, and is staged into Office16 --
+    the first hit of OART's search path. A/B tool only:
+    Word surviving convicts A; Word still exiting only
+    exonerates the load failure itself."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.c_src = (REPO / "tools" / "oartgrfserver-stub" /
+                     "oartgrfserver.c").read_text()
+        cls.yml_src = (REPO / ".github" / "workflows" /
+                       "build.yml").read_text()
+        cls.ps1_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_stub_exports_match_offline_ordinals(self):
+        # OART resolves ordinals 1 and 2 only, never by name;
+        # the /export pragmas must pin exactly those ordinals.
+        self.assertIn("/export:OartGrfServerInit,@1", self.c_src)
+        self.assertIn("/export:OartGrfServerShutdown,@2",
+                      self.c_src)
+        self.assertIn("OartGrfServerInit(void)", self.c_src)
+        self.assertIn("OartGrfServerShutdown(void)", self.c_src)
+
+    def test_stub_marks_itself_for_ldr_snaps(self):
+        # The marker must reach ldr-snaps debug strings so the
+        # A/B verdict can prove the stub really loaded.
+        self.assertIn("OARTGRFSERVER-STUB", self.c_src)
+        self.assertIn("OutputDebugStringA", self.c_src)
+        self.assertIn("DLL_PROCESS_ATTACH", self.c_src)
+
+    def test_ci_compiles_stub_x86(self):
+        src = self.yml_src
+        self.assertIn("Compile oartgrfserver-stub (repair-43 B)",
+                      src)
+        step = src[src.index("Compile oartgrfserver-stub"):]
+        step = step[:step.index("Compile ctfmon watch")]
+        self.assertIn("vcvarsall", step)
+        self.assertIn('`" x86 && cl.exe', step)
+        self.assertIn("/LD", step)
+        self.assertIn("/MACHINE:X86", step)
+
+    def test_ps1_stages_stub_and_asserts_final_image(self):
+        src = self.ps1_src
+        self.assertIn(
+            "tools\\oartgrfserver-stub\\oartgrfserver.dll", src)
+        self.assertIn("Join-Path $office16 'oartgrfserver.dll'",
+                      src)
+        # Final-image assertion: the stub must land in
+        # Office16 or the A/B test silently does not run.
+        self.assertIn(
+            "Test-InFinal '\\Program Files\\Office2016\\"
+            "Office16\\oartgrfserver.dll'", src)
+        self.assertIn("repair-43 assertion failed", src)
+
+
 if __name__ == "__main__":
     unittest.main()

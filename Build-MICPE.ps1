@@ -694,6 +694,37 @@ $shimPeOff = [BitConverter]::ToInt32($shimBytes, 0x3c)
 $shimMachine = [BitConverter]::ToUInt16($shimBytes, $shimPeOff + 4)
 if ($shimMachine -ne 0x014c) { throw "gdiplus shim staging failed: Office16\gdiplus.dll Machine is 0x$($shimMachine.ToString('x4')), expected 0x014c (I386) -- was it compiled with vcvarsall.bat x86, not x64?" }
 Log 'gdiplus shim staged: Office16\gdiplus.dll (forwarder, 630 exports) + gdiplus_sxs.dll (real GdiPlus.dll 1.1.22621.1778, SHA256 verified)'
+# --- content-gates-repair-43 B: oartgrfserver.dll A/B stub.
+# Run 165: Word's last load attempt before its clean self-exit is
+# OART.DLL (16.0.5449.1000) lazily loading oartgrfserver.dll,
+# which exists nowhere in the slim Office package (search
+# Office16;SYSTEM32, both 0xc0000034 -> 0xc0000135). Candidates:
+# (A) this missing DLL, (B) TSF/CTF session init failure. Offline
+# disassembly (content-gates-repair-43/oart-offline/REPORT.md):
+# OART's lazy loader (0x10005d28) resolves exactly two exports,
+# both by ordinal (1 = init, called from OART init 0x10004e43;
+# 2 = shutdown, called from 0x10070222), no arguments, return
+# values ignored; OART itself tolerates the load failing (thunk
+# fallback 0x100283f0 is a plain ret 0). The stub returns success
+# from both ordinals and marks itself with OARTGRFSERVER-STUB
+# debug strings so ldr-snaps proves it loaded. Staged into
+# Office16, the first hit of the loader search path OART uses
+# (X:\Program Files\Office2016\Office16\oartgrfserver.dll).
+# A/B discrimination tool only, NOT the formal fix: if Word
+# survives with the stub, A is convicted and the real fix
+# replaces this in a later round; if Word still self-exits,
+# only "load failure itself" is exonerated (the stub is a no-op
+# success and cannot stand in for the real ordinal 1's side
+# effects). ---
+$oartStub = Join-Path $root 'tools\oartgrfserver-stub\oartgrfserver.dll'
+if (-not (Test-Path $oartStub)) { throw 'oartgrfserver stub missing: compile tools/oartgrfserver-stub/oartgrfserver.c first (CI does this in build.yml "Compile oartgrfserver-stub"; locally: vcvarsall.bat x86 && cl.exe /nologo /O2 /W4 /LD tools\oartgrfserver-stub\oartgrfserver.c /link /OUT:tools\oartgrfserver-stub\oartgrfserver.dll /MACHINE:X86)' }
+Copy-Item -LiteralPath $oartStub -Destination (Join-Path $office16 'oartgrfserver.dll')
+$oartBytes = [IO.File]::ReadAllBytes((Join-Path $office16 'oartgrfserver.dll'))
+if ($oartBytes[0] -ne 0x4d -or $oartBytes[1] -ne 0x5a) { throw 'oartgrfserver stub staging failed: Office16\oartgrfserver.dll is not an MZ executable' }
+$oartPeOff = [BitConverter]::ToInt32($oartBytes, 0x3c)
+$oartMachine = [BitConverter]::ToUInt16($oartBytes, $oartPeOff + 4)
+if ($oartMachine -ne 0x014c) { throw "oartgrfserver stub staging failed: Office16\oartgrfserver.dll Machine is 0x$($oartMachine.ToString('x4')), expected 0x014c (I386) -- was it compiled with vcvarsall.bat x86, not x64?" }
+Log 'oartgrfserver stub staged: Office16\oartgrfserver.dll (repair-43 A/B discrimination, ordinals 1+2 no-op success)'
 # content-gates-repair-12 E1: the repair-4 winword.exe.config experiment is
 # REMOVED (single-variable test). run 119 Word still failed 14001 with the
 # config in place, so the config is deleted to see whether the failure
@@ -1276,6 +1307,11 @@ if (Test-InFinal '\Windows\SysWOW64\comdlg32.dll') { throw 'boot.wim SxS asserti
 # gdiplus.dll anywhere -- the shim lives in Office16, not SysWOW64.
 if (-not (Test-InFinal '\Program Files\Office2016\Office16\gdiplus.dll')) { throw 'boot.wim H1 assertion failed, missing: \Program Files\Office2016\Office16\gdiplus.dll (gdiplus forwarder shim)' }
 if (-not (Test-InFinal '\Program Files\Office2016\Office16\gdiplus_sxs.dll')) { throw 'boot.wim H1 assertion failed, missing: \Program Files\Office2016\Office16\gdiplus_sxs.dll (real GdiPlus.dll for the shim to forward to)' }
+# (repair-43 B) The oartgrfserver A/B stub must be in the final
+# boot.wim in Office16, the first hit of OART's lazy-load search
+# path (run 165: Office16;SYSTEM32). Without it the A/B test
+# silently does not run and Word's verdict means nothing.
+if (-not (Test-InFinal '\Program Files\Office2016\Office16\oartgrfserver.dll')) { throw 'boot.wim repair-43 assertion failed, missing: \Program Files\Office2016\Office16\oartgrfserver.dll (oartgrfserver A/B stub; run 165 Word last load attempt)' }
 # (repair-32 A) mso.dll + the four Mso*Win32Client DLLs must be in the
 # final boot.wim at the Common Files path winword.exe loads them from
 # (run 153: full-path probes 0xc0000135, mso.dll load 0xc0000135,
