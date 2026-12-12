@@ -580,50 +580,65 @@ Log 'Office 2016 integrated to Program Files\Office2016 (WINWORD/EXCEL/POWERPNT 
 # @00201890, loader phase already over). The four client DLLs are all
 # in the 7z (MSO20 1,940,136 / MSO30 3,246,464 / MSO40UI 7,435,136 /
 # MSO99L 5,877,232 bytes) -- they were never missing, only misplaced.
-# Copy (keep the Office2016 copy too -- nothing is known to read the
-# MShared path, but deleting it is a separate size decision). The
-# resource DLLs (MSORES.DLL 81 MB etc.) are NOT copied: mso.dll loads
-# without them (resources are LoadLibrary-on-demand); if UI text does
-# not paint after this round, MSORES.DLL is the next suspect.
+# Repair-41 supersedes the original repair-32 staging scope: the
+# whole MShared tree is staged now (see the repair-41 block below);
+# the five-file presence check above is kept as the named gate.
 $officeSharedSrc = Join-Path $programFiles 'Office2016\MShared\Office16'
 $officeSharedDst = Join-Path $overlay 'Program Files (x86)\Common Files\Microsoft Shared\Office16'
 New-Item -ItemType Directory -Force -Path $officeSharedDst | Out-Null
 foreach ($f in @('MSO.DLL', 'MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO40UIWIN32CLIENT.DLL', 'MSO99LWIN32CLIENT.DLL')) {
     $src = Join-Path $officeSharedSrc $f
     if (-not (Test-Path -LiteralPath $src)) { throw "Office integration incomplete: $f missing from $officeSharedSrc" }
-    Copy-Item -LiteralPath $src -Destination (Join-Path $officeSharedDst $f) -Force
 }
-Log 'Office shared files staged to Program Files (x86)\Common Files\Microsoft Shared\Office16 (MSO.DLL + 4 Mso*Win32Client DLLs)'
-# --- content-gates-repair-37: the four Mso*Win32Client DLLs must
-# ALSO live in the Office application directory
-# (Program Files\Office2016\Office16). Run 158 (head 1a3118f)
-# named the failing import by frame (UEFI probe-page-212,
-# PROBE-PAGE 138/155): LdrpProcessWork - ERROR: Unable to load
-# DLL: "Mso99LWin32Client.dll", Parent Module: "X:\Program Files
-# (x86)\Common Files\Microsoft Shared\Office16\mso.dll", Status:
-# 0xc0000135, after LdrpSearchPath RETURN 0xc0000135. Mechanism:
-# winword.exe loads mso.dll by full path from Common Files, but
-# the standard dependency search for mso.dll's client imports
-# does NOT include mso.dll's own directory -- it looks in the
-# application directory first, and Office16 held no client DLLs,
-# so the search failed and the whole mso.dll load aborted. The
-# repair-32 reading that the clients "RETURN 0x0" in Common
-# Files was a misread: those were full-path handle probes
-# (LdrGetDllHandleEx RETURN 0xc0000135); no client was ever
-# actually loaded. Copy the four clients into the application
-# directory too (first in the search order, same trick as the
-# gdiplus shim below). MSO.DLL itself is NOT copied: it is
-# loaded by full path from Common Files and that load reaches
-# import resolution -- only its dependency resolution is broken.
-# The Common Files copies stay (winword probes them by full
-# path). Resource DLLs still NOT copied (repair-32 reasoning).
-$officeAppDir = Join-Path $programFiles 'Office2016\Office16'
-foreach ($f in @('MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO40UIWIN32CLIENT.DLL', 'MSO99LWIN32CLIENT.DLL')) {
-    $src = Join-Path $officeSharedSrc $f
-    if (-not (Test-Path -LiteralPath $src)) { throw "Office integration incomplete: $f missing from $officeSharedSrc" }
-    Copy-Item -LiteralPath $src -Destination (Join-Path $officeAppDir $f) -Force
+# --- content-gates-repair-41: stage the WHOLE MShared\Office16 tree
+# to Common Files, not just mso.dll + the four clients. Run 162
+# (head e3c09b8) named the Word AV by frame: LDRSNAPS-FAULT
+# module=MSO40UIWIN32CLIENT.DLL offset=0x126DA0 code=0xC0000005
+# access=write fault-addr=0 contained=1 second-chance=1, both legs.
+# Offline disassembly of that offset: `movl $1,0x0; int $0x29` --
+# a deliberate MSVC failfast, reached when Mso40UI's init helper
+# (0x1000a2cc) cannot get Mso30Win32Client ordinal 1108 to load
+# component 0x48 and the Mso20Win32Client ordinal-1483 GOM state
+# never reaches 4. Mso30 #1108 builds the component path as
+# <its own module directory> + <component name> and LoadLibraryEx-es
+# it: its DllMain (0x10003d6e -> 0x10003dbb -> 0x10003de5) stores
+# GetModuleFileNameW(hinstDLL) truncated at the last backslash as
+# the base path. In runs 159-162 Mso30 was loaded from the
+# repair-37 Office16 copy, so the base was the application
+# directory, where no MShared component DLL lives (MSO40UIRES.DLL,
+# MSO99LRES.DLL, MSORES.DLL, MSOIDRES.DLL, ... all sit only in
+# MShared\Office16) -- the load could never succeed and Mso40UI
+# aborted itself. A real Office install keeps mso.dll, the four
+# clients AND every component/resource DLL together in Common
+# Files\Microsoft Shared\Office16; this staging restores that
+# layout in full. WIM single-instance storage makes the second
+# copy of the MShared tree cost ~nothing in boot.wim size.
+$officeSharedSrcFiles = @(Get-ChildItem -LiteralPath $officeSharedSrc -Recurse -File)
+foreach ($srcFile in $officeSharedSrcFiles) {
+    $rel = $srcFile.FullName.Substring($officeSharedSrc.Length).TrimStart('\')
+    $dstFile = Join-Path $officeSharedDst $rel
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dstFile) | Out-Null
+    Copy-Item -LiteralPath $srcFile.FullName -Destination $dstFile -Force
 }
-Log 'Office client DLLs also staged to Program Files\Office2016\Office16 (app dir, first in mso.dll dependency search; repair-37)'
+$officeSharedDstFiles = @(Get-ChildItem -LiteralPath $officeSharedDst -Recurse -File)
+if ($officeSharedDstFiles.Count -ne $officeSharedSrcFiles.Count) { throw "Office shared staging incomplete (repair-41): $($officeSharedDstFiles.Count) of $($officeSharedSrcFiles.Count) MShared files staged to Common Files" }
+Log "Office shared tree staged to Program Files (x86)\Common Files\Microsoft Shared\Office16 ($($officeSharedDstFiles.Count) files, full MShared\Office16 mirror; repair-41)"
+# --- content-gates-repair-41 (supersedes repair-37): the four
+# Mso*Win32Client DLLs must NOT live in the Office application
+# directory. Repair-37 copied them there so mso.dll's static
+# imports would resolve (run 158 named Mso99LWin32Client.dll
+# 0xc0000135, Parent Module Common Files mso.dll) -- and the
+# imports did resolve, but run 162 proved the copies are a trap:
+# loaded from Office16, Mso30's DllMain base path points at
+# Office16 and its own-directory component loads (Mso30 #1108)
+# fail, so Mso40UI failfasts at +0x126DA0. The clients must load
+# from Common Files, next to mso.dll and the component DLLs.
+# mso.dll's import search reaches Common Files via the session
+# PATH instead (Edit-MICPEHives.ps1 appends the shared dir to
+# Session Manager\Environment Path; PATH is last in the standard
+# search order, after SysWOW64, so no system DLL is shadowed).
+# The repair-41 assertion below fails the build if any client
+# copy is present in the application directory.
 # --- content-gates-repair-14 A (H1): oart.dll gdiplus.dll forwarder shim.
 # Word/Excel die at 0xc0000135 on oart.dll's static gdiplus.dll import
 # (173 functions, all by name; EXCEL.EXE itself delay-imports 14 more,
@@ -1254,18 +1269,25 @@ if (-not (Test-InFinal '\Program Files\Office2016\Office16\gdiplus_sxs.dll')) { 
 foreach ($f in @('MSO.DLL', 'MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO40UIWIN32CLIENT.DLL', 'MSO99LWIN32CLIENT.DLL')) {
     if (-not (Test-InFinal "\Program Files (x86)\Common Files\Microsoft Shared\Office16\$f")) { throw "boot.wim repair-32 assertion failed, missing: \Program Files (x86)\Common Files\Microsoft Shared\Office16\$f (winword.exe loads mso.dll + its four Mso*Win32Client DLLs from this path; run 153)" }
 }
-# (repair-37) The four Mso*Win32Client DLLs must ALSO be in the
-# final boot.wim in the Office application directory. Run 158
-# named Mso99LWin32Client.dll as the failing import: mso.dll is
-# loaded by full path from Common Files, and the dependency
-# search for its client imports does not include mso.dll's own
-# directory, so the clients must sit in the app dir (first in
-# the standard search order) or LdrpSearchPath fails 0xc0000135
-# and the whole mso.dll load aborts. The overlay copy above
-# stages them there; this assertion fails the build if the copy
-# did not land.
+# (repair-41) The four Mso*Win32Client DLLs must NOT be in the
+# final boot.wim in the Office application directory, and the
+# MShared component DLLs must be in Common Files. Run 162 named
+# the Word AV by frame (LDRSNAPS-FAULT MSO40UIWIN32CLIENT.DLL
+# +0x126DA0, write to 0, contained=1): offline disassembly shows
+# a deliberate failfast (`movl $1,0x0; int $0x29`) reached when
+# Mso30Win32Client #1108 cannot load component 0x48 by
+# own-directory path and the Mso20 GOM state never reaches 4.
+# Mso30's DllMain sets its base path from its own module path, so
+# the repair-37 Office16 copies made every component load seek
+# Office16, where no MShared component lives. The clients must
+# load from Common Files (mso.dll's imports reach it via the
+# session PATH, Edit-MICPEHives.ps1), next to the full staged
+# MShared tree. MSO40UIRES.DLL stands in for the component set.
 foreach ($f in @('MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO40UIWIN32CLIENT.DLL', 'MSO99LWIN32CLIENT.DLL')) {
-    if (-not (Test-InFinal "\Program Files\Office2016\Office16\$f")) { throw "boot.wim repair-37 assertion failed, missing: \Program Files\Office2016\Office16\$f (mso.dll client dependency search does not include Common Files; run 158 named Mso99LWin32Client.dll)" }
+    if (Test-InFinal "\Program Files\Office2016\Office16\$f") { throw "boot.wim repair-41 assertion failed, forbidden copy present: \Program Files\Office2016\Office16\$f (clients must load from Common Files; Office16 copies make Mso30 own-dir component loads fail and Mso40UI failfasts at +0x126DA0; run 162)" }
+}
+foreach ($f in @('MSO40UIRES.DLL', 'MSO99LRES.DLL', 'MSORES.DLL')) {
+    if (-not (Test-InFinal "\Program Files (x86)\Common Files\Microsoft Shared\Office16\$f")) { throw "boot.wim repair-41 assertion failed, missing: \Program Files (x86)\Common Files\Microsoft Shared\Office16\$f (Mso30 #1108 loads MShared components by own-directory path; run 162)" }
 }
 # (repair-32 B) SysWOW64\TextShaping.dll + TextInputFramework.dll are
 # the two delay-load ERRORs in the run 153 trace: TextShaping.dll

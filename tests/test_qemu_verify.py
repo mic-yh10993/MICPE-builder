@@ -8227,21 +8227,26 @@ class TestRepair32MsoCommonFilesAndDelayLoadDlls(unittest.TestCase):
         self.assertNotIn("/windows/syswow64/comdlg32.dll", joined)
 
     def test_msores_not_copied(self):
-        """The 81 MB MSORES.DLL (and the other resource DLLs) are
-        NOT staged to Common Files this round -- mso.dll loads
-        without them; only the five load-time files are copied.
-        (The repair-32 comment itself names MSORES.DLL as the
-        next suspect, so the check is scoped to the staging
-        code, not the comment.)"""
+        """Superseded by repair-41 (run 162): the resource DLLs
+        ARE staged now. Repair-32 staged only the five load-time
+        files on the theory that resources load on demand; run
+        162 proved Mso30 loads MShared components by
+        own-directory path during Mso40UI init and failfasts
+        (+0x126DA0) when they are absent from its directory, so
+        the whole MShared tree is mirrored to Common Files.
+        The check now pins the full-tree staging + count gate
+        and MSORES.DLL's presence assertion."""
         src = self.build_src
         start = src.index(
             "$officeSharedSrc = Join-Path $programFiles")
         block = src[start:src.index(
-            "Office shared files staged to Program Files (x86)",
+            "Office shared tree staged to Program Files (x86)",
             start)]
-        self.assertNotIn("MSORES.DLL", block)
-        self.assertNotIn("MSO40UIRES.DLL", block)
-        self.assertNotIn("MSO99LRES.DLL", block)
+        self.assertIn("Get-ChildItem -LiteralPath"
+                      " $officeSharedSrc -Recurse -File", block)
+        self.assertIn("Office shared staging incomplete"
+                      " (repair-41)", block)
+        self.assertIn("MSORES.DLL", src)
 
 
 class TestRepair33TaskkillFallbackAndImeBudget(unittest.TestCase):
@@ -8566,30 +8571,35 @@ class TestRepair37MsoClientsInAppDir(unittest.TestCase):
         cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
 
     def test_build_stages_clients_to_app_dir(self):
-        """Build-MICPE.ps1 copies the four client DLLs (not
-        MSO.DLL) into Program Files\\Office2016\\Office16."""
+        """Superseded by repair-41 (run 162): Build-MICPE.ps1 no
+        longer copies the four client DLLs into the application
+        directory. The repair-37 copies resolved mso.dll's
+        imports but made Mso30's DllMain base path point at
+        Office16, so its own-directory component loads failed
+        and MSO40UIWIN32CLIENT failfasted at +0x126DA0. The
+        clients load from Common Files; mso.dll's imports reach
+        them via the session PATH."""
         src = self.build_src
-        self.assertIn(
-            "Join-Path $programFiles 'Office2016\\Office16'", src)
-        start = src.index("$officeAppDir = Join-Path $programFiles")
-        block = src[start:src.index(
-            "Office client DLLs also staged", start)]
-        for f in ("MSO20WIN32CLIENT.DLL", "MSO30WIN32CLIENT.DLL",
-                  "MSO40UIWIN32CLIENT.DLL",
-                  "MSO99LWIN32CLIENT.DLL"):
-            self.assertIn(f"'{f}'", block)
-        self.assertNotIn("'MSO.DLL'", block)
-        self.assertIn("repair-37", src.lower())
+        self.assertNotIn("$officeAppDir = Join-Path $programFiles",
+                         src)
+        self.assertNotIn("Office client DLLs also staged", src)
+        self.assertIn("content-gates-repair-41 (supersedes"
+                      " repair-37)", src)
 
     def test_build_asserts_clients_in_final_app_dir(self):
-        """The final boot.wim assertion fails the build if any
-        of the four app-dir client DLLs did not land."""
+        """Superseded by repair-41: the final boot.wim assertion
+        fails the build if any client copy IS present in the
+        application directory, and if the MShared component
+        DLLs are missing from Common Files."""
         src = self.build_src
         self.assertIn(
-            "Test-InFinal \"\\Program Files\\Office2016\\"
-            "Office16\\$f\"",
+            "if (Test-InFinal \"\\Program Files\\Office2016\\"
+            "Office16\\$f\")",
             src)
-        self.assertIn("boot.wim repair-37 assertion failed", src)
+        self.assertIn("boot.wim repair-41 assertion failed,"
+                      " forbidden copy present", src)
+        self.assertNotIn("boot.wim repair-37 assertion failed",
+                         src)
 
     def test_common_files_copies_kept(self):
         """The repair-32 Common Files staging + assertion stay:
@@ -8809,6 +8819,63 @@ class TestRepair40AvFaultCapture(unittest.TestCase):
         self.assertIn('find /I "LDRSNAPS-EXCEPTION"', src)
         self.assertIn('find /I "LDRSNAPS-STACK"', src)
         self.assertIn("Repair-40", src)
+
+
+class TestRepair41OfficeLayout(unittest.TestCase):
+    """Repair-41: run 162's repair-40 capture named Word's AV --
+    LDRSNAPS-FAULT module=MSO40UIWIN32CLIENT.DLL offset=0x126DA0
+    access=write fault-addr=0 contained=1 second-chance=1, both
+    legs. Offline disassembly: that offset is `movl $1,0x0;
+    int $0x29`, a deliberate failfast reached when Mso30 #1108
+    cannot load component 0x48 by own-directory path and the
+    Mso20 GOM state never reaches 4. Mso30's DllMain derives its
+    base path from its own module path, so the repair-37 Office16
+    client copies made every component load seek the application
+    directory. Fix: stage the whole MShared tree to Common Files,
+    remove the Office16 client copies, and put the Common Files
+    shared dir on the session PATH so mso.dll's client imports
+    resolve there (run 158's 0xc0000135 stays closed)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.hive_src = (
+            REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+
+    def test_full_mshared_tree_staged_to_common_files(self):
+        """The staging mirrors the whole MShared\\Office16 tree
+        (component/resource DLLs included) with a count gate,
+        not just mso.dll + the four clients."""
+        src = self.build_src
+        self.assertIn("content-gates-repair-41", src)
+        self.assertIn("Get-ChildItem -LiteralPath $officeSharedSrc"
+                      " -Recurse -File", src)
+        self.assertIn("Office shared staging incomplete"
+                      " (repair-41)", src)
+        self.assertIn("MSO40UIRES.DLL", src)
+
+    def test_no_client_copies_in_app_dir(self):
+        """The repair-37 app-dir copy loop is gone and the
+        build asserts the clients are ABSENT from Office16."""
+        src = self.build_src
+        self.assertNotIn(
+            "Office client DLLs also staged to Program Files"
+            "\\Office2016\\Office16", src)
+        self.assertIn("boot.wim repair-41 assertion failed,"
+                      " forbidden copy present", src)
+        self.assertIn("boot.wim repair-41 assertion failed,"
+                      " missing:", src)
+
+    def test_shared_dir_on_session_path(self):
+        """Edit-MICPEHives appends the Common Files shared dir
+        to Session Manager Environment Path and reads it back
+        with a throw -- a silent PATH miss re-creates run 158."""
+        src = self.hive_src
+        self.assertIn(
+            "X:\\Program Files (x86)\\Common Files\\Microsoft"
+            " Shared\\Office16", src)
+        self.assertIn("repair-41 PATH assertion failed", src)
+        self.assertIn("content-gates-repair-41", src)
 
 
 if __name__ == "__main__":

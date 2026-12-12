@@ -871,15 +871,36 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     $env = "Registry::$m\$cs\Control\Session Manager\Environment"
     New-ItemProperty -Path $env -Name 'LOCALAPPDATA' -Value '%SystemRoot%\Temp\MICPE-Local' -PropertyType ExpandString -Force | Out-Null
     # Office on PATH so Win+R / cmd can launch it by exe name (winword etc.).
+    # content-gates-repair-41: the Common Files shared dir is on PATH
+    # too, and this is load-bearing, not cosmetic. winword.exe loads
+    # mso.dll by full path from Common Files, but the dependency
+    # search for mso.dll's four Mso*Win32Client imports does not
+    # include mso.dll's own directory (run 158 named
+    # Mso99LWin32Client.dll 0xc0000135). Repair-37 answered that by
+    # copying the clients into the application directory; run 162
+    # proved those copies fatal -- Mso30Win32Client's DllMain sets
+    # its component base path from its own module path, so loaded
+    # from Office16 its own-directory component load (#1108,
+    # component 0x48) sought Office16, found nothing, and
+    # MSO40UIWIN32CLIENT failfasted at +0x126DA0
+    # (LDRSNAPS-FAULT write-to-0, contained=1). The clients must
+    # load from Common Files, beside mso.dll and the staged MShared
+    # component tree; PATH (last in the standard search order,
+    # after SysWOW64, so no system DLL is shadowed) is how
+    # mso.dll's imports reach them. Read back and throw if the
+    # shared dir is absent -- a silent PATH miss re-creates the
+    # run-158 0xc0000135.
     $officeDir = 'X:\Program Files\Office2016\Office16'
+    $officeSharedDir = 'X:\Program Files (x86)\Common Files\Microsoft Shared\Office16'
     $curPath = (Get-ItemProperty -Path $env -Name 'Path' -ErrorAction SilentlyContinue).Path
-    if ($curPath -and $curPath -notlike "*$officeDir*") {
-        New-ItemProperty -Path $env -Name 'Path' -Value "$curPath;$officeDir" -PropertyType ExpandString -Force | Out-Null
-        Write-Host 'PATH extended with Office16 dir'
-    } elseif (-not $curPath) {
-        New-ItemProperty -Path $env -Name 'Path' -Value $officeDir -PropertyType ExpandString -Force | Out-Null
-        Write-Host 'PATH set to Office16 dir (was empty)'
+    foreach ($dir in @($officeDir, $officeSharedDir)) {
+        if (-not $curPath) { $curPath = $dir }
+        elseif ($curPath -notlike "*$dir*") { $curPath = "$curPath;$dir" }
     }
+    New-ItemProperty -Path $env -Name 'Path' -Value $curPath -PropertyType ExpandString -Force | Out-Null
+    $checkPath = (Get-ItemProperty -Path $env -Name 'Path' -ErrorAction SilentlyContinue).Path
+    if (-not $checkPath -or $checkPath -notlike "*$officeSharedDir*") { throw "repair-41 PATH assertion failed: Session Manager Environment Path does not contain $officeSharedDir (mso.dll client imports resolve via PATH; run 158/162)" }
+    Write-Host 'PATH extended with Office16 + Common Files shared dirs (repair-41)'
     # PnP driver database so added DriverStore packages (HDA audio, e1000 NIC) bind.
     # Critical: run 47810870672 denied this whole tree (CreateSubKey on the
     # root); a PE without it cannot bind the audio/NIC drivers. Readback
