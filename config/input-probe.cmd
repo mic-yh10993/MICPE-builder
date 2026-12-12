@@ -1273,7 +1273,7 @@ rem pager pages and BIOS capture truncated at 96 -- the
 rem ENTER+RETURN pairs were most of those pages, and the
 rem truncation ate exactly this section. ENTER-only keeps the
 rem load order and roughly halves the pass.
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full filtered回打 (msvcp_win / FAIL / LdrpLoadDll ENTER / 0xc0000139 / 0xc0000135 / mso.dll only; full file capped 10000 lines) --- >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full filtered回打 (msvcp_win / FAIL / LdrpLoadDll ENTER / 0xc0000139 / 0xc0000135 / mso.dll / oartgrfserver only; full file capped 10000 lines) --- >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "msvcp_win" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "FAIL" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "LdrpLoadDllInternal - ENTER" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
@@ -1308,8 +1308,20 @@ rem the pager pages FIRST, so the naming evidence survives even
 rem if tail paging is truncated by the probe-loop reserve.
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "0xc0000135" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "mso.dll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+rem Repair-43: run 165's last load attempt before the
+rem shutdown sequence is LoadLibrary oartgrfserver.dll
+rem failing 0xc0000135 (the file is absent from the
+rem trimmed Office package; OART.DLL lazy-loads it by
+rem name and has a fallback path, so guilt is unproven).
+rem The oartgrfserver lines sit mid-file, where full
+rem paging truncated in run 165 -- a dedicated pass
+rem puts every mention (search path, status, caller
+rem context lines that name it) in the log and the
+rem digest regardless of paging.
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "oartgrfserver" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 echo === SEGMENT 20 DONE %TIME% === >> "%SEGMENTS%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "0xc0000135" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "oartgrfserver" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%SEGMENTS%" 2>&1
 rem Repair-40: run 161 dies 0xC0000005 with the faulting module
 rem unnamed -- the debug-string trace ends at the gdiplus SxS
 rem redirect lines, which are only the last loader activity.
@@ -1344,22 +1356,90 @@ rem lost that way.
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-ELAPSED-MS" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-LAST-MODULES" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-TAIL" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
+rem Repair-43: count PHYSICAL lines for the skip below.
+rem The repair-42 for /f count skipped empty (and
+rem ';'-leading) lines while skip= skips physical
+rem lines, so the 80-line window landed early by that
+rem many lines -- the same defect that shifted the
+rem pager's TAIL window off the §23 verdicts in run
+rem 165. find /c /v "" counts every physical line and
+rem prints just the number when fed through a pipe.
+rem If the count ever fails FUL stays 0 and the LEQ 80
+rem branch types the whole file -- degraded, never
+rem empty evidence.
 set FUL=0
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" for /f "delims=" %%L in ('type "%WinDir%\Temp\ldr-snaps-winword-full.txt"') do set /a FUL+=1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" for /f %%N in ('type "%WinDir%\Temp\ldr-snaps-winword-full.txt" ^| find /c /v ""') do set FUL=%%N
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full TAIL (last 80 lines verbatim, of %FUL%) --- >> "%LOG%"
 set /a FSKIP=FUL-80
 if %FUL% LEQ 80 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" type "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if %FUL% GTR 80 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" for /f "skip=%FSKIP% delims=" %%L in ('type "%WinDir%\Temp\ldr-snaps-winword-full.txt"') do echo(%%L >> "%LOG%"
 if not exist "%WinDir%\Temp\ldr-snaps-winword.txt" echo SEGMENT-20 ldr-snaps-winword.txt: MISSING >> "%SEGMENTS%"
 if not exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo SEGMENT-20 ldr-snaps-winword-full.txt: MISSING >> "%SEGMENTS%"
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: filtered回打 done -- match counts below (msvcp_win, then LdrpLoadDll ENTER, then 0xc0000139, then 0xc0000135, then mso.dll) >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: filtered回打 done -- match counts below (msvcp_win, then LdrpLoadDll ENTER, then 0xc0000139, then 0xc0000135, then mso.dll, then oartgrfserver) >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "msvcp_win" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "LdrpLoadDllInternal - ENTER" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "0xc0000139" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "0xc0000135" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "mso.dll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "oartgrfserver" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if not exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: MISSING -- full loader trace not produced, filtered回打 skipped >> "%LOG%"
 echo [END ldr-snaps-word] >> "%LOG%"
+rem Repair-43: Excel control under the same capture.
+rem Run 165 narrowed Word's clean self-exit to two
+rem candidates: (A) oartgrfserver.dll missing (last load
+rem attempt fails, shutdown follows; OART has a
+rem fallback, so unproven) and (B) TSF/CTF session init
+rem failure (both apps late-load msctf.dll; ctfmon dies
+rem the same way). Excel is the discriminator's control:
+rem it also self-exits (run 165: EXIT-0, 3547ms, 47
+rem DLLs), but its full trace was never typed back --
+rem only the verdict summary reached a frame, via the
+rem verifier's office-stage run. Whether Excel also
+rem attempts oartgrfserver before shutting down is
+rem exactly the shared-cause test, and it lives in the
+rem full file's tail. This block mirrors the Word
+rem capture at boot (same --kill-on-timeout so a healthy
+rem Excel cannot survive into shell startup; typical
+rem cost ~4s at run 165's lifetime, worst case the 30s
+rem cap), types back the deciding passes (FAIL /
+rem 0xc0000135 / oartgrfserver -- the load-order ENTER
+rem pass is Word-only; Excel's tail carries its last
+rem attempts), the full file's last 80 lines verbatim
+rem with the repair-43 physical-line skip, and sends
+rem ELAPSED-MS / LAST-MODULES / TAIL plus the
+rem 0xc0000135 / oartgrfserver lines to the segments
+rem digest. The verifier's office-stage Excel run still
+rem overwrites these files later for its own frame; the
+rem boot type-back here is already in the log by then.
+echo [BEGIN ldr-snaps-excel] >> "%LOG%"
+reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\EXCEL.EXE" /v GlobalFlag >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ldr-snaps.exe" "%WinDir%\System32\ldr-snaps.exe" --timeout 30000 --kill-on-timeout "%ProgramFiles%\Office2016\Office16\EXCEL.EXE" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe excel exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe: ABSENT -- Excel loader-snaps capture not in image >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-excel.txt" type "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%LOG%" 2>&1
+if not exist "%WinDir%\Temp\ldr-snaps-excel.txt" echo ldr-snaps-excel.txt: MISSING -- Excel loader-snaps capture produced no verdict file >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo --- ldr-snaps-excel-full filtered回打 (FAIL / 0xc0000135 / oartgrfserver only; full file capped 10000 lines) --- >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I "FAIL" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I "0xc0000135" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I "oartgrfserver" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find /I "LDRSNAPS-ELAPSED-MS" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find /I "LDRSNAPS-LAST-MODULES" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find /I "LDRSNAPS-TAIL" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I "0xc0000135" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I "oartgrfserver" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%SEGMENTS%" 2>&1
+set EFUL=0
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" for /f %%N in ('type "%WinDir%\Temp\ldr-snaps-excel-full.txt" ^| find /c /v ""') do set EFUL=%%N
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo --- ldr-snaps-excel-full TAIL (last 80 lines verbatim, of %EFUL%) --- >> "%LOG%"
+set /a ESKIP=EFUL-80
+if %EFUL% LEQ 80 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" type "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
+if %EFUL% GTR 80 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" for /f "skip=%ESKIP% delims=" %%L in ('type "%WinDir%\Temp\ldr-snaps-excel-full.txt"') do echo(%%L >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo ldr-snaps-excel-full.txt: filtered回打 done -- match counts below (0xc0000135, then oartgrfserver) >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I /C "0xc0000135" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I /C "oartgrfserver" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
+if not exist "%WinDir%\Temp\ldr-snaps-excel.txt" echo SEGMENT-20 ldr-snaps-excel.txt: MISSING >> "%SEGMENTS%"
+if not exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo SEGMENT-20 ldr-snaps-excel-full.txt: MISSING >> "%SEGMENTS%"
+if not exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo ldr-snaps-excel-full.txt: MISSING -- Excel full loader trace not produced, filtered回打 skipped >> "%LOG%"
+echo [END ldr-snaps-excel] >> "%LOG%"
 echo --- 21 sndvol watch replay, first-10-seconds forensics (content-gates-repair-17 C) --- >> "%LOG%"
 echo [BEGIN sndvol-watch] >> "%LOG%"
 rem Repair-17 C: run 136 corrected the audio story -- the §18 native

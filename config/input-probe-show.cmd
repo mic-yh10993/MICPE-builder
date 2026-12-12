@@ -103,15 +103,41 @@ rem deciding lines of every section that completed), then the full
 rem log below. A hung probe's verdicts live only in the digest;
 rem paging the log from page 1 at 5s/page never reaches them before
 rem the attempt ends (run 146/147/148). The header carries PROBE-PAGE
-rem so the verifier records the frame; it has no page number, so it
-rem is always kept (a duplicate shot or two is harmless).
+rem so the verifier records the frame; the recorder's page-number
+rem regex does not match the SEGMENTS n/m form, so every screen is
+rem always kept (a duplicate shot or two is harmless).
 set "SEGMENTS=%WinDir%\Temp\input-probe-segments.log"
-if exist "%SEGMENTS%" echo === PROBE-PAGE SEGMENTS ===
-if exist "%SEGMENTS%" type "%SEGMENTS%"
-if exist "%SEGMENTS%" ping -n 6 127.0.0.1 >nul 2>&1
-if exist "%SEGMENTS%" cls
-rem Repair-42: page the log TAIL (last 60 lines = 3 screens)
-rem right after the segments digest, BEFORE paging from
+rem Repair-43: page the digest 20 lines per screen like
+rem every other pager pass. The old single `type` + 5s
+rem dwell photographed a mid-scroll frame and lost the
+rem final screen entirely (run 165: the digest had grown
+rem past one console screen, so only its tail was ever
+rem visible and the host poll caught it scrolling). The
+rem header keeps the word SEGMENTS between PROBE-PAGE
+rem and the page numbers, so the verifier's recorder
+rem still treats it as unnumbered and always keeps it
+rem (same shape as the TAIL headers below). Counting
+rem with for /f is exact here: no skip= is involved, the
+rem count only sizes the page total for the echoed
+rem (non-empty) lines the loop below prints.
+if not exist "%SEGMENTS%" goto :segments_done
+set SEGLINES=0
+for /f "delims=" %%L in ('type "%SEGMENTS%"') do set /a SEGLINES+=1
+set /a SEGPAGES=(SEGLINES+19)/20
+if %SEGPAGES% LSS 1 set SEGPAGES=1
+set SEGPAGE=1
+set SEGCOUNT=0
+echo === PROBE-PAGE SEGMENTS 1/%SEGPAGES% ===
+for /f "delims=" %%L in ('type "%SEGMENTS%"') do (
+  echo(%%L
+  set /a SEGCOUNT+=1
+  call :seg_break
+)
+ping -n 4 127.0.0.1 >nul 2>&1
+cls
+:segments_done
+rem Repair-42 (widened by repair-43, see below): page the
+rem log TAIL right after the segments digest, BEFORE paging from
 rem page 1. The deciding sections (§20 Word tail, §23
 rem verdicts, [END input-probe]) sit at the log's end, and
 rem full paging truncates exactly there when the probe
@@ -125,13 +151,34 @@ rem always keeps these frames (same as SEGMENTS). skip=
 rem takes the computed count because the options string
 rem expands before FOR runs; echo inside the FOR body
 rem keeps '&' safe, no delayed expansion keeps '!' safe.
+rem Repair-43: count PHYSICAL lines for the tail skip.
+rem Repair-42 counted LINES with for /f (which skips
+rem empty lines) but skip= skips physical lines, so the
+rem 60-line window landed early by the log's empty-line
+rem count and missed the §23 verdict lines on both
+rem firmwares (run 165: BIOS window ended at §22, UEFI
+rem mid-census). find /c /v "" counts every physical
+rem line; piped through type it prints just the number.
+rem The window also grows 60 -> 120 lines (6 screens):
+rem §23's poll lines, doc-control lines and post-exit
+rem state plus the §20 tail header span more than 60
+rem lines, and the wider window keeps them together
+rem even if a section grows. LINES (the for /f count)
+rem is kept for the full pass below, whose page total
+rem and break test count echoed lines, not physical
+rem ones. If the find count ever fails PLINES stays 0
+rem and the tail pass is skipped -- full paging still
+rem runs, so the failure degrades to repair-41 shape,
+rem never to no evidence.
 set LINES=0
 for /f "delims=" %%L in ('type "%LOG%"') do set /a LINES+=1
-if %LINES% LEQ 60 goto :full_paging
-set /a TSKIP=LINES-60
+set PLINES=0
+for /f %%N in ('type "%LOG%" ^| find /c /v ""') do set PLINES=%%N
+if %PLINES% LEQ 120 goto :full_paging
+set /a TSKIP=PLINES-120
 set TCOUNT=0
 set TPAGE=1
-echo === PROBE-PAGE TAIL 1/3 ===
+echo === PROBE-PAGE TAIL 1/6 ===
 for /f "skip=%TSKIP% delims=" %%L in ('type "%LOG%"') do (
   echo(%%L
   set /a TCOUNT+=1
@@ -161,16 +208,28 @@ set /a R=COUNT %% 20
 if %R%==0 if %COUNT% LSS %LINES% call :nextpage
 exit /b 0
 
+:seg_break
+set /a SR=SEGCOUNT %% 20
+if %SR%==0 if %SEGCOUNT% LSS %SEGLINES% call :seg_next
+exit /b 0
+
+:seg_next
+ping -n 4 127.0.0.1 >nul 2>&1
+cls
+set /a SEGPAGE+=1
+echo === PROBE-PAGE SEGMENTS %SEGPAGE%/%SEGPAGES% ===
+exit /b 0
+
 :tail_break
 set /a TR=TCOUNT %% 20
-if %TR%==0 if %TCOUNT% LSS 60 call :tail_next
+if %TR%==0 if %TCOUNT% LSS 120 call :tail_next
 exit /b 0
 
 :tail_next
 ping -n 4 127.0.0.1 >nul 2>&1
 cls
 set /a TPAGE+=1
-echo === PROBE-PAGE TAIL %TPAGE%/3 ===
+echo === PROBE-PAGE TAIL %TPAGE%/6 ===
 exit /b 0
 
 :nextpage

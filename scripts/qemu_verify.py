@@ -284,6 +284,35 @@ def charmap_dialog_gone(ocr_text_or_none):
     return not any(s in ocr_text_or_none for s in _CHARMAP_DIALOG_MARKERS)
 
 
+# Content-gates-repair-43: the "关闭 Windows" (Shut Down
+# Windows) dialog. Run 165: an Alt+F4 that landed on the
+# bare desktop (Word already dead, no foreground window)
+# opened this dialog, and it sat in the centre of the
+# ldr-snaps frames and polluted the office/IME frames
+# after it. The office stage now sweeps for it at its
+# close points and dismisses it with Escape (the
+# dialog's cancel). Markers are the dialog's own title
+# and body question in both languages; a bare "关机" is
+# deliberately NOT a marker (the Start menu carries it
+# as a button label, and no sweep frame should ever be
+# read as a shutdown dialog on that alone).
+def shutdown_dialog_present(ocr_text_or_none):
+    """Whether an OCRed frame shows the Shut Down Windows
+    dialog. True/False when OCR ran, None when it could
+    not -- unknown, never "absent". Pure function,
+    unit-tested directly."""
+    if ocr_text_or_none is None:
+        return None
+    low = ocr_text_or_none.lower()
+    if "shut down windows" in low:
+        return True
+    if "what do you want the computer to do" in low:
+        return True
+    if "你想让这台电脑" in ocr_text_or_none:
+        return True
+    return "关闭" in ocr_text_or_none and "windows" in low
+
+
 def ocr_process_present(ocr_text_or_none, name):
     """Whether an OCRed tasklist frame proves a process name is there.
 
@@ -2029,7 +2058,7 @@ def dlg_watch_verdicts(frames_dir):
                 "OCRed from them; read the frames by eye")
         else:
             verdicts["word_dlg_watch_live_reason"] = (
-                "no dlg-watch-live*.png in attempt dir (live census "
+                "no dlg-watch-live*.png in attempt dir (live census retired in repair-43; "
                 "skipped or not run)")
         log(f"live dlg watch verdicts: source="
             f"{verdicts['word_dlg_watch_live_source']} "
@@ -2473,6 +2502,69 @@ def _save_frame(shot, frame_name, attempt_name, summary, result=None,
     if result is not None and result_key:
         result[result_key] = True
     return True
+
+
+def dismiss_shutdown_dialog(qmp, attempt_dir, frame_name):
+    """Escape the Shut Down Windows dialog if frame_name
+    shows it (repair-43).
+
+    frame_name is a screendump already in attempt_dir.
+    When its OCR shows the dialog, send Escape (the
+    dialog's cancel -- it never confirms a shutdown),
+    wait, and re-shoot the same frame file so the saved
+    evidence shows the post-dismiss state. Returns True
+    when a dialog was dismissed, False when OCR ran and
+    none was present, None when OCR was unavailable
+    (nothing is sent on an unknown read: an Escape typed
+    blind could cancel a real Word dialog the stage
+    still needs to see). Never raises: a failed sweep
+    logs and the stage continues."""
+    try:
+        text = ocr_text(attempt_dir / frame_name, "chi_sim+eng")
+        present = shutdown_dialog_present(text)
+        if present is not True:
+            if present is None:
+                log(f"shutdown-dialog sweep on {frame_name}: OCR unavailable; nothing sent")
+            return present
+        log(f"shutdown-dialog sweep: {frame_name} shows the Shut Down Windows dialog; dismissing with Escape")
+        qmp.key_combo(["esc"])
+        time.sleep(2)
+        qmp.screendump(attempt_dir / frame_name)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        log(f"shutdown-dialog sweep on {frame_name} failed: {exc!r}")
+        return None
+
+
+def capture_snaps_verdict(qmp, attempt_dir, txt_name, png_name):
+    """Type a ldr-snaps verdict file back and shoot it,
+    with a fast path for a target that already exited
+    (repair-43 budget recovery).
+
+    The caller sleeps 20s after launching ldr-snaps
+    (run 165 lifetimes: Word 7.4s, Excel 3.5s -- the
+    tool returns at target exit, so the verdict file
+    is complete long before the old fixed 35s sleep
+    ended). This helper types the verdict back and
+    OCRs the shot: LDRSNAPS text on screen means the
+    tool had finished. Without it the tool may still
+    be holding a healthy target to its 30s cap, so
+    wait out the remainder and type back again (the
+    first type line, queued in the console input
+    buffer while the tool ran, executes harmlessly
+    in between). Returns the final screendump path."""
+    for wait_s in (0, 15):
+        if wait_s:
+            time.sleep(wait_s)
+        type_text(qmp, f"type %WinDir%\\Temp\\{txt_name}")
+        qmp.key_combo(["ret"])
+        time.sleep(3)
+        shot = qmp.screendump(attempt_dir / png_name)
+        text = ocr_text(attempt_dir / png_name, "eng") or ""
+        if "LDRSNAPS" in text.upper():
+            return shot
+        log(f"{png_name}: no LDRSNAPS text yet (tool still holding its target?); waiting once more")
+    return shot
 
 
 def validate_clean_reference(qmp, attempt_dir, candidate_path):
@@ -3604,17 +3696,41 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # The old Start-search step never opened Start (toggle-state race
         # after the IME step) and its screenshot was pixel-identical to the
         # explorer frame, proving nothing.
-        # Repair-9 stage check (300s reserve: charmap + sxstrace +
-        # winword 25s + 15s settle + repair-30 live dlg-watch census
-        # ~60s + wevtutil + excel + repair-17 A
-        # ldr-snaps winword/excel, 35s each worst case, + repair-23 A
-        # dlg-watch type-back ~7s).
-        _check_attempt_cap(attempt_deadline, "office", reserve_s=300)
+        # Repair-43 stage check (200s reserve: winword 25s
+        # + 15s settle + ldr-snaps winword/excel (20s fast
+        # path, 35s worst case each) + dlg-watch type-back
+        # ~7s + excel control). The repair-9 300s reserve
+        # covered the charmap SxS control, the sxstrace /
+        # SideBySide / winevt hunt and the repair-30 live
+        # dlg-watch census, all retired below: run 165
+        # proved the x86 SxS infrastructure loads (Word
+        # loads 50 DLLs and self-exits clean -- the open
+        # question is oartgrfserver vs TSF/CTF, neither of
+        # which those frames can answer), and the blank
+        # dialog the live census hunted is Word's own
+        # error dialog, gone with Word's 7.4s lifetime
+        # before the settled shot. The retired blocks cost
+        # ~140s of fixed sleeps; run 165 capped UEFI
+        # before ime-notepad and BIOS before sndvol, so
+        # the seconds go to those gates.
+        _check_attempt_cap(attempt_deadline, "office", reserve_s=200)
+        shutdown_dismissals = []
         try:
-            # sxstrace evidence first (diag-word-sxs.md §4.4): start tracing
-            # before Word launches so the first unresolvable SxS reference is
-            # recorded. If sxstrace cannot run in WinPE, the commands fail on
-            # screen and that is recorded, never treated as a Word pass.
+            # Repair-43: sweep for a Shut Down Windows
+            # dialog before anything is typed. Run 165's
+            # dialog (an Alt+F4 that landed on the bare
+            # desktop) sat centre-frame through the
+            # ldr-snaps and IME shots; the double-click
+            # stage's guarded Alt+F4s can still race a
+            # window closing on its own, so the office
+            # stage re-checks on entry and at each close
+            # point below. The precheck frame is evidence
+            # either way.
+            precheck_shot = qmp.screendump(attempt_dir / "office-precheck.png")
+            if precheck_shot:
+                _save_frame(precheck_shot, "office-precheck.png", name, summary)
+                if dismiss_shutdown_dialog(qmp, attempt_dir, "office-precheck.png") is True:
+                    shutdown_dismissals.append("office-entry")
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
             for ch in "cmd":
@@ -3622,105 +3738,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
             time.sleep(5)
-            # Content-gates-repair-7 W-2: charmap SxS control experiment
-            # (worker-c §2.2). Word/Excel/PowerPoint/MSO all depend on
-            # Common-Controls 6.0.1.0 with optional="yes", so their 14001
-            # cannot prove the x86 SxS infrastructure itself is broken.
-            # charmap.exe is 32-bit with an EMBEDDED manifest depending
-            # on CC 6.0.0.0 with NO optional flag (required). Main
-            # verdict is the WINDOW screenshot: a Character Map grid =
-            # x86 SxS activation works (A); the same 14001 dialog as
-            # Word = x86 SxS infrastructure itself broken (B); anything
-            # else = contaminated, no verdict (C). The tasklist find is
-            # auxiliary only -- a dead process prints nothing.
-            # Focus note: charmap opens a window and steals focus from
-            # this cmd, so the typed lines below it (sxstrace) would go
-            # to charmap instead. Alt+F4 closes the charmap window (or
-            # its 14001 dialog) and returns focus to this cmd before
-            # the tasklist line.
-            # Content-gates-repair-8 correction: run 122 proved that
-            # note wrong for the actual failure mode -- charmap fails
-            # INLINE (no window, no dialog: the SxS error prints in
-            # the cmd and the prompt returns, sxs-control-charmap.png),
-            # so Alt+F4 closes the CMD window itself and the tasklist
-            # line below is typed at the desktop/Explorer and never
-            # executes (run 122 sxs-control-charmap-tasklist.png shows
-            # This PC, no console). Open a FRESH cmd via Run after the
-            # Alt+F4, so focus is certain before typing (same pattern
-            # as the sxstrace block below); the tasklist line then
-            # genuinely records whether charmap is still alive.
-            type_text(qmp, "X:\\Windows\\SysWOW64\\charmap.exe")
-            qmp.key_combo(["ret"])
-            time.sleep(8)
-            charmap_shot = qmp.screendump(attempt_dir / "sxs-control-charmap.png")
-            if charmap_shot:
-                _save_frame(charmap_shot, "sxs-control-charmap.png", name, summary, result, "sxs_control_charmap_frame")
-            qmp.key_combo(["alt", "f4"])
-            time.sleep(2)
-            qmp.key_combo(["meta_l", "r"])
-            time.sleep(3)
-            for ch in "cmd":
-                qmp.key_combo([ch])
-                time.sleep(0.4)
-            qmp.key_combo(["ret"])
-            time.sleep(5)
-            type_text(qmp, "tasklist | find /i \"charmap\"")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            charmap_list = qmp.screendump(attempt_dir / "sxs-control-charmap-tasklist.png")
-            if charmap_list:
-                _save_frame(charmap_list, "sxs-control-charmap-tasklist.png", name, summary, result, "sxs_control_charmap_tasklist_frame")
-            # Content-gates-repair-21 D: close the charmap control's
-            # leftover window, VERIFIED -- the Alt+F4 above is not
-            # enough. Run 142: charmap failed with the
-            # "charmap.exe - 系统错误 / 由于找不到 msvcp_win.dll"
-            # dialog, the Alt+F4 did not dismiss it (the dialog is
-            # topmost but keyboard focus sits on the cmd -- the
-            # tasklist line just typed behind it executed fine),
-            # tasklist still lists charmap.exe, and the dialog then
-            # covered office.png through
-            # audio-com-enumerator-native.png -- every later frame,
-            # including the IME/sndvol gates. The Alt+F4 stays (it
-            # closes the healthy-grid case) and the tasklist above
-            # stays (it is the alive/dead evidence). What is new is
-            # a focus-independent kill + a verified confirm shot:
-            # the wmic full-path terminate (the proven IME-watchdog
-            # pattern; bare wmic never resolves in this PE,
-            # repair-9 R9-IME-1 -- and no kill-by-name binary is
-            # in this image at all, repair-7, so wmic is the only
-            # kill route). Up to two attempts: the second covers a
-            # first call that raced the dialog, or an OCR miss.
-            # The outcome is recorded on the result (True =
-            # verified gone, False = still there, None = OCR
-            # unavailable) so a failed close fails loud in
-            # summary.json instead of silently re-covering the
-            # later gates the way run 142 did.
-            charmap_closed = None
-            charmap_close_frame_saved = False
-            for _ in range(2):
-                type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='charmap.exe' call terminate")
-                qmp.key_combo(["ret"])
-                time.sleep(5)
-                closed_shot = qmp.screendump(attempt_dir / "sxs-control-charmap-closed.png")
-                if closed_shot and not charmap_close_frame_saved:
-                    _save_frame(closed_shot, "sxs-control-charmap-closed.png", name, summary, result, "sxs_control_charmap_closed_frame")
-                    charmap_close_frame_saved = True
-                closed_text = ocr_text(attempt_dir / "sxs-control-charmap-closed.png", "chi_sim+eng")
-                charmap_closed = charmap_dialog_gone(closed_text)
-                if charmap_closed is True:
-                    break
-                if charmap_closed is None:
-                    log("charmap close check: OCR unavailable; retrying the close once")
-                else:
-                    log("charmap dialog still present after close attempt; retrying the close once")
-            result["sxs_control_charmap_closed"] = charmap_closed
-            log(f"charmap dialog closed={charmap_closed}")
-            if charmap_closed is False:
-                log("WARNING: charmap dialog could not be closed (two wmic terminate attempts failed to clear it); "
-                    "later frames may still show it -- read them with that in mind")
-            type_text(qmp, "sxstrace trace -logfile:x:\\sxstrace.etl")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
+            # Repair-43: the charmap SxS control and the
+            # sxstrace trace start that used to sit here are
+            # retired (see the stage-check comment above).
+            # Removing the charmap block also removes the
+            # office stage's only unconditional Alt+F4 --
+            # the keystroke run 165 showed landing on the
+            # bare desktop and opening the Shut Down
+            # Windows dialog. The cmd opened above stays
+            # foreground for the ldr-snaps run below.
             # Content-gates-repair-17 A: loader-snaps Word capture.
             # The IFEO flag (Edit-MICPEHives.ps1, GlobalFlag=2) makes
             # the loader emit its DbgPrint trace, but DbgPrint output
@@ -3737,13 +3763,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # stage reserve above; typical case (fast 0xc0000135)
             # ~5s. The verdict file is typed back for its own frame;
             # word_snaps_verdicts() OCRs it into summary.json.
+            # Repair-43: 20s + capture_snaps_verdict's
+            # OCR-checked retry replaces the fixed 35s
+            # sleep (run 165: Word exits at 7.4s, so the
+            # verdict file is complete ~13s before the old
+            # sleep ended; a healthy Word held to the 30s
+            # cap still gets its full wait via the retry).
             type_text(qmp, "ldr-snaps.exe --timeout 30000 winword")
             qmp.key_combo(["ret"])
-            time.sleep(35)
-            type_text(qmp, "type %WinDir%\\Temp\\ldr-snaps-winword.txt")
-            qmp.key_combo(["ret"])
-            time.sleep(3)
-            snaps_shot = qmp.screendump(attempt_dir / "ldr-snaps-winword.png")
+            time.sleep(20)
+            snaps_shot = capture_snaps_verdict(qmp, attempt_dir, "ldr-snaps-winword.txt", "ldr-snaps-winword.png")
             if snaps_shot:
                 _save_frame(snaps_shot, "ldr-snaps-winword.png", name, summary, result, "ldr_snaps_winword_frame")
             qmp.key_combo(["meta_l", "r"])
@@ -3763,86 +3792,21 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # gate frame (content_gates prefers office-settled.png
                 # over office.png); the 25s frame stays as office.png.
                 _save_frame(office_settled, "office-settled.png", name, summary)
-            # Content-gates-repair-30: LIVE dlg-watch census while
-            # the dialog is still up. Run 151 proved the §23 census
-            # is stale by the time it is read: its verdict file
-            # says "no WINWORD.EXE process was listed" (the
-            # probe's Word had already died) while the blank dialog
-            # was still on screen at desktop-clean -- so the §23
-            # census can never name the dialog's owner. The dialog
-            # IS up right now (office-settled.png, just taken) and
-            # Word was launched 40s ago; run the census live in a
-            # fresh cmd, then type the verdict back for
-            # dlg-watch-live.png, then surface the two decisive
-            # lines (FOREGROUND + WORD-OWNED) with find so they are
-            # readable even though a full type-back only shows the
-            # console tail. The §23 file is copied aside first
-            # (dlg-watch-probe.txt) so the dlg-watch.png type-back
-            # below still shows the probe census, not the live one.
-            # Guard: the Run dialog may not surface over the modal
-            # dialog, and the keystrokes would then land on the
-            # dialog itself -- so the cmd is verified on screen
-            # (a prompt / cmd.exe in the OCR text) BEFORE anything
-            # is typed into it; on failure Escape and skip the live
-            # census, and the normal flow below (Enter dismiss
-            # etc.) proceeds exactly as run 151. The cmd is closed
-            # with `exit` afterwards so focus returns to the dialog
-            # before the Repair-10 Enter below -- an Enter typed
-            # into the cmd would only submit an empty command and
-            # leave the dialog covering the later frames (run 126
-            # lesson). Worst case ~60s against the stage reserve
-            # above; a failure here never aborts the stage.
-            dlg_live_ran = False
-            try:
-                qmp.key_combo(["meta_l", "r"])
-                time.sleep(3)
-                for ch in "cmd":
-                    qmp.key_combo([ch])
-                    time.sleep(0.4)
-                qmp.key_combo(["ret"])
-                time.sleep(5)
-                dlg_cmd_shot = qmp.screendump(attempt_dir / "dlg-watch-cmd.png")
-                if dlg_cmd_shot:
-                    _save_frame(dlg_cmd_shot, "dlg-watch-cmd.png", name, summary, result, "dlg_watch_cmd_frame")
-                dlg_cmd_text = ocr_text(attempt_dir / "dlg-watch-cmd.png", "eng") or ""
-                dlg_cmd_low = dlg_cmd_text.lower()
-                if "system32" not in dlg_cmd_low and "cmd.exe" not in dlg_cmd_low:
-                    log("live dlg-watch skipped: no cmd prompt visible after Win+R (Run dialog did not surface over the modal dialog?) -- continuing with the normal dismiss flow")
-                    qmp.key_combo(["esc"])
-                    time.sleep(2)
-                else:
-                    type_text(qmp, "copy %WinDir%\\Temp\\dlg-watch.txt %WinDir%\\Temp\\dlg-watch-probe.txt")
-                    qmp.key_combo(["ret"])
-                    time.sleep(2)
-                    type_text(qmp, "%WinDir%\\System32\\dlg-watch.exe")
-                    qmp.key_combo(["ret"])
-                    time.sleep(30)
-                    type_text(qmp, "type %WinDir%\\Temp\\dlg-watch.txt")
-                    qmp.key_combo(["ret"])
-                    time.sleep(3)
-                    dlg_live_shot = qmp.screendump(attempt_dir / "dlg-watch-live.png")
-                    if dlg_live_shot:
-                        _save_frame(dlg_live_shot, "dlg-watch-live.png", name, summary, result, "dlg_watch_live_frame")
-                    type_text(qmp, "find /I \"DLGWATCH-FOREGROUND\" %WinDir%\\Temp\\dlg-watch.txt")
-                    qmp.key_combo(["ret"])
-                    time.sleep(3)
-                    dlg_fg_shot = qmp.screendump(attempt_dir / "dlg-watch-live-fg.png")
-                    if dlg_fg_shot:
-                        _save_frame(dlg_fg_shot, "dlg-watch-live-fg.png", name, summary, result, "dlg_watch_live_fg_frame")
-                    type_text(qmp, "find /I \"WORD-OWNED\" %WinDir%\\Temp\\dlg-watch.txt")
-                    qmp.key_combo(["ret"])
-                    time.sleep(3)
-                    dlg_wo_shot = qmp.screendump(attempt_dir / "dlg-watch-live-wordowned.png")
-                    if dlg_wo_shot:
-                        _save_frame(dlg_wo_shot, "dlg-watch-live-wordowned.png", name, summary, result, "dlg_watch_live_wordowned_frame")
-                    type_text(qmp, "exit")
-                    qmp.key_combo(["ret"])
-                    time.sleep(2)
-                    dlg_live_ran = True
-            except Exception as exc:  # noqa: BLE001
-                log(f"live dlg-watch census failed: {exc!r} -- continuing with the normal dismiss flow")
-            result["dlg_watch_live_ran"] = dlg_live_ran
-            log(f"live dlg-watch ran={dlg_live_ran}")
+            # Repair-43: the repair-30 live dlg-watch
+            # census that used to run here is retired. It
+            # named the blank dialog's owner while the
+            # dialog was up; that dialog is Word's own
+            # standard error dialog, and run 165's Word
+            # self-exits at 7.4s -- before the 25s office
+            # shot -- so the live census now only ever
+            # censuses the desktop. The §23 probe census
+            # (typed back below from dlg-watch.txt, no
+            # longer copied aside) keeps the
+            # word_dlg_watch_* evidence; the
+            # word_dlg_watch_live_* keys read as missing,
+            # which their verdict reason now states. ~55s
+            # of fixed sleeps return to the IME/sndvol
+            # gates run 165 capped before.
             # Repair-10: close the Word dialog NOW (Enter = OK on the
             # SxS 14001 dialog; harmless in a real Word window -- one
             # paragraph). Run 126 proved an unclosed control dialog
@@ -3853,8 +3817,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             time.sleep(3)
             office_closed = qmp.screendump(attempt_dir / "office-closed.png")
             _save_frame(office_closed, "office-closed.png", name, summary)
-            # sxstrace stop + parse + show: which assembly reference (if any)
-            # failed to resolve. A fresh cmd via Run, so focus is certain.
+            # Repair-43: the Enter above dismisses Word's
+            # dialog when one is up; when Word already
+            # died the frame must still prove no Shut
+            # Down Windows dialog is sitting over the
+            # desktop before the IME stage inherits it.
+            if dismiss_shutdown_dialog(qmp, attempt_dir, "office-closed.png") is True:
+                shutdown_dismissals.append("office-closed")
+            # A fresh cmd via Run for the type-backs below,
+            # so focus is certain.
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
             for ch in "cmd":
@@ -3866,109 +3837,33 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # file, typed back for its own frame;
             # dlg_watch_verdicts() OCRs it into summary.json under
             # the word_dlg_watch_* keys (dialog class / title /
-            # owner PID / exe / children / focus). Repair-30: this
-            # is the PRESERVED probe copy (dlg-watch-probe.txt,
-            # copied aside before the live census above overwrote
-            # dlg-watch.txt) -- the frame is still the boot
-            # probe's §23 census, independent of the plain winword
-            # launch in the office stage. The live census has its
-            # own frames (dlg-watch-live*.png) and word_dlg_watch_
-            # live_* keys. Additive, ~7s against the stage reserve
-            # above.
-            type_text(qmp, "type %WinDir%\\Temp\\dlg-watch-probe.txt")
+            # owner PID / exe / children / focus). Repair-43:
+            # with the live census retired, dlg-watch.txt is
+            # the boot probe's §23 census itself (no preserved
+            # copy needed). Additive, ~7s against the stage
+            # reserve above.
+            type_text(qmp, "type %WinDir%\\Temp\\dlg-watch.txt")
             qmp.key_combo(["ret"])
             time.sleep(3)
             dlg_shot = qmp.screendump(attempt_dir / "dlg-watch.png")
             if dlg_shot:
                 _save_frame(dlg_shot, "dlg-watch.png", name, summary, result, "dlg_watch_frame")
-            type_text(qmp, "sxstrace stoptrace")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            type_text(qmp, "sxstrace parse -logfile:x:\\sxstrace.etl -outfile:x:\\sxstrace.txt")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            type_text(qmp, "type x:\\sxstrace.txt")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            sxs_shot = qmp.screendump(attempt_dir / "sxstrace.png")
-            if sxs_shot:
-                _save_frame(sxs_shot, "sxstrace.png", name, summary, result, "sxstrace_frame")
-            # Content-gates-repair-3: the type above only shows the tail
-            # of sxstrace.txt (run 115: cmd.exe/conhost.exe amd64 entries
-            # only -- winword's failed reference never appeared). Filter
-            # for the two decisive lines and screenshot each result, so
-            # the exact failing reference is on record either way. find.exe
-            # exists in this PE; findstr.exe does not.
-            type_text(qmp, "find /i \"winword\" x:\\sxstrace.txt")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            sxs_find = qmp.screendump(attempt_dir / "sxstrace-find-winword.png")
-            if sxs_find:
-                _save_frame(sxs_find, "sxstrace-find-winword.png", name, summary, result, "sxstrace_find_winword_frame")
-            type_text(qmp, "find /i \"common-controls\" x:\\sxstrace.txt")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            sxs_find2 = qmp.screendump(attempt_dir / "sxstrace-find-cc.png")
-            if sxs_find2:
-                _save_frame(sxs_find2, "sxstrace-find-cc.png", name, summary, result, "sxstrace_find_cc_frame")
-            # SideBySide event log (word-sxs-forensic §5 choice 2): the
-            # 14001 dialog points at the Application log, and sxstrace
-            # never recorded winword (32-bit processes are invisible to
-            # it). SideBySide events ID 33/59 name the exact missing
-            # assembly -- the one fact that decides whether the
-            # winword.exe.config redirect experiment or a policy route is
-            # even relevant. input-probe §11 exports the same filter at
-            # boot, but that runs BEFORE Word launches, so this post-Word
-            # export is the decisive one. wevtutil.exe is NOT confirmed
-            # present in this PE (in install.wim, in no file list, 0 hits
-            # in build-118.log): if it is absent the "not recognized"
-            # line is itself the evidence and shows on the screenshot.
-            # Content-gates-repair-5 FIX-WORD-1: run 119 proved wevtutil
-            # itself runs but cannot open the Application log ("system
-            # cannot find the file") because the EventLog service never
-            # started. Start it here (prep.cmd also starts it at boot;
-            # this re-issues it right before the decisive export), list
-            # the logs as proof the store exists, then export.
-            type_text(qmp, "sc start eventlog")
-            qmp.key_combo(["ret"])
-            time.sleep(5)
-            type_text(qmp, "wevtutil el")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            sxs_logs = qmp.screendump(attempt_dir / "sidebyside-logs.png")
-            if sxs_logs:
-                _save_frame(sxs_logs, "sidebyside-logs.png", name, summary, result, "sidebyside_logs_frame")
-            # Content-gates-repair-6 FIX-WORD-3: run 120 proved wevtutil
-            # el lists channels but qe Application fails "system cannot
-            # find the file" -- the Application channel has no backing
-            # file. List the .evtx files actually on disk so the next
-            # round knows which channels exist at all. Guarded: the
-            # Logs directory itself may not exist in this PE. The
-            # quoted paths contain no parentheses, so the paren-block
-            # form is safe here (unlike the beep line above).
-            type_text(qmp, "if exist \"%WinDir%\\System32\\winevt\\Logs\" (dir \"%WinDir%\\System32\\winevt\\Logs\") else (echo winevt\\Logs: ABSENT)")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
-            winevt_shot = qmp.screendump(attempt_dir / "winevt-logs.png")
-            if winevt_shot:
-                _save_frame(winevt_shot, "winevt-logs.png", name, summary, result, "winevt_logs_frame")
-            type_text(qmp, "wevtutil qe Application /c:10 /f:text /q:\"*[System[Provider[@Name='Microsoft-Windows-SideBySide'] and (EventID=33 or EventID=59)]]\"")
-            qmp.key_combo(["ret"])
-            time.sleep(6)
-            sxs_evt = qmp.screendump(attempt_dir / "sidebyside-events.png")
-            if sxs_evt:
-                _save_frame(sxs_evt, "sidebyside-events.png", name, summary, result, "sidebyside_events_frame")
+            # Repair-43: the sxstrace stop/parse/find
+            # frames and the SideBySide/winevt event hunt
+            # that used to follow are retired with the
+            # trace start above -- sxstrace is blind to
+            # 32-bit loads (known since repair-5) and the
+            # Application channel has no backing file in
+            # this PE (run 120), so those six frames could
+            # only ever re-prove their own blindness.
             # Content-gates-repair-17 A: loader-snaps Excel control
             # (same capture as Word above, in the cmd already open
-            # for the wevtutil export -- the plain Run-dialog excel
-            # launch below is untouched, same additive rule).
+            # for the dlg-watch type-back -- the plain Run-dialog
+            # excel launch below is untouched, same additive rule).
             type_text(qmp, "ldr-snaps.exe --timeout 30000 excel")
             qmp.key_combo(["ret"])
-            time.sleep(35)
-            type_text(qmp, "type %WinDir%\\Temp\\ldr-snaps-excel.txt")
-            qmp.key_combo(["ret"])
-            time.sleep(3)
-            snaps_excel = qmp.screendump(attempt_dir / "ldr-snaps-excel.png")
+            time.sleep(20)
+            snaps_excel = capture_snaps_verdict(qmp, attempt_dir, "ldr-snaps-excel.txt", "ldr-snaps-excel.png")
             if snaps_excel:
                 _save_frame(snaps_excel, "ldr-snaps-excel.png", name, summary, result, "ldr_snaps_excel_frame")
             # Content-gates-repair-6 FIX-WORD-4: Excel control
@@ -4002,6 +3897,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             time.sleep(3)
             excel_closed = qmp.screendump(attempt_dir / "excel-control-closed.png")
             _save_frame(excel_closed, "excel-control-closed.png", name, summary)
+            # Repair-43: last office-stage sweep -- the
+            # IME stage starts next and inherits whatever
+            # is on screen.
+            if dismiss_shutdown_dialog(qmp, attempt_dir, "excel-control-closed.png") is True:
+                shutdown_dismissals.append("excel-closed")
+            result["office_shutdown_dialog_dismissals"] = shutdown_dismissals
+            if shutdown_dismissals:
+                log(f"shutdown dialog dismissed at: {shutdown_dismissals}")
         except Exception as exc:  # noqa: BLE001
             log(f"office launch attempt failed: {exc!r}")
         # Content-gates-repair-12 C: evaluate the Office gate NOW, on

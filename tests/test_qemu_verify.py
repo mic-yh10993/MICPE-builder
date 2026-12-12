@@ -324,13 +324,21 @@ class TestContentGatesRepair6(unittest.TestCase):
         self.assertLess(beep, shot)
         self.assertIn('type_text(qmp, "tasklist")', self.src[beep:shot])
 
-    def test_winevt_dir_step_present(self):
-        """winevt Logs listing + screenshot, after the channel list
-        (sidebyside-logs) and before the event export."""
-        self.assertIn("winevt-logs.png", self.src)
-        self.assertIn("winevt", self.src)
-        self.assertLess(self.src.index("sidebyside-logs.png"),
-                        self.src.index("winevt-logs.png"))
+    def test_winevt_dir_step_retired_from_office(self):
+        """Repair-43: the office stage's SideBySide/winevt
+        event hunt is retired (run 120: the Application
+        channel has no backing file in this PE, so the
+        export could only re-prove its own blindness;
+        run 165 capped UEFI before IME and BIOS before
+        sndvol, so its ~25s go to those gates). The boot
+        probe's §11 winevt listing is untouched (see
+        test_probe_winevt_dir_in_sidebyside_section)."""
+        self.assertNotIn('"winevt-logs.png"', self.src)
+        self.assertNotIn('"sidebyside-logs.png"', self.src)
+        self.assertNotIn('"sidebyside-events.png"', self.src)
+        self.assertNotIn('"sxstrace.png"', self.src)
+        self.assertNotIn('"sxstrace-find-winword.png"', self.src)
+        self.assertNotIn('"sxstrace-find-cc.png"', self.src)
 
     def test_excel_control_present(self):
         """Excel control launch + screenshot, after the winword launch."""
@@ -556,18 +564,24 @@ class TestRepair7AudioWord(unittest.TestCase):
         self.assertIn("{BCDE0395-E52F-467C-8E3D-C4579291692E}", self.build_src)
         self.assertIn("MMDevAPI.dll", self.build_src)
 
-    def test_charmap_control_block(self):
-        """W-1/W-2: charmap + getuname land in wow64-files.txt, and the
-        verifier runs the control before sxstrace with its own frames
-        and no new content gate."""
+    def test_charmap_control_retired_from_office(self):
+        """W-1/W-2 landed charmap + getuname in
+        wow64-files.txt (unchanged -- the binary stays in
+        the image). Repair-43 retires the verifier's
+        charmap SxS control: run 165 proved the x86 SxS
+        chain loads (Word loads 50 DLLs and self-exits
+        clean), so the control's question is answered,
+        and its unconditional Alt+F4 was the keystroke
+        that landed on the bare desktop and opened the
+        Shut Down Windows dialog over the ldr-snaps
+        frames. No charmap frames remain in the office
+        stage."""
         self.assertIn("/Windows/SysWOW64/charmap.exe", self.wow64_src)
         self.assertIn("/Windows/SysWOW64/getuname.dll", self.wow64_src)
-        self.assertIn("sxs-control-charmap.png", self.src)
-        self.assertIn("sxs-control-charmap-tasklist.png", self.src)
-        self.assertLess(self.src.index("sxs-control-charmap.png"),
-                        self.src.index("sxstrace trace"))
-        self.assertIn('"X:\\\\Windows\\\\SysWOW64\\\\charmap.exe"', self.src)
-
+        self.assertNotIn("sxs-control-charmap.png", self.src)
+        self.assertNotIn("sxs-control-charmap-tasklist.png", self.src)
+        self.assertNotIn("sxs-control-charmap-closed.png", self.src)
+        self.assertNotIn(r'"X:\\Windows\\SysWOW64\\charmap.exe"', self.src)
     def test_no_fi_typed_lines_in_verifier(self):
         """R-A5/W-3~W-5: no type_text line in the verifier still uses
         /FI (comments may still mention it by name); the three audio
@@ -742,7 +756,7 @@ class TestRepair9ImeWmicPath(unittest.TestCase):
         fallbacks); no bare `wmic process where` line survives."""
         src = self.verifier_src
         full = src.count("%windir%\\\\System32\\\\wbem\\\\wmic.exe process where name=")
-        self.assertEqual(full, 5, "expected 2 watchdogs + 2 fallbacks + 1 charmap close (repair-21 D)")
+        self.assertEqual(full, 4, "expected 2 watchdogs + 2 fallbacks (the repair-21 D charmap close retired with the charmap control in repair-43)")
         self.assertNotIn("wmic process where name=", src)
         self.assertNotIn('"wmic process where', src)
 
@@ -931,19 +945,20 @@ class TestRepair8SxsBeepValidator(unittest.TestCase):
         self.assertNotIn("overall deadline reached after probe close wait", self.src)
         self.assertNotIn("interactions skipped", self.src)
 
-    def test_charmap_fresh_cmd_after_alt_f4(self):
-        """Run 122: Alt+F4 closed the cmd itself (charmap fails
-        inline, no window), so the tasklist line must run in a fresh
-        cmd opened via Run after the Alt+F4."""
+    def test_office_stage_has_no_alt_f4(self):
+        """Repair-43: the office stage sends no Alt+F4 at
+        all. Its only unconditional Alt+F4 was the
+        charmap control's close (run 122: it closed the
+        cmd itself; run 165: it landed on the bare
+        desktop and opened the Shut Down Windows
+        dialog). The control is retired, and the stage's
+        window closes are the Enter dismissals plus the
+        shutdown-dialog Escape sweep."""
         src = self.src
-        block = src.index("sxs-control-charmap.png")
-        alt = src.index('qmp.key_combo(["alt", "f4"])', block)
-        fresh = src.index('for ch in "cmd"', alt)
-        task = src.index('tasklist | find /i \\"charmap\\"', fresh)
-        self.assertLess(block, alt)
-        self.assertLess(alt, fresh)
-        self.assertLess(fresh, task)
-
+        office = src[src.index('_check_attempt_cap(attempt_deadline, "office"'):]
+        office = office[:office.index('_check_attempt_cap(attempt_deadline, "ime-notepad"')]
+        self.assertNotIn('["alt", "f4"]', office)
+        self.assertIn("dismiss_shutdown_dialog", office)
 
 class TestRepair8Wb2Sxs(unittest.TestCase):
     """Content-gates-repair-8 (worker-d): WimBuilder2 SysWOW64_Basic
@@ -2056,17 +2071,17 @@ class TestRepair10VerifierHygiene(unittest.TestCase):
 
     def test_word_dialog_closed_after_settled_frame(self):
         """Enter right after the settled Word shot, then a confirm
-        frame -- before the sxstrace stoptrace block (the trace START
-        command runs before winword, so it cannot anchor the close)."""
+        frame -- before the dlg-watch type-back (repair-43
+        retired the sxstrace stoptrace block that used to
+        anchor the close's upper bound)."""
         src = self.src
         settled = src.index('screendump(attempt_dir / "office-settled.png")')
         close = src.index('qmp.key_combo(["ret"])', settled)
         closed = src.index("office-closed.png", settled)
-        sxs = src.index("sxstrace stoptrace", settled)
+        dlg = src.index(r'"type %WinDir%\\Temp\\dlg-watch.txt"', settled)
         self.assertLess(settled, close)
         self.assertLess(close, closed)
-        self.assertLess(closed, sxs)
-
+        self.assertLess(closed, dlg)
     def test_no_root_png_copies_remain(self):
         """No frame is copied to the outdir root any more: the only
         outdir writes are summary.json and probe-pages.txt (not
@@ -4949,16 +4964,19 @@ class TestRepair17WordLoaderSnaps(unittest.TestCase):
                         probe.rindex("[END input-probe]"))
 
     def test_verifier_office_stage_runs_snaps_additively(self):
-        """The verifier runs ldr-snaps for Word (in the sxstrace cmd)
-        and Excel (in the wevtutil cmd), types each verdict file back
-        for its own frame -- and the plain Run-dialog winword/excel
-        launches are still there AFTER the snaps runs, so the office
-        gate flow cannot regress on this step."""
+        """The verifier runs ldr-snaps for Word and Excel
+        in the office cmd, types each verdict file back
+        for its own frame (repair-43: through
+        capture_snaps_verdict's OCR-checked fast path) --
+        and the plain Run-dialog winword/excel launches
+        are still there AFTER the snaps runs, so the
+        office gate flow cannot regress on this step."""
         src = self.src
         self.assertIn('"ldr-snaps.exe --timeout 30000 winword"', src)
         self.assertIn('"ldr-snaps.exe --timeout 30000 excel"', src)
-        self.assertIn('"type %WinDir%\\\\Temp\\\\ldr-snaps-winword.txt"', src)
-        self.assertIn('"type %WinDir%\\\\Temp\\\\ldr-snaps-excel.txt"', src)
+        self.assertIn('capture_snaps_verdict(qmp, attempt_dir, "ldr-snaps-winword.txt", "ldr-snaps-winword.png")', src)
+        self.assertIn('capture_snaps_verdict(qmp, attempt_dir, "ldr-snaps-excel.txt", "ldr-snaps-excel.png")', src)
+        self.assertIn(r'f"type %WinDir%\\Temp\\{txt_name}"', src)
         self.assertIn('"ldr-snaps-winword.png"', src)
         self.assertIn('"ldr-snaps-excel.png"', src)
         self.assertLess(src.index('"ldr-snaps.exe --timeout 30000 winword"'),
@@ -4970,7 +4988,6 @@ class TestRepair17WordLoaderSnaps(unittest.TestCase):
         self.assertEqual(
             src.count('result["word_snaps_verdicts"] = word_snaps_verdicts(attempt_dir)'),
             2, "both return paths (normal + cap timeout) merge the verdicts")
-
     def test_snaps_verdicts_never_change_any_gate(self):
         """Diagnostic evidence only: no gate function reads the
         snaps verdicts, and content_gates() is untouched."""
@@ -6225,22 +6242,23 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
     def test_verifier_office_stage_types_dlg_watch_file(self):
         """The verifier types the boot probe's §23 verdict file
         back for its own frame (dlg-watch.png) in the fresh cmd
-        after office-closed.png and before sxstrace stoptrace --
-        no re-launch, no gate change -- and both return paths
-        merge the new verdicts. Old keys untouched
-        (audio_sndvol_watch still wired twice). Repair-30: the
-        file typed back is the PRESERVED probe copy
-        (dlg-watch-probe.txt, copied aside before the live census
-        above overwrote dlg-watch.txt) -- the frame is still the
-        §23 census, and the live census has its own frames."""
+        after office-closed.png and before the Excel snaps
+        run -- no re-launch, no gate change -- and both
+        return paths merge the new verdicts. Old keys
+        untouched (audio_sndvol_watch still wired twice).
+        Repair-43: with the live census retired, the file
+        typed back is dlg-watch.txt itself (the §23 census;
+        repair-30's preserved copy is gone with the census
+        that overwrote it)."""
         src = self.src
-        self.assertIn('"type %WinDir%\\\\Temp\\\\dlg-watch-probe.txt"',
+        self.assertIn(r'"type %WinDir%\\Temp\\dlg-watch.txt"',
                       src)
+        self.assertNotIn("dlg-watch-probe.txt", src)
         self.assertIn('"dlg-watch.png"', src)
         self.assertLess(src.index('"office-closed.png"'),
-                        src.index('"type %WinDir%\\\\Temp\\\\dlg-watch-probe.txt"'))
-        self.assertLess(src.index('"type %WinDir%\\\\Temp\\\\dlg-watch-probe.txt"'),
-                        src.index('"sxstrace stoptrace"'))
+                        src.index(r'"type %WinDir%\\Temp\\dlg-watch.txt"'))
+        self.assertLess(src.index(r'"type %WinDir%\\Temp\\dlg-watch.txt"'),
+                        src.index('"ldr-snaps.exe --timeout 30000 excel"'))
         self.assertIn('result["word_dlg_watch"] = dlg_watch_verdicts(attempt_dir)',
                       src)
         self.assertEqual(
@@ -6249,7 +6267,6 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
         self.assertEqual(
             src.count('result["audio_sndvol_watch"] = sndvol_watch_verdicts(attempt_dir)'),
             2, "old sndvol watch wiring untouched")
-
     def test_probe_section23_launches_word_and_cleans_up(self):
         """input-probe.cmd §23 (new, appended after §22 -- no
         existing section renumbered) launches WINWORD.EXE plain,
@@ -6578,43 +6595,32 @@ class TestRepair30DlgWatchLive(unittest.TestCase):
         self.assertFalse(v["word_dlg_watch_live_present"])
         self.assertEqual(v["word_dlg_watch_live_windows"], [])
 
-    def test_office_stage_runs_live_dlg_watch_before_dismiss(self):
-        """The office stage censuses the dialog LIVE -- after
-        office-settled.png, before the Repair-10 Enter that
-        dismisses it -- in a fresh cmd that is verified on screen
-        first (skip + Escape if the Run dialog did not surface
-        over the modal dialog), preserves the §23 file aside, and
-        closes the cmd with `exit` so focus returns to the dialog
-        before the dismissing Enter."""
+    def test_office_stage_live_dlg_watch_retired(self):
+        """Repair-43: the repair-30 live census is retired
+        from the office stage. It named the blank dialog's
+        owner while the dialog was up; that dialog is
+        Word's own error dialog and run 165's Word exits
+        at 7.4s, before the settled shot, so the census
+        only ever censused the desktop. The settled shot
+        now flows straight into the Repair-10 Enter; the
+        §23 census is typed back after the dismiss from
+        dlg-watch.txt. The live verdict parser and keys
+        stay (historical frames still parse; new runs
+        read source=missing with the retirement stated)."""
         src = self.src
-        live_start = src.index(
-            "Content-gates-repair-30: LIVE dlg-watch census")
         repair10 = src.index("Repair-10: close the Word dialog NOW")
         settled_save = src.index(
             '_save_frame(office_settled, "office-settled.png", name, summary)')
-        self.assertLess(settled_save, live_start)
-        self.assertLess(live_start, repair10)
-        self.assertIn('"dlg-watch-live-fg.png"', src)
-        self.assertIn('"dlg-watch-live-wordowned.png"', src)
-        self.assertIn('"dlg-watch-cmd.png"', src)
-        self.assertIn("live dlg-watch skipped", src)
-        self.assertIn('"copy %WinDir%\\\\Temp\\\\dlg-watch.txt '
-                      '%WinDir%\\\\Temp\\\\dlg-watch-probe.txt"', src)
-        self.assertIn('find /I \\"DLGWATCH-FOREGROUND\\"',
-                      src)
-        self.assertIn('find /I \\"WORD-OWNED\\"', src)
-        self.assertIn('result["dlg_watch_live_ran"]', src)
-        live_block = src[live_start:repair10]
-        self.assertIn('type_text(qmp, "exit")', live_block)
-        # The §23 frame is still typed back after the dismiss,
-        # from the preserved copy -- never from the overwritten
-        # live file.
+        self.assertLess(settled_save, repair10)
+        office = src[src.index('_check_attempt_cap(attempt_deadline, "office"'):]
+        office = office[:office.index('_check_attempt_cap(attempt_deadline, "ime-notepad"')]
+        self.assertNotIn("dlg-watch-live", office)
+        self.assertNotIn("dlg-watch-cmd.png", office)
+        self.assertNotIn("dlg_watch_live_ran", office)
         after_closed = src[src.index('"office-closed.png"'):]
-        self.assertIn('"type %WinDir%\\\\Temp\\\\dlg-watch-probe.txt"',
+        self.assertIn(r'"type %WinDir%\\Temp\\dlg-watch.txt"',
                       after_closed)
-        self.assertNotIn('"type %WinDir%\\\\Temp\\\\dlg-watch.txt"',
-                         after_closed)
-
+        self.assertIn("live census retired in repair-43", src)
     def test_dlg_watch_c_records_exe_per_pid(self):
         """The census names the owning module per window: the
         Toolhelp snapshot records every pid's szExeFile into a
@@ -7323,37 +7329,22 @@ class TestRepair21ValidatorDCharmapBiosDblclick(unittest.TestCase):
         self.assertIs(qemu_verify.charmap_dialog_gone(""), True)
         self.assertIs(qemu_verify.charmap_dialog_gone(None), None)
 
-    def test_charmap_close_ladder_ordering(self):
-        """Ordering: the verified close runs after the charmap
-        tasklist evidence frame and BEFORE the sxstrace trace
-        starts, so the dialog is gone before Word launches and
-        cannot cover the later gates the way run 142's did. The
-        kill is the wmic full-path terminate (up to two attempts),
-        and the outcome is recorded on the result."""
-        tasklist = self.src.index("sxs-control-charmap-tasklist.png")
-        closed = self.src.index("sxs-control-charmap-closed.png", tasklist)
-        trace = self.src.index("sxstrace trace", tasklist)
-        self.assertLess(tasklist, closed)
-        self.assertLess(closed, trace)
-        block = self.src[tasklist:trace]
-        self.assertIn(
-            "%windir%\\\\System32\\\\wbem\\\\wmic.exe process where "
-            "name='charmap.exe' call terminate", block)
-        self.assertIn("for _ in range(2):", block)
-        self.assertIn("charmap_closed = charmap_dialog_gone(closed_text)",
-                      block)
-        self.assertIn('result["sxs_control_charmap_closed"] = charmap_closed',
-                      block)
-
-    def _forced_dblclick_block(self):
-        """The forced double-click block: from its header comment
-        to the result assignment (same slice the repair-20 pin
-        uses)."""
-        start = self.src.index(
-            "# Forced This PC double-click (content-gates-repair-3")
-        end = self.src.index('result["thispc_dblclick"]', start)
-        return self.src[start:end]
-
+    def test_office_cmd_flows_straight_to_snaps(self):
+        """Repair-43: with the charmap control and its
+        verified-close ladder retired, the office cmd
+        flows straight into the ldr-snaps Word capture
+        -- no charmap window or dialog can cover the
+        later gates the way run 142's did, because
+        charmap is never launched. The
+        charmap_dialog_gone predicate stays unit-tested
+        above for historical frames."""
+        src = self.src
+        office = src[src.index('_check_attempt_cap(attempt_deadline, "office"'):]
+        office = office[:office.index('_check_attempt_cap(attempt_deadline, "ime-notepad"')]
+        self.assertNotIn("sxs-control-charmap", office)
+        self.assertNotIn('type_text(qmp, "X:', office)
+        self.assertLess(office.index('for ch in "cmd"'),
+                        office.index('"ldr-snaps.exe --timeout 30000 winword"'))
     def test_dblclick_failure_diagnostics_are_failure_only(self):
         """Diagnostics run only when the 30s re-shoot confirms a
         miss, and in the order the focus requires: the Enter probe
@@ -7387,6 +7378,16 @@ class TestRepair21ValidatorDCharmapBiosDblclick(unittest.TestCase):
         self.assertIn('dblclick_times["retry"]', block)
         self.assertIn('dblclick_times["reshoot"]', block)
         self.assertIn('"click_times": dblclick_times', self.src)
+
+    def _forced_dblclick_block(self):
+        """The forced double-click block: from its header comment
+        to the result assignment (same slice the repair-20 pin
+        uses)."""
+        start = self.src.index(
+            "# Forced This PC double-click (content-gates-repair-3")
+        end = self.src.index('result["thispc_dblclick"]', start)
+        return self.src[start:end]
+
 
     def test_dblclick_path_still_two_clicks_one_reshoot(self):
         """The diagnostics add no clicks and move nothing: still
@@ -7948,11 +7949,11 @@ class TestRepair27SegmentedTypeBack(unittest.TestCase):
         """The digest is paged before the full log, at :shell_ready
         (after whatever wait resolved), with a PROBE-PAGE header so
         the verifier records the frame."""
-        self.assertIn("=== PROBE-PAGE SEGMENTS ===", self.show)
+        self.assertIn("=== PROBE-PAGE SEGMENTS 1/%SEGPAGES% ===", self.show)
         self.assertIn('type "%SEGMENTS%"', self.show)
         self.assertLess(self.show.index(":shell_ready"),
-                        self.show.index("=== PROBE-PAGE SEGMENTS ==="))
-        self.assertLess(self.show.index("=== PROBE-PAGE SEGMENTS ==="),
+                        self.show.index("=== PROBE-PAGE SEGMENTS 1/%SEGPAGES% ==="))
+        self.assertLess(self.show.index("=== PROBE-PAGE SEGMENTS 1/%SEGPAGES% ==="),
                         self.show.index("=== PROBE-PAGE 1/%PAGES% ==="))
 
     def test_pager_skips_shell_wait_only_when_end_expired(self):
@@ -8087,13 +8088,20 @@ class TestRepair29ProbeBudget(unittest.TestCase):
         cls.show = (REPO / "config" / "input-probe-show.cmd").read_text()
         cls.verifier_src = (REPO / "scripts" / "qemu_verify.py").read_text()
 
-    def test_segments_digest_hold_stays_5s(self):
-        """The one-screen segments digest keeps its 5s hold -- it
-        carries the deciding lines of every section, so it is not
-        sped up with the paging dwell."""
-        self.assertIn('if exist "%SEGMENTS%" ping -n 6 127.0.0.1',
+    def test_segments_digest_paged_20_per_screen(self):
+        """Repair-43: the segments digest pages 20 lines
+        per screen at the standard 3s dwell. Run 165's
+        single `type` + 5s hold photographed a
+        mid-scroll frame and lost the final screen once
+        the digest grew past one console screen."""
+        self.assertIn(":seg_break", self.show)
+        self.assertIn("=== PROBE-PAGE SEGMENTS 1/%SEGPAGES% ===",
                       self.show)
-
+        seg_next = self.show[self.show.index("\n:seg_next\n"):]
+        seg_next = seg_next[:seg_next.index("exit /b 0")]
+        self.assertIn("ping -n 4 127.0.0.1", seg_next)
+        self.assertNotIn('if exist "%SEGMENTS%" ping -n 6 127.0.0.1',
+                         self.show)
     def test_probe_loop_poll_is_sleep_1(self):
         """The long probe loop polls with sleep(1) (~2.3s cadence),
         under the 3s dwell so no page is skipped."""
@@ -8393,16 +8401,23 @@ class TestRepair33TaskkillFallbackAndImeBudget(unittest.TestCase):
             'reserve_s=300)',
             self.verify_src)
 
-    def test_office_reserve_unchanged(self):
-        """The office stage keeps its 300s reserve -- only the
-        ime-notepad reserve moves. Moving ime-notepad before
-        office was rejected: office would then fail its own 300s
-        check by ~1s on BIOS."""
+    def test_office_reserve_reduced_by_retired_hunts(self):
+        """Repair-43: the office reserve drops 300 -> 200s.
+        The repair-33 note (moving ime-notepad before
+        office would fail office's 300s check) belonged
+        to the old stage shape; with the charmap /
+        sxstrace / SideBySide / live-census blocks
+        retired the stage's worst case is ~180s, and
+        run 165 capped UEFI before ime-notepad and BIOS
+        before sndvol at the old shape."""
         self.assertIn(
+            '_check_attempt_cap(attempt_deadline, "office", '
+            'reserve_s=200)',
+            self.verify_src)
+        self.assertNotIn(
             '_check_attempt_cap(attempt_deadline, "office", '
             'reserve_s=300)',
             self.verify_src)
-
 
 class TestRepair34ProbeConsoleMinimizedAndForegroundTaskkill(unittest.TestCase):
     """Repair-34: unblock the two channels that kept the mso.dll
@@ -9025,6 +9040,188 @@ class TestRepair42WordSelfExitEvidence(unittest.TestCase):
         # §23 verdicts reach the segments digest.
         self.assertIn('find /I "WORD-ALIVE"', s23)
         self.assertIn("=== SEGMENT 23 DONE", s23)
+
+
+class TestRepair43EvidenceChannelAndBudget(unittest.TestCase):
+    """Repair-43 (run 165): the evidence channel lost
+    evidence three ways and the budget capped the gates
+    a fourth. (1) The pager's TAIL window counted lines
+    with for /f (skips empty lines) but skip= skips
+    physical lines, so the window landed early and
+    missed the §23 verdicts on both firmwares. (2) The
+    SEGMENTS digest was one `type` + 5s hold -- a
+    mid-scroll frame, final screen lost. (3) Excel's
+    full loader trace was never typed back, so the
+    oartgrfserver-vs-TSF/CTF discriminator had no
+    control. (4) A Shut Down Windows dialog from an
+    Alt+F4 on the bare desktop polluted the office/IME
+    frames, and the office stage's retired SxS hunts
+    (~140s) capped UEFI before IME and BIOS before
+    sndvol. Fixes: physical-line counts + a 120-line
+    tail window, SEGMENTS paged 20/screen, an Excel
+    capture in §20 mirroring Word's, a shutdown-dialog
+    Escape sweep at the office close points, and the
+    hunts retired with an OCR-checked snaps fast path."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" /
+                         "input-probe.cmd").read_text()
+        cls.show_src = (REPO / "config" /
+                        "input-probe-show.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def _office_slice(self):
+        src = self.src
+        office = src[src.index(
+            '_check_attempt_cap(attempt_deadline, "office"'):]
+        return office[:office.index(
+            '_check_attempt_cap(attempt_deadline, "ime-notepad"')]
+
+    def test_tail_window_physical_count_120(self):
+        src = self.show_src
+        self.assertIn('find /c /v ""', src)
+        self.assertIn("set PLINES=0", src)
+        self.assertIn("set /a TSKIP=PLINES-120", src)
+        self.assertIn("if %PLINES% LEQ 120 goto :full_paging", src)
+        self.assertIn("=== PROBE-PAGE TAIL 1/6 ===", src)
+        self.assertIn("=== PROBE-PAGE TAIL %TPAGE%/6 ===", src)
+        self.assertIn("if %TCOUNT% LSS 120 call :tail_next", src)
+        # The repair-42 mismatch is gone: no skip is ever
+        # computed from the for /f (empty-skipping) count.
+        self.assertNotIn("LINES-60", src)
+        self.assertNotIn("skip=%TSKIP% delims=\" %%L in ('type \"%LOG%\"') do (\n  echo(%%L\n  set /a TCOUNT+=1\n  call :tail_break\n)\nping -n 4 127.0.0.1 >nul 2>&1\ncls\n:full_paging\nset /a PAGES=(PLINES", src)
+        # LINES (echoed-line count) still sizes the full
+        # pass, whose break test counts echoed lines.
+        self.assertIn("set /a PAGES=(LINES+19)/20", src)
+        self.assertIn("if %COUNT% LSS %LINES% call :nextpage", src)
+
+    def test_segments_paged_and_order_kept(self):
+        src = self.show_src
+        self.assertIn("set /a SEGPAGES=(SEGLINES+19)/20", src)
+        self.assertIn(":seg_break", src)
+        self.assertIn("if %SEGCOUNT% LSS %SEGLINES% call :seg_next",
+                      src)
+        self.assertIn("=== PROBE-PAGE SEGMENTS %SEGPAGE%/%SEGPAGES% ===",
+                      src)
+        seg = src.index("PROBE-PAGE SEGMENTS")
+        tail = src.index("PROBE-PAGE TAIL")
+        full = src.index("PROBE-PAGE 1/%PAGES%")
+        self.assertLess(seg, tail)
+        self.assertLess(tail, full)
+
+    def test_new_headers_always_kept_by_recorder(self):
+        """SEGMENTS n/m and TAIL n/6 headers carry a word
+        between PROBE-PAGE and the numbers, so the
+        recorder's page-number regex does not match and
+        every screen is kept (a numbered full-pass page
+        still dedupes)."""
+        pages, seen = [], set()
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "s1.png",
+            "=== PROBE-PAGE SEGMENTS 1/4 ===\n=== SEGMENT 20 DONE ==="))
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "s2.png",
+            "=== PROBE-PAGE SEGMENTS 2/4 ===\nLDRSNAPS-TAIL 1 x"))
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "t2.png",
+            "=== PROBE-PAGE TAIL 2/6 ===\nWORD-ALIVE-POLLS 7"))
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "p5.png", "=== PROBE-PAGE 5/100 ===\nlog"))
+        self.assertFalse(qemu_verify.record_probe_page(
+            pages, seen, "p5b.png", "=== PROBE-PAGE 5/100 ===\nlog"))
+        self.assertEqual(len(pages), 4)
+
+    def test_section20_physical_line_counts(self):
+        src = self.probe_src
+        self.assertEqual(src.count('^| find /c /v ""'), 2)
+        self.assertIn("set /a FSKIP=FUL-80", src)
+        self.assertIn("set /a ESKIP=EFUL-80", src)
+        self.assertIn('for /f "skip=%FSKIP% delims="', src)
+        self.assertIn('for /f "skip=%ESKIP% delims="', src)
+        # The empty-skipping for /f counters are gone.
+        self.assertNotIn("do set /a FUL+=1", src)
+        self.assertNotIn("do set /a EFUL+=1", src)
+
+    def test_section20_excel_tail_typeback(self):
+        src = self.probe_src
+        self.assertIn("echo [BEGIN ldr-snaps-excel]", src)
+        self.assertIn('Office16\\EXCEL.EXE"', src)
+        excel_run = src[src.index("[BEGIN ldr-snaps-excel]"):]
+        excel_run = excel_run[:excel_run.index("[END ldr-snaps-excel]")]
+        self.assertIn("--kill-on-timeout", excel_run)
+        self.assertIn("ldr-snaps-excel-full TAIL", excel_run)
+        self.assertIn("last 80 lines verbatim, of %EFUL%", excel_run)
+        self.assertIn('find /I "oartgrfserver"', excel_run)
+        self.assertIn("SEGMENT-20 ldr-snaps-excel.txt: MISSING",
+                      excel_run)
+        self.assertIn("SEGMENT-20 ldr-snaps-excel-full.txt: MISSING",
+                      excel_run)
+        # Word gains the same oartgrfserver pass (log +
+        # digest), and the Excel block sits inside §20:
+        # after Word's block, before §21.
+        self.assertGreaterEqual(src.count('find /I "oartgrfserver"'), 4)
+        self.assertLess(src.index("[END ldr-snaps-word]"),
+                        src.index("[BEGIN ldr-snaps-excel]"))
+        self.assertLess(src.index("[END ldr-snaps-excel]"),
+                        src.index("--- 21 sndvol watch replay"))
+
+    def test_shutdown_dialog_present_predicate(self):
+        f = qemu_verify.shutdown_dialog_present
+        self.assertIs(f("关闭 Windows\n你想让这台电脑执行什么操作？"), True)
+        self.assertIs(f("Shut Down Windows\nWhat do you want the computer to do?"), True)
+        self.assertIs(f("你想让这台电脑执行什么操作"), True)
+        # A bare Start-menu 关机 label is not the dialog.
+        self.assertIs(f("关机\n重启\n睡眠"), False)
+        self.assertIs(f("X:\\Windows\\System32>ldr-snaps.exe"), False)
+        self.assertIs(f(""), False)
+        self.assertIs(f(None), None)
+
+    def test_office_shutdown_sweeps(self):
+        office = self._office_slice()
+        self.assertEqual(office.count("dismiss_shutdown_dialog("), 3)
+        self.assertIn('"office-precheck.png"', office)
+        self.assertIn('dismiss_shutdown_dialog(qmp, attempt_dir, "office-closed.png")', office)
+        self.assertIn('dismiss_shutdown_dialog(qmp, attempt_dir, "excel-control-closed.png")', office)
+        self.assertIn('result["office_shutdown_dialog_dismissals"]', office)
+        # The helper escapes only on a positive read.
+        helper = self.src[self.src.index("def dismiss_shutdown_dialog("):]
+        helper = helper[:helper.index("def capture_snaps_verdict(")]
+        self.assertIn("shutdown_dialog_present(text)", helper)
+        self.assertIn('qmp.key_combo(["esc"])', helper)
+        self.assertLess(helper.index("present is not True"),
+                        helper.index('qmp.key_combo(["esc"])'))
+
+    def test_snaps_fast_path(self):
+        helper = self.src[self.src.index("def capture_snaps_verdict("):]
+        helper = helper[:helper.index("def validate_clean_reference(")]
+        self.assertIn("for wait_s in (0, 15):", helper)
+        self.assertIn('"LDRSNAPS" in text.upper()', helper)
+        office = self._office_slice()
+        self.assertEqual(office.count("time.sleep(20)"), 2)
+        self.assertNotIn("time.sleep(35)", office)
+
+    def test_budget_retirements_keep_gates_and_order(self):
+        office = self._office_slice()
+        self.assertNotIn('type_text(qmp, "sxstrace', office)
+        self.assertNotIn("wevtutil", office)
+        self.assertNotIn("sc start eventlog", office)
+        self.assertNotIn("dlg-watch-live", office)
+        # Gate frames all still shot.
+        for frame in ('"office.png"', '"office-settled.png"',
+                      '"ldr-snaps-winword.png"',
+                      '"ldr-snaps-excel.png"',
+                      '"excel-control.png"'):
+            self.assertIn(frame, office)
+        src = self.src
+        self.assertIn('"ime-committed.png"', src)
+        self.assertIn('"sndvol.png"', src)
+        # Stage order unchanged: office -> ime-notepad ->
+        # sndvol -> netaudio.
+        order = [src.index(f'_check_attempt_cap(attempt_deadline, "{s}"')
+                 for s in ("office", "ime-notepad", "sndvol",
+                           "netaudio")]
+        self.assertEqual(order, sorted(order))
 
 
 if __name__ == "__main__":
