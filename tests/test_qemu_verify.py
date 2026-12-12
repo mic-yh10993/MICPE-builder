@@ -8492,10 +8492,53 @@ class TestRepair35DetachedWordLaunchAndProbeReserve(unittest.TestCase):
                         src.index("echo [END dlg-watch-word]"))
 
     def test_probe_loop_reserve_fifteen_minutes(self):
+        # Repair-36 raised the reserve 15 -> 18 min; the shape
+        # (bounded by attempt_deadline minus a reserve) is what
+        # this test guards.
         self.assertIn(
             "probe_deadline = min(time.time() + 25 * 60, "
-            "attempt_deadline - 15 * 60)", self.src)
+            "attempt_deadline - 18 * 60)", self.src)
         self.assertNotIn("attempt_deadline - 7 * 60", self.src)
+
+
+class TestRepair36MsoNamingPassesAndProbeReserve(unittest.TestCase):
+    """Repair-36: mso.dll ENTER -> RETURN 0xc0000135 with no
+    nested DLL ENTER between (run 156 probe-page-300), all 20
+    static imports excluded offline, delay imports do not load
+    at static-load time. The failure is in name resolution /
+    search / activation-context probing, whose snaps lines no
+    §20 pass surfaced. Two more passes (0xc0000135, mso.dll)
+    plus counts, the 0xc0000135 lines also into the segments
+    digest (paged first), and the probe reserve 15 -> 18 min
+    (run 157 UEFI still capped before ime-notepad)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_section20_naming_passes_present(self):
+        self.assertIn('find /I "0xc0000135"', self.probe_src)
+        self.assertIn('find /I "mso.dll"', self.probe_src)
+        self.assertIn('find /I /C "0xc0000135"', self.probe_src)
+        self.assertIn('find /I /C "mso.dll"', self.probe_src)
+        self.assertIn("Repair-36", self.probe_src)
+
+    def test_segment20_digest_carries_naming_lines(self):
+        src = self.probe_src
+        self.assertIn("echo === SEGMENT 20 DONE", src)
+        seg = src.index("echo === SEGMENT 20 DONE")
+        self.assertLess(seg, src.index("echo === SEGMENT 21 DONE"))
+        self.assertIn(
+            'find /I "0xc0000135" '
+            '"%WinDir%\\Temp\\ldr-snaps-winword-full.txt" '
+            '>> "%SEGMENTS%"', src)
+
+    def test_probe_loop_reserve_eighteen_minutes(self):
+        self.assertIn(
+            "probe_deadline = min(time.time() + 25 * 60, "
+            "attempt_deadline - 18 * 60)", self.src)
+        self.assertNotIn("attempt_deadline - 15 * 60", self.src)
 
 
 if __name__ == "__main__":

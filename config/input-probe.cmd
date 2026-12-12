@@ -1265,7 +1265,7 @@ rem complete. A zero msvcp_win count is itself data (the loader
 rem never logged the name). Guards follow the §19 line shapes
 rem (bare `if exist`, no paren blocks: %errorlevel% in a block
 rem expands at parse time).
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full filtered回打 (msvcp_win / FAIL / LdrpLoadDll / 0xc0000139 only; full file capped 10000 lines) --- >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full filtered回打 (msvcp_win / FAIL / LdrpLoadDll / 0xc0000139 / 0xc0000135 / mso.dll only; full file capped 10000 lines) --- >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "msvcp_win" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "FAIL" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "LdrpLoadDll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
@@ -1277,10 +1277,38 @@ rem which DLL was being loaded when Word died). This pass surfaces
 rem the fatal-status line itself, from the full log whose cap was
 rem raised to 10000 so the tail is no longer cut off.
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "0xc0000139" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: filtered回打 done -- match counts below (msvcp_win, then LdrpLoadDll, then 0xc0000139) >> "%LOG%"
+rem Repair-36: name mso.dll's failing import. Run 154-157 all die
+rem the same way (DEBUGSTRINGS 4217, LOADED-COUNT 45): mso.dll
+rem ENTER then RETURN 0xc0000135 with NO nested DLL ENTER between
+rem (run 156 probe-page-300), and all 20 static imports are
+rem excluded offline (CRT pair in SysWOW64, 11 api-ms-win-crt-*
+rem already loaded via WWLIB, KERNEL32/ole32/RPCRT4 RETURN 0x0,
+rem 4 client DLLs in Common Files RETURN 0x0, manifest CC
+rem optional, delay imports do not load at static-load time).
+rem So the failure happens before any nested LdrpLoadDllInternal
+rem -- in name resolution / search / activation-context probing,
+rem whose snaps lines (LdrpResolveDllName, LdrpSearchPath,
+rem LdrpPreprocessDllName, LdrpFindDllActivationContext,
+rem LdrpReportError) sit in the full log but no pass above
+rem surfaces them: they contain neither LdrpLoadDll nor FAIL.
+rem Two more passes: every 0xc0000135 line (the failing status,
+rem whichever function logged it -- a ReportError/SearchPath
+rem line names the DLL that was not found) and every mso.dll
+rem line (all snaps functions, not just LdrpLoadDllInternal).
+rem The 0xc0000135 lines also go to the segments digest, which
+rem the pager pages FIRST, so the naming evidence survives even
+rem if tail paging is truncated by the probe-loop reserve.
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "0xc0000135" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "mso.dll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+echo === SEGMENT 20 DONE %TIME% === >> "%SEGMENTS%"
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "0xc0000135" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%SEGMENTS%" 2>&1
+if not exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo SEGMENT-20 ldr-snaps-winword-full.txt: MISSING >> "%SEGMENTS%"
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: filtered回打 done -- match counts below (msvcp_win, then LdrpLoadDll, then 0xc0000139, then 0xc0000135, then mso.dll) >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "msvcp_win" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "LdrpLoadDll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "0xc0000139" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "0xc0000135" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "mso.dll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
 if not exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: MISSING -- full loader trace not produced, filtered回打 skipped >> "%LOG%"
 echo [END ldr-snaps-word] >> "%LOG%"
 echo --- 21 sndvol watch replay, first-10-seconds forensics (content-gates-repair-17 C) --- >> "%LOG%"

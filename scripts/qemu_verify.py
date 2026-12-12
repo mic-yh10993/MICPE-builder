@@ -3002,7 +3002,21 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # pathologically long, where protecting the IME
                 # gate matters more than the last probe pages
                 # (the segments digest pages first either way).
-                probe_deadline = min(time.time() + 25 * 60, attempt_deadline - 15 * 60)
+                # Content-gates-repair-36: reserve 15 -> 18 min.
+                # Run 157 BIOS scheduled IME and evaluated it,
+                # but UEFI still capped before ime-notepad
+                # (attempt_timeout_stage=ime-notepad) even with
+                # the 15-min reserve and the repair-35 pager-wait
+                # saving. 18 min bounds pathological paging
+                # earlier; truncating tail paging no longer
+                # loses this round's deciding evidence, because
+                # repair-36 also writes the §20 0xc0000135
+                # naming lines into the segments digest, which
+                # the pager pages FIRST. BIOS formal IME
+                # evidence already exists (run 157: scheduled,
+                # still only "nihao"); this only tries to get
+                # the UEFI leg scheduled too.
+                probe_deadline = min(time.time() + 25 * 60, attempt_deadline - 18 * 60)
                 pidx = 0
                 probe_end_seen = False
                 # Repair-29: dead-channel guard (see
