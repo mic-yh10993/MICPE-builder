@@ -248,6 +248,20 @@
  * (PlaySoundW, waveOutGetNumDevs), api-ms-win-mm-misc-l1-1-0
  * (mmioOpenW et al), ext-ms-win-uxtheme-themes-l1-1-0/-l1-1-1.
  *
+ * Repair-44 (run 168: sndvol's window is created, then it
+ * exits ~531ms later with the audio-stack DLLs all NEVER):
+ * the census gains three pre-launch discriminators
+ * (SNDVOLWATCH-DISCRIM lines, EmitDiscrim below) measuring
+ * the calls sndvol's fresh-branch init makes before any COM
+ * activation -- MMDeviceEnumerator enumeration (SDK types
+ * from mmdeviceapi.h, no hand-written GUID/vtable),
+ * Shell_NotifyIconGetRect for the volume icon (GUID
+ * verified from the install.wim SndVol.exe bytes this
+ * round: {7820AE73-23E3-4229-82C1-E41CB67D5B9C}), and
+ * IsThemeActive + DwmIsCompositionEnabled actual values.
+ * Read-only, before the launch; failures are lines, never a
+ * stopped watch.
+ *
  * NOTE (repair-13 C2051 lesson, repeated): this file has NEVER been
  * compiled. gcc -fsyntax-only on Linux cannot even parse windows.h,
  * so it is reference-only noise; MSVC in CI is the first real
@@ -265,6 +279,16 @@
                       * OpenServiceW / QueryServiceStatus /
                       * CloseServiceHandle -- advapi32.lib, the
                       * pragma below, same lib as RegGetValueW). */
+#include <mmdeviceapi.h> /* repair-44: CLSID_MMDeviceEnumerator /
+                          * IID_IMMDeviceEnumerator / eRender /
+                          * eConsole / DEVICE_STATE_ACTIVE and the
+                          * IMMDeviceEnumerator / IMMDeviceCollection
+                          * / IMMDevice interfaces -- SDK constants
+                          * and types only, no hand-written GUID or
+                          * vtable (run-166 C2011 lesson). */
+#include <uxtheme.h> /* repair-44: IsThemeActive (uxtheme.lib). */
+#include <shellapi.h> /* repair-44: NOTIFYICONIDENTIFIER +
+                       * Shell_NotifyIconGetRect (shell32.lib). */
 
 /* user32.lib: EnumWindows / GetWindowThreadProcessId /
  * GetClassNameA / IsWindowVisible (repair-20 C window scan).
@@ -277,6 +301,10 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "advapi32.lib") /* RegGetValueW (repair-21 C registry census); OpenSCManagerW / OpenServiceW / QueryServiceStatus / CloseServiceHandle (repair-23 C AudioSrv census) -- same lib, no build.yml change */
+#pragma comment(lib, "ole32.lib") /* repair-44: CoInitializeEx / CoCreateInstance / CoUninitialize for the MMDeviceEnumerator discriminator */
+#pragma comment(lib, "uuid.lib") /* repair-44: CLSID_MMDeviceEnumerator / IID_IMMDeviceEnumerator from mmdeviceapi.h (extern GUIDs without INITGUID) */
+#pragma comment(lib, "uxtheme.lib") /* repair-44: IsThemeActive */
+#pragma comment(lib, "shell32.lib") /* repair-44: Shell_NotifyIconGetRect */
 
 /* Watched modules, in the order they are expected to appear:
  * loader-time statics first (KERNEL32 sanity control, then the
@@ -615,6 +643,135 @@ static void EmitReg(void)
                  L"SndVolSelectedDevices");
 }
 
+/* Repair-44 pre-launch discriminators (run 168: sndvol's
+ * window is created, then it exits ~531ms later with every
+ * audio-stack DLL NEVER -- the exit is sndvol's own logic
+ * downstream of window creation, and the candidates are the
+ * checks its fresh-branch init makes before any COM call:
+ * the tray flyout position path (Shell_NotifyIconGetRect for
+ * the volume icon), the theme/composition cluster
+ * (IsThemeActive / DwmIsCompositionEnabled), and the audio
+ * endpoint enumeration it would do next). The census already
+ * records composition alone (EmitDwm); these three DISCRIM
+ * lines measure the actual calls sndvol makes, from the
+ * watch process, read-only, before the launch:
+ *   1. MMDeviceEnumerator -> EnumAudioEndpoints(eRender,
+ *      DEVICE_STATE_ACTIVE) -> GetDefaultAudioEndpoint
+ *      (eRender, eConsole), raw HRESULT per step. The
+ *      com-probe AUD-CLIENT phase proved this chain S_OK in
+ *      run 136, but from a different process at a different
+ *      time; re-measuring it here, in the same breath as the
+ *      sndvol launch, separates "endpoint enumeration is
+ *      broken now" from "sndvol never got that far".
+ *      SDK types/constants only (mmdeviceapi.h + uuid.lib):
+ *      no hand-written GUID or vtable in this file.
+ *   2. Shell_NotifyIconGetRect for the volume tray icon.
+ *      The icon GUID was verified this round from the
+ *      install.wim SndVol.exe itself (SHA256 ea3675b5...,
+ *      byte-identical to the round-4 offline copy): the
+ *      flyout-position function at 0x14000f984 loads the
+ *      GUID from 0x140029f60 into NOTIFYICONIDENTIFIER
+ *      .guidItem and calls Shell_NotifyIconGetRect at
+ *      0x14000f9d3; the 16 bytes there are
+ *      {7820AE73-23E3-4229-82C1-E41CB67D5B9C}. (The
+ *      commonly cited ...E886B variant is NOT in the
+ *      binary; a second GUID {964B6543-BBAD-44EE-848A-
+ *      3A95D85951EA} at 0x140029f70 is used only in the
+ *      composition-enabled branch at 0x14000fa2d.) A failed
+ *      GetRect branches to a fallback inside sndvol, so
+ *      this line does not by itself convict the exit -- it
+ *      records whether the tray host (MICPE-Shell) answers
+ *      rect queries for the volume icon at all.
+ *   3. IsThemeActive() and DwmIsCompositionEnabled() actual
+ *      values side by side (the 0x14000f3bd cluster reads
+ *      both): theme-off + composition-off is the DWM-off
+ *      build's expected pair; either reading 1 would move
+ *      the suspicion to the theme service state instead.
+ * All three run before CreateProcess and only read: the COM
+ * objects are released, the CoInitializeEx is balanced, and
+ * no failure here stops the watch's normal launch flow. */
+static const GUID kVolumeIconGuid = {
+    0x7820AE73, 0x23E3, 0x4229,
+    { 0x82, 0xC1, 0xE4, 0x1C, 0xB6, 0x7D, 0x5B, 0x9C }
+};
+
+static void EmitDiscrimAudio(void)
+{
+    HRESULT hrInit = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    IMMDeviceEnumerator *pEnum = NULL;
+    HRESULT hr;
+    if (FAILED(hrInit) && hrInit != RPC_E_CHANGED_MODE) {
+        Emit("SNDVOLWATCH-DISCRIM MMDeviceEnumerator hr=0x%08lX (CoInitializeEx failed)",
+             (unsigned long)hrInit);
+        return;
+    }
+    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL,
+                          CLSCTX_ALL, &IID_IMMDeviceEnumerator,
+                          (void **)&pEnum);
+    Emit("SNDVOLWATCH-DISCRIM MMDeviceEnumerator hr=0x%08lX",
+         (unsigned long)hr);
+    if (SUCCEEDED(hr) && pEnum != NULL) {
+        IMMDeviceCollection *pColl = NULL;
+        IMMDevice *pDev = NULL;
+        UINT count = 0;
+        hr = pEnum->lpVtbl->EnumAudioEndpoints(
+            pEnum, eRender, DEVICE_STATE_ACTIVE, &pColl);
+        if (SUCCEEDED(hr) && pColl != NULL) {
+            HRESULT hrCount = pColl->lpVtbl->GetCount(pColl, &count);
+            if (FAILED(hrCount)) {
+                count = 0;
+            }
+        }
+        Emit("SNDVOLWATCH-DISCRIM EnumAudioEndpoints hr=0x%08lX count=%u",
+             (unsigned long)hr, count);
+        hr = pEnum->lpVtbl->GetDefaultAudioEndpoint(
+            pEnum, eRender, eConsole, &pDev);
+        Emit("SNDVOLWATCH-DISCRIM GetDefaultAudioEndpoint hr=0x%08lX",
+             (unsigned long)hr);
+        if (pDev != NULL) {
+            pDev->lpVtbl->Release(pDev);
+        }
+        if (pColl != NULL) {
+            pColl->lpVtbl->Release(pColl);
+        }
+        pEnum->lpVtbl->Release(pEnum);
+    }
+    if (hrInit == S_OK || hrInit == S_FALSE) {
+        CoUninitialize();
+    }
+}
+
+static void EmitDiscrimNotifyRect(void)
+{
+    NOTIFYICONIDENTIFIER nid;
+    RECT rc;
+    HRESULT hr;
+    memset(&nid, 0, sizeof(nid));
+    nid.cbSize = sizeof(nid);
+    nid.guidItem = kVolumeIconGuid;
+    memset(&rc, 0, sizeof(rc));
+    hr = Shell_NotifyIconGetRect(&nid, &rc);
+    Emit("SNDVOLWATCH-DISCRIM NotifyIconGetRect hr=0x%08lX rect=%ld,%ld,%ld,%ld guid=7820AE73-23E3-4229-82C1-E41CB67D5B9C",
+         (unsigned long)hr, (long)rc.left, (long)rc.top,
+         (long)rc.right, (long)rc.bottom);
+}
+
+static void EmitDiscrimTheme(void)
+{
+    BOOL theme = IsThemeActive();
+    BOOL comp = FALSE;
+    HRESULT hr = DwmIsCompositionEnabled(&comp);
+    Emit("SNDVOLWATCH-DISCRIM IsThemeActive=%d DwmComposition=%d hr=0x%08lX",
+         theme ? 1 : 0, comp ? 1 : 0, (unsigned long)hr);
+}
+
+static void EmitDiscrim(void)
+{
+    EmitDiscrimAudio();
+    EmitDiscrimNotifyRect();
+    EmitDiscrimTheme();
+}
+
 /* Repair-21 C: the census in one call, before the already-alive
  * guard -- even a SKIPPED replay records the mutex/tray state
  * it skipped over. Repair-23 C: the mutex is dead as an
@@ -632,6 +789,10 @@ static void EmitCensus(void)
     EmitDwm();
     EmitReg();
     EmitAudioSrv();
+    /* Repair-44: the three pre-launch discriminators (audio
+     * enumeration, volume-icon rect, theme/composition) --
+     * read-only, before the launch, never blocking it. */
+    EmitDiscrim();
 }
 
 /* audiodg census via a Toolhelp process snapshot. Returns 1 if an

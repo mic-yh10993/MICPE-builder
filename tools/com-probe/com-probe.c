@@ -119,6 +119,18 @@
  * registration would be fixed narrowly in the hive round
  * with a read-back assertion, not from this probe.
  *
+ * Repair-44: offline report C convicted the E_FAIL mechanism
+ * (msutb CreateInstance returns its preset E_FAIL when the
+ * internal tipbar gate returns FALSE -- gate A: msctf's
+ * CtfActivated event unset; gate B: no tipbar on the calling
+ * thread yet, structural for a bare CoCreateInstance). The
+ * COM-PROBE-TIPBAR lines (RunTipbarDiscrim, after the
+ * DIRECT/TF-LANGBARMGR segment, same thread) separate the
+ * two gates: TF_IsLanguageBarEnabled direct, the raw
+ * CtfActivated event state, GetPopupTipbar with a probe
+ * owner window, then a same-thread LanguageBar retry. See
+ * the RunTipbarDiscrim comment for the reading matrix.
+ *
  * Run: no arguments. Prints two lines per CLSID to stdout AND
 
  * Repair-14 D adds a second phase AFTER the five CLSID probes (but
@@ -918,6 +930,182 @@ static void ReportTfLangBarMgr(FILE *f)
     FreeLibrary(hMsctf);
 }
 
+/* ---- Repair-44: LanguageBar gate discriminator ----
+ * Round-44 offline report C (msutb-LanguageBar.md) convicted
+ * the E_FAIL mechanism: LanguageBar's CreateInstance returns
+ * its preset E_FAIL whenever the internal gate 0xdb38
+ * ("ensure this thread has a language-bar tipbar") returns
+ * FALSE. Two gates matter: gate A, TF_IsLanguageBarEnabled()
+ * is FALSE (msctf's CtfActivated named event missing or not
+ * set -- the CTF monitor never finished initializing, the
+ * ctfmon crash chain); gate B, this thread has no tipbar yet
+ * and the host-window helper returns NULL (structural: a
+ * bare CoCreateInstance(CLSID_LanguageBar) on a thread
+ * without a tipbar returns E_FAIL even on a healthy system).
+ * Run 168's E_FAIL alone cannot separate them, so this
+ * discriminator runs the report's section 7.1 sequence on
+ * THIS thread (the STA main thread, same thread as every
+ * activation above -- gate B's tipbar state is per-thread
+ * TLS, so a different thread would measure nothing):
+ *   1. TF_IsLanguageBarEnabled called directly (msctf
+ *      export): FALSE convicts gate A outright.
+ *   2. OpenEventW on the CtfActivated name without its
+ *      session suffix (the suffix builder at msctf
+ *      0x180010ad8 was not reproduced; the line is marked
+ *      suffix=unknown and step 1 is the authority). A
+ *      successful open is followed by WaitForSingleObject
+ *      (h, 0) -- set vs merely existing is gate A's exact
+ *      two-part test.
+ *   3. Build the tipbar the way the real flow does: a
+ *      hidden owner window + msutb's GetPopupTipbar export,
+ *      then retry LanguageBar CoCreateInstance on the same
+ *      thread. GetPopupTipbar (export RVA 0x19dd0) forwards
+ *      (owner, type, p3) to the internal creator 0x180011cf8
+ *      with CW_USEDEFAULT coordinates; verified by local
+ *      disassembly this round: the gate's own internal call
+ *      passes type=6, and the internal creator never reads
+ *      its third argument in this build (r8 is written
+ *      nowhere before use), so the probe passes
+ *      (owner, 6, 0) -- the most conservative call the
+ *      evidence supports. Reading: step1 TRUE + step3
+ *      create S_OK -> gate B alone, E_FAIL was expected
+ *      probe behaviour, no PE defect; step1 TRUE + tipbar
+ *      hwnd 0 -> tipbar window creation itself fails (check
+ *      window station / class registration); step1 TRUE +
+ *      tipbar hwnd nonzero + create still E_FAIL ->
+ *      contradicts the offline analysis, recheck TLS thread
+ *      consistency. Every failure prints an ERR line and the
+ *      probe continues: a discriminator step failing is
+ *      data, not a probe failure. */
+static LRESULT CALLBACK TipbarOwnerWndProc(HWND hwnd, UINT msg,
+                                           WPARAM wp, LPARAM lp)
+{
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void RunTipbarDiscrim(FILE *f)
+{
+    typedef BOOL (WINAPI *PFN_TF_IsLanguageBarEnabled)(void);
+    typedef HWND (WINAPI *PFN_GetPopupTipbar)(HWND owner,
+                                              DWORD type,
+                                              DWORD_PTR p3);
+    HMODULE hMsctf = NULL;
+    HMODULE hMsutb = NULL;
+    HWND hwndOwner = NULL;
+    HWND hwndTipbar = NULL;
+    int classRegistered = 0;
+
+    /* Step 1: TF_IsLanguageBarEnabled, direct. */
+    hMsctf = LoadLibraryW(L"msctf.dll");
+    if (hMsctf == NULL) {
+        EmitLang(f, "COM-PROBE-TIPBAR TF-IsLanguageBarEnabled ERR msctf-load gle=%lu",
+                 (unsigned long)GetLastError());
+    } else {
+        PFN_TF_IsLanguageBarEnabled pfnEnabled =
+            (PFN_TF_IsLanguageBarEnabled)GetProcAddress(
+                hMsctf, "TF_IsLanguageBarEnabled");
+        if (pfnEnabled == NULL) {
+            EmitLang(f, "COM-PROBE-TIPBAR TF-IsLanguageBarEnabled ERR proc-missing gle=%lu",
+                     (unsigned long)GetLastError());
+        } else {
+            BOOL enabled = pfnEnabled();
+            EmitLang(f, "COM-PROBE-TIPBAR TF-IsLanguageBarEnabled ret=%d",
+                     enabled ? 1 : 0);
+        }
+        FreeLibrary(hMsctf);
+        hMsctf = NULL;
+    }
+
+    /* Step 2: the CtfActivated event, suffix unknown (step 1
+     * is the authority; this records the raw event state). */
+    {
+        HANDLE hEvent = OpenEventW(SYNCHRONIZE, FALSE,
+                                   L"Local\\MSCTF.CtfActivated");
+        DWORD gle = GetLastError();
+        if (hEvent != NULL) {
+            DWORD wait = WaitForSingleObject(hEvent, 0);
+            EmitLang(f, "COM-PROBE-TIPBAR CtfActivated-OpenEvent handle=0x%p err=0 wait=0x%08lX suffix=unknown",
+                     (void *)hEvent, (unsigned long)wait);
+            CloseHandle(hEvent);
+        } else {
+            EmitLang(f, "COM-PROBE-TIPBAR CtfActivated-OpenEvent handle=0x%p err=%lu suffix=unknown",
+                     (void *)hEvent, (unsigned long)gle);
+        }
+    }
+
+    /* Step 3: hidden owner window -> GetPopupTipbar -> retry
+     * LanguageBar create on this same thread. */
+    {
+        WNDCLASSW wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc = TipbarOwnerWndProc;
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpszClassName = L"ComProbeTipbarOwner";
+        if (RegisterClassW(&wc) != 0) {
+            classRegistered = 1;
+        } else if (GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+            classRegistered = 1;
+        }
+        if (!classRegistered) {
+            EmitLang(f, "COM-PROBE-TIPBAR GetPopupTipbar ERR class-register gle=%lu",
+                     (unsigned long)GetLastError());
+        } else {
+            hwndOwner = CreateWindowExW(0, L"ComProbeTipbarOwner",
+                                        L"", WS_POPUP, 0, 0, 1, 1,
+                                        NULL, NULL,
+                                        GetModuleHandleW(NULL), NULL);
+            if (hwndOwner == NULL) {
+                EmitLang(f, "COM-PROBE-TIPBAR GetPopupTipbar ERR window-create gle=%lu",
+                         (unsigned long)GetLastError());
+            }
+        }
+    }
+    if (hwndOwner != NULL) {
+        hMsutb = LoadLibraryW(L"msutb.dll");
+        if (hMsutb == NULL) {
+            EmitLang(f, "COM-PROBE-TIPBAR GetPopupTipbar ERR msutb-load gle=%lu",
+                     (unsigned long)GetLastError());
+        } else {
+            PFN_GetPopupTipbar pfnTipbar =
+                (PFN_GetPopupTipbar)GetProcAddress(hMsutb,
+                                                   "GetPopupTipbar");
+            if (pfnTipbar == NULL) {
+                EmitLang(f, "COM-PROBE-TIPBAR GetPopupTipbar ERR proc-missing gle=%lu",
+                         (unsigned long)GetLastError());
+            } else {
+                DWORD gle = 0;
+                SetLastError(0);
+                hwndTipbar = pfnTipbar(hwndOwner, 6, 0);
+                gle = GetLastError();
+                EmitLang(f, "COM-PROBE-TIPBAR GetPopupTipbar hwnd=0x%p err=%lu",
+                         (void *)hwndTipbar, (unsigned long)gle);
+            }
+        }
+        /* Retry while the tipbar (if built) is alive and owned
+         * by our window: destroying the owner first could
+         * tear the tipbar down and re-close gate B. */
+        {
+            IUnknown *unk = NULL;
+            HRESULT hrRetry = CoCreateInstance(
+                &kEntries[3].clsid, NULL, CLSCTX_INPROC_SERVER,
+                &kIID_IUnknown, (void **)&unk);
+            EmitLang(f, "COM-PROBE-TIPBAR LanguageBar-after-tipbar hr=0x%08lX %s",
+                     (unsigned long)hrRetry, HrName(hrRetry));
+            if (unk != NULL) {
+                unk->lpVtbl->Release(unk);
+            }
+        }
+        if (hMsutb != NULL) {
+            FreeLibrary(hMsutb);
+        }
+        DestroyWindow(hwndOwner);
+    }
+    if (classRegistered) {
+        UnregisterClassW(L"ComProbeTipbarOwner",
+                         GetModuleHandleW(NULL));
+    }
+}
+
 static void RunLangBarForensics(FILE *f)
 {
     printf("[BEGIN langbar-forensics]\n");
@@ -935,6 +1123,9 @@ static void RunLangBarForensics(FILE *f)
     ReportMods(f, "BEFORE-DIRECT", "LanguageBar");
     ReportDirect(f, &kEntries[3]);
     ReportMods(f, "AFTER-DIRECT", "LanguageBar");
+    /* Repair-44: gate A / gate B discriminator, same thread,
+     * after the DIRECT/TF-LANGBARMGR evidence above. */
+    RunTipbarDiscrim(f);
     printf("[END langbar-forensics]\n");
     if (f != NULL) { fprintf(f, "[END langbar-forensics]\n"); }
 }

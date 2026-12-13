@@ -160,6 +160,22 @@
  * already builds against in CI; the local stub-header syntax
  * check covers this file's own syntax only.
  *
+ * Repair-44 (run 168: CTFDBG-FAULT code=0x80000003 BREAKPOINT
+ * module=TextInputFramework.dll offset=0x9CBB7): offline
+ * report B convicted +0x9CBB7 as the int3 inside the module's
+ * WIL fail-fast trampoline -- TextInputServerCreate's
+ * Initialize failed a FAIL_FAST check (CoreMessaging client
+ * creation cluster, source lines 0x93-0x9E) and the process
+ * terminated itself; the debugger only changed the recorded
+ * death code. The failing HRESULT and source line sit in the
+ * EXCEPTION_RECORD the trampoline builds at [rsp+0x20], so
+ * this round dumps that record at the breakpoint
+ * (CTFDBG-FAILFAST line, DumpFailfast below): one run names
+ * the exact failing operation instead of the cluster. No new
+ * identifiers: GetThreadContext / CONTEXT_CONTROL /
+ * OpenThread / ReadProcessMemory / EXCEPTION_RECORD are all
+ * already used in this file.
+ *
  * NOTE (repair-13 C2051 lesson, repeated): this file has NEVER
  * been compiled. gcc -fsyntax-only on Linux cannot even parse
  * windows.h, so it is reference-only noise; MSVC in CI is the
@@ -722,6 +738,140 @@ static void ScanStack64(DWORD pid, DWORD threadId)
     CloseHandle(hProcess);
 }
 
+/* ---- Repair-44: WIL failfast record dump ----
+ * Round-44 offline report B (TextInputFramework-9CBB7.md)
+ * convicted the ctfmon death: TextInputFramework+0x9CBB7 is
+ * the int3 inside the module's WIL fail-fast trampoline
+ * (RVA 0x9CB34), reached when TextInputServerCreate's
+ * Initialize hits a FAIL_FAST check -- most likely the
+ * CoreMessaging/CoreUI client-creation cluster (source lines
+ * 0x93/0x94/0x95/0x9E) because the CoreMessagingRegistrar
+ * service is absent in the DWM-off build. The int3 itself
+ * carries no "which operation failed" information; the
+ * trampoline writes it into the EXCEPTION_RECORD it builds
+ * on its own stack before the int3:
+ *   [rsp+0x20] record start (0x98 bytes, memset by the
+ *              trampoline; ExceptionCode field 0x675,
+ *              ExceptionFlags 1, NumberParameters 3)
+ *   [rsp+0x30] ExceptionAddress = trampoline return address
+ *   [rsp+0x40] ExceptionInformation[0] = the failed HRESULT
+ *   [rsp+0x48] ExceptionInformation[1] = auxiliary pointer
+ *   [rsp+0x50] ExceptionInformation[2] = WIL source line
+ * At the int3, Rsp is the trampoline frame's rsp (the
+ * function did sub rsp,0xD8; the return address sits at
+ * [rsp+0xD8]), so the record is [Rsp+0x20, +0x98). This dump
+ * reads it while the thread is stopped at the debug event
+ * and emits one CTFDBG-FAILFAST line: hr + line name the
+ * failing operation and its source site in one run (line
+ * 0x93/0x94/0x95/0x9E = the CoreMessaging cluster; hr
+ * separates service-absent from access-denied classes).
+ * addrfield (the record's ExceptionAddress) should resolve
+ * near the trampoline's caller -- a self-check that the
+ * bytes read really are the trampoline's record.
+ * Trigger discipline: only when the fault module resolves
+ * to TextInputFramework.dll OR the code is a breakpoint /
+ * failfast class (0x80000003 / 0xC0000409), and only on
+ * second chance or a breakpoint/failfast-class exception
+ * (first-chance C++ exceptions 0xE06D7363 must not dump --
+ * their rsp is not a trampoline frame). At most once per
+ * pid: the same int3 arrives first- and second-chance, and
+ * one dump is the evidence. Every read failure is a
+ * CTFDBG-FAILFAST READ-FAIL line with the error, never
+ * silence. The existing CTFDBG-EXCEPTION / CTFDBG-FAULT
+ * lines are unchanged. */
+#define kMaxFailfastPids 8
+static DWORD g_ffPids[kMaxFailfastPids];
+static int g_ffPidCount = 0;
+
+static int FailfastAlreadyDumped(DWORD pid)
+{
+    int i = 0;
+    for (i = 0; i < g_ffPidCount; i++) {
+        if (g_ffPids[i] == pid) {
+            return 1;
+        }
+    }
+    if (g_ffPidCount < kMaxFailfastPids) {
+        g_ffPids[g_ffPidCount++] = pid;
+    }
+    return 0;
+}
+
+static void DumpFailfast(DWORD pid, DWORD threadId,
+                         const char *moduleName,
+                         ULONGLONG moduleOffset)
+{
+    HANDLE hProcess = NULL;
+    HANDLE hThread = NULL;
+    CONTEXT ctx;
+    ULONGLONG rsp = 0;
+    BYTE raw[0x98];
+    EXCEPTION_RECORD rec;
+    SIZE_T rd = 0;
+    DWORD err = 0;
+    hProcess = OpenProcess(PROCESS_VM_READ |
+                           PROCESS_QUERY_INFORMATION, FALSE, pid);
+    if (hProcess == NULL) {
+        err = GetLastError();
+        Emit("CTFDBG-FAILFAST pid=%lu module=%s offset=0x%llx READ-FAIL err=%lu",
+             (unsigned long)pid, moduleName,
+             (unsigned long long)moduleOffset, (unsigned long)err);
+        return;
+    }
+    hThread = OpenThread(THREAD_GET_CONTEXT |
+                         THREAD_QUERY_INFORMATION, FALSE, threadId);
+    if (hThread == NULL) {
+        err = GetLastError();
+        Emit("CTFDBG-FAILFAST pid=%lu module=%s offset=0x%llx READ-FAIL err=%lu",
+             (unsigned long)pid, moduleName,
+             (unsigned long long)moduleOffset, (unsigned long)err);
+        CloseHandle(hProcess);
+        return;
+    }
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.ContextFlags = CONTEXT_CONTROL;
+    if (!GetThreadContext(hThread, &ctx)) {
+        err = GetLastError();
+        Emit("CTFDBG-FAILFAST pid=%lu module=%s offset=0x%llx READ-FAIL err=%lu",
+             (unsigned long)pid, moduleName,
+             (unsigned long long)moduleOffset, (unsigned long)err);
+        CloseHandle(hThread);
+        CloseHandle(hProcess);
+        return;
+    }
+    rsp = (ULONGLONG)ctx.Rsp;
+    memset(raw, 0, sizeof(raw));
+    if (!ReadProcessMemory(hProcess,
+                           (LPVOID)(ULONG_PTR)(rsp + 0x20),
+                           raw, sizeof(raw), &rd) ||
+        rd != sizeof(raw)) {
+        err = GetLastError();
+        Emit("CTFDBG-FAILFAST pid=%lu module=%s offset=0x%llx READ-FAIL err=%lu",
+             (unsigned long)pid, moduleName,
+             (unsigned long long)moduleOffset, (unsigned long)err);
+        CloseHandle(hThread);
+        CloseHandle(hProcess);
+        return;
+    }
+    /* sizeof(EXCEPTION_RECORD) is 0x98 on x64 (4+4+8+8+4+4 pad
+     * + 15*8); the trampoline memsets exactly 0x98 bytes. */
+    memset(&rec, 0, sizeof(rec));
+    memcpy(&rec, raw,
+           sizeof(rec) < sizeof(raw) ? sizeof(rec) : sizeof(raw));
+    Emit("CTFDBG-FAILFAST pid=%lu module=%s offset=0x%llx hr=0x%08lX line=0x%llx ptr=0x%p code=0x%08lX flags=0x%lX nparams=%lu addrfield=0x%p",
+         (unsigned long)pid, moduleName,
+         (unsigned long long)moduleOffset,
+         (unsigned long)(DWORD)rec.ExceptionInformation[0],
+         (unsigned long long)rec.ExceptionInformation[2],
+         (void *)(ULONG_PTR)rec.ExceptionInformation[1],
+         (unsigned long)rec.ExceptionCode,
+         (unsigned long)rec.ExceptionFlags,
+         (unsigned long)rec.NumberParameters,
+         rec.ExceptionAddress);
+    CloseHandle(hThread);
+    CloseHandle(hProcess);
+}
+
 /* One ToolHelp32 module snapshot of pid, serving two verdicts at
  * once: which module (if any) contains faultAddr, and the full
  * module list at fault time (csv, comma-joined, cap 1024 with a
@@ -1206,6 +1356,25 @@ int main(void)
                         } else {
                             Emit("CTFDBG-MODULES pid=%lu SNAPSHOT-FAIL",
                                  (unsigned long)ev.dwProcessId);
+                        }
+                    }
+                    /* Repair-44: WIL failfast record dump (see
+                     * DumpFailfast). Second chance or a
+                     * breakpoint/failfast-class exception, in
+                     * TextInputFramework or any module for the
+                     * failfast classes; once per pid. */
+                    {
+                        int isBpFf = (code == 0x80000003 ||
+                                      code == 0xC0000409);
+                        int isTif = (tm != NULL && tcontained &&
+                                     tm->name[0] != '\0' &&
+                                     _stricmp(tm->name,
+                                              "TextInputFramework.dll") == 0);
+                        if ((isTif || isBpFf) &&
+                            (!ev.u.Exception.dwFirstChance || isBpFf) &&
+                            !FailfastAlreadyDumped(ev.dwProcessId)) {
+                            DumpFailfast(ev.dwProcessId,
+                                         ev.dwThreadId, disp, toff);
                         }
                     }
                     if (!ev.u.Exception.dwFirstChance &&

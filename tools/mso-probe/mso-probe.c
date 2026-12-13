@@ -1,0 +1,475 @@
+/* mso-probe.exe -- content-gates-repair-44: MSO localized-library
+ * runtime discriminator (x86).
+ *
+ * Why this exists (run 168 + round-44 offline report A,
+ * MSO99L-C82EF.md): Excel dies on a deterministic failfast at
+ * MSO99LWIN32CLIENT.DLL+0xC82EF. Offline disassembly convicted
+ * the mechanism: the failfast is reached only when (1) Mso20
+ * ordinal 1483 (install-form judgment) returns neither 3 nor 4,
+ * (2) MsoGetHinstIntl() is 0, and (3) MsoGimmeLocalizedLibrary
+ * (MSO99L ordinal 1060) with token=2 returns NULL after both the
+ * expected-location load and the installer component lookup
+ * fail. What static analysis cannot read is token 2's runtime
+ * identity: the token table is built at runtime, so the file
+ * name, fid, expected wzPath and component GUID exist only in
+ * the MSO trace strings the load path emits ("called on token",
+ * "file found/not found", "LoadLocalizedLibraryExisting ...
+ * wzPath=", "MsoFGimmeComponentFull ... wzGuid="). This probe
+ * produces those runtime facts in the PE itself:
+ *   - Mso20 ordinal 1483's return value (tests the "neither 3
+ *     nor 4" inference directly);
+ *   - MSO99L ordinal 1060 with token=2: return handle + the
+ *     out-parameter path string;
+ *   - every OutputDebugString the MSO load path emits during
+ *     those calls, forwarded verbatim (MSOPROBE-TRACE lines).
+ * Discriminator reading: wzPath names a file absent from the
+ * image (or a wrong language segment) -> placement convicted;
+ * wzPath correct but the load still returns NULL -> the named
+ * file's own dependency chain is the next suspect; ordinal 1483
+ * returning 3 or 4 -> the failfast's first gate is not the one
+ * holding in this image and the offline chain needs rework.
+ *
+ * Shape: the parent launches ITSELF as a child (--child) under
+ * DEBUG_ONLY_THIS_PROCESS and forwards the child's debug
+ * strings; the child does the LoadLibrary / ordinal calls. The
+ * debugger parent is what makes the trace capturable at all --
+ * OutputDebugString has no other reader in the PE. The child
+ * is a separate process so a crash inside an ordinal call (the
+ * signature is reconstructed from disassembly, see below) is
+ * recorded as MSOPROBE-EXCEPTION + MSOPROBE-CHILD-EXIT instead
+ * of killing the instrument. Parent cap is 15s: on expiry it
+ * prints MSOPROBE-TIMEOUT and terminates the child.
+ *
+ * Ordinal signatures (round-44 offline report A, section 3.1,
+ * disassembly of MSO99L RVA 0xAF37, the ordinal-2418 export):
+ *   - Mso20 ordinal 1483: called with NO stack arguments
+ *     (call at 0x1000AF3B, result compared against 3 and 4).
+ *     Zero-argument x86 calls are convention-insensitive (no
+ *     stack to clean either way), so the probe calls it as
+ *     int (WINAPI *)(void) and prints the return value.
+ *   - MSO99L ordinal 1060 (MsoGimmeLocalizedLibrary): the
+ *     caller pushes, right to left, 0x8007 (flags), 0x104
+ *     (buffer length in wide chars), a 260-wide-char out
+ *     buffer, 0x22, &language-quantity, token=2 -- i.e.
+ *     (token, &lang, 0x22, outBuf, 0x104, 0x8007). The caller
+ *     does NOT clean the stack after the call (the next
+ *     instruction at 0x1000AF7D is mov eax,esi), so the callee
+ *     cleans: WINAPI (stdcall). The language quantity in the
+ *     real caller is Mso30 ordinal 1247's return value; the
+ *     probe passes 0x804 (zh-CN LCID) and prints both the
+ *     value passed and the value after the call, so a
+ *     language-segment surprise is visible in the line.
+ * Both ordinals are resolved with MAKEINTRESOURCEA -- these
+ * DLLs export by ordinal, there are no names to look up.
+ *
+ * DLL paths: <systemdrive>\Program Files (x86)\Common Files\
+ * Microsoft Shared\Office16\ (X: in the PE, derived from
+ * GetWindowsDirectoryW so the same binary works on a dev box).
+ * Mso20Win32Client.dll loads first (MSO99L imports it by
+ * ordinal), then MSO99LWIN32CLIENT.DLL. A load failure is an
+ * MSOPROBE-LOAD ERR line with GetLastError, never silence:
+ * MSO99L failing to load names its own missing dependency
+ * class (126 = a dependency DLL absent).
+ *
+ * Output: MSOPROBE lines to stdout AND to
+ * %WinDir%\Temp\mso-probe.txt (the parent opens the file "w"
+ * and writes BEGIN/TRACE/EXCEPTION/CHILD-EXIT/TIMEOUT/END; the
+ * child opens it "a" and writes LOAD/ORD lines -- MSVC fopen
+ * shares by default and every Emit flushes, so both writers
+ * land; stdout is the ordering authority if the file
+ * interleaves). Exit code is always 0: a failed load or a
+ * crashed child is data, not a probe failure.
+ *
+ * Build (CI, windows-latest runner, x86 toolset -- the MSO
+ * client DLLs are 32-bit, a 64-bit probe could not load them):
+ * vcvarsall x86, then cl.exe /nologo /O2 /W4 /EHsc mso-probe.c
+ * -- kernel32 only (CreateProcess / debug API / LoadLibrary),
+ * no lib pragma, no SDK headers beyond windows.h. The binary
+ * is an exe (no exports), so x86 export-decoration checks do
+ * not apply; the ordinal calls go through MAKEINTRESOURCEA.
+ * No switch/case on computed values (repair-13 C2051 lesson).
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <wchar.h>
+#include <stdarg.h>
+#include <string.h>
+
+#define kCapMs 15000
+#define kMaxTraceLines 128
+
+static FILE *g_outFile = NULL;
+
+/* One line to stdout AND to the verdict file (when open), flushed
+ * immediately: the parent and the child write the same file, and
+ * the child's stdout ordering against the parent's TRACE lines
+ * is only meaningful if nothing sits in a buffer. */
+static void Emit(const char *fmt, ...)
+{
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    printf("%s\n", buf);
+    fflush(stdout);
+    if (g_outFile != NULL) {
+        fprintf(g_outFile, "%s\n", buf);
+        fflush(g_outFile);
+    }
+}
+
+/* Verdict file path from GetWindowsDirectoryA (X:\Windows in the
+ * PE). Returns 1 when a path was built. */
+static int BuildOutPath(char *outPath, size_t outCap)
+{
+    char winDir[MAX_PATH];
+    if (GetWindowsDirectoryA(winDir, MAX_PATH) == 0) {
+        return 0;
+    }
+    snprintf(outPath, outCap, "%s\\Temp\\mso-probe.txt", winDir);
+    return 1;
+}
+
+/* ---------------- child ---------------- */
+
+/* Mso20 ordinal 1483: zero arguments, int return (see header).
+ * MSO99L ordinal 1060: (token, &lang, 0x22, outBuf, 0x104,
+ * 0x8007), returns a module-handle-shaped pointer, stdcall. */
+typedef int (WINAPI *PFN_MsoOrd1483)(void);
+typedef void *(WINAPI *PFN_MsoOrd1060)(DWORD token, DWORD *pLang,
+                                       DWORD arg3, WCHAR *outBuf,
+                                       DWORD cchBuf, DWORD flags);
+
+static HMODULE LoadMsoDll(const WCHAR *dir, const WCHAR *name,
+                          const char *tag)
+{
+    WCHAR path[MAX_PATH];
+    HMODULE h = NULL;
+    swprintf(path, MAX_PATH, L"%s%s", dir, name);
+    path[MAX_PATH - 1] = L'\0';
+    h = LoadLibraryW(path);
+    if (h == NULL) {
+        Emit("MSOPROBE-LOAD %s ERR %lu", tag,
+             (unsigned long)GetLastError());
+    } else {
+        Emit("MSOPROBE-LOAD %s OK", tag);
+    }
+    return h;
+}
+
+static int RunChild(void)
+{
+    char outPath[MAX_PATH];
+    WCHAR winDirW[MAX_PATH];
+    WCHAR dir[MAX_PATH];
+    HMODULE hMso20 = NULL;
+    HMODULE hMso99l = NULL;
+
+    if (BuildOutPath(outPath, sizeof(outPath))) {
+        g_outFile = fopen(outPath, "a");
+    }
+    if (g_outFile == NULL) {
+        printf("MSOPROBE-FILE-ERR child cannot append %%WinDir%%\\Temp\\mso-probe.txt -- stdout only\n");
+        fflush(stdout);
+    }
+
+    /* Office16 client directory on the system drive (X: in PE). */
+    if (GetWindowsDirectoryW(winDirW, MAX_PATH) != 0 &&
+        winDirW[0] != L'\0' && winDirW[1] == L':') {
+        swprintf(dir, MAX_PATH,
+                   L"%c:\\Program Files (x86)\\Common Files\\Microsoft Shared\\Office16\\",
+                   winDirW[0]);
+    } else {
+        swprintf(dir, MAX_PATH,
+                   L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\Office16\\");
+    }
+    dir[MAX_PATH - 1] = L'\0';
+
+    hMso20 = LoadMsoDll(dir, L"Mso20Win32Client.dll",
+                        "Mso20Win32Client.dll");
+    hMso99l = LoadMsoDll(dir, L"MSO99LWIN32CLIENT.DLL",
+                         "MSO99LWIN32CLIENT.DLL");
+
+    if (hMso20 != NULL) {
+        PFN_MsoOrd1483 pfn1483 = (PFN_MsoOrd1483)GetProcAddress(
+            hMso20, MAKEINTRESOURCEA(1483));
+        if (pfn1483 == NULL) {
+            Emit("MSOPROBE-ORD1483 ERR gle=%lu",
+                 (unsigned long)GetLastError());
+        } else {
+            int ret = pfn1483();
+            Emit("MSOPROBE-ORD1483 ret=%d", ret);
+        }
+    } else {
+        Emit("MSOPROBE-ORD1483 ERR mso20-not-loaded");
+    }
+
+    if (hMso99l != NULL) {
+        PFN_MsoOrd1060 pfn1060 = (PFN_MsoOrd1060)GetProcAddress(
+            hMso99l, MAKEINTRESOURCEA(1060));
+        if (pfn1060 == NULL) {
+            Emit("MSOPROBE-ORD1060 ERR gle=%lu",
+                 (unsigned long)GetLastError());
+        } else {
+            DWORD lang = 0x804; /* zh-CN LCID (see header) */
+            WCHAR wpath[260];
+            char apath[520];
+            void *ret = NULL;
+            memset(wpath, 0, sizeof(wpath));
+            ret = pfn1060(2, &lang, 0x22, wpath, 0x104, 0x8007);
+            wpath[259] = L'\0';
+            apath[0] = '\0';
+            if (wpath[0] != L'\0') {
+                int n = WideCharToMultiByte(CP_ACP, 0, wpath, -1,
+                                            apath,
+                                            (int)sizeof(apath) - 1,
+                                            NULL, NULL);
+                if (n <= 0) {
+                    snprintf(apath, sizeof(apath),
+                             "(unconvertible)");
+                }
+            }
+            Emit("MSOPROBE-ORD1060 token=2 lang=0x804 ret=0x%p langout=0x%lx path=%s",
+                 ret, (unsigned long)lang,
+                 apath[0] != '\0' ? apath : "(empty)");
+        }
+    } else {
+        Emit("MSOPROBE-ORD1060 ERR mso99l-not-loaded");
+    }
+
+    if (hMso99l != NULL) {
+        FreeLibrary(hMso99l);
+    }
+    if (hMso20 != NULL) {
+        FreeLibrary(hMso20);
+    }
+    if (g_outFile != NULL) {
+        fclose(g_outFile);
+        g_outFile = NULL;
+    }
+    return 0;
+}
+
+/* ---------------- parent ---------------- */
+
+/* Read one OUTPUT_DEBUG_STRING_EVENT payload and forward it as
+ * an MSOPROBE-TRACE line. Returns the (possibly truncated)
+ * string in buf; empty string when the read failed. */
+static void ReadDebugString(DWORD pid, const DEBUG_EVENT *ev,
+                            char *buf, size_t bufCap)
+{
+    HANDLE hProc = NULL;
+    DWORD nchars = ev->u.DebugString.nDebugStringLength;
+    LPVOID addr = ev->u.DebugString.lpDebugStringData;
+    buf[0] = '\0';
+    if (addr == NULL || nchars == 0 || bufCap < (size_t)2) {
+        return;
+    }
+    hProc = OpenProcess(PROCESS_VM_READ, FALSE, pid);
+    if (hProc == NULL) {
+        return;
+    }
+    if (ev->u.DebugString.fUnicode) {
+        WCHAR wbuf[512];
+        DWORD want = nchars;
+        SIZE_T rd = 0;
+        if (want > 511) {
+            want = 511;
+        }
+        if (ReadProcessMemory(hProc, addr, wbuf,
+                              want * sizeof(WCHAR), &rd)) {
+            DWORD got = (DWORD)(rd / sizeof(WCHAR));
+            int n = 0;
+            wbuf[got < 511 ? got : 511] = L'\0';
+            n = WideCharToMultiByte(CP_ACP, 0, wbuf, -1, buf,
+                                    (int)bufCap - 1, NULL, NULL);
+            if (n <= 0) {
+                buf[0] = '\0';
+            }
+        }
+    } else {
+        DWORD want = nchars;
+        SIZE_T rd = 0;
+        if (want > (DWORD)bufCap - 1) {
+            want = (DWORD)bufCap - 1;
+        }
+        if (ReadProcessMemory(hProc, addr, buf, want, &rd)) {
+            buf[rd < bufCap ? rd : bufCap - 1] = '\0';
+        }
+    }
+    CloseHandle(hProc);
+    /* Debug strings usually end with \r\n; the verdict line is
+     * one line, so trailing line breaks are trimmed (the text
+     * itself is forwarded verbatim otherwise). */
+    {
+        size_t len = strlen(buf);
+        while (len > 0 && (buf[len - 1] == '\r' ||
+                           buf[len - 1] == '\n')) {
+            buf[--len] = '\0';
+        }
+    }
+}
+
+static int RunParent(void)
+{
+    char outPath[MAX_PATH];
+    char selfPath[MAX_PATH];
+    char cmdLine[MAX_PATH + 16];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    ULONGLONG deadline = 0;
+    int childExited = 0;
+    int timedOut = 0;
+    DWORD childExit = 0;
+    long traceCount = 0;
+    int sawStartupBp = 0;
+
+    if (BuildOutPath(outPath, sizeof(outPath))) {
+        g_outFile = fopen(outPath, "w");
+    }
+    if (g_outFile == NULL) {
+        printf("MSOPROBE-FILE-ERR cannot open %%WinDir%%\\Temp\\mso-probe.txt -- stdout only\n");
+        fflush(stdout);
+    }
+    Emit("MSOPROBE-BEGIN");
+
+    if (GetModuleFileNameA(NULL, selfPath, MAX_PATH) == 0) {
+        Emit("MSOPROBE-CREATEPROCESS-FAIL err=%lu (GetModuleFileName)",
+             (unsigned long)GetLastError());
+        Emit("MSOPROBE-END");
+        if (g_outFile != NULL) {
+            fclose(g_outFile);
+        }
+        return 0;
+    }
+    snprintf(cmdLine, sizeof(cmdLine), "\"%s\" --child", selfPath);
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&pi, 0, sizeof(pi));
+    if (!CreateProcessA(NULL, cmdLine, NULL, NULL, FALSE,
+                        DEBUG_ONLY_THIS_PROCESS, NULL, NULL,
+                        &si, &pi)) {
+        Emit("MSOPROBE-CREATEPROCESS-FAIL err=%lu",
+             (unsigned long)GetLastError());
+        Emit("MSOPROBE-END");
+        if (g_outFile != NULL) {
+            fclose(g_outFile);
+        }
+        return 0;
+    }
+    deadline = GetTickCount64() + kCapMs;
+
+    while (!childExited) {
+        DEBUG_EVENT ev;
+        ULONGLONG now = GetTickCount64();
+        DWORD waitMs = 0;
+        DWORD cont = DBG_CONTINUE;
+        if (now >= deadline) {
+            timedOut = 1;
+            break;
+        }
+        waitMs = (DWORD)(deadline - now);
+        if (!WaitForDebugEvent(&ev, waitMs)) {
+            if (GetLastError() == ERROR_SEM_TIMEOUT) {
+                timedOut = 1;
+            } else {
+                Emit("MSOPROBE-NOTE WaitForDebugEvent failed: %lu",
+                     (unsigned long)GetLastError());
+                timedOut = 1;
+            }
+            break;
+        }
+        if (ev.dwDebugEventCode == OUTPUT_DEBUG_STRING_EVENT) {
+            char line[1024];
+            ReadDebugString(ev.dwProcessId, &ev, line, sizeof(line));
+            traceCount++;
+            if (traceCount <= kMaxTraceLines) {
+                Emit("MSOPROBE-TRACE %s",
+                     line[0] != '\0' ? line : "(unreadable)");
+            } else if (traceCount == kMaxTraceLines + 1) {
+                Emit("MSOPROBE-TRACE-TRUNCATED cap=%d -- further debug strings counted, not forwarded",
+                     kMaxTraceLines);
+            }
+            cont = DBG_CONTINUE;
+        } else if (ev.dwDebugEventCode == EXCEPTION_DEBUG_EVENT) {
+            DWORD code = ev.u.Exception.ExceptionRecord.ExceptionCode;
+            if (code == EXCEPTION_BREAKPOINT && !sawStartupBp) {
+                /* The child's startup breakpoint: consumed,
+                 * never reported (ctfmon-dbg shape). */
+                sawStartupBp = 1;
+                cont = DBG_CONTINUE;
+            } else {
+                Emit("MSOPROBE-EXCEPTION code=0x%08lX addr=0x%p chance=%s",
+                     (unsigned long)code,
+                     ev.u.Exception.ExceptionRecord.ExceptionAddress,
+                     ev.u.Exception.dwFirstChance ? "1ST" : "2ND");
+                /* Never swallow: the child's own handlers (or
+                 * its death) decide the outcome. */
+                cont = DBG_EXCEPTION_NOT_HANDLED;
+            }
+        } else if (ev.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT) {
+            childExit = ev.u.ExitProcess.dwExitCode;
+            childExited = 1;
+            cont = DBG_CONTINUE;
+        } else if (ev.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
+            if (ev.u.CreateProcessInfo.hFile != NULL) {
+                CloseHandle(ev.u.CreateProcessInfo.hFile);
+            }
+            if (ev.u.CreateProcessInfo.hThread != NULL) {
+                CloseHandle(ev.u.CreateProcessInfo.hThread);
+            }
+            cont = DBG_CONTINUE;
+        } else if (ev.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT) {
+            if (ev.u.CreateThread.hThread != NULL) {
+                CloseHandle(ev.u.CreateThread.hThread);
+            }
+            cont = DBG_CONTINUE;
+        } else if (ev.dwDebugEventCode == LOAD_DLL_DEBUG_EVENT) {
+            if (ev.u.LoadDll.hFile != NULL) {
+                CloseHandle(ev.u.LoadDll.hFile);
+            }
+            cont = DBG_CONTINUE;
+        } else {
+            cont = DBG_CONTINUE;
+        }
+        ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, cont);
+    }
+
+    if (timedOut) {
+        Emit("MSOPROBE-TIMEOUT cap=%dms -- terminating child", kCapMs);
+        TerminateProcess(pi.hProcess, 0);
+        WaitForSingleObject(pi.hProcess, 2000);
+        if (!GetExitCodeProcess(pi.hProcess, &childExit)) {
+            childExit = (DWORD)-1;
+        }
+    }
+    if (traceCount > kMaxTraceLines) {
+        Emit("MSOPROBE-TRACE-COUNT total=%ld shown=%d",
+             traceCount, kMaxTraceLines);
+    }
+    Emit("MSOPROBE-CHILD-EXIT code=0x%08lX (%lu)%s",
+         (unsigned long)childExit, (unsigned long)childExit,
+         timedOut ? " after-timeout" : "");
+    Emit("MSOPROBE-END");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (g_outFile != NULL) {
+        fclose(g_outFile);
+        printf("MSOPROBE-FILE %s\n", outPath);
+        fflush(stdout);
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    int i = 0;
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--child") == 0) {
+            return RunChild();
+        }
+    }
+    return RunParent();
+}
