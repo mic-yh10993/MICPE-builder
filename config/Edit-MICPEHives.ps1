@@ -1001,6 +1001,13 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # the shipped SYSTEM hive (install.wim: Start=2,
     # sppsvc.exe, RpcSs). Copy + AllowStart like the audio set.
     Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\sppsvc' $m "$cs\Services\sppsvc" -Critical -VerifySubkeys @('Security', 'TriggerInfo')
+    # Repair-59: CNG Key Isolation (KeyIso) -- both SPP
+    # services hang at START_PENDING checkpoint 1 (run 188),
+    # the token-store init point; SPP token-store crypto goes
+    # through CNG, whose machine-key operations need KeyIso
+    # (lsass-hosted). Copy the service key like sppsvc.
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\KeyIso' $m "$cs\Services\KeyIso" -Critical
+    New-Item -Path "Registry::$m\Setup\AllowStart\KeyIso" -Force | Out-Null
     New-Item -Path "Registry::$m\Setup\AllowStart\sppsvc" -Force | Out-Null
     # Repair-51: sppsvc ships LaunchProtected=1 (PPL) with
     # DelayedAutoStart=1. WinPE has no ELAM driver, so a PPL

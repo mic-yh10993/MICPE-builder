@@ -10707,3 +10707,26 @@ class TestRepair58Convictions(unittest.TestCase):
         self.assertIn("CHECKPOINT", self.probe)
         self.assertIn("osppsvc-mods.txt", self.probe)
         self.assertIn("7011", self.probe)
+
+
+class TestRepair59Convictions(unittest.TestCase):
+    """Run 188 convictions: both SPP services START_PENDING
+    checkpoint 1; tray GUID-icon acceptance unknown."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.sndvol = (REPO / "tools" / "sndvol-watch" / "sndvol-watch.c").read_text()
+
+    def test_keyiso_and_stores(self):
+        self.assertIn("Services\\KeyIso", self.hives)
+        self.assertIn("sc start KeyIso", self.prep)
+        self.assertIn("Crypto\\Keys", self.build)
+        self.assertIn("svc-keyiso.txt", self.probe)
+
+    def test_tray_guid_add(self):
+        self.assertIn("NotifyIconAdd", self.sndvol)
+        self.assertIn("NIM_ADD", self.sndvol)

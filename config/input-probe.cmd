@@ -2163,6 +2163,18 @@ find /I "ManifestFile" "%WinDir%\Temp\ospp-reg.txt" >> "%VERDICTS%" 2>&1
 find /I "ActivePlugins" "%WinDir%\Temp\ospp-reg.txt" >> "%VERDICTS%" 2>&1
 find /I "InactivityShutdownDelay" "%WinDir%\Temp\ospp-reg.txt" >> "%VERDICTS%" 2>&1
 dir "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPSVC.EXE" >> "%VERDICTS%" 2>&1
+rem repair-59: SPP init dependencies (both SPP services hang
+rem START_PENDING checkpoint 1, run 188).
+sc queryex KeyIso > "%WinDir%\Temp\svc-keyiso.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-keyiso.txt" >> "%VERDICTS%" 2>&1
+find "PID" "%WinDir%\Temp\svc-keyiso.txt" >> "%VERDICTS%" 2>&1
+sc queryex CryptSvc > "%WinDir%\Temp\svc-crypt.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-crypt.txt" >> "%VERDICTS%" 2>&1
+echo ALLUSERSPROFILE=%ALLUSERSPROFILE% >> "%VERDICTS%"
+dir "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
+dir "%ProgramData%\Microsoft\Crypto\Keys" >> "%VERDICTS%" 2>&1
+reg query "HKLM\SAM\SAM\Domains\Account" /v V > "%WinDir%\Temp\sam-v.txt" 2>&1
+find "REG_BINARY" "%WinDir%\Temp\sam-v.txt" >> "%VERDICTS%" 2>&1
 rem repair-56 IME: is MsCtfMonitor loaded into ctfmon?
 tasklist /m /fi "imagename eq ctfmon.exe" > "%WinDir%\Temp\ctfmon-mods.txt" 2>&1
 find /I "MsCtfMonitor" "%WinDir%\Temp\ctfmon-mods.txt" >> "%VERDICTS%" 2>&1

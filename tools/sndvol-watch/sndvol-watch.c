@@ -845,6 +845,36 @@ static void EmitDiscrimNotifyRect(void)
     Emit("SNDVOLWATCH-DISCRIM NotifyIconGetRect hr=0x%08lX rect=%ld,%ld,%ld,%ld guid=7820AE73-23E3-4229-82C1-E41CB67D5B9C",
          (unsigned long)hr, (long)rc.left, (long)rc.top,
          (long)rc.right, (long)rc.bottom);
+    /* Repair-59: run 188 GetRect returned hr=0 but a default
+     * center rect (512,384) and sndvol still exited before
+     * MMDevAPI. Test whether the tray accepts a GUID icon at
+     * all: NIM_ADD the volume GUID, re-query the rect, then
+     * NIM_DELETE. NIM_ADD refusal is the shell-side tray
+     * GUID-icon gap sndvol itself hits. */
+    {
+        NOTIFYICONDATAW nd;
+        BOOL addok;
+        DWORD err;
+        HWND tray = FindWindowW(L"Shell_TrayWnd", NULL);
+        memset(&nd, 0, sizeof(nd));
+        nd.cbSize = sizeof(nd);
+        nd.hWnd = tray ? tray : GetDesktopWindow();
+        nd.uID = 999;
+        nd.uFlags = NIF_GUID | NIF_ICON | NIF_MESSAGE;
+        nd.uCallbackMessage = WM_USER + 59;
+        nd.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+        nd.guidItem = kVolumeIconGuid;
+        addok = Shell_NotifyIconW(NIM_ADD, &nd);
+        err = GetLastError();
+        Emit("SNDVOLWATCH-DISCRIM NotifyIconAdd ok=%d err=%lu tray=%p",
+             addok ? 1 : 0, (unsigned long)err, (void *)tray);
+        memset(&rc, 0, sizeof(rc));
+        hr = Shell_NotifyIconGetRect(&nid, &rc);
+        Emit("SNDVOLWATCH-DISCRIM NotifyIconGetRectAfterAdd hr=0x%08lX rect=%ld,%ld,%ld,%ld",
+             (unsigned long)hr, (long)rc.left, (long)rc.top,
+             (long)rc.right, (long)rc.bottom);
+        Shell_NotifyIconW(NIM_DELETE, &nd);
+    }
 }
 
 static void EmitDiscrimTheme(void)

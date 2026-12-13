@@ -123,6 +123,7 @@ rem repair-53: sppsvc auto-start does not fire in this PE
 rem (trigger-start service; run 181 STOPPED, run 182 manual
 rem sc start worked with exit 0). Start it here so the
 rem licensing RPC endpoint is up before any Office probe.
+if exist "%WinDir%\System32\sc.exe" sc start KeyIso >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 rem repair-58: osppsvc stuck START_PENDING in run 187 and the
