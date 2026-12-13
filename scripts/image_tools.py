@@ -225,6 +225,43 @@ def compare(a_path, b_path):
     return {"diff_pct": round(100.0 * diff / total, 2) if total else 0, "width": width, "height": height}
 
 
+def diff_bbox(a_path, b_path):
+    """Bounding box of the changed region between two frames.
+
+    Repair-47: the verifier closes covering windows by clicking
+    their X button; Alt+F4 is unsafe with the PExplorer shell
+    (run 174: Alt+F4 with desktop focus shut the guest down).
+    Same sampling as compare(); returns None when nothing
+    changed, else {x0, y0, x1, y1, width, height} in pixels.
+    """
+    aw, ah, ap = read_png(a_path)
+    bw, bh, bp = read_png(b_path)
+    width = min(aw, bw)
+    height = min(ah, bh)
+    sx = max(1, width // 160)
+    sy = max(1, height // 100)
+    x0 = y0 = None
+    x1 = y1 = -1
+    for y in range(0, height, sy):
+        for x in range(0, width, sx):
+            ar, ag, ab = ap[y][x]
+            br, bg, bb = bp[y][x]
+            if abs(ar - br) + abs(ag - bg) + abs(ab - bb) > 36:
+                if x0 is None or x < x0:
+                    x0 = x
+                if y0 is None or y < y0:
+                    y0 = y
+                if x > x1:
+                    x1 = x
+                if y > y1:
+                    y1 = y
+    if x0 is None:
+        return None
+    return {"x0": x0, "y0": y0, "x1": min(x1 + sx, width - 1),
+            "y1": min(y1 + sy, height - 1),
+            "width": width, "height": height}
+
+
 def main(argv):
     if len(argv) < 2:
         print("usage: image_tools.py ppm2png|metrics|compare ...", file=sys.stderr)

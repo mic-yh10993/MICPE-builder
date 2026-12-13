@@ -1302,6 +1302,7 @@ class _RecordingQmp:
     def __init__(self, frame):
         self.frame = frame
         self.key_combos = []
+        self.clicks = []
 
     def screendump(self, png_path):
         png_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1310,6 +1311,10 @@ class _RecordingQmp:
 
     def key_combo(self, codes):
         self.key_combos.append(list(codes))
+
+    def mouse_click(self, x_frac, y_frac, double=False, press_s=0.15,
+                    gap_s=0.25, button="left"):
+        self.clicks.append((x_frac, y_frac, button))
 
 
 class TestRepair9DoubleClickPrecheck(unittest.TestCase):
@@ -1340,8 +1345,10 @@ class TestRepair9DoubleClickPrecheck(unittest.TestCase):
     def test_covering_window_closed_once_then_reported(self):
         """The wait reports the console still open (0/2) and the fresh
         frame is the console-covered reference (diff ~49 vs clean):
-        exactly one Alt+F4 closes the covering window, and the
-        helper reports dirty + closed instead of clicking blind."""
+        exactly one X-button click closes the covering window
+        (repair-47: never Alt+F4 -- it shut the guest down in
+        run 174), and the helper reports dirty + closed instead
+        of clicking blind."""
         import time
         from unittest import mock
 
@@ -1355,7 +1362,8 @@ class TestRepair9DoubleClickPrecheck(unittest.TestCase):
                     deadline=time.time() + 3600)
         self.assertFalse(clean)
         self.assertTrue(closed)
-        self.assertEqual(qmp.key_combos, [["alt", "f4"]])
+        self.assertEqual(qmp.key_combos, [])
+        self.assertEqual(len(qmp.clicks), 1)
 
     def test_stillness_only_failure_does_not_close(self):
         """The wait reports 0/2 but the fresh frame IS the clean
@@ -1395,7 +1403,7 @@ class TestRepair9DoubleClickPrecheck(unittest.TestCase):
         self.assertIn('"desktop_clean_before": desktop_clean_before', src)
         self.assertIn('"console_closed_before": console_closed_before', src)
         self.assertIn('"retry_used": dblclick_retry_used', src)
-        self.assertIn("(d_desktop >= 2 and d_start >= 5)", src)
+        self.assertIn("diff_ok = d_desktop >= 2 and d_start >= 5", src)
         self.assertIn("dblclick_confirmed(dok, dok2, desktop_reference_trusted)", src)
 
 class TestRepair9AudioNativeCom(unittest.TestCase):
@@ -2559,7 +2567,9 @@ class TestRepair12ImeCtfmonTrace(unittest.TestCase):
         after the §16 frame."""
         src = self.src
         self.assertIn("def probe_ime_verdicts(attempt_dir):", src)
-        self.assertEqual(src.count('result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)'), 2)
+        # Repair-47: +1 early parse before interactions (run 174 lost
+        # every verdict when the guest died mid-suite).
+        self.assertEqual(src.count('result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)'), 3)
         self.assertIn("ime-tip-vbs.png", src)
         self.assertIn('_save_frame(ime_tip_vbs, "ime-tip-vbs.png", name, summary, result, "ime_tip_vbs_frame")', src)
         act = src.index('screendump(attempt_dir / "ime-com-activation.png")')
@@ -3302,7 +3312,7 @@ class TestRepair13ImeMsctfReshoot(unittest.TestCase):
         self.assertIn("{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}", self.probe)
         self.assertIn("[BEGIN ime-tip-vbs]", self.probe)
         self.assertIn("def probe_ime_verdicts(attempt_dir):", self.src)
-        self.assertEqual(self.src.count('result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)'), 2)
+        self.assertEqual(self.src.count('result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)'), 3)
         new_lines = [ln for ln in self.probe.splitlines()
                      if any(tag in ln for tag in ("CTFMON-RESHOOT-", "CTFMON-ALIVE-",
                                                   "CTFMON-DEAD-", "CHSIME-SEEN-",
@@ -8187,9 +8197,9 @@ class TestRepair28ProbeDecoupled(unittest.TestCase):
         # wrapper (it launches MICPE-Shell.exe -winpe and holds the
         # session on shell death); the bare-exe last item let a
         # dead shell reboot the PE with no evidence (run 173).
-        self.assertIn("shell-launch.cmd", self.winpeshl_src)
+        self.assertIn("shell-launch.exe", self.winpeshl_src)
         self.assertGreater(
-            self.winpeshl_src.index("shell-launch.cmd"),
+            self.winpeshl_src.index("shell-launch.exe"),
             self.winpeshl_src.index("prep.cmd"))
         self.assertIn(
             'if not exist "%WinDir%\\System32\\MICPE\\MICPE-Shell\\'
@@ -10301,7 +10311,7 @@ class TestRepair46ShellLaunchWrapper(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.launch_src = (REPO / "config" / "shell-launch.cmd").read_text()
+        cls.launch_src = (REPO / "tools" / "shell-launch" / "shell-launch.c").read_text()
         cls.winpeshl_src = (REPO / "config" / "winpeshl.ini").read_text()
         cls.show_src = (REPO / "config" / "input-probe-show.cmd").read_text()
         cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
@@ -10309,12 +10319,14 @@ class TestRepair46ShellLaunchWrapper(unittest.TestCase):
         cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
 
     def test_wrapper_launches_winpe_and_holds(self):
-        self.assertIn('MICPE-Shell.exe" -winpe', self.launch_src)
-        self.assertIn("start /wait", self.launch_src)
-        self.assertIn("SHELLWATCH exit=%ERRORLEVEL%", self.launch_src)
-        self.assertIn(":hold", self.launch_src)
-        self.assertIn("shell-launch.cmd", self.winpeshl_src)
-        self.assertIn("shell-launch.cmd", self.build_src)
+        # Repair-47: GUI-subsystem exe (the cmd wrapper's console
+        # covered the pager in run 174).
+        self.assertIn("-winpe", self.launch_src)
+        self.assertIn("WaitForSingleObject", self.launch_src)
+        self.assertIn("SHELLWATCH exit=", self.launch_src)
+        self.assertIn("AllocConsole", self.launch_src)
+        self.assertIn("shell-launch.exe", self.winpeshl_src)
+        self.assertIn("shell-launch.exe", self.build_src)
 
     def test_pager_stops_waiting_for_dead_shell(self):
         self.assertIn('find /I "SHELLWATCH exit="', self.show_src)
@@ -10341,3 +10353,49 @@ class TestRepair46ShellLaunchWrapper(unittest.TestCase):
         self.assertIn("shell-watch.png", self.verify_src)
         self.assertIn("parse_shell_watch_text", self.verify_src)
         self.assertIn('"shell_trace"', self.verify_src)
+
+class TestRepair47SafeCloseAndResilience(unittest.TestCase):
+    """Repair-47: run 174 -- desktop/start/explorer came up with
+    -winpe, but (1) the cmd wrapper console hid the pager (0 probe
+    pages), (2) diff-only explorer acceptance false-accepted a
+    console-covered frame, (3) Alt+F4 with desktop focus shut the
+    guest down, (4) BrokenPipeError aborted verdict assembly."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.img_src = (REPO / "scripts" / "image_tools.py").read_text()
+        cls.yml_src = (REPO / ".github" / "workflows" / "build.yml").read_text()
+
+    def test_diff_bbox_exists(self):
+        self.assertIn("def diff_bbox", self.img_src)
+
+    def test_no_blind_alt_f4_window_close(self):
+        self.assertIn("def close_covering_window", self.verify_src)
+        # The double-click precheck and explorer close go through
+        # the X-click helper, not key_combo alt+f4.
+        precheck = self.verify_src[
+            self.verify_src.index("def prepare_desktop_for_double_click"):]
+        precheck = precheck[:precheck.index("def select_attempts")]
+        self.assertNotIn('key_combo(["alt", "f4"])', precheck)
+
+    def test_explorer_acceptance_needs_title(self):
+        self.assertIn("此电脑", self.verify_src)
+        score = self.verify_src[
+            self.verify_src.index("def explorer_score"):]
+        score = score[:score.index("def dblclick_confirmed")]
+        self.assertIn("title_ok", score)
+
+    def test_qmp_dead_socket_degrades(self):
+        self.assertIn("self.dead = True", self.verify_src)
+
+    def test_early_verdicts_parse(self):
+        early = self.verify_src.index(
+            'result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)')
+        interactions = self.verify_src.index(
+            '_check_attempt_cap(attempt_deadline, "interactions"')
+        self.assertLess(early, interactions)
+
+    def test_shell_launch_compile_step(self):
+        self.assertIn("Compile shell-launch (repair-47)", self.yml_src)
+        self.assertIn("/SUBSYSTEM:WINDOWS", self.yml_src)

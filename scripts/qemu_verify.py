@@ -40,6 +40,11 @@ class Qmp:
                 data = self.sock.recv(4096)
             except socket.timeout:
                 continue
+            except OSError:
+                # Repair-47: peer reset (QEMU gone) -- same dead
+                # marking as execute()'s send path.
+                self.dead = True
+                return None
             if not data:
                 return None
             self.buf += data
@@ -61,12 +66,26 @@ class Qmp:
         return None
 
     def execute(self, command, arguments=None):
+        # Repair-47: a dead QEMU (guest shutdown mid-suite) used to
+        # raise BrokenPipeError out of sendall and abort the whole
+        # attempt before verdict assembly (run 174). Mark the
+        # socket dead once and degrade to no-ops: stages then fail
+        # their gates closed on missing frames, and the probe
+        # verdicts parsed earlier still land in the summary.
+        if getattr(self, "dead", False):
+            return None
         payload = {"execute": command}
         if arguments is not None:
             payload["arguments"] = arguments
         line = json.dumps(payload)
         self.transcript.append(f">> {line}")
-        self.sock.sendall((line + "\n").encode())
+        try:
+            self.sock.sendall((line + "\n").encode())
+        except OSError as exc:
+            self.dead = True
+            log(f"QMP socket dead ({exc!r}); QEMU gone -- remaining "
+                "stages fail closed on missing frames")
+            return None
         return self._response()
 
     def connect(self):
@@ -2728,7 +2747,7 @@ def _wait_probe_console_closed(qmp, attempt_dir, timeout_s=300, deadline=None):
     return clean_still
 
 
-def explorer_score(desktop_png, start_png, path):
+def explorer_score(desktop_png, start_png, path, require_title=False):
     """Score a candidate frame as a file window.
 
     A shot only counts as an explorer window when it differs from the
@@ -2741,7 +2760,24 @@ def explorer_score(desktop_png, start_png, path):
         return 0.0, 0.0, False
     d_desktop = image_tools.compare(str(desktop_png), str(path))["diff_pct"]
     d_start = image_tools.compare(str(start_png), str(path))["diff_pct"] if start_png else 100.0
-    return d_desktop, d_start, (d_desktop >= 2 and d_start >= 5)
+    diff_ok = d_desktop >= 2 and d_start >= 5
+    if not diff_ok:
+        return d_desktop, d_start, False
+    if not require_title:
+        return d_desktop, d_start, True
+    # Repair-47: diff alone false-accepted in run 174 (a covering
+    # console + taskbar change scored as a file window, no window
+    # visible). Live acceptance call sites pass require_title: a
+    # file window must also OCR a window title. OCR unavailable
+    # (None, local test runs without tesseract) falls back to the
+    # diff verdict; OCR ran and read no title -> not a window.
+    text = ocr_text(path, "chi_sim+eng")
+    if text is None:
+        return d_desktop, d_start, True
+    title_ok = any(t in text for t in (
+        "此电脑", "This PC", "文件资源管理器", "资源管理器",
+        "File Explorer"))
+    return d_desktop, d_start, title_ok
 
 
 def dblclick_confirmed(initial_accepted, reshoot_accepted,
@@ -3262,6 +3298,41 @@ def refresh_clean_desktop_reference(qmp, attempt_dir, desktop_png, deadline=None
     return retry_shot, False
 
 
+def close_covering_window(qmp, attempt_dir, desktop_png, frame_name):
+    """Close the window covering the desktop by clicking its X.
+
+    Repair-47: Alt+F4 is unsafe with the PExplorer shell -- run
+    174's Alt+F4 (desktop focus, explorer window behind a console)
+    shut the guest down (SHUTDOWN guest-shutdown, BrokenPipeError
+    on the next QMP call). The changed-region bbox vs the clean
+    desktop reference gives the covering window's top-right; its
+    X button sits ~14px inside. Returns True when a click was
+    sent and the re-shot diff dropped below 2, False otherwise.
+    Never sends Alt+F4.
+    """
+    shot = qmp.screendump(attempt_dir / frame_name)
+    if shot is None or not desktop_png:
+        return False
+    try:
+        bbox = image_tools.diff_bbox(str(desktop_png), str(shot))
+    except Exception:  # noqa: BLE001
+        return False
+    if not bbox:
+        return False
+    x = (bbox["x1"] - 14) / bbox["width"]
+    y = (bbox["y0"] + 14) / bbox["height"]
+    qmp.mouse_click(x, y)
+    time.sleep(3)
+    after = qmp.screendump(attempt_dir / frame_name)
+    if after is None:
+        return False
+    try:
+        diff = image_tools.compare(str(desktop_png), str(after))["diff_pct"]
+    except Exception:  # noqa: BLE001
+        return False
+    return diff < 2
+
+
 def prepare_desktop_for_double_click(qmp, attempt_dir, desktop_png, deadline=None,
                                      reference_trusted=True):
     """Clean-desktop precondition for the forced This PC double-click.
@@ -3326,9 +3397,9 @@ def prepare_desktop_for_double_click(qmp, attempt_dir, desktop_png, deadline=Non
     if diff < 2:
         log("double-click precheck: desktop visually clean (diff < 2); no console to close")
         return True, False
-    log("double-click precheck: a window covers the desktop; closing it with Alt+F4 before the double-click")
-    qmp.key_combo(["alt", "f4"])
-    time.sleep(3)
+    log("double-click precheck: a window covers the desktop; closing it via its X button before the double-click (repair-47: never Alt+F4)")
+    close_covering_window(qmp, attempt_dir, desktop_png,
+                          "thispc-dblclick-precheck.png")
     closed2 = _wait_probe_console_closed(qmp, attempt_dir, timeout_s=60, deadline=deadline)
     if closed2 >= 2:
         log("desktop clean after closing the covering window")
@@ -3897,6 +3968,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # is the whole interaction suite's worst-case stage cost
         # (netaudio ~6 min is the longest single stage, and it gets
         # its own entry check with a 360s reserve).
+        # Repair-47: parse probe verdicts NOW, before the
+        # interaction suite. Run 174 lost every content verdict
+        # when the guest died mid-suite (BrokenPipeError aborted
+        # the attempt before the late parse). The late re-parse
+        # after the content stages still overwrites with the
+        # frame-filled values when those stages run.
+        result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)
+        result["shell_trace"] = parse_shell_trace_text(
+            "\n".join(pg.get("text", "") for pg in probe_pages))
         _check_attempt_cap(attempt_deadline, "interactions", reserve_s=300)
         # Content-gates-repair-4: the desktop reference above is stale --
         # desktop-settled.png was shot before the probe console closed, so
@@ -3991,7 +4071,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             qmp.key_combo(["meta_l", "e"])
             time.sleep(8)
             cand = qmp.screendump(attempt_dir / fname)
-            d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand)
+            d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand, require_title=True)
             log(f"explorer after {label} diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             eshot, ediff = cand, d_desktop
             accepted = ok
@@ -4014,7 +4094,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             qmp.mouse_click(0.27, 0.39)
             time.sleep(8)
             cand = qmp.screendump(attempt_dir / "explorer-start-click.png")
-            d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand)
+            d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand, require_title=True)
             log(f"explorer after Start click diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             eshot, ediff, accepted = cand, d_desktop, ok
         if not accepted:
@@ -4024,7 +4104,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             qmp.mouse_click(0.042, 0.045, double=True)
             time.sleep(8)
             cand = qmp.screendump(attempt_dir / "explorer-thispc-dblclick.png")
-            d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand)
+            d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand, require_title=True)
             log(f"explorer after This PC double-click diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             # Repair-14 E: this accept is a diff against the desktop
             # reference, so the same contaminated-reference hole as
@@ -4057,7 +4137,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 time.sleep(45)
                 confirm = qmp.screendump(attempt_dir / "explorer-confirm.png")
                 if confirm:
-                    cd, cs, cok = explorer_score(desktop_png, start_png, confirm)
+                    cd, cs, cok = explorer_score(desktop_png, start_png, confirm, require_title=True)
                     log(f"explorer confirm re-shoot diff_desktop={cd} diff_start={cs} accepted={cok}")
                     if cok:
                         eshot, ediff, accepted = confirm, cd, True
@@ -4102,8 +4182,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # and Alt+F4 on the desktop itself could close the shell (the
             # shell is the last LaunchApps item -- if it exits, WinPE ends).
             if accepted:
-                qmp.key_combo(["alt", "f4"])
-                time.sleep(3)
+                # Repair-47: click the file window's X (diff bbox),
+                # never Alt+F4 (run 174: Alt+F4 with desktop focus
+                # shut the guest down).
+                close_covering_window(qmp, attempt_dir, desktop_png,
+                                      "explorer-close.png")
             # Repair-9: verify the desktop is clean before the click
             # (run 125: pure desktop, icon selected, no window -- the
             # click likely landed on a covering console, or the shell
@@ -4128,7 +4211,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             qmp.mouse_click(0.042, 0.045, double=True)
             time.sleep(8)
             dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced.png")
-            dd, ds, dok = explorer_score(desktop_png, start_png, dbl)
+            dd, ds, dok = explorer_score(desktop_png, start_png, dbl, require_title=True)
             log(f"this-pc double-click diff_desktop={dd} diff_start={ds} accepted={dok}")
             initial_accepted = bool(dok)
             if not dok:
@@ -4164,7 +4247,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 qmp.mouse_click(0.042, 0.045, double=True, press_s=0.10, gap_s=0.10)
                 time.sleep(8)
                 dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced-retry.png")
-                dd, ds, dok = explorer_score(desktop_png, start_png, dbl)
+                dd, ds, dok = explorer_score(desktop_png, start_png, dbl, require_title=True)
                 log(f"this-pc double-click retry diff_desktop={dd} diff_start={ds} accepted={dok}")
                 initial_accepted = bool(dok)
             # Repair-4: the 30s re-shoot is UNCONDITIONAL and decisive.
@@ -4180,7 +4263,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             time.sleep(30)
             dblclick_times["reshoot"] = time.strftime("%H:%M:%S", time.localtime())
             dbl2 = qmp.screendump(attempt_dir / "thispc-dblclick-forced-2.png")
-            dd2, ds2, dok2 = explorer_score(desktop_png, start_png, dbl2)
+            dd2, ds2, dok2 = explorer_score(desktop_png, start_png, dbl2, require_title=True)
             log(f"this-pc double-click 30s re-shoot diff_desktop={dd2} diff_start={ds2} accepted={dok2} (initial accepted={initial_accepted})")
             dok = dblclick_confirmed(dok, dok2, desktop_reference_trusted)
             if dok2 and not desktop_reference_trusted:
@@ -4215,14 +4298,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 qmp.key_combo(["ret"])
                 time.sleep(8)
                 enter_shot = qmp.screendump(attempt_dir / "thispc-dblclick-enter-probe.png")
-                edd, eds, eok = explorer_score(desktop_png, start_png, enter_shot)
+                edd, eds, eok = explorer_score(desktop_png, start_png, enter_shot, require_title=True)
                 log(f"this-pc double-click failure: Enter probe diff_desktop={edd} diff_start={eds} accepted={eok}")
                 if enter_shot:
                     _save_frame(enter_shot, "thispc-dblclick-enter-probe.png", name, summary)
                 dblclick_enter_probe = bool(eok)
                 if eok:
-                    qmp.key_combo(["alt", "f4"])
-                    time.sleep(3)
+                    close_covering_window(qmp, attempt_dir, desktop_png,
+                                          "thispc-dblclick-enter-close.png")
                 qmp.key_combo(["meta_l", "r"])
                 time.sleep(3)
                 for ch in "cmd":
@@ -4323,8 +4406,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # known open (Alt+F4 on a bare desktop could
                 # close the shell, which ends WinPE).
                 if accepted or result.get("thispc_dblclick", {}).get("accepted"):
-                    qmp.key_combo(["alt", "f4"])
-                    time.sleep(3)
+                    close_covering_window(qmp, attempt_dir, desktop_png,
+                                          "shell-pre-close.png")
                 pre = qmp.screendump(attempt_dir / "shell-desktop-pre.png")
                 if pre:
                     _save_frame(pre, "shell-desktop-pre.png", name, summary)
@@ -4411,7 +4494,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     _save_frame(tm_shot, "shell-taskmgr.png", name, summary)
                     shell_actions["taskmgr_shot"] = True
                 _check_shell_deadline(shell_deadline)
-                qmp.key_combo(["alt", "f4"])
+                # Repair-47: Alt+F4 is the taskmgr-close gate, but
+                # only with the taskmgr window OCR-confirmed and
+                # title-clicked into focus first -- Alt+F4 with
+                # desktop focus shuts the PExplorer guest down
+                # (run 174). No title read -> withhold Alt+F4 and
+                # let the gate fail closed.
+                tm_title = None
+                if tm_shot:
+                    tm_title = ocr_find_word(
+                        tm_shot, "chi_sim+eng",
+                        ["任务管理器", "Task Manager"])
+                if tm_title:
+                    qmp.mouse_click(tm_title[0], tm_title[1])
+                    time.sleep(2)
+                    qmp.key_combo(["alt", "f4"])
+                else:
+                    log("shell-actions: taskmgr title not OCR-confirmed; Alt+F4 withheld (repair-47)")
                 time.sleep(3)
                 closed_shot = qmp.screendump(attempt_dir / "shell-taskmgr-closed.png")
                 if closed_shot:

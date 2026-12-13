@@ -195,11 +195,15 @@ Copy-Item -LiteralPath (Join-Path $config 'winpeshl.ini') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'prep.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'input-probe.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'input-probe-show.cmd') -Destination $system32
-# content-gates-repair-46: shell-launch wrapper is the last LaunchApps
+# content-gates-repair-46/47: shell-launch is the last LaunchApps
 # item (run 173: the bare shell exited in seconds and WinPE rebooted
-# with no evidence). It launches the core with -winpe, records the
-# exit, and holds the session for diagnosis.
-Copy-Item -LiteralPath (Join-Path $config 'shell-launch.cmd') -Destination $system32
+# with no evidence). GUI-subsystem exe (repair-47: the repair-46 cmd
+# wrapper's console covered the probe pager all attempt, run 174):
+# launches the core with -winpe, records the exit, holds the session.
+$shellLaunchExe = Join-Path $root 'tools\shell-launch\shell-launch.exe'
+if (-not (Test-Path $shellLaunchExe)) { throw 'shell-launch.exe missing: compile tools/shell-launch/shell-launch.c first (CI does this in build.yml "Compile shell-launch")' }
+Copy-Item -LiteralPath $shellLaunchExe -Destination $system32
+Log 'shell-launch staged: System32\shell-launch.exe (repair-47, GUI launcher)'
 # --- content-gates-repair-13 B: native COM activation probe. The exe is
 # compiled in CI before this script runs (build.yml "Compile COM probe":
 # cl.exe on tools/com-probe/com-probe.c) and MUST be present: the probe
@@ -327,11 +331,9 @@ if ($prepText -match 'start\s+""\s+.*MICPE-Shell\.exe') { throw 'prep.cmd assert
 if ($prepText -notmatch 'MICPE-Shell\.exe') { throw 'prep.cmd assertion failed: missing-shell fallback (MICPE-Shell.exe existence check) missing' }
 $winpeshlText = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
 if ($winpeshlText -match 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: startnet.cmd is gone; use prep.cmd' }
-if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'prep\.cmd' -or $winpeshlText -notmatch 'shell-launch\.cmd') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + prep.cmd + shell-launch.cmd LaunchApps entries' }
-if ($winpeshlText.IndexOf('shell-launch.cmd') -lt $winpeshlText.IndexOf('prep.cmd')) { throw 'winpeshl.ini assertion failed: shell-launch.cmd must be the last LaunchApps item, after prep.cmd' }
-$shellLaunchText = Get-Content -LiteralPath (Join-Path $system32 'shell-launch.cmd') -Raw
-if ($shellLaunchText -notmatch 'MICPE-Shell\.exe" -winpe' -or $shellLaunchText -notmatch 'SHELLWATCH exit=') { throw 'shell-launch.cmd assertion failed: wrapper must launch MICPE-Shell.exe -winpe and record SHELLWATCH exit=' }
-Log 'Native startup chain staged: winpeshl.ini (wpeinit + prep.cmd + shell-launch.cmd last, foreground)'
+if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'prep\.cmd' -or $winpeshlText -notmatch 'shell-launch\.exe') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + prep.cmd + shell-launch.exe LaunchApps entries' }
+if ($winpeshlText.IndexOf('shell-launch.exe') -lt $winpeshlText.IndexOf('prep.cmd')) { throw 'winpeshl.ini assertion failed: shell-launch.exe must be the last LaunchApps item, after prep.cmd' }
+Log 'Native startup chain staged: winpeshl.ini (wpeinit + prep.cmd + shell-launch.exe last, foreground)'
 
 # --- content-gates-repair-8 (worker-c): native-beep BEL file. This PE
 # has no powershell.exe (run 122: the guard line proved ABSENT), so the
@@ -1194,7 +1196,7 @@ $required = @(
     '\Windows\System32\MICPE\MICPE-Shell\wallpaper.jpg',
     '\Windows\System32\winpeshl.ini',
     '\Windows\System32\prep.cmd',
-    '\Windows\System32\shell-launch.cmd',
+    '\Windows\System32\shell-launch.exe',
     '\Windows\System32\dwmapi.dll',
     '\Windows\System32\config\SYSTEM',
     '\Windows\System32\config\SOFTWARE',
@@ -1856,9 +1858,9 @@ $system32Sxs = Test-InFinal '\Windows\System32\sxs.dll'
 Log "SxS loader amd64 (base image, log-only): System32\sxs.dll present=$system32Sxs"
 $winpeshlFinal = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
 if ($winpeshlFinal -match 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: startnet.cmd is gone; use prep.cmd' }
-if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'prep\.cmd' -or $winpeshlFinal -notmatch 'shell-launch\.cmd') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + prep.cmd + shell-launch.cmd LaunchApps entries' }
-if ($winpeshlFinal.IndexOf('shell-launch.cmd') -lt $winpeshlFinal.IndexOf('prep.cmd')) { throw 'winpeshl.ini assertion failed: shell-launch.cmd must be the last LaunchApps item, after prep.cmd' }
-Log 'winpeshl.ini assertion passed (wpeinit + prep.cmd + shell-launch.cmd last)'
+if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'prep\.cmd' -or $winpeshlFinal -notmatch 'shell-launch\.exe') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + prep.cmd + shell-launch.exe LaunchApps entries' }
+if ($winpeshlFinal.IndexOf('shell-launch.exe') -lt $winpeshlFinal.IndexOf('prep.cmd')) { throw 'winpeshl.ini assertion failed: shell-launch.exe must be the last LaunchApps item, after prep.cmd' }
+Log 'winpeshl.ini assertion passed (wpeinit + prep.cmd + shell-launch.exe last)'
 
 # --- ISO ---
 foreach ($file in @('boot', 'efi', 'bootmgr', 'bootmgr.efi')) {

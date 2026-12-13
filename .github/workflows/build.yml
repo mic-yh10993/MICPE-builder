@@ -361,6 +361,33 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE) -- ldr-snaps did not compile, build stops here" }
           if (-not (Test-Path $out)) { throw "ldr-snaps exe missing after cl.exe exit 0: $out" }
           Write-Host "ldr-snaps.exe: $((Get-Item $out).Length) bytes"
+      - name: Compile shell-launch (repair-47)
+        shell: pwsh
+        run: |
+          # content-gates-repair-47: GUI-subsystem shell launcher.
+          # tools/shell-launch/shell-launch.c is the last winpeshl
+          # LaunchApps item: it starts MICPE-Shell.exe -winpe, waits,
+          # records the exit to shell-watch.log and holds the
+          # session on shell death. GUI subsystem so no console
+          # window covers the probe pager while the shell lives
+          # (run 174: the repair-46 cmd wrapper's console hid the
+          # pager for the whole attempt, 0 probe pages). x64.
+          # Hard-fail like the other tool steps: Build-MICPE.ps1
+          # stages the exe and throws if it is missing.
+          $src = 'tools\shell-launch\shell-launch.c'
+          $out = 'tools\shell-launch\shell-launch.exe'
+          if (-not (Test-Path $src)) { throw "shell-launch source missing: $src" }
+          $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found: $vswhere" }
+          $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $install) { throw 'No Visual Studio install with C++ tools found (vswhere -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64)' }
+          $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvarsall.bat'
+          if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat not found: $vcvars" }
+          Write-Host "MSVC: $install"
+          cmd /c "`"$vcvars`" x64 && cl.exe /nologo /O2 /W4 /EHsc $src /link /SUBSYSTEM:WINDOWS /OUT:$out"
+          if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE) -- shell-launch did not compile, build stops here" }
+          if (-not (Test-Path $out)) { throw "shell-launch exe missing after cl.exe exit 0: $out" }
+          Write-Host "shell-launch.exe: $((Get-Item $out).Length) bytes"
       - name: Compile sndvol watch (repair-17 C)
         shell: pwsh
         run: |
