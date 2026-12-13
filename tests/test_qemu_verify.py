@@ -2746,7 +2746,7 @@ class TestRepair12ValidatorTime(unittest.TestCase):
                 Image.new("RGB", (100, 80), "white").save(frames / name)
             texts = {"ime-committed.png": "你好",
                      "ime-candidate.png": "你好吗 1.你好 2.你好吗",
-                     "office-settled.png": "Microsoft Word",
+                     "office-settled.png": "Microsoft Word 文件 开始 插入",
                      "sndvol.png": "音量 扬声器"}
 
             def fake_ocr(path, langs, crop=None):
@@ -10624,3 +10624,24 @@ class TestRepair54Convictions(unittest.TestCase):
         self.assertIn("Services\\osppsvc", self.hives)
         self.assertIn("sc start osppsvc", self.prep)
         self.assertIn("svc-ospp.txt", self.probe)
+
+
+class TestRepair55Convictions(unittest.TestCase):
+    """Run 184 convictions: office gate needs positive UI
+    evidence; Word (6) licensing discriminators."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_gate_positive_ui(self):
+        self.assertIn("_office_ui", self.src)
+
+    def test_licensing_discriminators(self):
+        self.assertIn("OSPP.VBS", self.probe)
+        self.assertIn("/inslic:", self.probe)
+        self.assertIn("90160000-0011", self.hives)
+        self.assertIn("Licenses", self.build)

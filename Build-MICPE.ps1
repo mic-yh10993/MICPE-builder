@@ -749,6 +749,14 @@ foreach ($f in @('OSPPSVC.EXE', 'OSPPC.DLL', 'OSPPCEXT.DLL', 'OSPPOBJS.DLL', 'OS
     Copy-Item -LiteralPath $src -Destination (Join-Path $osppDst $f) -Force
 }
 Log 'Office SPP platform staged to Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform (repair-54)'
+# Repair-55: Office license files for osppsvc's token store.
+$licSrc = Join-Path $programFiles 'Office2016\data\Licenses'
+$licDst = Join-Path $osppDst 'Licenses'
+if (Test-Path -LiteralPath $licSrc) {
+    New-Item -ItemType Directory -Force -Path $licDst | Out-Null
+    Copy-Item -Path (Join-Path $licSrc '*.xrm-ms') -Destination $licDst -Force
+    Log "Office license files staged to OfficeSoftwareProtectionPlatform\Licenses (repair-55)"
+}
 # --- content-gates-repair-44: localized-library placement.
 # Run 168 named Excel's death by frame (MSO99LWIN32CLIENT.DLL
 # +0xC82EF, write to 0, second-chance). Offline disassembly

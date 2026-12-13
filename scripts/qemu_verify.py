@@ -679,7 +679,13 @@ def gate_office(frames_dir):
     _office_err = any(w in (office_text or "")
                       for w in ("不能启动", "出现错误", "安全模式",
                                 "是否启动修复", "词典"))
+    # Repair-55: "word" alone false-passes on the error
+    # dialog title (run 184: OCR missed the dialog body).
+    # Require real Word UI text (ribbon/menu vocabulary).
+    _office_ui = any(w in (office_text or "")
+                     for w in ("文件", "开始", "插入", "文档", "新建"))
     gates["office_word"] = ("word" in office_text_low
+                            and _office_ui
                             and not _office_err
                             and "无法在你的电脑上运行" not in (office_text or "")
                             and "并行配置不正确" not in (office_text or "")

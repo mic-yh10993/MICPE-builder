@@ -2109,6 +2109,17 @@ if exist "%CTFDBG%" find /I "uiclient" "%CTFDBG%" >> "%VERDICTS%" 2>&1
 if exist "%CTFDBG%" find /I "mtfclient" "%CTFDBG%" >> "%VERDICTS%" 2>&1
 if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-TRAYPOINT" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
 if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-SHELLWINDOW" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
+rem repair-55: Word startup-error (6) discriminators. The
+rem ldr-snaps full debug-string capture (6302 lines) names
+rem the failing subsystem; grep it for licensing/registration
+rem lines. ospp.vbs /dstatus is the Office licensing truth.
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" findstr /I /C:"licens" /C:"ospp" /C:"regist" /C:"activation" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%VERDICTS%" 2>&1
+for %%F in ("%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\Licenses\*.xrm-ms") do cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /inslic:"%%F" >> "%WinDir%\Temp\ospp-inslic.txt" 2>&1
+cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus > "%WinDir%\Temp\ospp-status.txt" 2>&1
+find /I "LICENSE" "%WinDir%\Temp\ospp-status.txt" >> "%VERDICTS%" 2>&1
+find /I "ERROR" "%WinDir%\Temp\ospp-status.txt" >> "%VERDICTS%" 2>&1
+sc queryex osppsvc > "%WinDir%\Temp\svc-ospp2.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-ospp2.txt" >> "%VERDICTS%" 2>&1
 echo === VERDICTS-END === >> "%VERDICTS%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written

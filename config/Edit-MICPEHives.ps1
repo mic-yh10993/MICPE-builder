@@ -1181,6 +1181,8 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         @{ Key = 'Microsoft\Office\16.0\Common\LanguageResources'; Name = 'UILanguage'; Value = 2052; Type = 'DWord' },
         @{ Key = 'Microsoft\Office\16.0\Common\LanguageResources'; Name = 'InstallLanguage'; Value = 2052; Type = 'DWord' },
         @{ Key = 'Microsoft\Office\16.0\Common\LanguageResources'; Name = 'HelpLanguage'; Value = 2052; Type = 'DWord' },
+        @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Registration\{90160000-0011-0000-0000-0000000FF1CE}'; Name = 'ProductName'; Value = 'Microsoft Office Professional Plus 2016'; Type = 'String' },
+        @{ Key = 'Microsoft\Office\16.0\Registration\{90160000-0011-0000-0000-0000000FF1CE}'; Name = 'ProductName'; Value = 'Microsoft Office Professional Plus 2016'; Type = 'String' },
         @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\InstallRoot'; Name = 'Path'; Value = 'X:\Program Files\Office2016\Office16\'; Type = 'String' }
     )
     # Write/read through Open-TargetKey/Open-TargetKeyRead (.NET
