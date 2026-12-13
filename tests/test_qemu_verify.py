@@ -9481,6 +9481,12 @@ class TestRepair44WordEnvironmentAndPlacement(unittest.TestCase):
             self.assertIn(token, src)
         self.assertIn("repair-44 user-environment assertion failed",
                       src)
+        # Run 171: provider reads expand REG_EXPAND_SZ against
+        # the runner's environment ('My Video' read back as the
+        # runner's Videos folder). Read-backs compare stored
+        # bytes via DoNotExpandEnvironmentNames + kind pins.
+        self.assertIn("DoNotExpandEnvironmentNames", src)
+        self.assertIn("kind is not ExpandString", src)
         # LOCALAPPDATA joins the profile tree this round
         # (offline seed report section 4.2): environment,
         # shell folders and the pre-created tree name one
@@ -9509,6 +9515,9 @@ class TestRepair44WordEnvironmentAndPlacement(unittest.TestCase):
         self.assertIn("User Shell Folders $folderName read back as",
                       src)
         self.assertIn("Shell Folders $folderName read back as", src)
+        self.assertIn("$usfKey = Open-TargetKey $usfRel", src)
+        self.assertIn("$sfKey = Open-TargetKey $sfRel", src)
+        self.assertIn("kind is not String", src)
         self.assertIn("User Shell Folders + Shell Folders seeded"
                       " to X:\\Users\\Default tree", src)
 

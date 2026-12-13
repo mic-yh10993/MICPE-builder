@@ -930,13 +930,31 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
         'TEMP'        = '%SystemRoot%\Temp'
         'TMP'         = '%SystemRoot%\Temp'
     }
-    foreach ($envName in $userEnv.Keys) {
-        New-ItemProperty -Path $env -Name $envName -Value $userEnv[$envName] -PropertyType ExpandString -Force | Out-Null
-    }
-    foreach ($envName in @('LOCALAPPDATA') + @($userEnv.Keys)) {
-        $envCheck = (Get-ItemProperty -Path $env -Name $envName -ErrorAction SilentlyContinue).$envName
-        if (-not $envCheck) { throw "repair-44 user-environment assertion failed: Session Manager Environment $envName missing after write (Word/Excel have no writable user environment; run 168 section 23)" }
-    }
+    # Write/read via .NET (Open-TargetKey), not the registry
+    # provider: the provider expands REG_EXPAND_SZ on read, so an
+    # exact-value read-back compares against the runner's expanded
+    # path (run 171: 'My Video' read back as the runner's Videos
+    # folder). GetValue with DoNotExpandEnvironmentNames compares
+    # the stored bytes, and GetValueKind pins ExpandString.
+    $envRel = "$($m -replace '^HKLM\\', '')\$cs\Control\Session Manager\Environment"
+    $envKey = Open-TargetKey $envRel
+    try {
+        $envKey.SetValue('LOCALAPPDATA', '%USERPROFILE%\AppData\Local', [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        foreach ($envName in $userEnv.Keys) {
+            $envKey.SetValue($envName, [string]$userEnv[$envName], [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        }
+    } finally { $envKey.Dispose() }
+    $envExpected = @{ 'LOCALAPPDATA' = '%USERPROFILE%\AppData\Local' }
+    foreach ($envName in $userEnv.Keys) { $envExpected[$envName] = $userEnv[$envName] }
+    $envKey = Open-TargetKeyRead $envRel
+    if (-not $envKey) { throw 'repair-44 user-environment assertion failed: Session Manager Environment key missing on read-back (run 168 section 23)' }
+    try {
+        foreach ($envName in $envExpected.Keys) {
+            $envCheck = $envKey.GetValue($envName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($envCheck -ne $envExpected[$envName]) { throw "repair-44 user-environment assertion failed: Session Manager Environment $envName read back as '$envCheck', expected '$($envExpected[$envName])' (Word/Excel have no writable user environment; run 168 section 23)" }
+            if ($envKey.GetValueKind($envName) -ne [Microsoft.Win32.RegistryValueKind]::ExpandString) { throw "repair-44 user-environment assertion failed: Session Manager Environment $envName kind is not ExpandString" }
+        }
+    } finally { $envKey.Dispose() }
     Write-Host 'User environment: USERPROFILE/APPDATA/HOMEDRIVE/HOMEPATH/TEMP/TMP set + read back (repair-44)'
     # Office on PATH so Win+R / cmd can launch it by exe name (winword etc.).
     # content-gates-repair-41: the Common Files shared dir is on PATH
@@ -1367,24 +1385,45 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
         'My Video'      = '%USERPROFILE%\Videos'
         'Fonts'         = '%USERPROFILE%\AppData\Local\Microsoft\Windows\Fonts'
     }
-    foreach ($folderName in $shellFolderSeeds.Keys) {
-        New-ItemProperty -Path $userShellFolders -Name $folderName -Value $shellFolderSeeds[$folderName] -PropertyType ExpandString -Force | Out-Null
-    }
-    foreach ($folderName in $shellFolderSeeds.Keys) {
-        $folderCheck = (Get-ItemProperty -Path $userShellFolders -Name $folderName -ErrorAction SilentlyContinue).$folderName
-        if ($folderCheck -ne $shellFolderSeeds[$folderName]) { throw "repair-44 user-environment assertion failed: User Shell Folders $folderName read back as '$folderCheck', expected '$($shellFolderSeeds[$folderName])' (run 168 section 23)" }
-    }
-    $shellFolders = "Registry::$m\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders"
-    New-Item -Path $shellFolders -Force | Out-Null
-    foreach ($folderName in $shellFolderSeeds.Keys) {
-        $expanded = $shellFolderSeeds[$folderName] -replace '%USERPROFILE%', 'X:\Users\Default'
-        New-ItemProperty -Path $shellFolders -Name $folderName -Value $expanded -PropertyType String -Force | Out-Null
-    }
-    foreach ($folderName in $shellFolderSeeds.Keys) {
-        $expanded = $shellFolderSeeds[$folderName] -replace '%USERPROFILE%', 'X:\Users\Default'
-        $folderCheck = (Get-ItemProperty -Path $shellFolders -Name $folderName -ErrorAction SilentlyContinue).$folderName
-        if ($folderCheck -ne $expanded) { throw "repair-44 user-environment assertion failed: Shell Folders $folderName read back as '$folderCheck', expected '$expanded' (run 168 section 23)" }
-    }
+    # .NET write/read (Open-TargetKey), not the registry
+    # provider: provider reads expand REG_EXPAND_SZ against the
+    # runner's environment (run 171: 'My Video' read back as the
+    # runner's C:\Users\runneradmin\Videos). DoNotExpand compares
+    # the stored bytes; kinds pinned (ExpandString / String).
+    $usfRel = "$($m -replace '^HKLM\\', '')\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+    $usfKey = Open-TargetKey $usfRel
+    try {
+        foreach ($folderName in $shellFolderSeeds.Keys) {
+            $usfKey.SetValue($folderName, [string]$shellFolderSeeds[$folderName], [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        }
+    } finally { $usfKey.Dispose() }
+    $usfKey = Open-TargetKeyRead $usfRel
+    if (-not $usfKey) { throw 'repair-44 user-environment assertion failed: User Shell Folders key missing on read-back (run 168 section 23)' }
+    try {
+        foreach ($folderName in $shellFolderSeeds.Keys) {
+            $folderCheck = $usfKey.GetValue($folderName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($folderCheck -ne $shellFolderSeeds[$folderName]) { throw "repair-44 user-environment assertion failed: User Shell Folders $folderName read back as '$folderCheck', expected '$($shellFolderSeeds[$folderName])' (run 168 section 23)" }
+            if ($usfKey.GetValueKind($folderName) -ne [Microsoft.Win32.RegistryValueKind]::ExpandString) { throw "repair-44 user-environment assertion failed: User Shell Folders $folderName kind is not ExpandString" }
+        }
+    } finally { $usfKey.Dispose() }
+    $sfRel = "$($m -replace '^HKLM\\', '')\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders"
+    $sfKey = Open-TargetKey $sfRel
+    try {
+        foreach ($folderName in $shellFolderSeeds.Keys) {
+            $expanded = $shellFolderSeeds[$folderName] -replace '%USERPROFILE%', 'X:\Users\Default'
+            $sfKey.SetValue($folderName, [string]$expanded, [Microsoft.Win32.RegistryValueKind]::String)
+        }
+    } finally { $sfKey.Dispose() }
+    $sfKey = Open-TargetKeyRead $sfRel
+    if (-not $sfKey) { throw 'repair-44 user-environment assertion failed: Shell Folders key missing on read-back (run 168 section 23)' }
+    try {
+        foreach ($folderName in $shellFolderSeeds.Keys) {
+            $expanded = $shellFolderSeeds[$folderName] -replace '%USERPROFILE%', 'X:\Users\Default'
+            $folderCheck = $sfKey.GetValue($folderName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($folderCheck -ne $expanded) { throw "repair-44 user-environment assertion failed: Shell Folders $folderName read back as '$folderCheck', expected '$expanded' (run 168 section 23)" }
+            if ($sfKey.GetValueKind($folderName) -ne [Microsoft.Win32.RegistryValueKind]::String) { throw "repair-44 user-environment assertion failed: Shell Folders $folderName kind is not String" }
+        }
+    } finally { $sfKey.Dispose() }
     Write-Host 'User Shell Folders + Shell Folders seeded to X:\Users\Default tree + read back (repair-44)'
     # content-gates-repair-44 (Word/Excel language + first-run
     # seeds, offline seed report D1-D9): the Excel failfast chain
@@ -1415,15 +1454,25 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
         @{ Key = 'Software\Microsoft\Office\16.0\Excel\Options'; Name = 'FirstRun'; Value = 0 },
         @{ Key = 'Software\Microsoft\Office\16.0\PowerPoint\First Run'; Name = 'FirstRun'; Value = 0 }
     )
+    # .NET write/read (Open-TargetKey), same provider-avoidance
+    # as the HKLM seeds (run 170) and shell folders (run 171).
     foreach ($seed in $officeUserSeeds) {
-        $seedPath = "Registry::$m\$($seed.Key)"
-        New-Item -Path $seedPath -Force | Out-Null
-        New-ItemProperty -Path $seedPath -Name $seed.Name -Value $seed.Value -PropertyType DWord -Force | Out-Null
+        $rel = "$($m -replace '^HKLM\\', '')\$($seed.Key)"
+        $key = Open-TargetKey $rel
+        try {
+            $key.SetValue($seed.Name, [int]$seed.Value, [Microsoft.Win32.RegistryValueKind]::DWord)
+        } finally { $key.Dispose() }
     }
     foreach ($seed in $officeUserSeeds) {
-        $seedPath = "Registry::$m\$($seed.Key)"
-        $seedCheck = (Get-ItemProperty -Path $seedPath -Name $seed.Name -ErrorAction SilentlyContinue).$($seed.Name)
+        $rel = "$($m -replace '^HKLM\\', '')\$($seed.Key)"
+        $key = Open-TargetKeyRead $rel
+        if (-not $key) { throw "repair-44 Office user-seed assertion failed: $($seed.Key) missing on read-back (language pinning + first-run state; run 168)" }
+        try {
+            $seedCheck = $key.GetValue($seed.Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $seedKind = $key.GetValueKind($seed.Name)
+        } finally { $key.Dispose() }
         if ($seedCheck -ne $seed.Value) { throw "repair-44 Office user-seed assertion failed: $($seed.Key)\$($seed.Name) read back as '$seedCheck', expected $($seed.Value) (language pinning + first-run state; run 168)" }
+        if ($seedKind -ne [Microsoft.Win32.RegistryValueKind]::DWord) { throw "repair-44 Office user-seed assertion failed: $($seed.Key)\$($seed.Name) kind is $seedKind, expected DWord" }
     }
     Write-Host 'Office HKCU language (2052) + first-run seeds written + read back (repair-44)'
     # zh-CN keyboard + Microsoft Pinyin as the default input method.
