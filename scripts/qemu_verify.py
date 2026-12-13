@@ -704,7 +704,14 @@ def gate_shell(frames_dir):
     the coordinator's frame-by-frame read of the real run.
     """
     gates = {}
-    start_text = ocr_text(frames_dir / "start.png", "chi_sim+eng")
+    # Repair-50: the start stage writes start-win.png (the
+    # _save_frame name "start.png" is only the summary label);
+    # run 178's gate read a nonexistent start.png and failed
+    # closed despite the menu frame on disk.
+    _start_frame = frames_dir / "start-win.png"
+    if not _start_frame.exists():
+        _start_frame = frames_dir / "start.png"
+    start_text = ocr_text(_start_frame, "chi_sim+eng")
     gates["shell_start_ocr_text"] = (start_text or "")[:300]
     gates["shell_start_notepad"] = "记事本" in (start_text or "")
     explorer_text = ocr_text(frames_dir / "explorer.png", "chi_sim+eng")
@@ -3089,7 +3096,7 @@ def _unverified_content_gates(stage, frames_dir):
         "office": ((frames_dir / "office-settled.png").exists()
                    or (frames_dir / "office.png").exists()),
         "sndvol": (frames_dir / "sndvol.png").exists(),
-        "shell_start": (frames_dir / "start.png").exists(),
+        "shell_start": (frames_dir / "start-win.png").exists() or (frames_dir / "start.png").exists(),
         "shell_newfolder_dir": (frames_dir / "shell-newfolder-dir.png").exists(),
         "shell_taskmgr": (frames_dir / "shell-taskmgr.png").exists(),
     }
@@ -4478,15 +4485,21 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # console covering the desktop centre, so no
                 # desktop menu ever appeared. close_covering_window
                 # no-ops on a clean desktop (diff < 2).
-                close_covering_window(qmp, attempt_dir, desktop_png,
-                                      "shell-pre-close.png")
+                # Repair-50: loop the clear (run 178: a single
+                # pass left a console over the centre; the
+                # right-click at (0.52,0.40) landed on it).
+                for _pass in range(3):
+                    if not close_covering_window(
+                            qmp, attempt_dir, desktop_png,
+                            f"shell-pre-close-{_pass}.png"):
+                        break
                 pre = qmp.screendump(attempt_dir / "shell-desktop-pre.png")
                 if pre:
                     _save_frame(pre, "shell-desktop-pre.png", name, summary)
                 _check_shell_deadline(shell_deadline)
                 # Desktop right-click on empty area (icons live
                 # top-left; the taskbar is the bottom 48px).
-                qmp.mouse_click(0.52, 0.40, button="right")
+                qmp.mouse_click(0.85, 0.88, button="right")
                 time.sleep(3)
                 menu = qmp.screendump(attempt_dir / "shell-menu.png")
                 if menu:

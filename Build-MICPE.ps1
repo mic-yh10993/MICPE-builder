@@ -419,6 +419,9 @@ if (-not $script:DiagSkipWow64) {
 Get-Content -LiteralPath (Join-Path $config 'audio-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
+Get-Content -LiteralPath (Join-Path $config 'spp-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { $want.Add($_) }
 Get-Content -LiteralPath (Join-Path $config 'tools-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
@@ -1626,6 +1629,8 @@ if (-not (Test-InFinal '\Windows\SysWOW64\TextInputFramework.dll')) { throw 'boo
 # of silently shipping the run-159 failure again.
 if (-not (Test-InFinal '\Windows\SysWOW64\SLC.dll')) { throw 'boot.wim repair-38 assertion failed, missing: \Windows\SysWOW64\SLC.dll (Mso99LWin32Client.dll statically imports SLC.dll; run 159)' }
 if (-not (Test-InFinal '\Windows\SysWOW64\sppc.dll')) { throw 'boot.wim repair-38 assertion failed, missing: \Windows\SysWOW64\sppc.dll (slc.dll exports forward to SPPC.*; run 159 named SPPC.DLL 0xc0000135)' }
+if (-not (Test-InFinal '\Windows\System32\sppsvc.exe')) { throw 'boot.wim repair-50 assertion failed, missing: \Windows\System32\sppsvc.exe (SLOpen 0xC0020036 in run 178: sppc RPCs to sppsvc, absent from the WinPE base)' }
+if (-not (Test-InFinal '\Windows\System32\pkeyhelper.dll')) { throw 'boot.wim repair-50 assertion failed, missing: \Windows\System32\pkeyhelper.dll (sppsvc.exe import, offline objdump)' }
 # (repair-39) SysWOW64\msi.dll must be in the final boot.wim. Run
 # 160 proved the repair-38 SPPC fix closed Word's static chain
 # (UEFI probe-page-204: MSO.dll and all four clients RETURN

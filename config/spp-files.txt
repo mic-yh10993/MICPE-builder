@@ -1,0 +1,16 @@
+# Software Protection Platform (repair-50). Run 178: mso-probe's
+# SLOpen returns 0xC0020036 -- slc.dll/sppc.dll are in the image
+# but the sppsvc service they RPC to is not (no service key, no
+# sppsvc.exe in the WinPE base). Word's clean 2s exit is
+# consistent with a licensing-open failure during MSO init.
+# sppsvc.exe imports pkeyhelper.dll + CRYPTXML/XmlLite/bcrypt
+# (offline objdump); token store seeds from install.wim's spp
+# tree. Office's own ospp plugin layer is the next question if
+# SLOpen succeeds but the Office app status query fails.
+# Sizes: sppsvc.exe 4,769,864 B uncompressed.
+/Windows/System32/sppsvc.exe
+/Windows/System32/pkeyhelper.dll
+/Windows/System32/spp/plugin-manifests-signed/*.xrm-ms
+/Windows/System32/spp/tokens/issuance/*.xrm-ms
+/Windows/System32/spp/tokens/legacy/*.xrm-ms
+/Windows/System32/spp/tokens/pkeyconfig/*.xrm-ms

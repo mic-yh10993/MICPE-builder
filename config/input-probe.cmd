@@ -1276,10 +1276,17 @@ rem repair-49: input-service runtime states (run 177: ctfmon still
 rem dies in InputService InsertVKey with mtfclient/uiclient
 rem failures; TabSvc registration is complete offline, so whether
 rem the service actually runs is the open question).
-sc queryex TextInputManagementService >> "%VERDICTS%" 2>&1
-sc queryex CoreMessagingRegistrar >> "%VERDICTS%" 2>&1
+sc queryex TextInputManagementService > "%WinDir%\Temp\svc-tim.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-tim.txt" >> "%VERDICTS%" 2>&1
+sc queryex CoreMessagingRegistrar > "%WinDir%\Temp\svc-cmr.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-cmr.txt" >> "%VERDICTS%" 2>&1
+sc queryex sppsvc > "%WinDir%\Temp\svc-spp.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-spp.txt" >> "%VERDICTS%" 2>&1
+reg query "HKCU\Control Panel\International" /v LocaleName >> "%VERDICTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-TAIL" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
-if exist "%CTFDBG%" find /I "CTFDBG-TAIL" "%CTFDBG%" >> "%VERDICTS%" 2>&1
+if exist "%CTFDBG%" find /I "uiclient" "%CTFDBG%" >> "%VERDICTS%" 2>&1
+if exist "%CTFDBG%" find /I "mtfclient" "%CTFDBG%" >> "%VERDICTS%" 2>&1
+if exist "%CTFDBG%" find /I "InsertVKey" "%CTFDBG%" >> "%VERDICTS%" 2>&1
 if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-TRAYPOINT" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
 if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-DESKTOP" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
 rem repair-49: shell namespace registration readbacks (This PC
@@ -1337,6 +1344,7 @@ rem discrimination; full trace stays in the LOG type-back above.
 if exist "%MSOPROBE%" find /I "MSOPROBE-VERDICT" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
 if exist "%MSOPROBE%" find /I "MSOPROBE-SLC" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
 if exist "%MSOPROBE%" find /I "MSOPROBE-SLC" "%MSOPROBE%" >> "%VERDICTS%" 2>&1
+if exist "%MSOPROBE%" find /I "MSOPROBE-LOCALE" "%MSOPROBE%" >> "%VERDICTS%" 2>&1
 if exist "%MSOPROBE%" find /I "MSOPROBE-LANG1247" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
 if exist "%MSOPROBE%" find /I "MSOPROBE-ORD1060 langsrc=chain" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
 if exist "%MSOPROBE%" find /I "MSOPROBE-ORD1483 phase=post" "%MSOPROBE%" >> "%VERDICTS%" 2>&1
@@ -1357,6 +1365,9 @@ if exist "%WinDir%\System32\ldr-snaps.exe" "%WinDir%\System32\ldr-snaps.exe" --t
 if exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps-shellopen exit=%errorlevel% >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" type "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" find /I "LDRSNAPS-FAULT" "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" find /I "LDRSNAPS-EXIT" "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" find /I "LDRSNAPS-ELAPSED" "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" find /I "Exception" "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" find /I "OpenShellFolders" "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" find /I "FileExplorer" "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" >> "%VERDICTS%" 2>&1
 echo [END ldr-snaps-shellopen] >> "%LOG%"

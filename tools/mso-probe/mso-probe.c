@@ -434,6 +434,23 @@ static int RunChild(void)
                                      &nStatus, &pStatus);
                 Emit("MSOPROBE-SLC status hr=0x%08lX count=%u",
                      (unsigned long)hrGet, (unsigned)nStatus);
+                /* Repair-50: Office app licensing status. The
+                 * all-apps query can succeed while the Office
+                 * app id {0FF1CE15-A989-479D-AF46-F275C6370663}
+                 * (Office 2013/2016) has no status -- the ospp
+                 * plugin layer Word actually checks. */
+                {
+                    static const unsigned char officeAppId[16] = {
+                        0x15, 0xCE, 0xF1, 0x0F, 0x89, 0xA9, 0x9D, 0x47,
+                        0xAF, 0x46, 0xF2, 0x75, 0xC6, 0x37, 0x06, 0x63
+                    };
+                    UINT nOff = 0;
+                    void *pOff = NULL;
+                    HRESULT hrOff = pGet(hSLC, officeAppId, NULL, NULL,
+                                         &nOff, &pOff);
+                    Emit("MSOPROBE-SLC office hr=0x%08lX count=%u",
+                         (unsigned long)hrOff, (unsigned)nOff);
+                }
             }
         }
     }
@@ -471,6 +488,29 @@ static int RunChild(void)
             have1247 = 1;
             Emit("MSOPROBE-LANG1247 ret=0x%lX",
                  (unsigned long)lang1247);
+            /* Repair-50: locale-init discriminator. Offline
+             * (run 178 follow-up): ordinal 1247 returns 0x400
+             * while the Mso30 locale-name global (VA
+             * 0x102DEE20) is empty; the lazy init at RVA
+             * 0x7c4d (thunk RVA 0x7c45, stdcall 1 arg) fills
+             * it from the registry and is what MSO init calls
+             * before any localized load. Call it via the
+             * ordinal-1247 VA delta, then re-read 1247: a
+             * 0x804 result proves Word's own chain closes and
+             * the remaining gate is downstream (licensing). */
+            Emit("MSOPROBE-LOCALE user=%lu system=%lu",
+                 (unsigned long)GetUserDefaultLCID(),
+                 (unsigned long)GetSystemDefaultLCID());
+            {
+                typedef int (WINAPI *PFN_LocaleInit)(int);
+                PFN_LocaleInit pInit = (PFN_LocaleInit)
+                    ((const unsigned char *)pfn1247 - 0x9157 + 0x7c45);
+                int initRet = pInit(0);
+                DWORD langAfter = (DWORD)pfn1247();
+                Emit("MSOPROBE-LOCALEINIT ret=%d lang1247=0x%lX",
+                     initRet, (unsigned long)langAfter);
+                lang1247 = langAfter;
+            }
         }
     } else {
         Emit("MSOPROBE-LANG1247 ERR mso30-not-loaded");

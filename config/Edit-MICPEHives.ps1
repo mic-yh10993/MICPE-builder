@@ -996,6 +996,13 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # value's raw type + raw bytes, not just its existence.
     Assert-DriverDatabasePayload -DestMountName ($m -replace '^HKLM\\', '')
     # Audio + network services.
+    # Software Protection service (repair-50): slc/sppc RPC to
+    # sppsvc; run 178 SLOpen=0xC0020036 with no service key in
+    # the shipped SYSTEM hive (install.wim: Start=2,
+    # sppsvc.exe, RpcSs). Copy + AllowStart like the audio set.
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\sppsvc' $m "$cs\Services\sppsvc" -Critical -VerifySubkeys @('Parameters')
+    New-Item -Path "Registry::$m\Setup\AllowStart\sppsvc" -Force | Out-Null
+    Write-Host 'sppsvc service copied + AllowStart (repair-50)'
     foreach ($svc in @('Audiosrv', 'AudioEndpointBuilder', 'MMCSS', 'HDAudBus', 'Beep', 'camsvc')) {
         Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$svc" $m "$cs\Services\$svc"
         New-Item -Path "Registry::$m\Setup\AllowStart\$svc" -Force | Out-Null

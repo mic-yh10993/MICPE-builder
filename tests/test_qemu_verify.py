@@ -10480,3 +10480,38 @@ class TestRepair49Convictions(unittest.TestCase):
         self.assertNotIn(
             'if accepted or result.get("thispc_dblclick", {}).get("accepted"):\n                    close_covering_window',
             self.src)
+
+
+class TestRepair50Convictions(unittest.TestCase):
+    """Run 178 convictions: sppsvc service + SPP token store,
+    MSO locale-init discriminator, Office app SLC status,
+    verdicts one-screen budget, shell right-click hardening."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.msoprobe = (REPO / "tools" / "mso-probe" / "mso-probe.c").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.spp = (REPO / "config" / "spp-files.txt").read_text()
+
+    def test_sppsvc_service_and_files(self):
+        self.assertIn("Services\\sppsvc", self.hives)
+        self.assertIn("/Windows/System32/sppsvc.exe", self.spp)
+        self.assertIn("spp-files.txt", self.build)
+        self.assertIn("repair-50 assertion failed", self.build)
+
+    def test_locale_init_discriminator(self):
+        self.assertIn("MSOPROBE-LOCALEINIT", self.msoprobe)
+        self.assertIn("0x9157 + 0x7c45", self.msoprobe)
+        self.assertIn("MSOPROBE-SLC office", self.msoprobe)
+
+    def test_verdicts_budget(self):
+        self.assertIn('find "STATE" "%WinDir%\\Temp\\svc-spp.txt"', self.probe)
+        self.assertIn("LDRSNAPS-ELAPSED", self.probe)
+        self.assertIn('find /I "uiclient"', self.probe)
+
+    def test_shell_right_click_hardening(self):
+        self.assertIn("shell-pre-close-{_pass}.png", self.src)
+        self.assertIn('mouse_click(0.85, 0.88, button="right")', self.src)
