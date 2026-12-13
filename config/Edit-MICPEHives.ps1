@@ -1192,6 +1192,30 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     $rtCount = @(Get-ChildItem -Path "Registry::$m\Microsoft\WindowsRuntime\ActivatableClassId" -ErrorAction SilentlyContinue).Count
     if ($rtCount -lt 4000) { throw "repair-48 WinRT class tree readback failed: only $rtCount ActivatableClassId keys landed (install.wim carries ~4754)" }
     Write-Host "WinRT ActivatableClassId+Server trees copied + read back: $rtCount classes (repair-48)"
+    # Repair-49: shell namespace / COM class registration parity.
+    # Run 177: the This PC double-click selects the icon but no
+    # file window opens (PExplorer separate-mode launch ->
+    # FileExplorerWindow creation is silent from outside). The
+    # MyComputer CLSID itself IS registered in the shipped hive
+    # (offline regipy check of run 177's SOFTWARE), but the
+    # shipped Classes\CLSID tree holds 1863 classes against
+    # install.wim's 6857 -- DefView/shell-view creation walks
+    # CLSIDs well beyond the namespace root (view objects,
+    # column/property handlers, context-menu extensions). Copy
+    # the whole CLSID tree plus the folder/drive/link
+    # association keys, same doctrine as the WinRT tree:
+    # registration for absent DLLs is inert, everything backed
+    # by a shipped DLL becomes creatable. Section 20c's
+    # ldr-snaps shell-open capture names any remaining failure
+    # precisely instead of leaving it silent.
+    Copy-InstallKey 'SOFTWARE' 'Classes\CLSID' $m 'Classes\CLSID' -Critical -VerifySubkeys @('{20D04FE0-3AEA-1069-A2D8-08002B30309D}', '{645FF040-5081-101B-9F08-00AA002F954E}', '{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}')
+    $clsidCount = @(Get-ChildItem -Path "Registry::$m\Classes\CLSID" -ErrorAction SilentlyContinue).Count
+    if ($clsidCount -lt 6000) { throw "repair-49 Classes\CLSID tree readback failed: only $clsidCount CLSID keys landed (install.wim carries ~6857)" }
+    Write-Host "Classes\CLSID tree copied + read back: $clsidCount classes (repair-49)"
+    foreach ($assoc in @('Folder', 'Directory', 'Drive', 'lnkfile', 'DesktopBackground')) {
+        Copy-InstallKey 'SOFTWARE' "Classes\$assoc" $m "Classes\$assoc"
+    }
+    Write-Host 'Shell association keys copied (repair-49)'
     # Pinyin TIP COM registration (content-gates-repair-3): the TIP CLSID
     # {81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E} lives at
     # SOFTWARE\Classes\CLSID\{...} -- NOT under Microsoft\CTF (copied

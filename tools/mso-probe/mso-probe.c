@@ -382,6 +382,18 @@ static int RunChild(void)
         }
     }
 
+    /* Repair-49: load MSO.DLL first, as WINWORD does. Run 177:
+     * without it, ordinal 1483 reads 1, LANG1247 reads 0x400 and
+     * ordinal 1060 returns NULL with an empty wzPath even at
+     * lang=0x804 with MSOINTL placed -- the token table the
+     * 1060 path walks is built by MSO initialization, which
+     * this probe skipped. MSO.DLL's DllMain/load chain is the
+     * initialization WINWORD performs before its first MSO
+     * call; replicate it, then re-read the ordinals. */
+    {
+        HMODULE hMso = LoadMsoDll(dir, L"MSO.DLL", "MSO");
+        (void)hMso;
+    }
     hMso20 = LoadMsoDll(dir, L"Mso20Win32Client.dll",
                         "Mso20Win32Client.dll");
     hMso30 = LoadMsoDll(dir, L"Mso30Win32Client.dll",
@@ -389,47 +401,48 @@ static int RunChild(void)
     hMso99l = LoadMsoDll(dir, L"MSO99LWIN32CLIENT.DLL",
                          "MSO99LWIN32CLIENT.DLL");
 
+        /* Repair-48: licensing discriminator. Word/Excel initialize
+ * deep (HKCU Office key written, run 176) then exit clean;
+ * the next gate candidate is the SLC/SPPC licensing check
+ * (osppsvc absent in this PE). Report SLOpen +
+ * SLGetLicensingStatusInformation results so the licensing
+ * branch is answered with data, not inference. Dynamic load:
+ * slc.dll forwards to SPPC.dll. */
+{
+    HMODULE hSlc = LoadLibraryW(L"slc.dll");
+    if (hSlc == NULL) {
+        Emit("MSOPROBE-SLC load ERR gle=%lu", (unsigned long)GetLastError());
+    } else {
+        typedef HRESULT (WINAPI *PFN_SLOpen)(void **);
+        typedef HRESULT (WINAPI *PFN_SLGetLic)(void *, const void *,
+                                               const void *, const WCHAR *,
+                                               UINT *, void **);
+        PFN_SLOpen pOpen = (PFN_SLOpen)GetProcAddress(hSlc, "SLOpen");
+        PFN_SLGetLic pGet = (PFN_SLGetLic)GetProcAddress(
+            hSlc, "SLGetLicensingStatusInformation");
+        if (pOpen == NULL || pGet == NULL) {
+            Emit("MSOPROBE-SLC procs ERR gle=%lu", (unsigned long)GetLastError());
+        } else {
+            void *hSLC = NULL;
+            HRESULT hrOpen = pOpen(&hSLC);
+            if (hrOpen != 0 || hSLC == NULL) {
+                Emit("MSOPROBE-SLC SLOpen hr=0x%08lX", (unsigned long)hrOpen);
+            } else {
+                UINT nStatus = 0;
+                void *pStatus = NULL;
+                HRESULT hrGet = pGet(hSLC, NULL, NULL, NULL,
+                                     &nStatus, &pStatus);
+                Emit("MSOPROBE-SLC status hr=0x%08lX count=%u",
+                     (unsigned long)hrGet, (unsigned)nStatus);
+            }
+        }
+    }
+}
+
     if (hMso20 != NULL) {
         PFN_MsoOrd1483 pfn1483 = (PFN_MsoOrd1483)GetProcAddress(
             hMso20, MAKEINTRESOURCEA(1483));
         if (pfn1483 == NULL) {
-            /* Repair-48: licensing discriminator. Word/Excel initialize
-     * deep (HKCU Office key written, run 176) then exit clean;
-     * the next gate candidate is the SLC/SPPC licensing check
-     * (osppsvc absent in this PE). Report SLOpen +
-     * SLGetLicensingStatusInformation results so the licensing
-     * branch is answered with data, not inference. Dynamic load:
-     * slc.dll forwards to SPPC.dll. */
-    {
-        HMODULE hSlc = LoadLibraryW(L"slc.dll");
-        if (hSlc == NULL) {
-            Emit("MSOPROBE-SLC load ERR gle=%lu", (unsigned long)GetLastError());
-        } else {
-            typedef HRESULT (WINAPI *PFN_SLOpen)(void **);
-            typedef HRESULT (WINAPI *PFN_SLGetLic)(void *, const void *,
-                                                   const void *, const WCHAR *,
-                                                   UINT *, void **);
-            PFN_SLOpen pOpen = (PFN_SLOpen)GetProcAddress(hSlc, "SLOpen");
-            PFN_SLGetLic pGet = (PFN_SLGetLic)GetProcAddress(
-                hSlc, "SLGetLicensingStatusInformation");
-            if (pOpen == NULL || pGet == NULL) {
-                Emit("MSOPROBE-SLC procs ERR gle=%lu", (unsigned long)GetLastError());
-            } else {
-                void *hSLC = NULL;
-                HRESULT hrOpen = pOpen(&hSLC);
-                if (hrOpen != 0 || hSLC == NULL) {
-                    Emit("MSOPROBE-SLC SLOpen hr=0x%08lX", (unsigned long)hrOpen);
-                } else {
-                    UINT nStatus = 0;
-                    void *pStatus = NULL;
-                    HRESULT hrGet = pGet(hSLC, NULL, NULL, NULL,
-                                         &nStatus, &pStatus);
-                    Emit("MSOPROBE-SLC status hr=0x%08lX count=%u",
-                         (unsigned long)hrGet, (unsigned)nStatus);
-                }
-            }
-        }
-    }
     Emit("MSOPROBE-ORD1483 phase=pre ERR gle=%lu",
                  (unsigned long)GetLastError());
         } else {

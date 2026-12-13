@@ -10444,3 +10444,39 @@ class TestRepair48Convictions(unittest.TestCase):
         self.assertIn("ocr_scale = 2", self.src)
         self.assertIn("shell-run-dialog.png", self.src)
         self.assertIn("console_open", self.src)
+
+
+class TestRepair49Convictions(unittest.TestCase):
+    """Run 177 convictions: Classes\CLSID parity, MSO.DLL
+    preload in mso-probe, shell-open ldr-snaps capture,
+    unconditional covering-window clear, incremental shell
+    gates."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.msoprobe = (REPO / "tools" / "mso-probe" / "mso-probe.c").read_text()
+
+    def test_clsid_tree_copy(self):
+        self.assertIn("Copy-InstallKey 'SOFTWARE' 'Classes\\CLSID'", self.hives)
+        self.assertIn("clsidCount -lt 6000", self.hives)
+
+    def test_mso_dll_preload_and_slc_unconditional(self):
+        self.assertIn('LoadMsoDll(dir, L"MSO.DLL", "MSO")', self.msoprobe)
+        slc = self.msoprobe.index("MSOPROBE-SLC load ERR")
+        ord1483 = self.msoprobe.index("MSOPROBE-ORD1483 phase=pre ERR gle")
+        self.assertLess(slc, ord1483)
+
+    def test_shellopen_capture(self):
+        self.assertIn("ldr-snaps-shellopen", self.probe)
+        self.assertIn("20D04FE0-3AEA-1069-A2D8-08002B30309D", self.probe)
+        self.assertIn("sc queryex TextInputManagementService", self.probe)
+
+    def test_shell_actions_hardening(self):
+        self.assertIn("shell gates evaluated incrementally", self.src)
+        self.assertIn('tb["x0"] + 70', self.src)
+        self.assertNotIn(
+            'if accepted or result.get("thispc_dblclick", {}).get("accepted"):\n                    close_covering_window',
+            self.src)

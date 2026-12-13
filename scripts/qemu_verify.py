@@ -4473,9 +4473,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # may have left open -- only when a window is
                 # known open (Alt+F4 on a bare desktop could
                 # close the shell, which ends WinPE).
-                if accepted or result.get("thispc_dblclick", {}).get("accepted"):
-                    close_covering_window(qmp, attempt_dir, desktop_png,
-                                          "shell-pre-close.png")
+                # Repair-49: always clear covering windows first.
+                # Run 177's right-click landed on a leftover
+                # console covering the desktop centre, so no
+                # desktop menu ever appeared. close_covering_window
+                # no-ops on a clean desktop (diff < 2).
+                close_covering_window(qmp, attempt_dir, desktop_png,
+                                      "shell-pre-close.png")
                 pre = qmp.screendump(attempt_dir / "shell-desktop-pre.png")
                 if pre:
                     _save_frame(pre, "shell-desktop-pre.png", name, summary)
@@ -4570,9 +4574,22 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # let the gate fail closed.
                 tm_title = None
                 if tm_shot:
-                    tm_title = ocr_find_word(
-                        tm_shot, "chi_sim+eng",
-                        ["任务管理器", "Task Manager"])
+                    # Repair-49: click the title BAR (diff bbox
+                    # top edge), not an OCR text match -- run 177
+                    # OCR matched the taskbar button label, the
+                    # click toggled the button, focus stayed in
+                    # the search box and Alt+F4 never closed it.
+                    tb = image_tools.diff_bbox(str(desktop_png), str(tm_shot))
+                    if tb is not None:
+                        from PIL import Image as _Img
+                        with _Img.open(tm_shot) as _im:
+                            _w, _h = _im.size
+                        tm_title = ((tb["x0"] + 70) / _w,
+                                    (tb["y0"] + 14) / _h)
+                    if tm_title is None:
+                        tm_title = ocr_find_word(
+                            tm_shot, "chi_sim+eng",
+                            ["任务管理器", "Task Manager"])
                 if tm_title:
                     qmp.mouse_click(tm_title[0], tm_title[1])
                     time.sleep(2)
@@ -4601,6 +4618,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 log(f"shell-actions stage failed: {exc!r}")
                 shell_actions["error"] = repr(exc)
                 qmp.key_combo(["esc"])
+            # Repair-49: evaluate the shell gates NOW so a later
+            # hard-cap hit cannot leave them null (run 176/177:
+            # cap before netaudio, shell gates null despite all
+            # shell frames on disk).
+            try:
+                partial_gates.update(gate_shell(attempt_dir))
+                log("shell gates evaluated incrementally: "
+                    f"start={partial_gates.get('shell_start_notepad')} "
+                    f"thispc={partial_gates.get('shell_thispc_window')} "
+                    f"folder={partial_gates.get('shell_new_folder')} "
+                    f"taskmgr={partial_gates.get('shell_taskmgr_close')}")
+            except Exception as exc:  # noqa: BLE001
+                log(f"incremental shell gates failed: {exc!r}")
         # IME evidence: type pinyin into the Start search box and capture the
         # candidate window if the IME is alive. Recorded, not gated.
         # Repair-9 stage check (60s reserve: type + 1 shot).

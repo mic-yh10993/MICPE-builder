@@ -1272,7 +1272,21 @@ rem repair-48: previous-version Pinyin policy readback (the classic
 rem candidate window path depends on it; run 176 ctfmon died in
 rem InputService uiclient/mtfclient, so the policy state is evidence).
 reg query "HKLM\SOFTWARE\Policies\Microsoft\InputMethod\Settings\CHS" /v ConfigureImeVersion >> "%SEGMENTS%" 2>&1
+rem repair-49: input-service runtime states (run 177: ctfmon still
+rem dies in InputService InsertVKey with mtfclient/uiclient
+rem failures; TabSvc registration is complete offline, so whether
+rem the service actually runs is the open question).
+sc queryex TextInputManagementService >> "%VERDICTS%" 2>&1
+sc queryex CoreMessagingRegistrar >> "%VERDICTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-TAIL" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-TAIL" "%CTFDBG%" >> "%VERDICTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-TRAYPOINT" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-DESKTOP" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
+rem repair-49: shell namespace registration readbacks (This PC
+rem double-click selects but opens nothing, run 177; the desktop
+rem icon is a .lnk into the shell namespace).
+reg query "HKLM\SOFTWARE\Classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\InprocServer32" >> "%VERDICTS%" 2>&1
+reg query "HKLM\SOFTWARE\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\InprocServer32" >> "%VERDICTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-FAILFAST" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-FAILFAST" "%CTFDBG%" >> "%VERDICTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-EXIT" "%CTFDBG%" >> "%VERDICTS%" 2>&1
@@ -1330,6 +1344,22 @@ if exist "%MSOPROBE%" find /I "MSOPROBE-VERDICT" "%MSOPROBE%" >> "%VERDICTS%" 2>
 if not exist "%MSOPROBE%" echo SEGMENT-20 mso-probe.txt: MISSING >> "%SEGMENTS%"
 if not exist "%MSOPROBE%" echo MSOPROBE verdicts: MISSING >> "%VERDICTS%"
 echo [END mso-probe] >> "%LOG%"
+rem Repair-49 (20c): shell file-window open capture. Run 177: the
+rem This PC double-click selects the icon but no window opens
+rem (PExplorer separate-mode launch + FileExplorerWindow creation
+rem is silent from outside). ldr-snaps IS a debugger: launching
+rem the shell core with the MyComputer CLSID argument captures
+rem its OutputDebugString LOG lines (OpenShellFolders /
+rem FileExplorerWindow failure names) plus loader failures.
+echo --- 20c loader-snaps shell-open capture (repair-49) --- >> "%LOG%"
+echo [BEGIN ldr-snaps-shellopen] >> "%LOG%"
+if exist "%WinDir%\System32\ldr-snaps.exe" "%WinDir%\System32\ldr-snaps.exe" --timeout 20000 --kill-on-timeout "%WinDir%\System32\MICPE\MICPE-Shell\MICPE-Shell.exe" "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps-shellopen exit=%errorlevel% >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" type "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" find /I "LDRSNAPS-FAULT" "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" find /I "OpenShellFolders" "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" find /I "FileExplorer" "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" >> "%VERDICTS%" 2>&1
+echo [END ldr-snaps-shellopen] >> "%LOG%"
 echo --- 20 loader-snaps Word capture, missing-DLL name (content-gates-repair-17 A) --- >> "%LOG%"
 echo [BEGIN ldr-snaps-word] >> "%LOG%"
 rem Repair-17 A: run 136 still has Word/Excel/charmap all at 0xc0000135
