@@ -1166,11 +1166,34 @@ $required = @(
     '\Windows\System32\winsta.dll',
     '\Windows\System32\wbem\WMIC.exe',
     '\Windows\System32\sc.exe',
+    # content-gates-repair-44: sc.exe.mui pair -- without the MUI
+    # sc.exe prints nothing in this PE (its strings live in the
+    # MUI; user real-PE 2026-12-13 sc queryex zero output).
+    # Extracted from install.wim via config/tools-files.txt.
+    '\Windows\System32\zh-CN\sc.exe.mui',
+    '\Windows\System32\en-US\sc.exe.mui',
     '\Windows\System32\tasklist.exe',
     # content-gates-repair-33: taskkill.exe, the §23 Word-cleanup
     # fallback (wmic terminate does not kill Word in this PE, run
     # 154); extracted from install.wim via config/tools-files.txt.
     '\Windows\System32\taskkill.exe',
+    # content-gates-repair-44: findstr.exe for real-hardware
+    # diagnosis (absent since run 105; the user's 2026-12-13
+    # real-PE session had no filtering path -- tasklist /fi is
+    # unsupported in this PE too); extracted from install.wim via
+    # config/tools-files.txt.
+    '\Windows\System32\findstr.exe',
+    # content-gates-repair-44: notepad.exe, the IME gate's editor
+    # (qemu_verify.py launches it via Win+R and types nihao) and
+    # the real-PE user's only text editor. It ships in the base
+    # boot.wim and CI proves it runs, but nothing asserted it --
+    # the same implicit-dependency class as CoreMessaging.dll.
+    # Asserted here, deliberately NOT extracted from install.wim:
+    # the base's classic notepad is the CI-proven one, and the
+    # Win11 install.wim notepad.exe is an AppX-redirect stub risk.
+    # (The user's 2026-12-13 "no notepad" report is the
+    # MICPE-Shell v0.4.0 entry side, not a missing file.)
+    '\Windows\System32\notepad.exe',
     # content-gates-repair-8 (worker-c): the native-beep BEL file the
     # build writes to the overlay above; input-probe.cmd §12 and
     # qemu_verify.py both `type` it to trigger a real audio stream.

@@ -9672,6 +9672,15 @@ class TestRepair44OfficeSeeds(unittest.TestCase):
         self.assertIn("Cultures\\Office.odf", src)
         self.assertIn("repair-44 Office HKLM-seed assertion"
                       " failed", src)
+        # Run 170: the registry-provider write to the loaded
+        # hive's WOW6432Node did not read back (mso.dll read
+        # back empty). Seeds write/read through the .NET
+        # Open-TargetKey path with a value-kind pin instead.
+        self.assertIn("$key = Open-TargetKey $rel", src)
+        self.assertIn("$key = Open-TargetKeyRead $rel", src)
+        self.assertIn("GetValueKind($seed.Name)", src)
+        self.assertIn("Mso requires REG_SZ for FilesPaths",
+                      src)
 
     def test_hklm_language_and_installroot(self):
         """SKULanguage=2052 (DWORD, 32-bit view) pins the
@@ -9733,12 +9742,17 @@ class TestRepair44ImeCoreMessaging(unittest.TestCase):
     the debugger is innocent; the FAIL_FAST fires because
     TextInputServerCreate's Initialize fails in the
     CoreMessaging/CoreUI client-creation cluster. The
-    service side was absent: DWM-off builds skipped both
+    service side was unproven: DWM-off builds skipped both
     the CoreMessagingRegistrar service-key copy and the
     MPCManager SecurityDescriptor write behind the
     EnableDwm gate, while AllowStart named the service
-    unconditionally. Fix: both service-side writes become
-    unconditional (read back with throws), DWM composition
+    unconditionally -- and real-PE evidence (2026-12-13,
+    run 168 image) then showed the key present from the
+    base with hosting unproven (ServiceDll, Svchost group
+    membership, descriptor all unasserted). Fix: both
+    service-side writes become unconditional with hosting
+    readbacks (ServiceDll value, Security subkey, group
+    membership), DWM composition
     stays off (OneCoreNoBootDWM=1 untouched, Themes/
     StateRepository keep the gate), the two client DLLs
     become explicit file-list entries, prep starts the
@@ -9762,15 +9776,18 @@ class TestRepair44ImeCoreMessaging(unittest.TestCase):
 
     def test_registrar_key_unconditional(self):
         """The CoreMessagingRegistrar service-key copy runs
-        outside the EnableDwm gate with -Critical and a
-        Parameters subkey read-back; the gated block keeps
-        only StateRepository/Themes."""
+        outside the EnableDwm gate with -Critical and
+        Parameters + Security subkey read-backs; the gated
+        block keeps only StateRepository/Themes. Real-PE
+        evidence (2026-12-13) showed the key present from the
+        base, so hosting is asserted separately below."""
         src = self.hive_src
         self.assertIn(
             "Copy-InstallKey 'SYSTEM' 'ControlSet001\\Services"
             "\\CoreMessagingRegistrar' $m"
             " \"$cs\\Services\\CoreMessagingRegistrar\""
-            " -Critical -VerifySubkeys @('Parameters')", src)
+            " -Critical -VerifySubkeys @('Parameters', 'Security')",
+            src)
         self.assertIn("content-gates-repair-44 (IME)", src)
         gated = src[src.index("if ($EnableDwm) {\n"
                               "        Copy-InstallKey 'SYSTEM'"
@@ -9779,6 +9796,39 @@ class TestRepair44ImeCoreMessaging(unittest.TestCase):
         gated = gated[:gated.index("    }\n")]
         self.assertNotIn("CoreMessagingRegistrar", gated)
         self.assertIn("StateRepository", gated)
+
+    def test_servicedll_and_group_readbacks(self):
+        """Hosting is asserted, not just key presence:
+        Parameters\\ServiceDll reads back non-empty with a
+        throw, and Svchost LocalServiceNoNetwork membership
+        is appended and read back with a throw (real-PE
+        2026-12-13: key present, hosting unproven)."""
+        src = self.hive_src
+        self.assertIn(
+            "repair-44 CoreMessagingRegistrar assertion failed: "
+            "Parameters\\ServiceDll missing or empty", src)
+        self.assertIn(
+            "CoreMessagingRegistrar Parameters\\ServiceDll "
+            "read back:", src)
+        self.assertIn("'LocalServiceNoNetwork'", src)
+        self.assertIn(
+            "LocalServiceNoNetwork membership did not read "
+            "back after write", src)
+        self.assertIn(
+            "Svchost LocalServiceNoNetwork membership read "
+            "back: CoreMessagingRegistrar present", src)
+
+    def test_findstr_and_notepad_asserted(self):
+        """findstr.exe ships via tools-files.txt and the
+        final-image assert list; notepad.exe (base-carried,
+        CI-proven IME editor) is asserted so a base change
+        cannot silently drop the only text editor."""
+        tools = (REPO / "config" / "tools-files.txt").read_text()
+        self.assertIn("/Windows/System32/findstr.exe", tools)
+        self.assertIn("'\\Windows\\System32\\findstr.exe',",
+                      self.build_src)
+        self.assertIn("'\\Windows\\System32\\notepad.exe',",
+                      self.build_src)
 
     def test_mpc_descriptor_unconditional(self):
         """The MPCManager SecurityDescriptor write is gated
@@ -9825,6 +9875,22 @@ class TestRepair44ImeCoreMessaging(unittest.TestCase):
                       ' "CoreMessagingRegistrar"', src)
         self.assertIn("CMREG-HOSTED", src)
         self.assertIn("CMREG-NOT-HOSTED", src)
+        # sc.exe was mute without its MUI (real-PE 2026-12-13:
+        # sc queryex zero output); the exit-code line separates
+        # mute-but-started from failed, and the MUI ships via
+        # tools-files.txt + final asserts.
+        self.assertIn(
+            "sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL%",
+            src)
+        tools = (REPO / "config" / "tools-files.txt").read_text()
+        self.assertIn("/Windows/System32/zh-CN/sc.exe.mui",
+                      tools)
+        self.assertIn("/Windows/System32/en-US/sc.exe.mui",
+                      tools)
+        self.assertIn("'\\Windows\\System32\\zh-CN\\sc.exe.mui',",
+                      self.build_src)
+        self.assertIn("'\\Windows\\System32\\en-US\\sc.exe.mui',",
+                      self.build_src)
 
     def test_failfast_and_langbar_trio_surfaced(self):
         """probe_ime_verdicts parses the CTFDBG-FAILFAST

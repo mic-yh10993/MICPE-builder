@@ -95,19 +95,25 @@ rem nothing usable in this PE, so this line produces no readable
 rem evidence of its own -- the verdict comes from the R1 CTFMON-ALIVE /
 rem CTFMON-DEAD lines and the R4 exit-code probe.
 if exist "%WinDir%\System32\sc.exe" sc start TextInputManagementService >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\sc.exe" echo sc-start-TextInputManagementService-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem content-gates-repair-44 (IME): start CoreMessagingRegistrar
 rem BEFORE ctfmon. ctfmon's TextInputFramework creates its text
 rem input server through CoreMessaging/CoreUI clients that connect
-rem to the registrar's ALPC endpoint; with no service key in
-rem DWM-off builds the endpoint never existed and WIL fail-fasted
-rem ctfmon (run 168 CTFDBG-FAULT TextInputFramework+0x9CBB7). The
-rem service key + MPCManager descriptor now land unconditionally
-rem (Edit-MICPEHives.ps1); this explicit start mirrors the TIMS
-rem line above so the endpoint is up before ctfmon's first
-rem TextInputServerCreate. Fire-and-log only: sc.exe prints
-rem nothing usable here; the CMREG-HOSTED verdict below (tasklist
-rem /svc shape) is the evidence.
+rem to the registrar's ALPC endpoint. Real-PE evidence (2026-12-13,
+rem run 168 image) showed the service key present from the base
+rem (Start=2) yet ctfmon fail-fasted (run 168 CTFDBG-FAULT
+rem TextInputFramework+0x9CBB7) -- hosting was never proven. The
+rem key copy + ServiceDll/group/descriptor readbacks now land
+rem unconditionally (Edit-MICPEHives.ps1); this explicit start
+rem mirrors the TIMS line above so the endpoint is up before
+rem ctfmon's first TextInputServerCreate (Start=2 should also
+rem auto-start it; belt and braces). sc.exe was mute in this PE
+rem because sc.exe.mui was missing (repair-44 adds it); the
+rem exit-code line below separates mute-but-started from failed,
+rem and the CMREG-HOSTED verdict (tasklist /svc shape) stays the
+rem hosting evidence -- never sc output alone.
 if exist "%WinDir%\System32\sc.exe" sc start CoreMessagingRegistrar >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
 rem content-gates-repair-14 C: ctfmon early-death forensics. The §10
 rem snapshots start ~8s after this line, so the first 8 seconds were
@@ -206,7 +212,9 @@ rem nothing in this PE (run 111 audio.png, run 108 probe-page-03 §4),
 rem so startup is fire-and-log only; verification is reg/tasklist/pnputil
 rem in qemu_verify.py, not sc. (diag-audio-probe.md §1.8 R-A1)
 if exist "%WinDir%\System32\sc.exe" sc start AudioEndpointBuilder >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\sc.exe" echo sc-start-AudioEndpointBuilder-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" sc start Audiosrv >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\sc.exe" echo sc-start-Audiosrv-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem content-gates-repair-5 FIX-WORD-1: start the event log service before
 rem input-probe runs, so its §11 SideBySide export (and the verifier's
 rem post-Word export) can actually open the Application log. Run 119
@@ -215,6 +223,7 @@ rem find the file") because the service never started / no log file
 rem exists yet. Fire-and-log only: sc.exe prints nothing usable here,
 rem the wevtutil output itself is the proof.
 if exist "%WinDir%\System32\sc.exe" sc start EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\sc.exe" echo sc-start-EventLog-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem Input runtime probe (diag-audio-probe.md §2.2): the display pager must
 rem start DETACHED (it waits for [END input-probe] then pages 20
 rem lines/page, 5s/page, and must not block the startup chain). Repair-28:

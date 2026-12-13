@@ -26,10 +26,11 @@ rem 15s hold on the PROBE-END page. Only sections 0-16 are paged: the
 rem channel only, run 114 lesson -- paging it took ~40 minutes and covered
 rem every interaction screenshot).
 rem
-rem Tooling rule: this PE has NO findstr.exe (run 105 probe-page-03
-rem photographed "'findstr' 不是内部或外部命令"; the final image file
-rem list confirms findstr.exe absent while find.exe / more.com / reg.exe /
-rem sc.exe / ping.exe are present). So this script uses ONLY cmd builtins
+rem Tooling rule (historical, run 105): this PE had NO findstr.exe
+rem (probe-page-03 photographed "'findstr' 不是内部或外部命令";
+rem find.exe / more.com / reg.exe / sc.exe / ping.exe were present).
+rem Repair-44 adds findstr.exe to the image for real-hardware
+rem diagnosis, but this script still uses ONLY cmd builtins
 rem (for / type / set / call / cls / echo / ping): line counting and paging
 rem go through 'type' + for /f, the page break is tested in a per-line
 rem subroutine (parsed fresh per call, so %vars% are current), and the echo

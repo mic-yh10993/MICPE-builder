@@ -2,6 +2,14 @@
 # install.wim System32; the ADK WinPE base lacks them, so run 25's
 # "sc query audiosrv" died with "'sc' 不是内部或外部命令").
 /Windows/System32/sc.exe
+# content-gates-repair-44: sc.exe.mui (zh-CN + en-US). sc.exe loads
+# its message strings from the MUI file; without it sc prints
+# nothing at all in this PE (long-known "sc.exe prints nothing
+# usable here"; user real-PE 2026-12-13: sc queryex returned zero
+# output, no STATE block, no error). prep.cmd's sc start lines
+# may still work mute, but diagnosis needs the output back.
+/Windows/System32/zh-CN/sc.exe.mui
+/Windows/System32/en-US/sc.exe.mui
 /Windows/System32/tasklist.exe
 # content-gates-repair-33: taskkill.exe, the §23 Word-cleanup fallback.
 # Run 154 proved wmic terminate does not kill Word in this PE -- the
@@ -14,3 +22,12 @@
 # USER32/MPR/OLEAUT32/WS2_32/framedynos/dbghelp/SHLWAPI/SspiCli/
 # srvcli/netutils + api-ms-win-core-com in downlevel).
 /Windows/System32/taskkill.exe
+# content-gates-repair-44: findstr.exe, for real-hardware diagnosis.
+# Absent since run 105 (probe-page-03 photographed "'findstr' 不是
+# 内部或外部命令"); the user's 2026-12-13 real-PE session hit it
+# again (tasklist | findstr failed, and this PE's tasklist does not
+# support /fi filters either, so there was no filtering path at
+# all). Standard System32 tool, present in install.wim; the final
+# image assertion in Build-MICPE.ps1 fails the build if the
+# extraction misses it.
+/Windows/System32/findstr.exe

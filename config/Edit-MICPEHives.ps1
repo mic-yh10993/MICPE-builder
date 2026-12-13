@@ -868,19 +868,31 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # clients connect to the CoreMessaging service endpoint that
     # CoreMessagingRegistrar establishes (ALPC port protected by the
     # MPCManager security descriptor, written in the SOFTWARE hive
-    # below). With the service key gated behind EnableDwm, a DWM-off
-    # build shipped the AllowStart entry but no service to start, the
-    # client creation failed, and WIL's FAIL_FAST_IF_FAILED killed
-    # ctfmon (run 168 CTFDBG-FAULT TextInputFramework.dll+0x9CBB7,
-    # the fail-fast trampoline int3; offline conviction in
-    # TextInputFramework-9CBB7.md). The registrar key therefore
-    # copies unconditionally now; StateRepository/Themes stay
-    # DWM-gated and OneCoreNoBootDWM stays 1 with DWM off, so this
-    # does not re-enter the run-24 DWM-on logon-failure path.
-    # -Critical readback verifies the service key landed with its
-    # Parameters subkey (ServiceDll), so a silent copy miss cannot
-    # re-create the run-168 ctfmon death.
-    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\CoreMessagingRegistrar' $m "$cs\Services\CoreMessagingRegistrar" -Critical -VerifySubkeys @('Parameters')
+    # below). Run 168's ctfmon died at the WIL fail-fast trampoline
+    # (CTFDBG-FAULT TextInputFramework.dll+0x9CBB7; offline
+    # conviction in TextInputFramework-9CBB7.md) when that client
+    # creation cluster failed. Real-PE evidence (user, 2026-12-13,
+    # run 168 image) corrected the first draft of this block: the
+    # service KEY was present in the DWM-off image (Start=2,
+    # svchost -k LocalServiceNoNetwork, Parameters + Security
+    # subkeys -- the base boot.wim carries it), so "no service key"
+    # was wrong. What was never established: whether the service
+    # actually hosts (Svchost LocalServiceNoNetwork membership,
+    # asserted in the SOFTWARE hive below), whether
+    # Parameters\ServiceDll names a loadable DLL, and whether the
+    # MPCManager descriptor is valid. The key therefore copies
+    # unconditionally from install.wim now (complete key, not
+    # whatever the base happened to carry), with readbacks on the
+    # pieces that decide hosting: Parameters\ServiceDll must read
+    # back non-empty and the Security subkey must exist.
+    # StateRepository/Themes stay DWM-gated and OneCoreNoBootDWM
+    # stays 1 with DWM off, so this does not re-enter the run-24
+    # DWM-on logon-failure path.
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\CoreMessagingRegistrar' $m "$cs\Services\CoreMessagingRegistrar" -Critical -VerifySubkeys @('Parameters', 'Security')
+    $cmrParams = "Registry::$m\$cs\Services\CoreMessagingRegistrar\Parameters"
+    $cmrServiceDll = (Get-ItemProperty -Path $cmrParams -Name 'ServiceDll' -ErrorAction SilentlyContinue).ServiceDll
+    if (-not $cmrServiceDll) { throw "repair-44 CoreMessagingRegistrar assertion failed: Parameters\ServiceDll missing or empty after copy ($cmrParams); svchost cannot host the service and ctfmon's CoreMessaging clients fail-fast (run 168)" }
+    Write-Host "CoreMessagingRegistrar Parameters\ServiceDll read back: $cmrServiceDll"
     if ($EnableDwm) {
         Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\StateRepository' $m "$cs\Services\StateRepository"
         Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\Themes' $m "$cs\Services\Themes"
@@ -1031,16 +1043,18 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # CoreMessagingRegistrar service (now copied unconditionally in
     # the SYSTEM hive above) needs it to establish the endpoint
     # ctfmon's TextInputFramework clients connect to. It is not a
-    # DWM-composition artifact: gating it behind EnableDwm left
-    # DWM-off builds with no CoreMessaging endpoint at all, which
-    # is the run-168 ctfmon fail-fast root (TextInputFramework
-    # Initialize CoreUICreate/CoreUIFactoryCreate cluster,
-    # TextInputFramework-9CBB7.md). The descriptor is therefore
-    # written unconditionally whenever the registry file is given,
-    # and read back: a missing descriptor after this block is a
-    # build failure, never a silent ctfmon death. DWM composition
-    # itself stays off (OneCoreNoBootDWM above), so this does not
-    # re-enter the run-24 DWM-on logon-failure path.
+    # DWM-composition artifact. Real-PE evidence (2026-12-13, run
+    # 168 image) showed the service key present from the base, so
+    # the descriptor's run-168 state is unproven either way; what
+    # is proven is ctfmon's fail-fast in the CoreUICreate/
+    # CoreUIFactoryCreate cluster (TextInputFramework-9CBB7.md).
+    # The descriptor is therefore written unconditionally whenever
+    # the registry file is given (only when missing/empty, so a
+    # base-carried value is kept), and read back: a missing
+    # descriptor after this block is a build failure, never a
+    # silent ctfmon death. DWM composition itself stays off
+    # (OneCoreNoBootDWM above), so this does not re-enter the
+    # run-24 DWM-on logon-failure path.
     if ($MpcRegistryFile -and (Test-Path -LiteralPath $MpcRegistryFile)) {
         $mpc = "Registry::$m\Microsoft\SecurityManager\TransientObjects\%5C%5C.%5CAlpcPort%5CMPCManager"
         $mpcExisting = (Get-ItemProperty -Path $mpc -Name 'SecurityDescriptor' -ErrorAction SilentlyContinue).SecurityDescriptor
@@ -1094,15 +1108,37 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'SKULanguage'; Value = 2052; Type = 'DWord' },
         @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\InstallRoot'; Name = 'Path'; Value = 'X:\Program Files\Office2016\Office16\'; Type = 'String' }
     )
+    # Write/read through Open-TargetKey/Open-TargetKeyRead (.NET
+    # RegistryKey + backup-semantics fallback), NOT the registry
+    # provider: run 170 wrote these seeds with New-Item/
+    # New-ItemProperty and the WOW6432Node mso.dll value read
+    # back empty -- the provider write under the loaded hive's
+    # WOW6432Node did not land where the read looked. The .NET
+    # path is the one Copy-InstallKey already proves on these
+    # hives, and GetValueKind pins the REG_SZ requirement Mso
+    # imposes on FilesPaths.
     foreach ($seed in $officeHklmSeeds) {
-        $seedPath = "Registry::$m\$($seed.Key)"
-        New-Item -Path $seedPath -Force | Out-Null
-        New-ItemProperty -Path $seedPath -Name $seed.Name -Value $seed.Value -PropertyType $seed.Type -Force | Out-Null
+        $rel = "$($m -replace '^HKLM\\', '')\$($seed.Key)"
+        $key = Open-TargetKey $rel
+        try {
+            if ($seed.Type -eq 'DWord') {
+                $key.SetValue($seed.Name, [int]$seed.Value, [Microsoft.Win32.RegistryValueKind]::DWord)
+            } else {
+                $key.SetValue($seed.Name, [string]$seed.Value, [Microsoft.Win32.RegistryValueKind]::String)
+            }
+        } finally { $key.Dispose() }
     }
     foreach ($seed in $officeHklmSeeds) {
-        $seedPath = "Registry::$m\$($seed.Key)"
-        $seedCheck = (Get-ItemProperty -Path $seedPath -Name $seed.Name -ErrorAction SilentlyContinue).$($seed.Name)
+        $rel = "$($m -replace '^HKLM\\', '')\$($seed.Key)"
+        $key = Open-TargetKeyRead $rel
+        if (-not $key) { throw "repair-44 Office HKLM-seed assertion failed: $($seed.Key) missing on read-back (installation registration; run 168 Excel failfast)" }
+        try {
+            $seedCheck = $key.GetValue($seed.Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $seedKind = $key.GetValueKind($seed.Name)
+        } finally { $key.Dispose() }
         if ($seedCheck -ne $seed.Value) { throw "repair-44 Office HKLM-seed assertion failed: $($seed.Key)\$($seed.Name) read back as '$seedCheck', expected '$($seed.Value)' (installation registration; run 168 Excel failfast)" }
+        $wantKind = if ($seed.Type -eq 'DWord') { [Microsoft.Win32.RegistryValueKind]::DWord } else { [Microsoft.Win32.RegistryValueKind]::String }
+        if ($seedKind -ne $wantKind) { throw "repair-44 Office HKLM-seed assertion failed: $($seed.Key)\$($seed.Name) kind is $seedKind, expected $wantKind (Mso requires REG_SZ for FilesPaths)" }
     }
     Write-Host 'Office HKLM installation seeds (FilesPaths/SKULanguage/InstallRoot) written + read back (repair-44)'
     $policy = "Registry::$m\Microsoft\Windows\CurrentVersion\Policies\System"
@@ -1186,6 +1222,25 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         New-ItemProperty -Path $svchostPath -Name 'LocalSystemNetworkRestricted' -Value (@($lsnr) + 'TextInputManagementService') -PropertyType MultiString -Force | Out-Null
         Write-Host 'Svchost LocalSystemNetworkRestricted: added TextInputManagementService'
     }
+    # content-gates-repair-44 (IME): the same membership rule for
+    # CoreMessagingRegistrar. Its ImagePath is svchost -k
+    # LocalServiceNoNetwork; SCM loads the ServiceDll only for
+    # services listed in that group value. Real-PE evidence
+    # (2026-12-13, run 168 image) showed the service key present
+    # but hosting unproven -- group membership was never asserted
+    # anywhere. Append if absent and read back with a throw: a
+    # missing group value or a membership that does not stick
+    # fails the build here instead of shipping a ctfmon that
+    # fail-fasts at TextInputServerCreate (run 168).
+    $lsnn = (Get-ItemProperty -Path $svchostPath -Name 'LocalServiceNoNetwork' -ErrorAction SilentlyContinue).LocalServiceNoNetwork
+    if ($null -eq $lsnn) { throw 'repair-44 CoreMessagingRegistrar assertion failed: Svchost LocalServiceNoNetwork group value missing; CoreMessagingRegistrar (svchost -k LocalServiceNoNetwork) cannot host' }
+    if ($lsnn -notcontains 'CoreMessagingRegistrar') {
+        New-ItemProperty -Path $svchostPath -Name 'LocalServiceNoNetwork' -Value (@($lsnn) + 'CoreMessagingRegistrar') -PropertyType MultiString -Force | Out-Null
+        Write-Host 'Svchost LocalServiceNoNetwork: added CoreMessagingRegistrar'
+    }
+    $lsnnCheck = (Get-ItemProperty -Path $svchostPath -Name 'LocalServiceNoNetwork' -ErrorAction SilentlyContinue).LocalServiceNoNetwork
+    if ($lsnnCheck -notcontains 'CoreMessagingRegistrar') { throw 'repair-44 CoreMessagingRegistrar assertion failed: LocalServiceNoNetwork membership did not read back after write' }
+    Write-Host 'Svchost LocalServiceNoNetwork membership read back: CoreMessagingRegistrar present'
     # Audio endpoint registration (WimBuilder2 03-Audio parity).
     # Critical: run 47810870672 denied an AudioEngine APO subtree and the
     # whole MMDevices tree; without them there are no audio endpoints.
