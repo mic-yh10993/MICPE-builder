@@ -749,6 +749,9 @@ foreach ($f in @('OSPPSVC.EXE', 'OSPPC.DLL', 'OSPPCEXT.DLL', 'OSPPOBJS.DLL', 'OS
     Copy-Item -LiteralPath $src -Destination (Join-Path $osppDst $f) -Force
 }
 Log 'Office SPP platform staged to Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform (repair-54)'
+# Repair-56: pre-create the osppsvc token-store directory so
+# first start does not depend on the service creating it.
+New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Microsoft\OfficeSoftwareProtectionPlatform') | Out-Null
 # Repair-55: Office license files for osppsvc's token store.
 $licSrc = Join-Path $programFiles 'Office2016\data\Licenses'
 $licDst = Join-Path $osppDst 'Licenses'

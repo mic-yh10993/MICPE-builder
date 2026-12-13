@@ -1020,9 +1020,15 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # LocalSystem like the real registration.
     $osppSvc = "Registry::$m\$cs\Services\osppsvc"
     New-Item -Path $osppSvc -Force | Out-Null
-    New-ItemProperty -Path $osppSvc -Name 'ImagePath' -Value '"%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPSVC.EXE"' -PropertyType ExpandString -Force | Out-Null
+    # Repair-56: literal X: path -- run 185 osppsvc STATE was
+    # STOPPED at probe time; %ProgramFiles(x86)% expansion in
+    # the PE service context is one suspect (the variable is
+    # not guaranteed in the systemprofile environment), and
+    # demand-start idle-stop is the other. Literal path +
+    # Start=2 removes both suspects from the next verdict.
+    New-ItemProperty -Path $osppSvc -Name 'ImagePath' -Value '"X:\Program Files (x86)\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPSVC.EXE"' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $osppSvc -Name 'DisplayName' -Value 'Office Software Protection Platform' -PropertyType String -Force | Out-Null
-    New-ItemProperty -Path $osppSvc -Name 'Start' -Value 3 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $osppSvc -Name 'Start' -Value 2 -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $osppSvc -Name 'Type' -Value 16 -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $osppSvc -Name 'ErrorControl' -Value 1 -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $osppSvc -Name 'ObjectName' -Value 'LocalSystem' -PropertyType String -Force | Out-Null

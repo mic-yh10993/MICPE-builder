@@ -10645,3 +10645,24 @@ class TestRepair55Convictions(unittest.TestCase):
         self.assertIn("/inslic:", self.probe)
         self.assertIn("90160000-0011", self.hives)
         self.assertIn("Licenses", self.build)
+
+
+class TestRepair56Convictions(unittest.TestCase):
+    """Run 185 convictions: osppsvc STOPPED at probe time,
+    grep noise, MsCtfMonitor load unknown."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_osppsvc_literal_path_autostart(self):
+        self.assertIn("X:\\Program Files (x86)\\Common Files", self.hives)
+        self.assertIn("ProgramData\\Microsoft\\OfficeSoftwareProtectionPlatform", self.build)
+
+    def test_tail_discriminators(self):
+        self.assertIn("scm-events2.txt", self.probe)
+        self.assertIn("ctfmon-mods.txt", self.probe)
+        self.assertIn("MsCtfMonitor", self.probe)
+        self.assertNotIn('/C:"regist"', self.probe)

@@ -1339,6 +1339,11 @@ rem closed the chain; wzPath composed but load still fails =
 rem MSOINTL's own dependencies are next; ordinal 1483 in {3,4}
 rem = the installation seeds were recognized. Guards follow the
 rem section 19 line shapes (bare if exist, no paren blocks).
+rem repair-56: fresh-start both SPP services immediately
+rem before mso-probe measures SLOpen (run 185: osppsvc was
+rem STOPPED by probe time, SLOpen still 0xC0000022).
+if exist "%WinDir%\System32\sc.exe" sc start sppsvc >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\sc.exe" sc start osppsvc >> "%LOG%" 2>&1
 set "MSOPROBE=%WinDir%\Temp\mso-probe.txt"
 if exist "%WinDir%\System32\mso-probe.exe" "%WinDir%\System32\mso-probe.exe" >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\mso-probe.exe" echo mso-probe.exe exit=%errorlevel% >> "%LOG%"
@@ -2113,13 +2118,30 @@ rem repair-55: Word startup-error (6) discriminators. The
 rem ldr-snaps full debug-string capture (6302 lines) names
 rem the failing subsystem; grep it for licensing/registration
 rem lines. ospp.vbs /dstatus is the Office licensing truth.
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" findstr /I /C:"licens" /C:"ospp" /C:"regist" /C:"activation" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" findstr /I /C:"licens" /C:"ospp" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%VERDICTS%" 2>&1
+rem repair-56: osppsvc was STOPPED in run 185 -- start it
+rem again right before the license install/status reads and
+rem capture exit code + SCM events at the verdicts tail.
+sc start osppsvc >> "%VERDICTS%" 2>&1
 for %%F in ("%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\Licenses\*.xrm-ms") do cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /inslic:"%%F" >> "%WinDir%\Temp\ospp-inslic.txt" 2>&1
+find /I "successfully" "%WinDir%\Temp\ospp-inslic.txt" >> "%VERDICTS%" 2>&1
+find /I "ERROR" "%WinDir%\Temp\ospp-inslic.txt" >> "%VERDICTS%" 2>&1
 cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus > "%WinDir%\Temp\ospp-status.txt" 2>&1
 find /I "LICENSE" "%WinDir%\Temp\ospp-status.txt" >> "%VERDICTS%" 2>&1
 find /I "ERROR" "%WinDir%\Temp\ospp-status.txt" >> "%VERDICTS%" 2>&1
+dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
 sc queryex osppsvc > "%WinDir%\Temp\svc-ospp2.txt" 2>&1
 find "STATE" "%WinDir%\Temp\svc-ospp2.txt" >> "%VERDICTS%" 2>&1
+find "WIN32_EXIT_CODE" "%WinDir%\Temp\svc-ospp2.txt" >> "%VERDICTS%" 2>&1
+wevtutil qe System /q:"*[System[(EventID=7000 or EventID=7024 or EventID=7031)]]" /c:8 /f:text > "%WinDir%\Temp\scm-events2.txt" 2>&1
+find /I "osppsvc" "%WinDir%\Temp\scm-events2.txt" >> "%VERDICTS%" 2>&1
+find /I "sppsvc" "%WinDir%\Temp\scm-events2.txt" >> "%VERDICTS%" 2>&1
+rem repair-56 IME: is MsCtfMonitor loaded into ctfmon?
+tasklist /m /fi "imagename eq ctfmon.exe" > "%WinDir%\Temp\ctfmon-mods.txt" 2>&1
+find /I "MsCtfMonitor" "%WinDir%\Temp\ctfmon-mods.txt" >> "%VERDICTS%" 2>&1
+find /I "msctf" "%WinDir%\Temp\ctfmon-mods.txt" >> "%VERDICTS%" 2>&1
+rem repair-56 volume: Shell_TrayWnd in the desktop census?
+if exist "%SNDVOLWATCH%" find /I "Shell_TrayWnd" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
 echo === VERDICTS-END === >> "%VERDICTS%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
