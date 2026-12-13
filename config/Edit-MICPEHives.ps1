@@ -1000,7 +1000,7 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # sppsvc; run 178 SLOpen=0xC0020036 with no service key in
     # the shipped SYSTEM hive (install.wim: Start=2,
     # sppsvc.exe, RpcSs). Copy + AllowStart like the audio set.
-    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\sppsvc' $m "$cs\Services\sppsvc" -Critical -VerifySubkeys @('Parameters')
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\sppsvc' $m "$cs\Services\sppsvc" -Critical -VerifySubkeys @('Security', 'TriggerInfo')
     New-Item -Path "Registry::$m\Setup\AllowStart\sppsvc" -Force | Out-Null
     Write-Host 'sppsvc service copied + AllowStart (repair-50)'
     foreach ($svc in @('Audiosrv', 'AudioEndpointBuilder', 'MMCSS', 'HDAudBus', 'Beep', 'camsvc')) {
