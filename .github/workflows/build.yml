@@ -233,6 +233,41 @@ jobs:
           if (-not (Test-Path $out)) { throw "oartgrfserver stub dll missing after cl.exe exit 0: $out" }
           Write-Host "oartgrfserver stub: $((Get-Item $out).Length) bytes"
 
+      - name: Compile mso-probe (repair-44)
+        shell: pwsh
+        run: |
+          # content-gates-repair-44: Mso localized-library
+          # discrimination probe. Run 168's Excel failfast
+          # (MSO99L+0xC82EF) is MsoGimmeLocalizedLibrary (ordinal
+          # 1060, token=2) returning NULL under Mso20 ordinal 1483
+          # not in {3,4} and MsoGetHinstIntl()==0 (offline
+          # conviction, MSO99L-C82EF.md). The probe
+          # (tools/mso-probe/) prints the ordinal 1483 verdict,
+          # the ordinal 1060 result + composed wzPath, and
+          # captures the MSO trace -- the one run that decides
+          # whether this round's MSOINTL placement + HKLM
+          # installation seeds closed the chain. It MUST be x86
+          # (Mso20/MSO99L are 32-bit DLLs; an x64 probe cannot
+          # load them) -- vcvarsall x86, not x64. Same hard-fail
+          # rule as the steps above: a compile failure here must
+          # fail this step, never silently skip --
+          # Build-MICPE.ps1 stages the exe into System32 and
+          # throws if it is missing or not I386.
+          $src = 'tools\mso-probe\mso-probe.c'
+          $out = 'tools\mso-probe\mso-probe.exe'
+          if (-not (Test-Path $src)) { throw "mso-probe source missing: $src" }
+          $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found: $vswhere" }
+          $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $install) { throw 'No Visual Studio install with C++ tools found (vswhere -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64)' }
+          $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvarsall.bat'
+          if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat not found: $vcvars" }
+          Write-Host "MSVC: $install"
+          cmd /c "`"$vcvars`" x86 && cl.exe /nologo /O2 /W4 /EHsc $src /link /OUT:$out /MACHINE:X86"
+          if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE) -- mso-probe did not compile, build stops here" }
+          if (-not (Test-Path $out)) { throw "mso-probe exe missing after cl.exe exit 0: $out" }
+          Write-Host "mso-probe: $((Get-Item $out).Length) bytes"
+
       - name: Compile ctfmon watch (repair-14 C)
         shell: pwsh
         run: |

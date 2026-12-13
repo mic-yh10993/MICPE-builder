@@ -124,6 +124,35 @@ foreach ($f in @('LICENSE-APACHE', 'LICENSE-MIT', 'startnet.cmd', '说明文档.
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\MICPE-Shell') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $components 'config') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'Windows\Temp\MICPE-Local') | Out-Null
+# content-gates-repair-44 (Word/Excel user environment): pre-create
+# the writable profile tree the SYSTEM hive environment and the
+# DEFAULT hive User Shell Folders point at (USERPROFILE=
+# X:\Users\Default, APPDATA=...\AppData\Roaming, LOCALAPPDATA=
+# %USERPROFILE%\AppData\Local). Run 168 section 23 read APPDATA
+# empty and APPDATA-DIR MISSING: Office had nowhere writable to
+# put first-run state and exited before writing any. The tree is
+# baked into boot.wim here (prep.cmd only mkdir-fallbacks and
+# files a verdict); the placeholder files give the final-image
+# assertions real files to find -- wimlib dir cannot prove an
+# empty directory survived. Office ignores unknown files in its
+# user dirs.
+$userDirs = @(
+    'Users\Default\Desktop',
+    'Users\Default\Documents',
+    'Users\Default\AppData\Roaming\Microsoft\Office',
+    'Users\Default\AppData\Roaming\Microsoft\Templates',
+    'Users\Default\AppData\Roaming\Microsoft\Windows\Recent',
+    'Users\Default\AppData\Roaming\Microsoft\Windows\SendTo',
+    'Users\Default\AppData\Local\Microsoft\Office',
+    'Users\Default\AppData\Local\Microsoft\Windows\INetCache'
+)
+foreach ($userDir in $userDirs) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $overlay $userDir) | Out-Null
+}
+foreach ($keepDir in @('Users\Default\AppData\Roaming\Microsoft\Office', 'Users\Default\AppData\Roaming\Microsoft\Templates', 'Users\Default\AppData\Local\Microsoft\Office')) {
+    Set-Content -LiteralPath (Join-Path $overlay "$keepDir\MICPE-USERDIR.txt") -Value 'MICPE repair-44: writable Office user directory pre-created at build time (run 168 section 23: APPDATA missing, Word exited before writing user configuration).' -Encoding ASCII
+}
+Log 'Office user directory tree pre-created in overlay (repair-44)'
 
 # --- Native WinPE startup chain: winpeshl.ini [LaunchApps] runs wpeinit,
 # then cmd /c prep.cmd (ctfmon + logging, exits before the shell starts so
@@ -211,6 +240,35 @@ $sndvolWatchExe = Join-Path $root 'tools\sndvol-watch\sndvol-watch.exe'
 if (-not (Test-Path $sndvolWatchExe)) { throw 'sndvol-watch.exe missing: compile tools/sndvol-watch/sndvol-watch.c first (CI does this in build.yml "Compile sndvol watch"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/sndvol-watch/sndvol-watch.c)' }
 Copy-Item -LiteralPath $sndvolWatchExe -Destination $system32
 Log 'sndvol watch staged: System32\sndvol-watch.exe (repair-17 C, first-10-seconds replay)'
+# --- content-gates-repair-44: Mso localized-library discrimination
+# probe. The exe is compiled in CI before this script runs
+# (build.yml "Compile mso-probe": cl.exe on tools/mso-probe/
+# mso-probe.c, x86 -- Mso20/MSO99L are 32-bit DLLs, so the probe
+# must be 32-bit to LoadLibrary them) and MUST be present: run
+# 168's Excel failfast (MSO99L+0xC82EF) is MsoGimmeLocalizedLibrary
+# (ordinal 1060, token=2) returning NULL under the preconditions
+# Mso20 ordinal 1483 not in {3,4} and MsoGetHinstIntl()==0
+# (offline conviction, MSO99L-C82EF.md). The probe prints the
+# ordinal 1483 verdict, the ordinal 1060 result and composed
+# wzPath, and captures the MSO trace (called on token / wzPath= /
+# wzGuid=) -- the one run that decides whether this round's
+# placement + HKLM installation seeds closed the chain or the
+# failure moved into MSOINTL's own dependencies. A missing exe
+# fails the build instead of shipping an image whose
+# input-probe.cmd mso-probe section can only report ABSENT. The
+# Machine check guards the x86 requirement: an x64 build cannot
+# load the 32-bit Mso DLLs and would report load failure as data.
+# Local builds need the same file first:
+# cl.exe /nologo /O2 /W4 /EHsc tools/mso-probe/mso-probe.c (vcvarsall x86) ---
+$msoProbeExe = Join-Path $root 'tools\mso-probe\mso-probe.exe'
+if (-not (Test-Path $msoProbeExe)) { throw 'mso-probe.exe missing: compile tools/mso-probe/mso-probe.c first (CI does this in build.yml "Compile mso-probe"; locally: vcvarsall x86 + cl.exe /nologo /O2 /W4 /EHsc tools/mso-probe/mso-probe.c)' }
+$msoProbeBytes = [System.IO.File]::ReadAllBytes($msoProbeExe)
+if ($msoProbeBytes[0] -ne 0x4d -or $msoProbeBytes[1] -ne 0x5a) { throw 'mso-probe staging failed: tools\mso-probe\mso-probe.exe is not an MZ executable' }
+$msoProbePeOff = [BitConverter]::ToInt32($msoProbeBytes, 0x3c)
+$msoProbeMachine = [BitConverter]::ToUInt16($msoProbeBytes, $msoProbePeOff + 4)
+if ($msoProbeMachine -ne 0x014c) { throw "mso-probe staging failed: mso-probe.exe Machine is 0x$($msoProbeMachine.ToString('x4')), expected 0x014c (I386) -- was it compiled with vcvarsall.bat x86, not x64?" }
+Copy-Item -LiteralPath $msoProbeExe -Destination $system32
+Log 'mso probe staged: System32\mso-probe.exe (repair-44, Mso20 ordinal 1483/1060 discrimination)'
 # --- content-gates-repair-23 A: blank-Office-dialog identity census.
 # The exe is compiled in CI before this script runs (build.yml
 # "Compile dlg-watch": cl.exe on tools/dlg-watch/dlg-watch.c, x64)
@@ -638,6 +696,55 @@ foreach ($f in @('MSO.DLL', 'MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO
     if (-not (Test-Path -LiteralPath (Join-Path $officeSharedDst $f))) { throw "Office shared staging misplaced (repair-41): $f not at Common Files Office16 root after staging (relative-path Substring misalignment; run 163)" }
 }
 Log "Office shared tree staged to Program Files (x86)\Common Files\Microsoft Shared\Office16 ($($officeSharedDstFiles.Count) files, full MShared\Office16 mirror; repair-41)"
+# --- content-gates-repair-44: localized-library placement.
+# Run 168 named Excel's death by frame (MSO99LWIN32CLIENT.DLL
+# +0xC82EF, write to 0, second-chance). Offline disassembly
+# convicted the mechanism: +0xC82EF is the __fastfail stub
+# reached only when MsoGimmeLocalizedLibrary (MSO99L ordinal
+# 1060, token=2 = MSOINTL.DLL) returns NULL -- found neither at
+# its expected location nor via the installer component lookup
+# (a real MSI lookup, deliberately unseeded), under Mso20
+# ordinal 1483 not in {3,4} (a process global no registry value
+# can flip) and MsoGetHinstIntl()==0. The expected path is
+# <client module directory>\<decimal LCID>\MSOINTL.DLL: the
+# clients load from Common Files, and with no language values
+# anywhere the LCID falls to the SKULanguage descriptor default
+# 1033 -- whose directory has no MSOINTL.DLL (MSOINTL30 is a
+# different token), so the expected-location load missed by
+# construction. The load-bearing repair is the language pinning
+# in Edit-MICPEHives.ps1 (SKULanguage + UILanguage/
+# InstallLanguage/HelpLanguage = 2052), which composes
+# ...\Office16\2052\MSOINTL.DLL against the Common Files mirror
+# above. This placement block is the belt to that brace:
+# MSOINTL/MSOINTL30 also staged into the application-directory
+# language subdirs (covers the alternative base-path reading),
+# and MSOINTL.DLL additionally copied into both 1033 subdirs
+# (covers the language chain landing on 1033 despite the
+# seeds -- the file is a pure resource DLL with zero imports,
+# so it loads under either language segment). The mso-probe
+# discrimination tool prints the ordinal 1483 verdict, the
+# ordinal 1060 result and the composed wzPath either way, so
+# the run shows which segment actually won.
+$msintlPlacements = @(
+    @('2052\MSOINTL.DLL',   'Office2016\Office16\2052\MSOINTL.DLL'),
+    @('2052\MSOINTL30.DLL', 'Office2016\Office16\2052\MSOINTL30.DLL'),
+    @('1033\MSOINTL30.DLL', 'Office2016\Office16\1033\MSOINTL30.DLL'),
+    @('2052\MSOINTL.DLL',   'Office2016\Office16\1033\MSOINTL.DLL')
+)
+foreach ($placement in $msintlPlacements) {
+    $msintlSrc = Join-Path $officeSharedSrc $placement[0]
+    if (-not (Test-Path -LiteralPath $msintlSrc)) { throw "Office localized-library staging incomplete (repair-44): $($placement[0]) missing from $officeSharedSrc" }
+    $msintlDst = Join-Path $programFiles $placement[1]
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $msintlDst) | Out-Null
+    Copy-Item -LiteralPath $msintlSrc -Destination $msintlDst -Force
+    if (-not (Test-Path -LiteralPath $msintlDst)) { throw "Office localized-library staging misplaced (repair-44): $($placement[1]) not staged" }
+}
+$msintl1033Src = Join-Path $officeSharedSrc '2052\MSOINTL.DLL'
+$msintl1033Dst = Join-Path $officeSharedDst '1033\MSOINTL.DLL'
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $msintl1033Dst) | Out-Null
+Copy-Item -LiteralPath $msintl1033Src -Destination $msintl1033Dst -Force
+if (-not (Test-Path -LiteralPath $msintl1033Dst)) { throw 'Office localized-library staging misplaced (repair-44): Common Files 1033\MSOINTL.DLL not staged' }
+Log 'Localized libraries staged to Office16\2052 + Office16\1033 + Common Files 1033 (MSOINTL/MSOINTL30; repair-44)'
 # --- content-gates-repair-41 (supersedes repair-37): the four
 # Mso*Win32Client DLLs must NOT live in the Office application
 # directory. Repair-37 copied them there so mso.dll's static
@@ -1094,6 +1201,11 @@ $required = @(
     # above); input-probe.cmd section 21 runs it for the first-10s
     # module-load replay + exit code.
     '\Windows\System32\sndvol-watch.exe',
+    # content-gates-repair-44: Mso localized-library discrimination
+    # probe exe (compiled in CI from tools/mso-probe/mso-probe.c,
+    # x86, staged into System32 above); input-probe.cmd runs it
+    # for the Mso20 ordinal 1483 verdict + ordinal 1060 wzPath.
+    '\Windows\System32\mso-probe.exe',
     # content-gates-repair-23 A: blank-dialog census exe (compiled in
     # CI from tools/dlg-watch/dlg-watch.c, staged into System32
     # above); input-probe.cmd section 23 runs it while Word's blank
@@ -1340,6 +1452,48 @@ foreach ($f in @('MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO40UIWIN32CL
 foreach ($f in @('MSO40UIRES.DLL', 'MSO99LRES.DLL', 'MSORES.DLL')) {
     if (-not (Test-InFinal "\Program Files (x86)\Common Files\Microsoft Shared\Office16\$f")) { throw "boot.wim repair-41 assertion failed, missing: \Program Files (x86)\Common Files\Microsoft Shared\Office16\$f (Mso30 #1108 loads MShared components by own-directory path; run 162)" }
 }
+# (repair-44) The localized libraries must be in the final boot.wim
+# under both language segments in both trees. Run 168's Excel
+# failfast (MSO99L +0xC82EF) is MsoGimmeLocalizedLibrary(token=2
+# = MSOINTL.DLL) returning NULL: the expected path is <client
+# directory>\<decimal LCID>\MSOINTL.DLL, and with no language
+# values the LCID fell to 1033, whose directory has no
+# MSOINTL.DLL. The language seeds (Edit-MICPEHives.ps1) pin 2052
+# so the Common Files 2052 copy satisfies the load; the
+# application-directory copies cover the alternative base-path
+# reading and the 1033 copies cover the language chain landing
+# on 1033 anyway. MSOINTL.DLL has no native 1033 variant in the
+# slim package (the 1033 copies are the 2052 file, a pure
+# resource DLL); MSOINTL30.DLL is a different token and covers
+# its own loads in both segments.
+foreach ($f in @('2052\MSOINTL.DLL', '2052\MSOINTL30.DLL', '1033\MSOINTL30.DLL', '1033\MSOINTL.DLL')) {
+    if (-not (Test-InFinal "\Program Files\Office2016\Office16\$f")) { throw "boot.wim repair-44 assertion failed, missing: \Program Files\Office2016\Office16\$f (MsoGimmeLocalizedLibrary expected-location load; run 168 Excel failfast MSO99L+0xC82EF)" }
+}
+foreach ($f in @('2052\MSOINTL.DLL', '1033\MSOINTL.DLL')) {
+    if (-not (Test-InFinal "\Program Files (x86)\Common Files\Microsoft Shared\Office16\$f")) { throw "boot.wim repair-44 assertion failed, missing: \Program Files (x86)\Common Files\Microsoft Shared\Office16\$f (expected-location base is the client directory; run 168 Excel failfast)" }
+}
+# (repair-44) The CoreMessaging/CoreUI client DLLs must be in the
+# final boot.wim System32. They are TextInputFramework's
+# delay-load dependencies (CoreUICreate/CoreUIFactoryCreate in
+# TextInputServerCreate's Initialize); run 168 loaded both only
+# because the base boot.wim happened to carry them -- no file
+# list named them. ime-files.txt lists them explicitly now; the
+# service side (CoreMessagingRegistrar key + MPCManager
+# descriptor, seeded unconditionally in Edit-MICPEHives.ps1) is
+# what was actually missing when ctfmon fail-fasted at
+# TextInputFramework+0x9CBB7.
+foreach ($f in @('CoreMessaging.dll', 'CoreUIComponents.dll')) {
+    if (-not (Test-InFinal "\Windows\System32\$f")) { throw "boot.wim repair-44 assertion failed, missing: \Windows\System32\$f (TextInputFramework delay-load client; run 168 ctfmon fail-fast)" }
+}
+# (repair-44) The pre-created Office user directory tree must be
+# in the final boot.wim. The placeholder file is the assertable
+# proof (wimlib dir cannot prove an empty directory survived);
+# Test-InFinal's prefix fallback covers the parent directories
+# through it. Run 168 section 23: APPDATA empty, APPDATA-DIR
+# MISSING, Word exited before writing any user configuration.
+if (-not (Test-InFinal '\Users\Default\AppData\Roaming\Microsoft\Office\MICPE-USERDIR.txt')) { throw 'boot.wim repair-44 assertion failed, missing: \Users\Default\AppData\Roaming\Microsoft\Office\MICPE-USERDIR.txt (pre-created writable Office user directory; run 168 section 23)' }
+if (-not (Test-InFinal '\Users\Default\AppData\Roaming\Microsoft\Templates\MICPE-USERDIR.txt')) { throw 'boot.wim repair-44 assertion failed, missing: \Users\Default\AppData\Roaming\Microsoft\Templates\MICPE-USERDIR.txt (Office Templates directory in the pre-created user tree)' }
+if (-not (Test-InFinal '\Users\Default\AppData\Local\Microsoft\Office\MICPE-USERDIR.txt')) { throw 'boot.wim repair-44 assertion failed, missing: \Users\Default\AppData\Local\Microsoft\Office\MICPE-USERDIR.txt (LOCALAPPDATA Office directory in the pre-created user tree)' }
 # (repair-32 B) SysWOW64\TextShaping.dll + TextInputFramework.dll are
 # the two delay-load ERRORs in the run 153 trace: TextShaping.dll
 # fails 0xc0000135 at @00199578-00199609 (its export

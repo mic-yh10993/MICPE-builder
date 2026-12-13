@@ -860,8 +860,28 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     param($m)
     $default = (Get-ItemProperty -Path "Registry::$m\Select").Default
     $cs = 'ControlSet{0:000}' -f $default
+    # content-gates-repair-44 (IME): CoreMessagingRegistrar is NOT a
+    # DWM-only service. ctfmon's TextInputFramework creates its text
+    # input server through CoreMessaging/CoreUI client objects
+    # (CoreUICreate/CoreUIFactoryCreate + QueryInterface in
+    # TextInputServerCreate's Initialize, lines 0x93-0x9E); those
+    # clients connect to the CoreMessaging service endpoint that
+    # CoreMessagingRegistrar establishes (ALPC port protected by the
+    # MPCManager security descriptor, written in the SOFTWARE hive
+    # below). With the service key gated behind EnableDwm, a DWM-off
+    # build shipped the AllowStart entry but no service to start, the
+    # client creation failed, and WIL's FAIL_FAST_IF_FAILED killed
+    # ctfmon (run 168 CTFDBG-FAULT TextInputFramework.dll+0x9CBB7,
+    # the fail-fast trampoline int3; offline conviction in
+    # TextInputFramework-9CBB7.md). The registrar key therefore
+    # copies unconditionally now; StateRepository/Themes stay
+    # DWM-gated and OneCoreNoBootDWM stays 1 with DWM off, so this
+    # does not re-enter the run-24 DWM-on logon-failure path.
+    # -Critical readback verifies the service key landed with its
+    # Parameters subkey (ServiceDll), so a silent copy miss cannot
+    # re-create the run-168 ctfmon death.
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\CoreMessagingRegistrar' $m "$cs\Services\CoreMessagingRegistrar" -Critical -VerifySubkeys @('Parameters')
     if ($EnableDwm) {
-        Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\CoreMessagingRegistrar' $m "$cs\Services\CoreMessagingRegistrar"
         Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\StateRepository' $m "$cs\Services\StateRepository"
         Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\Themes' $m "$cs\Services\Themes"
         New-Item -Path "Registry::$m\Setup\AllowStart\StateRepository" -Force | Out-Null
@@ -869,7 +889,43 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     }
     New-Item -Path "Registry::$m\Setup\AllowStart\CoreMessagingRegistrar" -Force | Out-Null
     $env = "Registry::$m\$cs\Control\Session Manager\Environment"
-    New-ItemProperty -Path $env -Name 'LOCALAPPDATA' -Value '%SystemRoot%\Temp\MICPE-Local' -PropertyType ExpandString -Force | Out-Null
+    # content-gates-repair-44: LOCALAPPDATA joins the profile tree
+    # (%USERPROFILE%\AppData\Local) instead of the historical
+    # %SystemRoot%\Temp\MICPE-Local, so the environment, the User
+    # Shell Folders seed and the pre-created directory tree all
+    # name one location (offline seed report section 4.2; the
+    # factory DEFAULT hive's TEMP convention points the same way).
+    # %USERPROFILE% expands per-process from the USERPROFILE
+    # value seeded just below.
+    New-ItemProperty -Path $env -Name 'LOCALAPPDATA' -Value '%USERPROFILE%\AppData\Local' -PropertyType ExpandString -Force | Out-Null
+    # content-gates-repair-44 (Word/Excel user environment): run 168
+    # section 23 read APPDATA empty, APPDATA-DIR MISSING, no HKCU
+    # Office 16.0 key -- Word exited before writing any user
+    # configuration because it had no writable user environment to
+    # write into. Only LOCALAPPDATA was ever set; APPDATA,
+    # USERPROFILE, HOMEDRIVE/HOMEPATH and TEMP/TMP were absent
+    # repo-wide. The profile root is X:\Users\Default (the ramdisk
+    # profile location; the DEFAULT hive below points User Shell
+    # Folders at the same tree, and Build-MICPE.ps1 pre-creates the
+    # Office directory tree there with final-image assertions).
+    # Every value is read back and throws if missing: a silent env
+    # miss re-creates the run-168 "no user environment" state.
+    $userEnv = @{
+        'USERPROFILE' = 'X:\Users\Default'
+        'APPDATA'     = 'X:\Users\Default\AppData\Roaming'
+        'HOMEDRIVE'   = 'X:'
+        'HOMEPATH'    = '\Users\Default'
+        'TEMP'        = '%SystemRoot%\Temp'
+        'TMP'         = '%SystemRoot%\Temp'
+    }
+    foreach ($envName in $userEnv.Keys) {
+        New-ItemProperty -Path $env -Name $envName -Value $userEnv[$envName] -PropertyType ExpandString -Force | Out-Null
+    }
+    foreach ($envName in @('LOCALAPPDATA') + @($userEnv.Keys)) {
+        $envCheck = (Get-ItemProperty -Path $env -Name $envName -ErrorAction SilentlyContinue).$envName
+        if (-not $envCheck) { throw "repair-44 user-environment assertion failed: Session Manager Environment $envName missing after write (Word/Excel have no writable user environment; run 168 section 23)" }
+    }
+    Write-Host 'User environment: USERPROFILE/APPDATA/HOMEDRIVE/HOMEPATH/TEMP/TMP set + read back (repair-44)'
     # Office on PATH so Win+R / cmd can launch it by exe name (winword etc.).
     # content-gates-repair-41: the Common Files shared dir is on PATH
     # too, and this is load-bearing, not cosmetic. winword.exe loads
@@ -970,12 +1026,25 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     New-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -Value ([int](-not $EnableDwm)) -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $dwm -Name 'ForceEffectMode' -Value 2 -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $dwm -Name 'ColorPrevalence' -Value 1 -PropertyType DWord -Force | Out-Null
-    # DWM off: do NOT write the MPCManager descriptor. The old code had no
-    # EnableDwm guard here, so a DWM-off build still wrote a DWM-only
-    # security descriptor into the SOFTWARE hive.
-    if ($EnableDwm -and $MpcRegistryFile -and (Test-Path -LiteralPath $MpcRegistryFile)) {
+    # content-gates-repair-44 (IME): the MPCManager security
+    # descriptor protects the CoreMessaging ALPC port, and the
+    # CoreMessagingRegistrar service (now copied unconditionally in
+    # the SYSTEM hive above) needs it to establish the endpoint
+    # ctfmon's TextInputFramework clients connect to. It is not a
+    # DWM-composition artifact: gating it behind EnableDwm left
+    # DWM-off builds with no CoreMessaging endpoint at all, which
+    # is the run-168 ctfmon fail-fast root (TextInputFramework
+    # Initialize CoreUICreate/CoreUIFactoryCreate cluster,
+    # TextInputFramework-9CBB7.md). The descriptor is therefore
+    # written unconditionally whenever the registry file is given,
+    # and read back: a missing descriptor after this block is a
+    # build failure, never a silent ctfmon death. DWM composition
+    # itself stays off (OneCoreNoBootDWM above), so this does not
+    # re-enter the run-24 DWM-on logon-failure path.
+    if ($MpcRegistryFile -and (Test-Path -LiteralPath $MpcRegistryFile)) {
         $mpc = "Registry::$m\Microsoft\SecurityManager\TransientObjects\%5C%5C.%5CAlpcPort%5CMPCManager"
-        if (-not (Test-Path -Path $mpc)) {
+        $mpcExisting = (Get-ItemProperty -Path $mpc -Name 'SecurityDescriptor' -ErrorAction SilentlyContinue).SecurityDescriptor
+        if (-not $mpcExisting -or $mpcExisting.Length -eq 0) {
             $contents = Get-Content -LiteralPath $MpcRegistryFile -Encoding Unicode -Raw
             $descriptor = [regex]::Match($contents, '"SecurityDescriptor"=hex:([0-9a-f,\\\r\n ]+)', 'IgnoreCase')
             if ($descriptor.Success) {
@@ -985,7 +1054,57 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
                 New-ItemProperty -Path $mpc -Name 'SecurityDescriptor' -Value $bytes -PropertyType Binary -Force | Out-Null
             }
         }
+        $mpcCheck = (Get-ItemProperty -Path $mpc -Name 'SecurityDescriptor' -ErrorAction SilentlyContinue).SecurityDescriptor
+        if (-not $mpcCheck -or $mpcCheck.Length -eq 0) { throw 'repair-44 MPCManager assertion failed: SecurityDescriptor missing or empty after write (CoreMessaging ALPC endpoint unprotected; ctfmon TextInputServerCreate fail-fasts, run 168)' }
+        Write-Host 'MPCManager SecurityDescriptor written + read back (repair-44, DWM-independent)'
     }
+    # content-gates-repair-44 (Word/Excel HKLM installation
+    # seeds, offline seed report S1-S6): this PE installs Office
+    # by file copy, so the HKLM registration a real MSI install
+    # leaves is absent, and Mso code reads it directly:
+    # Mso20/MSO.DLL cold blocks open Common\FilesPaths in BOTH
+    # registry views (the second open carries KEY_WOW64_64KEY)
+    # and require the mso.dll value to be REG_SZ; Mso30 reads
+    # the office.odf value from the same key with
+    # RRF_RT_REG_SZ. SKULanguage (descriptor-proven, default
+    # 1033) is the HKLM half of the language chain that
+    # composes the localized-library path: pinned to 2052 here
+    # and in HKCU, the expected path lands on
+    # ...\Office16\2052\MSOINTL.DLL, which exists; at 1033 it
+    # cannot (no MSOINTL.DLL in the 1033 directory -- the run
+    # 168 Excel failfast, MSO99L+0xC82EF). InstallRoot\Path
+    # names the application directory (key reference proven by
+    # descriptor; the Path value name is the real MSI layout).
+    # Deliberately NOT seeded: MSI component GUIDs, C2R
+    # ProductReleaseIds, Registration licensing values -- the
+    # installer-lookup path stays unseeded by design, and the
+    # Mso20 ordinal 1483 install-form verdict is a process
+    # global no registry value can flip (offline report
+    # section 1.2), so nothing here pretends to be a C2R
+    # install. 32-bit Office reads the WOW6432Node view by
+    # default; FilesPaths is seeded in both views because the
+    # second open is proven, SKULanguage/InstallRoot in the
+    # 32-bit view (no 64-bit direct-read evidence). Every value
+    # is read back and throws if missing.
+    $officeHklmSeeds = @(
+        @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\FilesPaths'; Name = 'mso.dll'; Value = 'X:\Program Files (x86)\Common Files\Microsoft Shared\Office16\MSO.DLL'; Type = 'String' },
+        @{ Key = 'Microsoft\Office\16.0\Common\FilesPaths'; Name = 'mso.dll'; Value = 'X:\Program Files (x86)\Common Files\Microsoft Shared\Office16\MSO.DLL'; Type = 'String' },
+        @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\FilesPaths'; Name = 'office.odf'; Value = 'X:\Program Files (x86)\Common Files\Microsoft Shared\Office16\Cultures\Office.odf'; Type = 'String' },
+        @{ Key = 'Microsoft\Office\16.0\Common\FilesPaths'; Name = 'office.odf'; Value = 'X:\Program Files (x86)\Common Files\Microsoft Shared\Office16\Cultures\Office.odf'; Type = 'String' },
+        @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'SKULanguage'; Value = 2052; Type = 'DWord' },
+        @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\InstallRoot'; Name = 'Path'; Value = 'X:\Program Files\Office2016\Office16\'; Type = 'String' }
+    )
+    foreach ($seed in $officeHklmSeeds) {
+        $seedPath = "Registry::$m\$($seed.Key)"
+        New-Item -Path $seedPath -Force | Out-Null
+        New-ItemProperty -Path $seedPath -Name $seed.Name -Value $seed.Value -PropertyType $seed.Type -Force | Out-Null
+    }
+    foreach ($seed in $officeHklmSeeds) {
+        $seedPath = "Registry::$m\$($seed.Key)"
+        $seedCheck = (Get-ItemProperty -Path $seedPath -Name $seed.Name -ErrorAction SilentlyContinue).$($seed.Name)
+        if ($seedCheck -ne $seed.Value) { throw "repair-44 Office HKLM-seed assertion failed: $($seed.Key)\$($seed.Name) read back as '$seedCheck', expected '$($seed.Value)' (installation registration; run 168 Excel failfast)" }
+    }
+    Write-Host 'Office HKLM installation seeds (FilesPaths/SKULanguage/InstallRoot) written + read back (repair-44)'
     $policy = "Registry::$m\Microsoft\Windows\CurrentVersion\Policies\System"
     New-Item -Path $policy -Force | Out-Null
     New-ItemProperty -Path $policy -Name 'EnableCursorSuppression' -Value 0 -PropertyType DWord -Force | Out-Null
@@ -1154,6 +1273,104 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     New-Item -Path $desktop -Force | Out-Null
     New-ItemProperty -Path $desktop -Name 'WallPaper' -Value 'X:\Windows\System32\MICPE\Branding\wallpaper.jpg' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $desktop -Name 'WallpaperStyle' -Value '10' -PropertyType String -Force | Out-Null
+    # content-gates-repair-44 (Word/Excel user environment): point
+    # the shell folders at the same writable profile tree the
+    # SYSTEM hive Session Manager Environment declares
+    # (USERPROFILE=X:\Users\Default, APPDATA=...\AppData\Roaming,
+    # LOCALAPPDATA=%USERPROFILE%\AppData\Local). Office resolves
+    # its per-user paths through SHGetFolderPath (User Shell
+    # Folders) as well as %APPDATA% expansion; run 168 section 23
+    # read APPDATA empty and no HKCU Office key existed because
+    # neither side was ever seeded (offline check: the factory
+    # DEFAULT hive has no Explorer\User Shell Folders key at
+    # all). Build-MICPE.ps1 pre-creates this directory tree in
+    # boot.wim with final-image assertions; prep.cmd mkdir is
+    # only a fallback. The value set is the standard Default
+    # profile set (offline seed report D10-D18); the expanded
+    # Shell Folders copy (D19, REG_SZ absolute paths) covers
+    # code paths that read Shell Folders directly instead of
+    # SHGetFolderPath. Every value is read back and throws if
+    # missing.
+    $userShellFolders = "Registry::$m\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+    New-Item -Path $userShellFolders -Force | Out-Null
+    $shellFolderSeeds = @{
+        'AppData'       = '%USERPROFILE%\AppData\Roaming'
+        'Local AppData' = '%USERPROFILE%\AppData\Local'
+        'Local Settings' = '%USERPROFILE%\AppData\Local'
+        'Personal'      = '%USERPROFILE%\Documents'
+        'Templates'     = '%USERPROFILE%\AppData\Roaming\Microsoft\Templates'
+        'Desktop'       = '%USERPROFILE%\Desktop'
+        'Recent'        = '%USERPROFILE%\AppData\Roaming\Microsoft\Windows\Recent'
+        'SendTo'        = '%USERPROFILE%\AppData\Roaming\Microsoft\Windows\SendTo'
+        'Cache'         = '%USERPROFILE%\AppData\Local\Microsoft\Windows\INetCache'
+        'Start Menu'    = '%USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu'
+        'Programs'      = '%USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu\Programs'
+        'Startup'       = '%USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
+        'Favorites'     = '%USERPROFILE%\Favorites'
+        'My Music'      = '%USERPROFILE%\Music'
+        'My Pictures'   = '%USERPROFILE%\Pictures'
+        'My Video'      = '%USERPROFILE%\Videos'
+        'Fonts'         = '%USERPROFILE%\AppData\Local\Microsoft\Windows\Fonts'
+    }
+    foreach ($folderName in $shellFolderSeeds.Keys) {
+        New-ItemProperty -Path $userShellFolders -Name $folderName -Value $shellFolderSeeds[$folderName] -PropertyType ExpandString -Force | Out-Null
+    }
+    foreach ($folderName in $shellFolderSeeds.Keys) {
+        $folderCheck = (Get-ItemProperty -Path $userShellFolders -Name $folderName -ErrorAction SilentlyContinue).$folderName
+        if ($folderCheck -ne $shellFolderSeeds[$folderName]) { throw "repair-44 user-environment assertion failed: User Shell Folders $folderName read back as '$folderCheck', expected '$($shellFolderSeeds[$folderName])' (run 168 section 23)" }
+    }
+    $shellFolders = "Registry::$m\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders"
+    New-Item -Path $shellFolders -Force | Out-Null
+    foreach ($folderName in $shellFolderSeeds.Keys) {
+        $expanded = $shellFolderSeeds[$folderName] -replace '%USERPROFILE%', 'X:\Users\Default'
+        New-ItemProperty -Path $shellFolders -Name $folderName -Value $expanded -PropertyType String -Force | Out-Null
+    }
+    foreach ($folderName in $shellFolderSeeds.Keys) {
+        $expanded = $shellFolderSeeds[$folderName] -replace '%USERPROFILE%', 'X:\Users\Default'
+        $folderCheck = (Get-ItemProperty -Path $shellFolders -Name $folderName -ErrorAction SilentlyContinue).$folderName
+        if ($folderCheck -ne $expanded) { throw "repair-44 user-environment assertion failed: Shell Folders $folderName read back as '$folderCheck', expected '$expanded' (run 168 section 23)" }
+    }
+    Write-Host 'User Shell Folders + Shell Folders seeded to X:\Users\Default tree + read back (repair-44)'
+    # content-gates-repair-44 (Word/Excel language + first-run
+    # seeds, offline seed report D1-D9): the Excel failfast chain
+    # composes its localized-library path from the UI language
+    # LCID; with no language values anywhere the chain falls to
+    # the SKULanguage descriptor default 1033, whose directory
+    # has no MSOINTL.DLL (token 2), so the expected-location load
+    # misses and the installer lookup fails behind it (MSO99L
+    # +0xC82EF). Pinning UILanguage/InstallLanguage/HelpLanguage
+    # to 2052 (descriptor-proven value names; 2052 is the
+    # language whose MSOINTL.DLL the package carries) makes the
+    # composed path land on an existing file. The FirstRun
+    # values: every FirstRun descriptor defaults to 1 (treat as
+    # first run), so an unseeded profile starts Office in
+    # first-run state every time; 0 is the post-first-run state
+    # a real install leaves behind. ShownFirstRunOptin=1 and
+    # DisableBootToOfficeStart=1 keep first-run dialogs and the
+    # Office Start screen out of the way. Every value is read
+    # back and throws if missing.
+    $officeUserSeeds = @(
+        @{ Key = 'Software\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'UILanguage'; Value = 2052 },
+        @{ Key = 'Software\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'InstallLanguage'; Value = 2052 },
+        @{ Key = 'Software\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'HelpLanguage'; Value = 2052 },
+        @{ Key = 'Software\Microsoft\Office\16.0\Common\General'; Name = 'FirstRun'; Value = 0 },
+        @{ Key = 'Software\Microsoft\Office\16.0\Common\General'; Name = 'ShownFirstRunOptin'; Value = 1 },
+        @{ Key = 'Software\Microsoft\Office\16.0\Common\General'; Name = 'DisableBootToOfficeStart'; Value = 1 },
+        @{ Key = 'Software\Microsoft\Office\16.0\Word\Options'; Name = 'FirstRun'; Value = 0 },
+        @{ Key = 'Software\Microsoft\Office\16.0\Excel\Options'; Name = 'FirstRun'; Value = 0 },
+        @{ Key = 'Software\Microsoft\Office\16.0\PowerPoint\First Run'; Name = 'FirstRun'; Value = 0 }
+    )
+    foreach ($seed in $officeUserSeeds) {
+        $seedPath = "Registry::$m\$($seed.Key)"
+        New-Item -Path $seedPath -Force | Out-Null
+        New-ItemProperty -Path $seedPath -Name $seed.Name -Value $seed.Value -PropertyType DWord -Force | Out-Null
+    }
+    foreach ($seed in $officeUserSeeds) {
+        $seedPath = "Registry::$m\$($seed.Key)"
+        $seedCheck = (Get-ItemProperty -Path $seedPath -Name $seed.Name -ErrorAction SilentlyContinue).$($seed.Name)
+        if ($seedCheck -ne $seed.Value) { throw "repair-44 Office user-seed assertion failed: $($seed.Key)\$($seed.Name) read back as '$seedCheck', expected $($seed.Value) (language pinning + first-run state; run 168)" }
+    }
+    Write-Host 'Office HKCU language (2052) + first-run seeds written + read back (repair-44)'
     # zh-CN keyboard + Microsoft Pinyin as the default input method.
     $preload = "Registry::$m\Keyboard Layout\Preload"
     New-Item -Path $preload -Force | Out-Null

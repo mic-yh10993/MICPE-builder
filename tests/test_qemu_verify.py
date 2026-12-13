@@ -9402,5 +9402,533 @@ class TestRepair43OartStub(unittest.TestCase):
         self.assertIn("repair-43 assertion failed", src)
 
 
+class TestRepair44WordEnvironmentAndPlacement(unittest.TestCase):
+    """Repair-44 Word/Excel: run 168 named Excel's death by
+    frame (MSO99LWIN32CLIENT.DLL+0xC82EF, write to 0,
+    second-chance, both legs). Offline disassembly convicted
+    the mechanism: +0xC82EF is the __fastfail stub reached
+    only when MsoGimmeLocalizedLibrary (MSO99L ordinal 1060,
+    token=2) returns NULL -- found neither at its expected
+    location nor via the installer component lookup, under
+    Mso20 ordinal 1483 (install-form verdict) not in {3,4}
+    and MsoGetHinstIntl()==0. The chain reads no APPDATA, so
+    the user-environment repair alone cannot pass Excel;
+    three pieces land together: MSOINTL/MSOINTL30 staged
+    into the application-directory language subdirs (the
+    slim package keeps them only under MShared), the HKLM
+    installation-registration seeds (separate class), and
+    the writable user environment (SYSTEM hive env + DEFAULT
+    hive User Shell Folders + pre-created directory tree)
+    that run 168 section 23 proved missing (APPDATA empty,
+    APPDATA-DIR MISSING). mso-probe discriminates the
+    outcome in the same run."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.hive_src = (
+            REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.probe_src = (
+            REPO / "config" / "input-probe.cmd").read_text()
+        cls.yml_src = (
+            REPO / ".github" / "workflows" / "build.yml").read_text()
+        cls.verify_src = (
+            REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_msintl_staged_to_app_dir_language_subdirs(self):
+        """MSOINTL/MSOINTL30 are staged from MShared into
+        the application-directory language subdirs, and
+        MSOINTL.DLL (token 2, a pure resource DLL with no
+        native 1033 variant) is additionally copied into
+        both 1033 subdirs -- the language seeds pin 2052,
+        the 1033 copies cover the language chain landing on
+        1033 anyway. Staging throws and final-image
+        assertions cover both trees."""
+        src = self.build_src
+        self.assertIn("content-gates-repair-44: localized-library"
+                      " placement", src)
+        self.assertIn("'2052\\MSOINTL.DLL'", src)
+        self.assertIn("'2052\\MSOINTL30.DLL'", src)
+        self.assertIn("'1033\\MSOINTL30.DLL'", src)
+        self.assertIn("'Office2016\\Office16\\1033\\MSOINTL.DLL'",
+                      src)
+        self.assertIn("Join-Path $officeSharedDst"
+                      " '1033\\MSOINTL.DLL'", src)
+        self.assertIn("Office localized-library staging incomplete"
+                      " (repair-44)", src)
+        self.assertIn("boot.wim repair-44 assertion failed,"
+                      " missing: \\Program Files\\Office2016"
+                      "\\Office16\\$f", src)
+        self.assertIn("run 168 Excel failfast MSO99L+0xC82EF", src)
+
+    def test_user_environment_in_system_hive(self):
+        """Session Manager Environment carries USERPROFILE /
+        APPDATA / HOMEDRIVE / HOMEPATH / TEMP / TMP (run 168:
+        only LOCALAPPDATA was set, everything else read
+        empty), each read back with a throw."""
+        src = self.hive_src
+        for token in ("'USERPROFILE'",
+                      "'X:\\Users\\Default'",
+                      "'APPDATA'",
+                      "'X:\\Users\\Default\\AppData\\Roaming'",
+                      "'HOMEDRIVE'",
+                      "'HOMEPATH'",
+                      "'\\Users\\Default'",
+                      "'TEMP'",
+                      "'TMP'",
+                      "'%SystemRoot%\\Temp'"):
+            self.assertIn(token, src)
+        self.assertIn("repair-44 user-environment assertion failed",
+                      src)
+        # LOCALAPPDATA joins the profile tree this round
+        # (offline seed report section 4.2): environment,
+        # shell folders and the pre-created tree name one
+        # location instead of the historical MICPE-Local.
+        self.assertIn("-Name 'LOCALAPPDATA' -Value"
+                      " '%USERPROFILE%\\AppData\\Local'", src)
+        self.assertNotIn("-Name 'LOCALAPPDATA' -Value"
+                         " '%SystemRoot%\\Temp\\MICPE-Local'", src)
+
+    def test_user_shell_folders_seeded(self):
+        """The DEFAULT hive carries the User Shell Folders
+        the environment points at (standard Default profile
+        set, ExpandString), plus the expanded Shell Folders
+        copy (REG_SZ absolute paths) for direct readers;
+        every value read back. The factory DEFAULT hive has
+        no Explorer key at all (offline check), so this is
+        the first seeding of either key."""
+        src = self.hive_src
+        self.assertIn("User Shell Folders", src)
+        self.assertIn("'%USERPROFILE%\\AppData\\Roaming'", src)
+        self.assertIn("'Local AppData' = '%USERPROFILE%\\AppData"
+                      "\\Local'", src)
+        self.assertIn("'Recent'", src)
+        self.assertIn("'SendTo'", src)
+        self.assertIn("'Cache'", src)
+        self.assertIn("User Shell Folders $folderName read back as",
+                      src)
+        self.assertIn("Shell Folders $folderName read back as", src)
+        self.assertIn("User Shell Folders + Shell Folders seeded"
+                      " to X:\\Users\\Default tree", src)
+
+    def test_user_directory_tree_precreated_and_asserted(self):
+        """Build-MICPE.ps1 pre-creates the writable profile
+        tree in the overlay and the final image asserts the
+        placeholder files (wimlib dir cannot prove an empty
+        directory survived)."""
+        src = self.build_src
+        self.assertIn("'Users\\Default\\AppData\\Roaming\\Microsoft"
+                      "\\Office'", src)
+        self.assertIn("'Users\\Default\\AppData\\Roaming\\Microsoft"
+                      "\\Templates'", src)
+        self.assertIn("'Users\\Default\\AppData\\Local\\Microsoft"
+                      "\\Office'", src)
+        self.assertIn("MICPE-USERDIR.txt", src)
+        self.assertIn("Office user directory tree pre-created in"
+                      " overlay (repair-44)", src)
+        self.assertIn("Test-InFinal '\\Users\\Default\\AppData"
+                      "\\Roaming\\Microsoft\\Office"
+                      "\\MICPE-USERDIR.txt'", src)
+        self.assertIn("Test-InFinal '\\Users\\Default\\AppData"
+                      "\\Local\\Microsoft\\Office"
+                      "\\MICPE-USERDIR.txt'", src)
+
+    def test_prep_mkdir_fallback_verdicts(self):
+        """prep.cmd re-creates any missing user dirs at
+        runtime and files a verdict per directory plus the
+        resolved APPDATA/USERPROFILE values."""
+        src = self.prep_src
+        self.assertIn("USERDIR Office-Roaming: PRESENT", src)
+        self.assertIn("USERDIR Office-Roaming: MISSING", src)
+        self.assertIn("USERDIR Templates: PRESENT", src)
+        self.assertIn("USERDIR Office-Local: PRESENT", src)
+        self.assertIn("USERENV APPDATA=%APPDATA% USERPROFILE="
+                      "%USERPROFILE%", src)
+        self.assertIn('mkdir "X:\\Users\\Default\\AppData\\Roaming'
+                      '\\Microsoft\\Office"', src)
+        self.assertIn('mkdir "X:\\Users\\Default\\AppData\\Local'
+                      '\\Microsoft\\Office"', src)
+
+    def test_mso_probe_wired_end_to_end(self):
+        """mso-probe: CI compiles it x86 (hard fail), the
+        build stages it with an I386 Machine check, §20b
+        runs it and digests the ordinal verdicts, and the
+        verifier surfaces them."""
+        yml = self.yml_src
+        self.assertIn("Compile mso-probe (repair-44)", yml)
+        step = yml[yml.index("Compile mso-probe (repair-44)"):]
+        step = step[:step.index("Compile ctfmon watch")]
+        self.assertIn('`" x86 && cl.exe', step)
+        self.assertIn("/MACHINE:X86", step)
+        self.assertIn("mso-probe did not compile", step)
+        build = self.build_src
+        self.assertIn("tools\\mso-probe\\mso-probe.exe", build)
+        self.assertIn("mso-probe staging failed", build)
+        self.assertIn("0x014c", build)
+        self.assertIn("'\\Windows\\System32\\mso-probe.exe'", build)
+        probe = self.probe_src
+        self.assertIn("echo [BEGIN mso-probe]", probe)
+        self.assertIn("SEGMENT-20 mso-probe.txt: MISSING", probe)
+        self.assertIn('find /I "MSOPROBE-ORD1483"', probe)
+        self.assertIn('find /I "wzPath"', probe)
+        verify = self.verify_src
+        self.assertIn('"word_mso_probe_ord1483"', verify)
+        self.assertIn('"word_mso_probe_ord1060"', verify)
+        self.assertIn('"word_mso_probe_trace"', verify)
+
+    def test_mso_probe_verifier_parses_section20b(self):
+        """probe_ime_verdicts parses the §20b mso-probe
+        block: ordinal 1483 verdict, ordinal 1060 result,
+        load lines, and the captured MSO trace."""
+        serial = (
+            "[BEGIN mso-probe]\n"
+            "MSOPROBE-BEGIN\n"
+            "MSOPROBE-LOAD Mso20Win32Client.dll OK 0\n"
+            "MSOPROBE-LOAD MSO99LWin32Client.dll OK 0\n"
+            "MSOPROBE-ORD1483 ret=4\n"
+            "MSOPROBE-ORD1060 token=2 lang=0x804 ret=0x12340000 langout=0x804 path=X:\\Program Files\\Office2016\\Office16\\2052\\MSOINTL30.DLL\n"
+            "MSOPROBE-TRACE MsoGimmeLocalizedLibrary: called on token 2\n"
+            "MSOPROBE-TRACE wzPath=X:\\Program Files\\Office2016\\Office16\\2052\\MSOINTL30.DLL\n"
+            "MSOPROBE-TRACE file found, returning handle\n"
+            "MSOPROBE-END\n"
+            "[END mso-probe]\n"
+        )
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(serial)
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertTrue(v["word_mso_probe_present"])
+        self.assertIn("ret=4", v["word_mso_probe_ord1483"])
+        self.assertIn("ret=0x12340000", v["word_mso_probe_ord1060"])
+        self.assertIn("path=X:\\Program Files\\Office2016",
+                      v["word_mso_probe_ord1060"])
+        self.assertEqual(len(v["word_mso_probe_loads"]), 2)
+        self.assertEqual(len(v["word_mso_probe_trace"]), 3)
+        self.assertIn("wzPath=", v["word_mso_probe_trace"][1])
+
+    def test_mso_probe_source_shape(self):
+        """tools/mso-probe/mso-probe.c: ordinal calls go
+        through MAKEINTRESOURCEA (1483 zero-arg, 1060
+        stdcall per the offline disassembly), the MSO trace
+        is captured through a debug-string listener
+        (OUTPUT_DEBUG_STRING_EVENT), and the verdict lines
+        match the verifier's prefixes."""
+        c = (REPO / "tools" / "mso-probe" /
+             "mso-probe.c").read_text()
+        self.assertIn("MAKEINTRESOURCEA", c)
+        self.assertIn("MSOPROBE-ORD1483", c)
+        self.assertIn("MSOPROBE-ORD1060", c)
+        self.assertIn("MSOPROBE-TRACE", c)
+        self.assertIn("OUTPUT_DEBUG_STRING_EVENT", c)
+        self.assertIn("MSOPROBE-TIMEOUT", c)
+
+
+class TestRepair44OfficeSeeds(unittest.TestCase):
+    """Repair-44 Office registration seeds (offline seed
+    report, offline-seeds/REPORT.md): the offline
+    disassembly corrected the round's premise -- Mso20
+    ordinal 1483 is a process-global getter (initial 1,
+    only in-package setter writes 2), so no registry seed
+    can flip it to 3/4, and token 2 is MSOINTL.DLL whose
+    expected path is <client dir>\\<decimal LCID>\\
+    MSOINTL.DLL. With no language values the LCID falls to
+    the SKULanguage descriptor default 1033, whose
+    directory has no MSOINTL.DLL -- the expected-location
+    miss behind run 168's Excel failfast. The seeds
+    therefore pin the language to 2052 on both sides
+    (HKLM SKULanguage; HKCU UILanguage/InstallLanguage/
+    HelpLanguage -- all descriptor-proven value names),
+    seed the directly-read FilesPaths values in both
+    registry views (the second open carries
+    KEY_WOW64_64KEY and requires REG_SZ), name the
+    application directory in InstallRoot\\Path, and clear
+    the first-run state (every FirstRun descriptor
+    defaults to 1). Deliberately unseeded: MSI component
+    GUIDs, C2R ProductReleaseIds, Registration licensing
+    values -- nothing here fabricates an install form."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hive_src = (
+            REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+
+    def test_hklm_filespaths_both_views(self):
+        """FilesPaths mso.dll + office.odf land in the
+        WOW6432Node (32-bit) and native (64-bit) views as
+        REG_SZ -- Mso20/MSO.DLL open both views and require
+        type 1; Mso30 reads office.odf with RRF_RT_REG_SZ."""
+        src = self.hive_src
+        self.assertIn(
+            "'WOW6432Node\\Microsoft\\Office\\16.0\\Common"
+            "\\FilesPaths'; Name = 'mso.dll'", src)
+        self.assertIn(
+            "'Microsoft\\Office\\16.0\\Common\\FilesPaths';"
+            " Name = 'mso.dll'", src)
+        self.assertIn("Name = 'office.odf'", src)
+        self.assertIn(
+            "X:\\Program Files (x86)\\Common Files\\Microsoft"
+            " Shared\\Office16\\MSO.DLL", src)
+        self.assertIn("Cultures\\Office.odf", src)
+        self.assertIn("repair-44 Office HKLM-seed assertion"
+                      " failed", src)
+
+    def test_hklm_language_and_installroot(self):
+        """SKULanguage=2052 (DWORD, 32-bit view) pins the
+        HKLM half of the language chain; InstallRoot\\Path
+        names the application directory."""
+        src = self.hive_src
+        self.assertIn(
+            "'WOW6432Node\\Microsoft\\Office\\16.0\\Common"
+            "\\LanguageResources'; Name = 'SKULanguage';"
+            " Value = 2052", src)
+        self.assertIn(
+            "'WOW6432Node\\Microsoft\\Office\\16.0\\Common"
+            "\\InstallRoot'; Name = 'Path'; Value ="
+            " 'X:\\Program Files\\Office2016\\Office16\\'", src)
+
+    def test_hkcu_language_and_firstrun(self):
+        """HKCU: the three language values pin 2052; the
+        FirstRun family clears the first-run state the
+        descriptors default to (1)."""
+        src = self.hive_src
+        for name in ("'UILanguage'", "'InstallLanguage'",
+                     "'HelpLanguage'"):
+            self.assertIn(f"Name = {name}; Value = 2052", src)
+        self.assertIn(
+            "Common\\General'; Name = 'FirstRun'; Value = 0",
+            src)
+        self.assertIn("Name = 'ShownFirstRunOptin'; Value = 1",
+                      src)
+        self.assertIn("Name = 'DisableBootToOfficeStart';"
+                      " Value = 1", src)
+        self.assertIn("Word\\Options'; Name = 'FirstRun';"
+                      " Value = 0", src)
+        self.assertIn("Excel\\Options'; Name = 'FirstRun';"
+                      " Value = 0", src)
+        self.assertIn("PowerPoint\\First Run'; Name = 'FirstRun';"
+                      " Value = 0", src)
+        self.assertIn("repair-44 Office user-seed assertion"
+                      " failed", src)
+
+    def test_no_fabricated_install_form(self):
+        """The seed blocks must not fabricate an install
+        form: no C2R product IDs, no licensing values, no
+        component GUIDs, no IsClickToRun (a telemetry field,
+        not a registry read)."""
+        src = self.hive_src
+        seed_block = src[src.index("$officeHklmSeeds = @("):]
+        seed_block = seed_block[:seed_block.index("\n    )\n")]
+        for banned in ("ProductReleaseIds", "DigitalPID",
+                       "IsClickToRun", "PackageGUID",
+                       "ClickToRun"):
+            self.assertNotIn(banned, seed_block)
+
+
+class TestRepair44ImeCoreMessaging(unittest.TestCase):
+    """Repair-44 IME: run 168 named ctfmon's crash module
+    (CTFDBG-FAULT TextInputFramework.dll+0x9CBB7). Offline
+    disassembly: +0x9CBB7 is the WIL fail-fast trampoline's
+    inline int3 -- the breakpoint is not the disease and
+    the debugger is innocent; the FAIL_FAST fires because
+    TextInputServerCreate's Initialize fails in the
+    CoreMessaging/CoreUI client-creation cluster. The
+    service side was absent: DWM-off builds skipped both
+    the CoreMessagingRegistrar service-key copy and the
+    MPCManager SecurityDescriptor write behind the
+    EnableDwm gate, while AllowStart named the service
+    unconditionally. Fix: both service-side writes become
+    unconditional (read back with throws), DWM composition
+    stays off (OneCoreNoBootDWM=1 untouched, Themes/
+    StateRepository keep the gate), the two client DLLs
+    become explicit file-list entries, prep starts the
+    registrar before ctfmon and files a hosted verdict,
+    and the discrimination instruments (ctfmon-dbg
+    failfast dump, com-probe LanguageBar trio) ride along.
+    The LanguageBar direct-create E_FAIL is meanwhile
+    convicted structural (msutb tipbar gate): it no longer
+    counts as PE-fault evidence on its own."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hive_src = (
+            REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.ime_files = (
+            REPO / "config" / "ime-files.txt").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.verify_src = (
+            REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_registrar_key_unconditional(self):
+        """The CoreMessagingRegistrar service-key copy runs
+        outside the EnableDwm gate with -Critical and a
+        Parameters subkey read-back; the gated block keeps
+        only StateRepository/Themes."""
+        src = self.hive_src
+        self.assertIn(
+            "Copy-InstallKey 'SYSTEM' 'ControlSet001\\Services"
+            "\\CoreMessagingRegistrar' $m"
+            " \"$cs\\Services\\CoreMessagingRegistrar\""
+            " -Critical -VerifySubkeys @('Parameters')", src)
+        self.assertIn("content-gates-repair-44 (IME)", src)
+        gated = src[src.index("if ($EnableDwm) {\n"
+                              "        Copy-InstallKey 'SYSTEM'"
+                              " 'ControlSet001\\Services"
+                              "\\StateRepository'"):]
+        gated = gated[:gated.index("    }\n")]
+        self.assertNotIn("CoreMessagingRegistrar", gated)
+        self.assertIn("StateRepository", gated)
+
+    def test_mpc_descriptor_unconditional(self):
+        """The MPCManager SecurityDescriptor write is gated
+        on the .reg file existing, not on EnableDwm, and
+        reads back with a throw."""
+        src = self.hive_src
+        self.assertIn("repair-44 MPCManager assertion failed", src)
+        self.assertIn("if ($MpcRegistryFile -and (Test-Path"
+                      " -LiteralPath $MpcRegistryFile)) {", src)
+        self.assertIn("MPCManager SecurityDescriptor written"
+                      " + read back (repair-44, DWM-independent)",
+                      src)
+        self.assertNotIn("DWM on: MPCManager SecurityDescriptor"
+                         " written from install.wim", src)
+        # DWM composition stays off: OneCoreNoBootDWM is
+        # (not EnableDwm), i.e. 1 in DWM-off builds, untouched
+        # by this round.
+        self.assertIn("-Name 'OneCoreNoBootDWM' -Value"
+                      " ([int](-not $EnableDwm))", src)
+
+    def test_client_dlls_explicit_and_asserted(self):
+        """CoreMessaging.dll/CoreUIComponents.dll are named
+        in ime-files.txt (no implicit base-image reliance)
+        and asserted in the final image."""
+        self.assertIn("/Windows/System32/CoreMessaging.dll",
+                      self.ime_files)
+        self.assertIn("/Windows/System32/CoreUIComponents.dll",
+                      self.ime_files)
+        self.assertIn("boot.wim repair-44 assertion failed,"
+                      " missing: \\Windows\\System32\\$f",
+                      self.build_src)
+
+    def test_prep_starts_registrar_and_files_verdict(self):
+        """prep.cmd starts CoreMessagingRegistrar before
+        ctfmon and files the CMREG hosted verdict with the
+        tasklist /svc shape (sc query prints nothing usable
+        in this PE)."""
+        src = self.prep_src
+        self.assertIn("sc start CoreMessagingRegistrar", src)
+        self.assertLess(
+            src.index("sc start CoreMessagingRegistrar"),
+            src.index('start "" "%WinDir%\\System32\\ctfmon.exe"'))
+        self.assertIn('tasklist /svc | find /I'
+                      ' "CoreMessagingRegistrar"', src)
+        self.assertIn("CMREG-HOSTED", src)
+        self.assertIn("CMREG-NOT-HOSTED", src)
+
+    def test_failfast_and_langbar_trio_surfaced(self):
+        """probe_ime_verdicts parses the CTFDBG-FAILFAST
+        trampoline dump and the com-probe LanguageBar
+        discrimination trio."""
+        serial = (
+            "[BEGIN com-probe]\n"
+            "COM-PROBE-TIPBAR TF-IsLanguageBarEnabled ret=1\n"
+            "COM-PROBE-TIPBAR CtfActivated-OpenEvent handle=0x000001A4 err=0 wait=0x00000000 suffix=unknown\n"
+            "COM-PROBE-TIPBAR GetPopupTipbar hwnd=0x00050A3C err=0\n"
+            "COM-PROBE-TIPBAR LanguageBar-after-tipbar hr=0x00000000 S_OK\n"
+            "[END com-probe]\n"
+            "[BEGIN ctfmon-dbg]\n"
+            "CTFDBG-FAILFAST pid=1440 module=TextInputFramework.dll offset=0x9cbb7 hr=0x80070490 line=0x93 ptr=0x000000000014F200 code=0x80000003 flags=0x0 nparams=3 addrfield=0x00007FF800109CBB7\n"
+            "[END ctfmon-dbg]\n"
+        )
+        with tempfile.TemporaryDirectory() as d:
+            attempt = Path(d)
+            (attempt / "serial.log").write_text(serial)
+            v = qemu_verify.probe_ime_verdicts(attempt)
+        self.assertEqual(len(v["ime_ctfmon_dbg_failfast"]), 1)
+        self.assertIn("line=0x93", v["ime_ctfmon_dbg_failfast"][0])
+        self.assertIn("hr=0x80070490",
+                      v["ime_ctfmon_dbg_failfast"][0])
+        self.assertIn("ret=1", v["ime_langbar_islangbar"])
+        self.assertIn("wait=0x00000000", v["ime_langbar_ctfactivated"])
+        self.assertEqual(len(v["ime_langbar_tipbar"]), 2)
+        self.assertIn("GetPopupTipbar", v["ime_langbar_tipbar"][0])
+        self.assertIn("LanguageBar-after-tipbar hr=0x00000000",
+                      v["ime_langbar_tipbar"][1])
+
+    def test_discrimination_tool_sources(self):
+        """ctfmon-dbg dumps the failfast trampoline record
+        (CTFDBG-FAILFAST with hr=/line=) and com-probe runs
+        the tipbar trio on one thread (GetPopupTipbar before
+        the LanguageBar retry)."""
+        dbg = (REPO / "tools" / "ctfmon-dbg" /
+               "ctfmon-dbg.c").read_text()
+        self.assertIn("CTFDBG-FAILFAST", dbg)
+        self.assertIn("DumpFailfast", dbg)
+        self.assertIn("hr=0x%08lX", dbg)
+        self.assertIn("line=0x%llx", dbg)
+        probe = (REPO / "tools" / "com-probe" /
+                 "com-probe.c").read_text()
+        self.assertIn("COM-PROBE-TIPBAR", probe)
+        self.assertIn("TF-IsLanguageBarEnabled", probe)
+        self.assertIn("CtfActivated-OpenEvent", probe)
+        self.assertIn("GetPopupTipbar", probe)
+        self.assertIn("LanguageBar-after-tipbar", probe)
+        self.assertLess(probe.index("GetPopupTipbar"),
+                        probe.index("LanguageBar-after-tipbar"))
+
+
+class TestRepair44SndvolDiscrimination(unittest.TestCase):
+    """Repair-44 volume: run 168's sndvol-watch OCR proved
+    Shell_TrayWnd PRESENT (hidden), Audiosrv RUNNING, and
+    sndvol's own window created at +468ms then gone by
+    ~531ms with every audio-stack DLL NEVER loaded -- the
+    mutex gate and the tray-absence theory are both dead.
+    The remaining gate sits after window creation, at or
+    before the first CoCreateInstance. sndvol-watch now
+    runs three read-only discriminators before launching
+    sndvol (MMDevice activation HRESULTs, the volume-icon
+    Shell_NotifyIconGetRect result, theme/composition
+    values); the verifier surfaces them as discrim lines.
+    The fix branch is decided by which discriminator
+    fails: COM registration (builder), tray GetRect
+    (MICPE-Shell side, builder reports only), or the
+    window message path (next round's debugger)."""
+
+    def test_discrim_lines_parsed(self):
+        text = (
+            "SNDVOLWATCH-DISCRIM MMDeviceEnumerator hr=0x00000000\n"
+            "SNDVOLWATCH-DISCRIM EnumAudioEndpoints hr=0x00000000 count=1\n"
+            "SNDVOLWATCH-DISCRIM GetDefaultAudioEndpoint hr=0x00000000\n"
+            "SNDVOLWATCH-DISCRIM NotifyIconGetRect hr=0x80004005 rect=0,0,0,0 guid=7820AE73-23E3-4229-82C1-E41CB67D5B9C\n"
+            "SNDVOLWATCH-DISCRIM IsThemeActive=0 DwmComposition=0 hr=0x00000000\n"
+            "SNDVOLWATCH-EXIT 0x00000000 EXIT-0 LIFETIME 531ms\n"
+        )
+        v = qemu_verify.parse_sndvol_watch_text(text)
+        self.assertEqual(len(v["discrim"]), 5)
+        self.assertIn("MMDEVICEENUMERATOR", v["discrim"][0])
+        self.assertIn("HR=0X80004005", v["discrim"][3])
+        self.assertIn("DWMCOMPOSITION=0", v["discrim"][4])
+        self.assertIn("7820AE73", v["discrim"][3])
+        self.assertEqual(v["lifetime_ms"], 531)
+
+    def test_sndvol_watch_source_shape(self):
+        """tools/sndvol-watch/sndvol-watch.c runs the three
+        discriminators before launching sndvol, through SDK
+        interfaces (mmdeviceapi.h, no hand-written vtable),
+        with the volume-icon GUID read from SndVol.exe
+        itself ({7820AE73-23E3-4229-82C1-E41CB67D5B9C}; the
+        earlier candidate variant is not in the binary)."""
+        c = (REPO / "tools" / "sndvol-watch" /
+             "sndvol-watch.c").read_text()
+        self.assertIn("SNDVOLWATCH-DISCRIM", c)
+        self.assertIn("EmitDiscrim", c)
+        self.assertIn("mmdeviceapi.h", c)
+        self.assertIn("Shell_NotifyIconGetRect", c)
+        self.assertIn("7820AE73-23E3-4229-82C1-E41CB67D5B9C", c)
+        self.assertIn("IsThemeActive", c)
+        self.assertIn("DwmIsCompositionEnabled", c)
+
+
 if __name__ == "__main__":
     unittest.main()

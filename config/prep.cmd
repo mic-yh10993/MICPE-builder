@@ -68,6 +68,25 @@ if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\Msutb.
 if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\Msutb.dll" echo Msutb.dll: ABSENT -- regsvr32 Msutb.dll SKIPPED >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\MsCtfMonitor.dll" echo MsCtfMonitor.dll: ABSENT -- regsvr32 MsCtfMonitor.dll SKIPPED >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\regsvr32.exe" if not exist "%WinDir%\System32\MsCtfMonitor.dll" echo MsCtfMonitor.dll: ABSENT -- regsvr32 MsCtfMonitor.dll SKIPPED >> "%WinDir%\Temp\prep-verdict.txt"
+rem content-gates-repair-44 (Word/Excel user environment): mkdir
+rem fallback for the writable Office user directory tree. The tree
+rem is pre-created in boot.wim at build time (Build-MICPE.ps1,
+rem final-image asserted via MICPE-USERDIR.txt placeholders); this
+rem block only re-creates anything missing at runtime and files a
+rem verdict per directory, so a missing tree is visible evidence,
+rem never a silent Word self-exit (run 168 section 23: APPDATA
+rem empty, APPDATA-DIR MISSING). mkdir on an existing dir is a
+rem no-op with a harmless errorlevel; the verdict reads existence
+rem AFTER the mkdir, so PRESENT means the runtime tree is there.
+if not exist "X:\Users\Default\AppData\Roaming\Microsoft\Office" mkdir "X:\Users\Default\AppData\Roaming\Microsoft\Office" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if not exist "X:\Users\Default\AppData\Roaming\Microsoft\Templates" mkdir "X:\Users\Default\AppData\Roaming\Microsoft\Templates" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if not exist "X:\Users\Default\Documents" mkdir "X:\Users\Default\Documents" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if not exist "X:\Users\Default\Desktop" mkdir "X:\Users\Default\Desktop" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if not exist "X:\Users\Default\AppData\Local\Microsoft\Office" mkdir "X:\Users\Default\AppData\Local\Microsoft\Office" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "X:\Users\Default\AppData\Roaming\Microsoft\Office" (echo USERDIR Office-Roaming: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo USERDIR Office-Roaming: MISSING >> "%WinDir%\Temp\prep-verdict.txt")
+if exist "X:\Users\Default\AppData\Roaming\Microsoft\Templates" (echo USERDIR Templates: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo USERDIR Templates: MISSING >> "%WinDir%\Temp\prep-verdict.txt")
+if exist "X:\Users\Default\AppData\Local\Microsoft\Office" (echo USERDIR Office-Local: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo USERDIR Office-Local: MISSING >> "%WinDir%\Temp\prep-verdict.txt")
+echo USERENV APPDATA=%APPDATA% USERPROFILE=%USERPROFILE% >> "%WinDir%\Temp\prep-verdict.txt"
 echo [END prep-verdict] >> "%WinDir%\Temp\prep-verdict.txt"
 rem content-gates-repair-7 R7-IME-3 (H1 control): start the Text Input
 rem Management Service BEFORE ctfmon, so the TF_InitSystem handshake
@@ -76,6 +95,19 @@ rem nothing usable in this PE, so this line produces no readable
 rem evidence of its own -- the verdict comes from the R1 CTFMON-ALIVE /
 rem CTFMON-DEAD lines and the R4 exit-code probe.
 if exist "%WinDir%\System32\sc.exe" sc start TextInputManagementService >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem content-gates-repair-44 (IME): start CoreMessagingRegistrar
+rem BEFORE ctfmon. ctfmon's TextInputFramework creates its text
+rem input server through CoreMessaging/CoreUI clients that connect
+rem to the registrar's ALPC endpoint; with no service key in
+rem DWM-off builds the endpoint never existed and WIL fail-fasted
+rem ctfmon (run 168 CTFDBG-FAULT TextInputFramework+0x9CBB7). The
+rem service key + MPCManager descriptor now land unconditionally
+rem (Edit-MICPEHives.ps1); this explicit start mirrors the TIMS
+rem line above so the endpoint is up before ctfmon's first
+rem TextInputServerCreate. Fire-and-log only: sc.exe prints
+rem nothing usable here; the CMREG-HOSTED verdict below (tasklist
+rem /svc shape) is the evidence.
+if exist "%WinDir%\System32\sc.exe" sc start CoreMessagingRegistrar >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
 rem content-gates-repair-14 C: ctfmon early-death forensics. The §10
 rem snapshots start ~8s after this line, so the first 8 seconds were
@@ -149,6 +181,15 @@ echo CTFMON-EARLY-TICK-5 %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-EARLY-ALIVE-5 >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-EARLY-DEAD-5 >> "%WinDir%\Temp\MICPE-startnet.log"
 tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-EARLY-MSCTF-5 >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-EARLY-NOMSCTF-5 >> "%WinDir%\Temp\MICPE-startnet.log"
 tasklist | find /I "ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem content-gates-repair-44 (IME): CoreMessagingRegistrar hosted
+rem verdict at the +5s checkpoint (the registrar had the early
+rem tick loop to come up). tasklist /svc is the proven mapping in
+rem this PE; sc query prints nothing usable (run 111) and would
+rem read NOT-HOSTED for a running service. HOSTED here + ctfmon
+rem alive past its old ~9.6s death point is the repair-44 IME
+rem service-side evidence; NOT-HOSTED with a dead ctfmon keeps
+rem the service-start link as the open suspect.
+tasklist /svc | find /I "CoreMessagingRegistrar" >nul && echo CMREG-HOSTED %TIME% >> "%WinDir%\Temp\MICPE-startnet.log" || echo CMREG-NOT-HOSTED %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 echo ctfmon +5s check done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem content-gates-repair-6 FIX-IME-6B: full tasklist table, not /FI (see
 rem FIX-IME-5A note above -- /FI is unusable in this PE).

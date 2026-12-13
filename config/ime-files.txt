@@ -23,6 +23,19 @@
 /Windows/System32/MTF.dll
 /Windows/System32/MTFServer.dll
 /Windows/System32/TextInputFramework.dll
+# content-gates-repair-44: CoreMessaging/CoreUI client DLLs are
+# TextInputFramework's delay-load dependencies (CoreUICreate ->
+# CoreMessaging.dll, CoreUIFactoryCreate -> CoreUIComponents.dll
+# in TextInputServerCreate's Initialize). Run 168 loaded both
+# (+578ms/+625ms) only because the base boot.wim happened to carry
+# them -- no file list named them, so their presence was implicit
+# and unverifiable. Listed explicitly now; Build-MICPE.ps1 asserts
+# both in the final image. The matching service side
+# (CoreMessagingRegistrar service key + MPCManager descriptor) is
+# seeded unconditionally in Edit-MICPEHives.ps1 -- DLLs alone do
+# not fix ctfmon (run 168 CTFDBG-FAULT +0x9CBB7).
+/Windows/System32/CoreMessaging.dll
+/Windows/System32/CoreUIComponents.dll
 /Windows/System32/Winsta.dll
 /Windows/System32/Ctfmon.exe
 /Windows/System32/Globinputhost.dll

@@ -1463,6 +1463,40 @@ if not exist "%WinDir%\Temp\ldr-snaps-excel.txt" echo SEGMENT-20 ldr-snaps-excel
 if not exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo SEGMENT-20 ldr-snaps-excel-full.txt: MISSING >> "%SEGMENTS%"
 if not exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo ldr-snaps-excel-full.txt: MISSING -- Excel full loader trace not produced, filtered回打 skipped >> "%LOG%"
 echo [END ldr-snaps-excel] >> "%LOG%"
+echo --- 20b mso localized-library discrimination probe (content-gates-repair-44) --- >> "%LOG%"
+echo [BEGIN mso-probe] >> "%LOG%"
+rem Repair-44: run 168's Excel failfast (MSO99LWIN32CLIENT.DLL
+rem +0xC82EF, write to 0, second-chance) is convicted offline as
+rem the __fastfail stub reached only when MsoGimmeLocalizedLibrary
+rem (MSO99L ordinal 1060, token=2) returns NULL -- the localized
+rem library found neither at its expected location nor via the
+rem installer component lookup (MsoFGimmeComponentFull), under
+rem Mso20 ordinal 1483 (install-form verdict) not in {3,4} and
+rem MsoGetHinstIntl()==0 (MSO99L-C82EF.md). This round stages
+rem MSOINTL/MSOINTL30 into the application-directory language
+rem subdirs and seeds the HKLM Office installation registration;
+rem mso-probe.exe is the discrimination instrument: it prints
+rem the ordinal 1483 verdict, the ordinal 1060 result and the
+rem composed wzPath, and captures the MSO trace (called on
+rem token / wzPath= / wzGuid= / file found|not found) through a
+rem debug-string listener. Verdict reading: wzPath hits an
+rem existing file and ordinal 1060 returns a handle = placement
+rem closed the chain; wzPath composed but load still fails =
+rem MSOINTL's own dependencies are next; ordinal 1483 in {3,4}
+rem = the installation seeds were recognized. Guards follow the
+rem section 19 line shapes (bare if exist, no paren blocks).
+set "MSOPROBE=%WinDir%\Temp\mso-probe.txt"
+if exist "%WinDir%\System32\mso-probe.exe" "%WinDir%\System32\mso-probe.exe" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\mso-probe.exe" echo mso-probe.exe exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\mso-probe.exe" echo mso-probe.exe: ABSENT -- Mso discrimination probe not in image, ordinal 1483/1060 verdicts unavailable >> "%LOG%"
+if exist "%MSOPROBE%" type "%MSOPROBE%" >> "%LOG%" 2>&1
+if not exist "%MSOPROBE%" echo mso-probe.txt: MISSING -- Mso discrimination probe produced no verdict file >> "%LOG%"
+if exist "%MSOPROBE%" find /I "MSOPROBE-ORD1483" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%MSOPROBE%" find /I "MSOPROBE-ORD1060" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%MSOPROBE%" find /I "wzPath" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%MSOPROBE%" find /I "MSOPROBE-LOAD" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
+if not exist "%MSOPROBE%" echo SEGMENT-20 mso-probe.txt: MISSING >> "%SEGMENTS%"
+echo [END mso-probe] >> "%LOG%"
 echo --- 21 sndvol watch replay, first-10-seconds forensics (content-gates-repair-17 C) --- >> "%LOG%"
 echo [BEGIN sndvol-watch] >> "%LOG%"
 rem Repair-17 C: run 136 corrected the audio story -- the §18 native

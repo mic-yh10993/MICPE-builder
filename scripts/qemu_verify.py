@@ -784,6 +784,28 @@ def probe_ime_verdicts(attempt_dir):
         "ime_ctfmon_dbg_elapsed_ms": None,
         "ime_langbar_direct": None,
         "ime_langbar_tf_mgr": None,
+        # Repair-44: the ctfmon failfast trampoline dump
+        # (CTFDBG-FAILFAST lines: ExceptionInformation[0]=HRESULT
+        # and [2]=source line at TextInputFramework+0x9CBB7 --
+        # the one record that names which CoreMessaging/CoreUI
+        # creation failed), the com-probe LanguageBar
+        # discrimination trio (TF_IsLanguageBarEnabled verdict,
+        # Local\MSCTF.CtfActivated open result, tipbar-built
+        # retry), and the §20b mso-probe verdicts (Mso20 ordinal
+        # 1483 install-form verdict, ordinal 1060
+        # MsoGimmeLocalizedLibrary result + composed wzPath, the
+        # Mso20/MSO99L load lines, and the MSO trace lines the
+        # probe captured). All diagnostic, never a pass/fail
+        # gate; the gates stay the content verdicts.
+        "ime_ctfmon_dbg_failfast": [],
+        "ime_langbar_islangbar": None,
+        "ime_langbar_ctfactivated": None,
+        "ime_langbar_tipbar": [],
+        "word_mso_probe_present": False,
+        "word_mso_probe_ord1483": None,
+        "word_mso_probe_ord1060": None,
+        "word_mso_probe_loads": [],
+        "word_mso_probe_trace": [],
         "ime_probe_verdicts_present": False,
         "ime_probe_verdicts_source": "missing",
         "ime_probe_verdicts_reason": None,
@@ -1047,6 +1069,14 @@ def probe_ime_verdicts(attempt_dir):
                     verdicts["ime_ctfmon_dbg_no_exception"] = True
                 elif s.startswith("CTFDBG-FAULT "):
                     verdicts["ime_ctfmon_dbg_fault"] = s[len("CTFDBG-FAULT "):]
+                elif s.startswith("CTFDBG-FAILFAST "):
+                    # Repair-44 trampoline dump: hresult= and
+                    # line= name the failed CoreMessaging/CoreUI
+                    # creation (0x93 CoreUICreate / 0x94
+                    # CoreUIFactoryCreate / 0x95+0x9E QI / 0xF6
+                    # ActivationWatcher).
+                    verdicts["ime_ctfmon_dbg_failfast"].append(
+                        s[len("CTFDBG-FAILFAST "):])
                 elif s.startswith("CTFDBG-STACK "):
                     verdicts["ime_ctfmon_dbg_stack"].append(
                         s[len("CTFDBG-STACK "):])
@@ -1091,6 +1121,51 @@ def probe_ime_verdicts(attempt_dir):
                 elif s18.startswith("COM-PROBE-TF-LANGBARMGR "):
                     verdicts["ime_langbar_tf_mgr"] = s18[
                         len("COM-PROBE-TF-LANGBARMGR "):]
+                elif s18.startswith("COM-PROBE-TIPBAR "):
+                    # Repair-44 LanguageBar discrimination trio,
+                    # one prefix with sub-labels: gate A is
+                    # TF-IsLanguageBarEnabled + the
+                    # CtfActivated-OpenEvent result; gate B is
+                    # the GetPopupTipbar build + the
+                    # LanguageBar-after-tipbar retry on the same
+                    # thread.
+                    tail18 = s18[len("COM-PROBE-TIPBAR "):]
+                    if tail18.startswith("TF-IsLanguageBarEnabled "):
+                        verdicts["ime_langbar_islangbar"] = tail18[
+                            len("TF-IsLanguageBarEnabled "):]
+                    elif tail18.startswith("CtfActivated-OpenEvent "):
+                        verdicts["ime_langbar_ctfactivated"] = tail18[
+                            len("CtfActivated-OpenEvent "):]
+                    else:
+                        verdicts["ime_langbar_tipbar"].append(tail18)
+        # §20b repair-44: the mso-probe discrimination verdicts.
+        # Run 168's Excel failfast (MSO99L+0xC82EF) is
+        # MsoGimmeLocalizedLibrary(token=2) returning NULL under
+        # Mso20 ordinal 1483 not in {3,4} and MsoGetHinstIntl()
+        # ==0; this round stages MSOINTL into the application
+        # directory and seeds the HKLM installation registration.
+        # ord1483/ord1060 carry the two ordinal verdicts (minus
+        # prefixes), loads the Mso20/MSO99L load lines, trace the
+        # captured MSO trace lines (called on token / wzPath= /
+        # wzGuid= / file found|not found). Diagnostic only.
+        block20b = _verdict_block(lines, "[BEGIN mso-probe]",
+                                  "[END mso-probe]")
+        if block20b is not None:
+            verdicts["word_mso_probe_present"] = True
+            for ln in block20b:
+                s20 = ln.strip()
+                if s20.startswith("MSOPROBE-ORD1483 "):
+                    verdicts["word_mso_probe_ord1483"] = s20[
+                        len("MSOPROBE-ORD1483 "):]
+                elif s20.startswith("MSOPROBE-ORD1060 "):
+                    verdicts["word_mso_probe_ord1060"] = s20[
+                        len("MSOPROBE-ORD1060 "):]
+                elif s20.startswith("MSOPROBE-LOAD "):
+                    verdicts["word_mso_probe_loads"].append(
+                        s20[len("MSOPROBE-LOAD "):])
+                elif s20.startswith("MSOPROBE-TRACE "):
+                    verdicts["word_mso_probe_trace"].append(
+                        s20[len("MSOPROBE-TRACE "):])
         log(f"ctfmon dbg verdicts: present={verdicts['ime_ctfmon_dbg_present']} "
             f"status={verdicts['ime_ctfmon_dbg_status']} "
             f"exit={verdicts['ime_ctfmon_dbg_exit_code']} "
@@ -1441,6 +1516,11 @@ def parse_sndvol_watch_text(text):
                "desktop_shown": None,
                "audiosrv_state": None, "audiosrv_err": None,
                "foreground": None, "dwm_composition": None,
+               # Repair-44: the three pre-launch discrimination
+               # verdicts (SNDVOLWATCH-DISCRIM lines: MMDevice
+               # activation HRESULTs, Shell_NotifyIconGetRect
+               # result, theme/composition values).
+               "discrim": [],
                "reg": {}, "final_modules": [],
                "last_module": None, "last_module_ms": None,
                "snapshot_errs": None, "polls": None, "modules": {}}
@@ -1464,6 +1544,11 @@ def parse_sndvol_watch_text(text):
             m = re.search(r"LIFETIME (\d+)MS\b", tail)
             if m:
                 verdict["lifetime_ms"] = int(m.group(1))
+        elif tail.startswith("DISCRIM "):
+            # Repair-44: pre-launch discrimination verdicts
+            # (MMDEVICE / GETRECT / THEME), one string each,
+            # full tail minus the DISCRIM prefix.
+            verdict["discrim"].append(tail[len("DISCRIM "):])
         elif tail.startswith("WINDOW-NONE"):
             verdict["window_none"] = True
         elif tail.startswith("WINDOWS "):
