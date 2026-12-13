@@ -10687,3 +10687,23 @@ class TestRepair57Convictions(unittest.TestCase):
         self.assertIn("Office Software Protection", self.probe)
         self.assertIn("svc-ospp-qc.txt", self.probe)
         self.assertIn("ospp-reg.txt", self.probe)
+
+
+class TestRepair58Convictions(unittest.TestCase):
+    """Run 187 convictions: osppsvc START_PENDING, license
+    install raced service init."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_prep_license_install(self):
+        self.assertIn("sc start CryptSvc", self.prep)
+        self.assertIn("/inslic:", self.prep)
+
+    def test_pending_discriminators(self):
+        self.assertIn("svc-ospp-wait.txt", self.probe)
+        self.assertIn("CHECKPOINT", self.probe)
+        self.assertIn("osppsvc-mods.txt", self.probe)
+        self.assertIn("7011", self.probe)

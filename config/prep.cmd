@@ -125,6 +125,16 @@ rem sc start worked with exit 0). Start it here so the
 rem licensing RPC endpoint is up before any Office probe.
 if exist "%WinDir%\System32\sc.exe" sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem repair-58: osppsvc stuck START_PENDING in run 187 and the
+rem probe-time license install raced it. Start CryptSvc
+rem (plugin-manifest signature validation), give osppsvc time
+rem to finish token-store init, then install the Office
+rem licenses here so the token store is populated long before
+rem the Word launch.
+if exist "%WinDir%\System32\sc.exe" sc start CryptSvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+ping -n 16 127.0.0.1 >nul 2>&1
+for %%F in ("%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\Licenses\*.xrm-ms") do cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /inslic:"%%F" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"

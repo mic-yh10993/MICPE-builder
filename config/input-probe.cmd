@@ -2123,6 +2123,21 @@ rem repair-56: osppsvc was STOPPED in run 185 -- start it
 rem again right before the license install/status reads and
 rem capture exit code + SCM events at the verdicts tail.
 sc start osppsvc >> "%VERDICTS%" 2>&1
+rem repair-58: run 187 osppsvc was START_PENDING at query
+rem time. Wait, then capture PID/CHECKPOINT/WAIT_HINT and
+rem the service's loaded modules (osppobjs plugin loaded?).
+ping -n 21 127.0.0.1 >nul 2>&1
+sc queryex osppsvc > "%WinDir%\Temp\svc-ospp-wait.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-ospp-wait.txt" >> "%VERDICTS%" 2>&1
+find "PID" "%WinDir%\Temp\svc-ospp-wait.txt" >> "%VERDICTS%" 2>&1
+find "CHECKPOINT" "%WinDir%\Temp\svc-ospp-wait.txt" >> "%VERDICTS%" 2>&1
+find "WAIT_HINT" "%WinDir%\Temp\svc-ospp-wait.txt" >> "%VERDICTS%" 2>&1
+tasklist /m /fi "imagename eq OSPPSVC.EXE" > "%WinDir%\Temp\osppsvc-mods.txt" 2>&1
+find /I "osppobjs" "%WinDir%\Temp\osppsvc-mods.txt" >> "%VERDICTS%" 2>&1
+find /I "OSPPC" "%WinDir%\Temp\osppsvc-mods.txt" >> "%VERDICTS%" 2>&1
+sc queryex sppsvc > "%WinDir%\Temp\svc-spp-wait.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-spp-wait.txt" >> "%VERDICTS%" 2>&1
+find "PID" "%WinDir%\Temp\svc-spp-wait.txt" >> "%VERDICTS%" 2>&1
 for %%F in ("%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\Licenses\*.xrm-ms") do cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /inslic:"%%F" >> "%WinDir%\Temp\ospp-inslic.txt" 2>&1
 find /I "successfully" "%WinDir%\Temp\ospp-inslic.txt" >> "%VERDICTS%" 2>&1
 find /I "ERROR" "%WinDir%\Temp\ospp-inslic.txt" >> "%VERDICTS%" 2>&1
@@ -2133,7 +2148,8 @@ dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2
 sc queryex osppsvc > "%WinDir%\Temp\svc-ospp2.txt" 2>&1
 find "STATE" "%WinDir%\Temp\svc-ospp2.txt" >> "%VERDICTS%" 2>&1
 find "WIN32_EXIT_CODE" "%WinDir%\Temp\svc-ospp2.txt" >> "%VERDICTS%" 2>&1
-wevtutil qe System /q:"*[System[(EventID=7000 or EventID=7024 or EventID=7031)]]" /c:8 /f:text > "%WinDir%\Temp\scm-events2.txt" 2>&1
+wevtutil qe System /q:"*[System[(EventID=7000 or EventID=7011 or EventID=7024 or EventID=7031 or EventID=7036)]]" /c:10 /f:text > "%WinDir%\Temp\scm-events2.txt" 2>&1
+find /I "7011" "%WinDir%\Temp\scm-events2.txt" >> "%VERDICTS%" 2>&1
 find /I "osppsvc" "%WinDir%\Temp\scm-events2.txt" >> "%VERDICTS%" 2>&1
 find /I "sppsvc" "%WinDir%\Temp\scm-events2.txt" >> "%VERDICTS%" 2>&1
 rem repair-57: SCM events carry the display name, not the
