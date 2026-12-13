@@ -279,13 +279,17 @@
                       * OpenServiceW / QueryServiceStatus /
                       * CloseServiceHandle -- advapi32.lib, the
                       * pragma below, same lib as RegGetValueW). */
-#include <mmdeviceapi.h> /* repair-44: CLSID_MMDeviceEnumerator /
-                          * IID_IMMDeviceEnumerator / eRender /
-                          * eConsole / DEVICE_STATE_ACTIVE and the
+#include <mmdeviceapi.h> /* repair-44: eRender / eConsole /
+                          * DEVICE_STATE_ACTIVE and the
                           * IMMDeviceEnumerator / IMMDeviceCollection
-                          * / IMMDevice interfaces -- SDK constants
-                          * and types only, no hand-written GUID or
-                          * vtable (run-166 C2011 lesson). */
+                          * / IMMDevice interfaces -- SDK types and
+                          * constants, no hand-written vtable
+                          * (run-166 C2011 lesson). The two GUIDs
+                          * are local literals (see
+                          * kCLSID_MMDeviceEnumerator): the header
+                          * declares them extern without INITGUID
+                          * and uuid.lib lacks the definitions
+                          * (run 169 LNK2019). */
 #include <uxtheme.h> /* repair-44: IsThemeActive (uxtheme.lib). */
 #include <shellapi.h> /* repair-44: NOTIFYICONIDENTIFIER +
                        * Shell_NotifyIconGetRect (shell32.lib). */
@@ -302,7 +306,10 @@
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "advapi32.lib") /* RegGetValueW (repair-21 C registry census); OpenSCManagerW / OpenServiceW / QueryServiceStatus / CloseServiceHandle (repair-23 C AudioSrv census) -- same lib, no build.yml change */
 #pragma comment(lib, "ole32.lib") /* repair-44: CoInitializeEx / CoCreateInstance / CoUninitialize for the MMDeviceEnumerator discriminator */
-#pragma comment(lib, "uuid.lib") /* repair-44: CLSID_MMDeviceEnumerator / IID_IMMDeviceEnumerator from mmdeviceapi.h (extern GUIDs without INITGUID) */
+/* repair-44: no uuid.lib pragma -- run 169 proved uuid.lib does
+ * not define CLSID_MMDeviceEnumerator / IID_IMMDeviceEnumerator
+ * (LNK2019 with the pragma in place); both GUIDs are local
+ * literals at kCLSID_MMDeviceEnumerator above. */
 #pragma comment(lib, "uxtheme.lib") /* repair-44: IsThemeActive */
 #pragma comment(lib, "shell32.lib") /* repair-44: Shell_NotifyIconGetRect */
 
@@ -695,6 +702,25 @@ static const GUID kVolumeIconGuid = {
     { 0x82, 0xC1, 0xE4, 0x1C, 0xB6, 0x7D, 0x5B, 0x9C }
 };
 
+/* MMDeviceEnumerator GUIDs, defined locally (com-probe.c
+ * precedent): mmdeviceapi.h only declares CLSID_MMDeviceEnumerator
+ * / IID_IMMDeviceEnumerator extern without INITGUID, and uuid.lib
+ * does not carry their definitions -- run 169 linked against
+ * uuid.lib and still failed with LNK2019 on both symbols. The
+ * interface types and constants still come from the SDK header;
+ * only the two GUID values are literals here (CLSID
+ * {BCDE0395-E52F-467C-8E3D-C4579291692E}, IID
+ * {A95664D2-9614-4F35-A746-DE8DB63617E6}, the same literal
+ * com-probe.c carries as kIID_IMMDeviceEnumerator). */
+static const GUID kCLSID_MMDeviceEnumerator = {
+    0xBCDE0395, 0xE52F, 0x467C,
+    { 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x96, 0x9, 0x2E }
+};
+static const GUID kIID_IMMDeviceEnumerator = {
+    0xA95664D2, 0x9614, 0x4F35,
+    { 0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6 }
+};
+
 static void EmitDiscrimAudio(void)
 {
     HRESULT hrInit = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -705,8 +731,8 @@ static void EmitDiscrimAudio(void)
              (unsigned long)hrInit);
         return;
     }
-    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL,
-                          CLSCTX_ALL, &IID_IMMDeviceEnumerator,
+    hr = CoCreateInstance(&kCLSID_MMDeviceEnumerator, NULL,
+                          CLSCTX_ALL, &kIID_IMMDeviceEnumerator,
                           (void **)&pEnum);
     Emit("SNDVOLWATCH-DISCRIM MMDeviceEnumerator hr=0x%08lX",
          (unsigned long)hr);

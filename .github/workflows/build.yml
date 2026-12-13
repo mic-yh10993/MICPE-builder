@@ -443,15 +443,26 @@ jobs:
             .\Build-MICPE.ps1 -WimlibDir $env:WIMLIB_DIR -OscdimgExe $env:OSCDIMG_EXE -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out
           }
 
-      - name: Upload image for QEMU verification
+      # Repair-44 (user 2026-12-13): the downloadable artifact is
+      # ISO + logs only. boot.wim ships as its own artifact so the
+      # user never has to pull a ~2 GB combined zip to test the
+      # ISO on real hardware; qemu-verify needs only the ISO and
+      # publish fetches the wim artifact separately.
+      - name: Upload ISO and logs for QEMU verification
         uses: actions/upload-artifact@v4
         with:
-          name: micpe-image-${{ github.run_number }}
+          name: micpe-iso-${{ github.run_number }}
           path: |
             out/MICPE.iso
-            out/boot.wim
             out/build.log
             out/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload boot.wim (separate, optional download)
+        uses: actions/upload-artifact@v4
+        with:
+          name: micpe-wim-${{ github.run_number }}
+          path: out/boot.wim
           if-no-files-found: error
 
   qemu-verify:
@@ -484,7 +495,7 @@ jobs:
       - name: Download image
         uses: actions/download-artifact@v4
         with:
-          name: micpe-image-${{ github.run_number }}
+          name: micpe-iso-${{ github.run_number }}
           path: image
 
       - name: Install QEMU and OVMF
@@ -541,8 +552,14 @@ jobs:
       - name: Download image
         uses: actions/download-artifact@v4
         with:
-          name: micpe-image-${{ github.run_number }}
+          name: micpe-iso-${{ github.run_number }}
           path: image
+
+      - name: Download boot.wim
+        uses: actions/download-artifact@v4
+        with:
+          name: micpe-wim-${{ github.run_number }}
+          path: image-wim
 
       - name: Download QEMU evidence (UEFI)
         uses: actions/download-artifact@v4
@@ -578,7 +595,7 @@ jobs:
           # captured probe pages (no file if it failed before the
           # desktop); its absence must not fail the release.
           cp qemu-verify-uefi/probe-pages.txt qemu-verify/probe-pages.txt 2>/dev/null || true
-          cp image/boot.wim image/MICPE.iso image/build.log image/SHA256SUMS.txt release/
+          cp image-wim/boot.wim image/MICPE.iso image/build.log image/SHA256SUMS.txt release/
           # Repair-10 single-write: frames live only in the attempt
           # dirs (qemu-verify/uefi/*.png, bios/ fallback); the old
           # qemu-verify/<name>.png root copies are gone. desktop maps
@@ -603,4 +620,8 @@ jobs:
           # above (uefi/bios keys); qemu-verify/summary.json no longer
           # exists as a single file.
           ls -l release
-          gh release create "$tag" release/* --repo mic-yh10993/MICPE-builder --title "MICPE builder $tag" --notes-file image/build.log
+          # Repair-44: release notes lead with the download guide --
+          # the ISO is the file to test; boot.wim is a separate
+          # asset, download only if needed.
+          { echo "实测下载 MICPE.iso 即可（日志 build.log、校验值 SHA256SUMS.txt 一并附上）。boot.wim 是单独资产，按需下载，不必和 ISO 一起拉。"; echo; cat image/build.log; } > release-notes.md
+          gh release create "$tag" release/* --repo mic-yh10993/MICPE-builder --title "MICPE builder $tag" --notes-file release-notes.md
