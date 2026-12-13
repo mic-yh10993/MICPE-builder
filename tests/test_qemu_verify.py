@@ -10578,3 +10578,26 @@ class TestRepair52Convictions(unittest.TestCase):
     def test_ctfmon_process_evidence_and_ocr_upscale(self):
         self.assertIn('tasklist | find /I "ctfmon"', self.probe)
         self.assertIn(".ocr2x.png", self.src)
+
+
+class TestRepair53Convictions(unittest.TestCase):
+    """Run 182 convictions: SKULanguage descriptor view,
+    sppsvc trigger-start, forced ctfmon debug replay."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.prep = (REPO / "config" / "prep.cmd").read_text()
+
+    def test_skulanguage_all_views(self):
+        self.assertIn(
+            "Key = 'Microsoft\\Office\\16.0\\Common\\LanguageResources'; Name = 'SKULanguage'",
+            self.hives)
+        self.assertIn(
+            "Key = 'Software\\Microsoft\\Office\\16.0\\Common\\LanguageResources'; Name = 'SKULanguage'",
+            self.hives)
+
+    def test_sppsvc_prestart_and_ctfmon_replay(self):
+        self.assertIn("sc start sppsvc", self.prep)
+        self.assertIn("taskkill /F /IM ctfmon.exe", self.probe)

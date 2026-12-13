@@ -1159,6 +1159,10 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'UILanguage'; Value = 2052; Type = 'DWord' },
         @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'InstallLanguage'; Value = 2052; Type = 'DWord' },
         @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'HelpLanguage'; Value = 2052; Type = 'DWord' },
+        @{ Key = 'Microsoft\Office\16.0\Common\LanguageResources'; Name = 'SKULanguage'; Value = 2052; Type = 'DWord' },
+        @{ Key = 'Microsoft\Office\16.0\Common\LanguageResources'; Name = 'UILanguage'; Value = 2052; Type = 'DWord' },
+        @{ Key = 'Microsoft\Office\16.0\Common\LanguageResources'; Name = 'InstallLanguage'; Value = 2052; Type = 'DWord' },
+        @{ Key = 'Microsoft\Office\16.0\Common\LanguageResources'; Name = 'HelpLanguage'; Value = 2052; Type = 'DWord' },
         @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\InstallRoot'; Name = 'Path'; Value = 'X:\Program Files\Office2016\Office16\'; Type = 'String' }
     )
     # Write/read through Open-TargetKey/Open-TargetKeyRead (.NET
@@ -1554,6 +1558,7 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     Write-Host 'DEFAULT hive PreferredUILanguages pinned zh-CN (repair-52)'
     $officeUserSeeds = @(
         @{ Key = 'Software\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'UILanguage'; Value = 2052 },
+        @{ Key = 'Software\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'SKULanguage'; Value = 2052 },
         @{ Key = 'Software\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'InstallLanguage'; Value = 2052 },
         @{ Key = 'Software\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'HelpLanguage'; Value = 2052 },
         @{ Key = 'Software\Microsoft\Office\16.0\Common\General'; Name = 'FirstRun'; Value = 0 },

@@ -119,6 +119,11 @@ rem exit-code line below separates mute-but-started from failed,
 rem and the CMREG-HOSTED verdict (tasklist /svc shape) stays the
 rem hosting evidence -- never sc output alone.
 if exist "%WinDir%\System32\sc.exe" sc start CoreMessagingRegistrar >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem repair-53: sppsvc auto-start does not fire in this PE
+rem (trigger-start service; run 181 STOPPED, run 182 manual
+rem sc start worked with exit 0). Start it here so the
+rem licensing RPC endpoint is up before any Office probe.
+if exist "%WinDir%\System32\sc.exe" sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"

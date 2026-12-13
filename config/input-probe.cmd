@@ -1237,9 +1237,16 @@ rem costs at most 15s and only when prep's ctfmon is dead.
 echo [BEGIN ctfmon-dbg] >> "%LOG%"
 set "CTFDBG=%WinDir%\Temp\ctfmon-dbg.txt"
 tasklist | find /I "ctfmon.exe" >nul && echo ctfmon-dbg: SKIPPED-ALREADY-ALIVE -- prep ctfmon still listed, replay would be ambiguous >> "%LOG%"
-tasklist | find /I "ctfmon.exe" >nul || if exist "%WinDir%\System32\ctfmon-dbg.exe" "%WinDir%\System32\ctfmon-dbg.exe" >> "%LOG%" 2>&1
-tasklist | find /I "ctfmon.exe" >nul || if exist "%WinDir%\System32\ctfmon-dbg.exe" echo ctfmon-dbg.exe exit=%errorlevel% >> "%LOG%"
-tasklist | find /I "ctfmon.exe" >nul || if not exist "%WinDir%\System32\ctfmon-dbg.exe" echo ctfmon-dbg.exe: ABSENT -- native ctfmon debugger not in image, exception capture unavailable >> "%LOG%"
+rem repair-53: force a fresh ctfmon under the debugger. Runs
+rem 181/182: prep ctfmon stays listed (watch/dbg skipped) yet
+rem never activates (CtfActivated err=2, MsCtfMonitor not
+rem loaded), so the TAIL evidence never lands. ctfmon-dbg
+rem detaches leaving ctfmon alive, so killing first is safe
+rem for the later IME stage.
+taskkill /F /IM ctfmon.exe >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ctfmon-dbg.exe" "%WinDir%\System32\ctfmon-dbg.exe" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ctfmon-dbg.exe" echo ctfmon-dbg.exe exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\ctfmon-dbg.exe" echo ctfmon-dbg.exe: ABSENT -- native ctfmon debugger not in image, exception capture unavailable >> "%LOG%"
 if exist "%CTFDBG%" type "%CTFDBG%" >> "%LOG%" 2>&1
 if not exist "%CTFDBG%" echo ctfmon-dbg.txt: MISSING -- native ctfmon debugger produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
 echo [END ctfmon-dbg] >> "%LOG%"
