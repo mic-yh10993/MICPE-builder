@@ -1988,6 +1988,33 @@ if exist "%LOG%" find /I "APPDATA-DIR" "%LOG%" >> "%VERDICTS%" 2>&1
 reg query "HKCU\Software\Microsoft\Office" >nul 2>&1 && echo HKCU-OFFICE-KEY EXISTS >> "%VERDICTS%" || echo HKCU-OFFICE-KEY ABSENT >> "%VERDICTS%"
 echo === SEGMENT 23 DONE %TIME% === >> "%SEGMENTS%"
 echo [END dlg-watch-word] >> "%LOG%"
+rem --- 24 shell trace (content-gates-repair-46) ---
+rem Run 173: the v0.5.0 shell core exited seconds after launch and
+rem the attempt died with no shell evidence. The shell-launch
+rem wrapper now holds the session; this section traces the shell
+rem under ldr-snaps when it is NOT running (fault module/offset +
+rem loaded modules name the death). When the shell IS running the
+rem trace is skipped (a second instance takes the cabinet path,
+rem not the desktop path, so its trace would mislead).
+echo [BEGIN shell-trace] >> "%LOG%"
+tasklist | find /I "MICPE-Shell.exe" >nul 2>&1
+if %errorlevel%==0 echo SHELLTRACE skipped-alive >> "%LOG%"
+if %errorlevel%==0 echo SHELLTRACE skipped-alive >> "%SEGMENTS%"
+if %errorlevel%==0 echo SHELLTRACE skipped-alive >> "%VERDICTS%"
+if %errorlevel%==0 goto :shell_trace_done
+if not exist "%WinDir%\System32\ldr-snaps.exe" echo SHELLTRACE ldr-snaps.exe ABSENT >> "%LOG%"
+if not exist "%WinDir%\System32\ldr-snaps.exe" goto :shell_trace_done
+"%WinDir%\System32\ldr-snaps.exe" --timeout 20000 --kill-on-timeout "%WinDir%\System32\MICPE\MICPE-Shell\MICPE-Shell.exe" -winpe >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" find /I "LDRSNAPS-FAULT" "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" find /I "LDRSNAPS-EXIT" "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" find /I "LDRSNAPS-ELAPSED-MS" "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" find /I "LDRSNAPS-LAST-MODULES" "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" find /I "LDRSNAPS-FAULT" "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" find /I "LDRSNAPS-EXIT" "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" >> "%VERDICTS%" 2>&1
+if not exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" echo SHELLTRACE verdict-file MISSING >> "%SEGMENTS%"
+:shell_trace_done
+echo [END shell-trace] >> "%LOG%"
+echo === SEGMENT 24 DONE %TIME% === >> "%SEGMENTS%"
 echo === VERDICTS-END === >> "%VERDICTS%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written

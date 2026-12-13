@@ -1471,6 +1471,44 @@ def parse_mso_probe_text(text):
     return verdict
 
 
+def parse_shell_watch_text(text):
+    """Repair-46: parse SHELLWATCH lines from the shell-launch
+    wrapper console (boot-frame OCR) or its log text. Returns
+    {exit, launch} with empty strings when absent."""
+    out = {"exit": "", "launch": ""}
+    if not text:
+        return out
+    m = re.search(r"SHELLWATCH\s+exit=(-?\d+)", text)
+    if m:
+        out["exit"] = m.group(1)
+    m = re.search(r"SHELLWATCH\s+launch:\s*(.+)", text)
+    if m:
+        out["launch"] = m.group(1).strip()
+    return out
+
+
+def parse_shell_trace_text(text):
+    """Repair-46: parse the probe section-24 shell trace verdicts
+    (SHELLTRACE skipped-alive, or the ldr-snaps FAULT/EXIT lines
+    the digest carries). Returns {state, fault, exit}."""
+    out = {"state": "", "fault": "", "exit": ""}
+    if not text:
+        return out
+    if "SHELLTRACE skipped-alive" in text:
+        out["state"] = "alive"
+    m = re.search(r"LDRSNAPS-FAULT\s+(.+)", text)
+    if m:
+        out["fault"] = m.group(1).strip()
+        out["state"] = "traced"
+    m = re.search(r"LDRSNAPS-EXIT\s+(.+)", text)
+    if m:
+        out["exit"] = m.group(1).strip()
+        out["state"] = "traced"
+    if "SHELLTRACE verdict-file MISSING" in text:
+        out["state"] = "missing"
+    return out
+
+
 def mso_probe_verdicts(frames_dir):
     """Read the repair-45 mso-probe v2 verdicts off the dedicated
     frames (mso-probe.png + mso-probe-trace.png). Diagnostic only;
@@ -3474,6 +3512,34 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # covered frame is only a boot signal: the close
                 # wait + clean-reference re-shoot after it still
                 # have to prove a clean desktop.
+                # Repair-46: the shell-launch wrapper types its
+                # SHELLWATCH log to its console when the shell
+                # dies and then holds the session. Capture that
+                # frame as shell-watch.png, record the exit, and
+                # once the pager has also finished (PROBE-END in
+                # this frame) stop the boot loop: no desktop is
+                # coming, and the probe evidence is complete.
+                if boot_text and "SHELLWATCH" in boot_text:
+                    sw = parse_shell_watch_text(boot_text)
+                    if sw["exit"] and not result.get("shell_watch"):
+                        result["shell_watch"] = sw
+                        try:
+                            shutil.copyfile(
+                                shot, attempt_dir / "shell-watch.png")
+                            summary["screenshots"].append(
+                                f"{name}/shell-watch.png")
+                        except OSError:
+                            pass
+                        log(f"frame {frame}: SHELLWATCH exit="
+                            f"{sw['exit']} (shell died; wrapper "
+                            "holding session)")
+                    if result.get("shell_watch") and \
+                            "PROBE-END" in boot_text:
+                        result["error"] = (
+                            "shell exited during boot (SHELLWATCH "
+                            f"exit={result['shell_watch']['exit']}); "
+                            "session held by shell-launch wrapper")
+                        break
                 behind_probe = has_probe_text and desktop_behind_probe(m)
                 if desktop_candidate(m) or behind_probe:
                     candidate_count += 1
@@ -5610,6 +5676,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # UNREADABLE-BY-VERIFIER, not MISSING -- repair-13 D), so
         # this cannot break the gates verdict above.
         result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)
+        result["shell_trace"] = parse_shell_trace_text(
+            "\n".join(pg.get("text", "") for pg in probe_pages))
         # Content-gates-repair-17 A: the loader-snaps verdicts
         # (Word + Excel missing-DLL names, OCRed off the typed-back
         # frames). Diagnostic evidence only, same rule as above --
@@ -5645,6 +5713,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # Content-gates-repair-12 D: the boot probe already ran, so
         # its IME verdicts are readable even on a cap timeout.
         result["ime_probe_verdicts"] = probe_ime_verdicts(attempt_dir)
+        result["shell_trace"] = parse_shell_trace_text(
+            "\n".join(pg.get("text", "") for pg in probe_pages))
         # Content-gates-repair-17 A: same for the loader-snaps
         # verdicts (total function; a stage that never ran reads as
         # "missing", never as a Word pass or fail).

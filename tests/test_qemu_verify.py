@@ -2095,9 +2095,14 @@ class TestRepair10VerifierHygiene(unittest.TestCase):
         self.assertNotIn('outdir / "', src.replace('(outdir / "summary.json")', "").replace('(outdir / "probe-pages.txt")', ""))
         copies = [ln.strip() for ln in src.splitlines()
                   if "shutil.copyfile(" in ln]
-        self.assertEqual(len(copies), 2)
+        # Repair-46: +1 attempt-scoped copy (boot frame ->
+        # shell-watch.png in the same attempt dir); still no
+        # outdir-root frame copies.
+        self.assertEqual(len(copies), 3)
         self.assertTrue(any("prev_copy" in ln for ln in copies))
         self.assertTrue(any("vars_copy" in ln for ln in copies))
+        self.assertTrue(any("shell-watch.png" in ln or "shot," in ln
+                            for ln in copies))
 
     def test_frames_recorded_attempt_scoped(self):
         """summary["screenshots"] entries carry the attempt prefix
@@ -8178,9 +8183,13 @@ class TestRepair28ProbeDecoupled(unittest.TestCase):
         """The shell itself is untouched: still the last LaunchApps
         item in winpeshl.ini, and prep.cmd still falls back to a
         foreground cmd when the shell binary is missing."""
-        self.assertIn("MICPE-Shell.exe", self.winpeshl_src)
+        # Repair-46: the last LaunchApps item is the shell-launch
+        # wrapper (it launches MICPE-Shell.exe -winpe and holds the
+        # session on shell death); the bare-exe last item let a
+        # dead shell reboot the PE with no evidence (run 173).
+        self.assertIn("shell-launch.cmd", self.winpeshl_src)
         self.assertGreater(
-            self.winpeshl_src.index("MICPE-Shell.exe"),
+            self.winpeshl_src.index("shell-launch.cmd"),
             self.winpeshl_src.index("prep.cmd"))
         self.assertIn(
             'if not exist "%WinDir%\\System32\\MICPE\\MICPE-Shell\\'
@@ -10280,3 +10289,55 @@ class TestRepair45Evidence(unittest.TestCase):
             self.assertEqual(mv["word_mso_probe_source"], "missing")
             sv = qemu_verify.sndvol_watch_verdicts(Path(td))
             self.assertEqual(sv["audio_sndvol_watch_discrim"], [])
+
+class TestRepair46ShellLaunchWrapper(unittest.TestCase):
+    """Repair-46: run 173's shell died seconds after launch and
+    WinPE rebooted (QEMU exit 0, guest-reset) before any shell
+    evidence existed. The shell-launch wrapper is now the last
+    LaunchApps item: -winpe launch, exit recording, session hold.
+    The probe gains a section-24 ldr-snaps shell trace, the pager
+    stops waiting for a dead shell, and the verifier captures the
+    SHELLWATCH frame + verdicts."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.launch_src = (REPO / "config" / "shell-launch.cmd").read_text()
+        cls.winpeshl_src = (REPO / "config" / "winpeshl.ini").read_text()
+        cls.show_src = (REPO / "config" / "input-probe-show.cmd").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_wrapper_launches_winpe_and_holds(self):
+        self.assertIn('MICPE-Shell.exe" -winpe', self.launch_src)
+        self.assertIn("start /wait", self.launch_src)
+        self.assertIn("SHELLWATCH exit=%ERRORLEVEL%", self.launch_src)
+        self.assertIn(":hold", self.launch_src)
+        self.assertIn("shell-launch.cmd", self.winpeshl_src)
+        self.assertIn("shell-launch.cmd", self.build_src)
+
+    def test_pager_stops_waiting_for_dead_shell(self):
+        self.assertIn('find /I "SHELLWATCH exit="', self.show_src)
+
+    def test_probe_section24_shell_trace(self):
+        self.assertIn("[BEGIN shell-trace]", self.probe_src)
+        self.assertIn("SHELLTRACE skipped-alive", self.probe_src)
+        self.assertIn("ldr-snaps-micpe-shell.txt", self.probe_src)
+        self.assertIn('MICPE-Shell.exe" -winpe', self.probe_src)
+
+    def test_shell_watch_and_trace_parsers(self):
+        w = qemu_verify.parse_shell_watch_text(
+            "SHELLWATCH start x\nSHELLWATCH exit=-1073741819 y")
+        self.assertEqual(w["exit"], "-1073741819")
+        t = qemu_verify.parse_shell_trace_text(
+            "LDRSNAPS-FAULT module=foo.dll offset=0x1234\n"
+            "LDRSNAPS-EXIT 0xc0000005")
+        self.assertEqual(t["state"], "traced")
+        self.assertIn("foo.dll", t["fault"])
+        a = qemu_verify.parse_shell_trace_text("SHELLTRACE skipped-alive")
+        self.assertEqual(a["state"], "alive")
+
+    def test_verifier_captures_shell_watch_frame(self):
+        self.assertIn("shell-watch.png", self.verify_src)
+        self.assertIn("parse_shell_watch_text", self.verify_src)
+        self.assertIn('"shell_trace"', self.verify_src)

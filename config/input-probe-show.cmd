@@ -94,6 +94,11 @@ set SHELLWAITED=0
 :wait_shell
 tasklist 2>nul | find /I "MICPE-Shell.exe" >nul 2>&1
 if %errorlevel%==0 goto :shell_ready
+rem Repair-46: the shell-launch wrapper records SHELLWATCH exit=
+rem when the shell dies; page immediately then instead of burning
+rem the 240s cap (run 173 lost the attempt before the cap).
+if exist "%WinDir%\Temp\shell-watch.log" find /I "SHELLWATCH exit=" "%WinDir%\Temp\shell-watch.log" >nul 2>&1
+if %errorlevel%==0 goto :shell_ready
 ping -n 6 127.0.0.1 >nul 2>&1
 set /a SHELLWAITED+=5
 if %SHELLWAITED% GEQ 240 goto :shell_ready
