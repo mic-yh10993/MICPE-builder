@@ -699,7 +699,12 @@ def gate_sndvol(frames_dir):
     Split out of content_gates() by repair-12 C for incremental
     evaluation right after the sndvol stage (see gate_ime)."""
     gates = {}
-    sndvol_text = ocr_text(frames_dir / "sndvol.png", "chi_sim+eng")
+    # Repair-61: the flyout lives ~500ms; any burst frame
+    # carrying volume UI passes.
+    sndvol_text = ""
+    for _f in ("sndvol.png", "sndvol-2.png", "sndvol-3.png"):
+        _t = ocr_text(frames_dir / _f, "chi_sim+eng") or ""
+        sndvol_text = (sndvol_text + " " + _t).strip()
     sndvol_low = (sndvol_text or "").lower()
     gates["sndvol_window"] = any(w in (sndvol_text or "") or w in sndvol_low
                                  for w in ("音量", "扬声器", "volume", "speaker"))
@@ -5492,10 +5497,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 _save_frame(discrim_shot, "sndvol-discrim.png", name, summary, result, "sndvol_discrim_frame")
             type_text(qmp, "sndvol")
             qmp.key_combo(["ret"])
-            time.sleep(8)
+            # Repair-61: run 190 watch (10ms polls) sighted
+            # sndvol windows (4 sightings, 3 classes) inside a
+            # ~500ms lifetime -- the flyout DOES open, then
+            # dismisses on deactivation long before the old
+            # single 8s screenshot. Burst-capture the flyout:
+            # first shot at ~0.4s, click its center (the
+            # GetRect default rect is screen-center 512,384)
+            # to hold focus, then two more shots. gate_sndvol
+            # OCRs all three frames.
+            time.sleep(0.4)
             vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
             if vol_shot:
                 _save_frame(vol_shot, "sndvol.png", name, summary, result, "sndvol_frame")
+            qmp.mouse_click(0.51, 0.53)
+            time.sleep(0.5)
+            vol_shot_b = qmp.screendump(attempt_dir / "sndvol-2.png")
+            if vol_shot_b:
+                _save_frame(vol_shot_b, "sndvol-2.png", name, summary, result, "sndvol_frame_2")
+            time.sleep(2)
+            vol_shot_c = qmp.screendump(attempt_dir / "sndvol-3.png")
+            if vol_shot_c:
+                _save_frame(vol_shot_c, "sndvol-3.png", name, summary, result, "sndvol_frame_3")
             type_text(qmp, "tasklist | find \"sndvol\"")
             qmp.key_combo(["ret"])
             time.sleep(4)

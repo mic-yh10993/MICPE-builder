@@ -1263,6 +1263,12 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         if ($osppMf -ne $osppManifest) { throw "repair-57 OSPP ManifestFile readback failed in $osppView : '$osppMf'" }
     }
     Write-Host 'Office SPP registry (OSPP key + osppobjs plugin, both views) written + read back (repair-57)'
+    # Repair-61: Windows SPP registry key. sppsvc reads
+    # HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\
+    # SoftwareProtectionPlatform at token-store init; the r3
+    # base SOFTWARE hive may not carry it. Copy from install.
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform' $m 'Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform' -Critical
+    Write-Host 'Windows SPP registry key copied (repair-61)'
     $policy = "Registry::$m\Microsoft\Windows\CurrentVersion\Policies\System"
     New-Item -Path $policy -Force | Out-Null
     New-ItemProperty -Path $policy -Name 'EnableCursorSuppression' -Value 0 -PropertyType DWord -Force | Out-Null

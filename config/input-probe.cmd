@@ -2189,9 +2189,24 @@ find "PID" "%WinDir%\Temp\svc-keyiso2.txt" >> "%VERDICTS%" 2>&1
 sc queryex Winmgmt > "%WinDir%\Temp\svc-winmgmt.txt" 2>&1
 find "STATE" "%WinDir%\Temp\svc-winmgmt.txt" >> "%VERDICTS%" 2>&1
 find "PID" "%WinDir%\Temp\svc-winmgmt.txt" >> "%VERDICTS%" 2>&1
-dir "%WinDir%\System32\wbem\Repository" >> "%VERDICTS%" 2>&1
-dir "%WinDir%\System32\Microsoft\Protect" >> "%VERDICTS%" 2>&1
-dir "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
+dir /b "%WinDir%\System32\wbem\Repository" >> "%VERDICTS%" 2>&1
+dir /b "%WinDir%\System32\Microsoft\Protect" >> "%VERDICTS%" 2>&1
+dir /b "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
+rem repair-61: SPP Application-log events name init failures;
+rem STATE lines re-sent truly last (dir listings scrolled
+rem them off the run-190 verdicts frame).
+wevtutil qe Application /q:"*[System[Provider[@Name='Security-SPP']]]" /c:5 /f:text > "%WinDir%\Temp\spp-events.txt" 2>&1
+find /I "failed" "%WinDir%\Temp\spp-events.txt" >> "%VERDICTS%" 2>&1
+find /I "error" "%WinDir%\Temp\spp-events.txt" >> "%VERDICTS%" 2>&1
+find /I "token" "%WinDir%\Temp\spp-events.txt" >> "%VERDICTS%" 2>&1
+find "STATE" "%WinDir%\Temp\svc-keyiso2.txt" >> "%VERDICTS%" 2>&1
+find "STATE" "%WinDir%\Temp\svc-winmgmt.txt" >> "%VERDICTS%" 2>&1
+sc queryex sppsvc > "%WinDir%\Temp\svc-spp-last.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-spp-last.txt" >> "%VERDICTS%" 2>&1
+find "CHECKPOINT" "%WinDir%\Temp\svc-spp-last.txt" >> "%VERDICTS%" 2>&1
+sc queryex osppsvc > "%WinDir%\Temp\svc-ospp-last.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
+find "CHECKPOINT" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
 echo === VERDICTS-END === >> "%VERDICTS%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written

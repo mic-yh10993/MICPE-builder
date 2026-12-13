@@ -10749,3 +10749,24 @@ class TestRepair60Convictions(unittest.TestCase):
 
     def test_poll_10ms(self):
         self.assertIn("#define kPollMs 10", self.sndvol)
+
+
+class TestRepair61Convictions(unittest.TestCase):
+    """Run 190 convictions: sndvol flyout opens ~500ms then
+    dismisses (4 sightings/3 classes at 10ms polls); SPP
+    registry key possibly absent in base hive."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_sndvol_burst(self):
+        self.assertIn("sndvol-2.png", self.src)
+        self.assertIn("sndvol-3.png", self.src)
+
+    def test_spp_registry_and_events(self):
+        self.assertIn("CurrentVersion\\SoftwareProtectionPlatform", self.hives)
+        self.assertIn("spp-events.txt", self.probe)
+        self.assertIn("svc-spp-last.txt", self.probe)
