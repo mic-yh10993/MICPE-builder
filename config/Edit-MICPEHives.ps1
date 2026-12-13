@@ -1167,6 +1167,50 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # partial CTF tree means the TIP can never load. Readback verifies
     # Modern landed (see Assert-CopiedKey).
     Copy-InstallKey 'SOFTWARE' 'Microsoft\CTF' $m 'Microsoft\CTF' -Critical -VerifySubkeys @('Modern')
+    # content-gates-repair-45: WinRT class registrations ctfmon's
+    # TextInputFramework Initialize activates via RoGetActivationFactory
+    # (AppViewInProc line 0x11c, WindowInProc 0x11f, ActivationWatcher
+    # 0xF6). The whole-tree WindowsRuntime copy above sits inside
+    # if ($EnableDwm), so DWM-off builds never landed these keys and
+    # ctfmon fail-fasted with REGDB_E_CLASSNOTREG (run 172,
+    # CTFDBG-FAILFAST hr=0x80040154 line=0x11c). Copy the cluster
+    # unconditionally, key by key, -Critical like the TIP CLSIDs
+    # below. DllPath targets WindowManagementAPI.dll / InputHost.dll
+    # (config/ime-files.txt; Build-MICPE.ps1 asserts both in image).
+    $rtClasses = @(
+        'Windows.Internal.ApplicationModel.WindowManagement.AppViewInProc',
+        'Windows.Internal.ApplicationModel.WindowManagement.WindowInProc',
+        'Windows.Internal.ApplicationModel.WindowManagement.CoreAppModelInProc',
+        'Windows.Internal.ApplicationModel.WindowManagement.UniversalAppModelInProc',
+        'Windows.Internal.ApplicationModel.WindowManagement.WindowClientAdapterInterop',
+        'Windows.Internal.UI.WindowManagement.HmonitorInterop',
+        'Windows.UI.Internal.Input.ActivationWatcher',
+        'Windows.UI.WindowManagement.AppWindow',
+        'Windows.UI.WindowManagement.CompactOverlayPresentationConfiguration',
+        'Windows.UI.WindowManagement.DefaultPresentationConfiguration',
+        'Windows.UI.WindowManagement.DisplayRegion',
+        'Windows.UI.WindowManagement.FullScreenPresentationConfiguration',
+        'Windows.UI.WindowManagement.Preview.WindowManagementPreview',
+        'Windows.UI.WindowManagement.ProjectionPresentationConfiguration',
+        'Windows.UI.WindowManagement.SnappedPresentationConfiguration',
+        'Windows.UI.WindowManagement.SpanningPresentationConfiguration',
+        'Windows.UI.WindowManagement.SupplementalPanePresentationConfiguration',
+        'Windows.UI.WindowManagement.WindowInfo',
+        'Windows.UI.WindowManagement.WindowServices',
+        'Windows.UI.WindowManagement.WindowingEnvironment',
+        'Windows.Internal.ApplicationModel.WindowManagement.AppView',
+        'Windows.Internal.ApplicationModel.WindowManagement.Window',
+        'Windows.Internal.ApplicationModel.WindowManagement.CoreAppModel',
+        'Windows.Internal.ApplicationModel.WindowManagement.UniversalAppModel',
+        'Windows.Internal.ApplicationModel.WindowManagement.AppModelFullScreenPresentationOptions',
+        'Windows.Internal.ApplicationModel.WindowManagement.AppModelProjectionPresentationOptions',
+        'Windows.Internal.ApplicationModel.WindowManagement.AppModelSpanningPresentationOptions'
+    )
+    foreach ($cls in $rtClasses) {
+        Copy-InstallKey 'SOFTWARE' "Microsoft\WindowsRuntime\ActivatableClassId\$cls" $m "Microsoft\WindowsRuntime\ActivatableClassId\$cls" -Critical
+    }
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\WindowsRuntime\Server\WindowManagement' $m 'Microsoft\WindowsRuntime\Server\WindowManagement' -Critical
+    Write-Host 'WinRT WindowManagement class cluster copied + read back (repair-45)'
     # Pinyin TIP COM registration (content-gates-repair-3): the TIP CLSID
     # {81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E} lives at
     # SOFTWARE\Classes\CLSID\{...} -- NOT under Microsoft\CTF (copied

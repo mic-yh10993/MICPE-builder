@@ -36,6 +36,17 @@
 # not fix ctfmon (run 168 CTFDBG-FAULT +0x9CBB7).
 /Windows/System32/CoreMessaging.dll
 /Windows/System32/CoreUIComponents.dll
+# content-gates-repair-45: WindowManagementAPI.dll implements the
+# WinRT InProc classes TextInputFramework Initialize activates
+# (AppViewInProc line 0x11c / WindowInProc 0x11f); run 172 ctfmon
+# fail-fasted REGDB_E_CLASSNOTREG because the class registrations
+# were DWM-gated AND this DLL was in no file list. twinapi.appcore
+# is its delay-load dependency (ordinals 501-504); it was listed
+# only in dwm-files.txt, so DWM-off images lacked the 64-bit copy.
+# Edit-MICPEHives.ps1 copies the 27 class keys + Server key
+# unconditionally; Build-MICPE.ps1 asserts both DLLs in image.
+/Windows/System32/WindowManagementAPI.dll
+/Windows/System32/twinapi.appcore.dll
 /Windows/System32/Winsta.dll
 /Windows/System32/Ctfmon.exe
 /Windows/System32/Globinputhost.dll

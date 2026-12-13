@@ -110,12 +110,37 @@ if (-not (Test-Path (Join-Path $release 'MICPE-Shell.exe'))) {
     $nested = Get-ChildItem -Path $release -Recurse -Filter 'MICPE-Shell.exe' -File | Select-Object -First 1
     if ($nested) { $release = $nested.DirectoryName }
 }
-foreach ($f in @('MICPE-Shell.exe', 'MICPE-ShellHook.dll')) {
-    if (-not (Test-Path (Join-Path $release $f))) { throw "MICPE-Shell release is missing $f (single-exe + dll layout expected)" }
+# content-gates-repair-45 (MICPE-Shell v0.5.0 WinXShell swap): the
+# release layout changed from single-exe + hook dll to a C++ core
+# (MICPE-Shell.exe, PExplorer) plus sibling Rust component exes.
+# The core resolves every component and its WinXShell.jcfg config
+# relative to its own module directory (MicpeSiblingPath /
+# GetModuleFileName in shell-core/micpe/micpe_components.cpp), and
+# the jcfg wallpaper path is ##{JVAR_MODULEPATH}\wallpaper.jpg --
+# so ALL of these must land in $components together, or the PE
+# shell starts with no task manager/settings/panels/archive/photo
+# components, no jcfg (hook_GetShellWindow defaults ON upstream,
+# power hooks fall back to shutdown.exe instead of Wpeutil) and
+# no wallpaper. Every file is required: a missing one fails the
+# build here instead of shipping a shell with dead menu entries.
+$shellFiles = @(
+    'MICPE-Shell.exe',
+    'MICPE-TaskMgr.exe',
+    'MICPE-Settings.exe',
+    'MICPE-Panels.exe',
+    'MICPE-Archive.exe',
+    'MICPE-PhotoView.exe',
+    'WinXShell.jcfg',
+    'wallpaper.jpg'
+)
+foreach ($f in $shellFiles) {
+    if (-not (Test-Path (Join-Path $release $f))) { throw "MICPE-Shell release is missing $f (v0.5.0 core + sibling components layout expected)" }
 }
-Copy-Item -LiteralPath (Join-Path $release 'MICPE-Shell.exe') -Destination $components
-Copy-Item -LiteralPath (Join-Path $release 'MICPE-ShellHook.dll') -Destination $components
-foreach ($f in @('LICENSE-APACHE', 'LICENSE-MIT', 'startnet.cmd', '说明文档.md')) {
+foreach ($f in $shellFiles) {
+    Copy-Item -LiteralPath (Join-Path $release $f) -Destination $components
+}
+Log "MICPE-Shell v0.5.0 layout staged: $($shellFiles -join ', ')"
+foreach ($f in @('LICENSE', 'LICENSE-APACHE', 'LICENSE-MIT', 'README.md', 'startnet.cmd', '说明文档.md')) {
     $p = Join-Path $release $f
     if (Test-Path $p) { Copy-Item -LiteralPath $p -Destination $components }
 }
@@ -1115,11 +1140,23 @@ try {
     }
 }
 
-# --- Hard-call aliases point at the single shell exe (it dispatches on argv0) ---
+# --- Hard-call aliases (content-gates-repair-45, v0.5.0 layout) ---
+# explorer.exe aliases point at the shell core: PExplorer parses
+# explorer-style command lines (ExplorerCmd::ParseCmdLine handles
+# /select etc.), so programs shelling out to explorer.exe reach
+# the core. taskmgr.exe must point at the task-manager component,
+# NOT the core: the v0.4.0 single exe dispatched on argv0, the
+# v0.5.0 core does not -- taskmgr.exe -> core would start a
+# second shell instance instead of the task manager. The core's
+# own taskbar/start-menu task-manager entries launch the sibling
+# MICPE-TaskMgr.exe directly (MicpeLaunchTaskMgr), so this alias
+# covers external callers (Ctrl+Shift+Esc handlers, scripts,
+# the qemu-verify shell stage launching `taskmgr`).
 $shellExe = Join-Path $components 'MICPE-Shell.exe'
+$taskMgrExe = Join-Path $components 'MICPE-TaskMgr.exe'
 New-Item -ItemType HardLink -Path (Join-Path $overlay 'Windows\explorer.exe') -Target $shellExe | Out-Null
 New-Item -ItemType HardLink -Path (Join-Path $system32 'explorer.exe') -Target $shellExe | Out-Null
-New-Item -ItemType HardLink -Path (Join-Path $system32 'taskmgr.exe') -Target $shellExe | Out-Null
+New-Item -ItemType HardLink -Path (Join-Path $system32 'taskmgr.exe') -Target $taskMgrExe | Out-Null
 
 # --- Export, update, verify, assert ---
 Invoke-BuildTool $wimlib @('export', $BaseBootWim, '1', $wim, 'MICPE', 'MICPE x64 zh-CN',
@@ -1137,7 +1174,17 @@ Invoke-BuildTool $wimlib @('verify', $wim, '--quiet')
 $finalPaths = & $wimlib dir $wim 1
 $required = @(
     '\Windows\System32\MICPE\MICPE-Shell\MICPE-Shell.exe',
-    '\Windows\System32\MICPE\MICPE-Shell\MICPE-ShellHook.dll',
+    # content-gates-repair-45: v0.5.0 sibling components + config.
+    # The core resolves these relative to its own directory, so a
+    # missing one is a dead menu entry in PE -- assert each in the
+    # final image, same as the old hook-dll assertion.
+    '\Windows\System32\MICPE\MICPE-Shell\MICPE-TaskMgr.exe',
+    '\Windows\System32\MICPE\MICPE-Shell\MICPE-Settings.exe',
+    '\Windows\System32\MICPE\MICPE-Shell\MICPE-Panels.exe',
+    '\Windows\System32\MICPE\MICPE-Shell\MICPE-Archive.exe',
+    '\Windows\System32\MICPE\MICPE-Shell\MICPE-PhotoView.exe',
+    '\Windows\System32\MICPE\MICPE-Shell\WinXShell.jcfg',
+    '\Windows\System32\MICPE\MICPE-Shell\wallpaper.jpg',
     '\Windows\System32\winpeshl.ini',
     '\Windows\System32\prep.cmd',
     '\Windows\System32\dwmapi.dll',
@@ -1507,6 +1554,20 @@ foreach ($f in @('2052\MSOINTL.DLL', '1033\MSOINTL.DLL')) {
 # TextInputFramework+0x9CBB7.
 foreach ($f in @('CoreMessaging.dll', 'CoreUIComponents.dll')) {
     if (-not (Test-InFinal "\Windows\System32\$f")) { throw "boot.wim repair-44 assertion failed, missing: \Windows\System32\$f (TextInputFramework delay-load client; run 168 ctfmon fail-fast)" }
+}
+# (repair-45) WindowManagementAPI.dll + twinapi.appcore.dll must be
+# in the final boot.wim System32. Run 172 ctfmon fail-fasted
+# REGDB_E_CLASSNOTREG (CTFDBG-FAILFAST hr=0x80040154 line=0x11c):
+# TextInputFramework Initialize activates WinRT class AppViewInProc
+# via RoGetActivationFactory; the class registrations were inside
+# the DWM-gated WindowsRuntime copy and the implementing DLL was in
+# no file list. Edit-MICPEHives.ps1 now copies the 27 class keys +
+# Server\WindowManagement unconditionally (-Critical readback);
+# ime-files.txt lists both DLLs (twinapi.appcore is
+# WindowManagementAPI's delay-load dependency, previously only in
+# the DWM-gated dwm-files.txt).
+foreach ($f in @('WindowManagementAPI.dll', 'twinapi.appcore.dll')) {
+    if (-not (Test-InFinal "\Windows\System32\$f")) { throw "boot.wim repair-45 assertion failed, missing: \Windows\System32\$f (TextInputFramework RoGetActivationFactory cluster; run 172 CTFDBG-FAILFAST line 0x11c)" }
 }
 # (repair-44) The pre-created Office user directory tree must be
 # in the final boot.wim. The placeholder file is the assertable

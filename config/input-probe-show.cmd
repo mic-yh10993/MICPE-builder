@@ -107,6 +107,19 @@ rem the attempt ends (run 146/147/148). The header carries PROBE-PAGE
 rem so the verifier records the frame; the recorder's page-number
 rem regex does not match the SEGMENTS n/m form, so every screen is
 rem always kept (a duplicate shot or two is harmless).
+rem content-gates-repair-45: page the one-page verdicts file FIRST
+rem (<=20 deciding lines, 8s dwell). Run 172 lost mso-probe/section-23/
+rem CMREG evidence to pager truncation; verdicts is the guaranteed
+rem first screen. Header shape matches SEGMENTS/TAIL (unnumbered for
+rem the recorder's page regex, always kept).
+set "VERDICTS=%WinDir%\Temp\input-probe-verdicts.log"
+if not exist "%VERDICTS%" goto :verdicts_done
+cls
+echo === PROBE-PAGE VERDICTS 1/1 ===
+type "%VERDICTS%"
+ping -n 9 127.0.0.1 >nul 2>&1
+cls
+:verdicts_done
 set "SEGMENTS=%WinDir%\Temp\input-probe-segments.log"
 rem Repair-43: page the digest 20 lines per screen like
 rem every other pager pass. The old single `type` + 5s
@@ -215,7 +228,10 @@ if %SR%==0 if %SEGCOUNT% LSS %SEGLINES% call :seg_next
 exit /b 0
 
 :seg_next
-ping -n 4 127.0.0.1 >nul 2>&1
+rem Repair-45: segments dwell 6s (was 3s) -- the digest is capped
+rem at <=4 pages now, and run 172's sparse capture recorded only
+rem 3 of 19 segment pages at 3s dwell.
+ping -n 7 127.0.0.1 >nul 2>&1
 cls
 set /a SEGPAGE+=1
 echo === PROBE-PAGE SEGMENTS %SEGPAGE%/%SEGPAGES% ===

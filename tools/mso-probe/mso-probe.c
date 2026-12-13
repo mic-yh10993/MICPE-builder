@@ -88,9 +88,26 @@
  * is an exe (no exports), so x86 export-decoration checks do
  * not apply; the ordinal calls go through MAKEINTRESOURCEA.
  * No switch/case on computed values (repair-13 C2051 lesson).
+ *
+ * Repair-45 v2: real language chain (Mso30 ordinal 1247 -> 1060
+ * chain call + 0x804 fixed control), wzPath existence + returned
+ * handle identity, 1483 pre/post, registry-seed and SHGetFolderPath
+ * readbacks from the 32-bit view, expected-location checks, one
+ * MSOPROBE-VERDICT class line (A language chain / B placement-load
+ * / C downstream gate), and a filtered trace (deciding lines only).
+ * Run 172 convicted Excel's failfast as closed (language pin 2052 +
+ * MSOINTL placement) with Word/Excel still self-exiting; v2 names
+ * which side of MSOINTL the next gate sits on.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shlobj.h>
+/* Repair-45 v2: RegGetValueW (advapi32) + SHGetFolderPathW
+ * (shell32). Pragma form keeps build.yml's cl line unchanged. */
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "shell32.lib")
+#include <shlwapi.h>
+#pragma comment(lib, "shlwapi.lib")
 #include <stdio.h>
 #include <wchar.h>
 #include <stdarg.h>
@@ -159,13 +176,92 @@ static HMODULE LoadMsoDll(const WCHAR *dir, const WCHAR *name,
     return h;
 }
 
+/* ---- repair-45 v2 helpers ---- */
+
+static void WideToAnsi(const WCHAR *w, char *out, size_t cap)
+{
+    out[0] = '\0';
+    if (w[0] == L'\0') {
+        return;
+    }
+    if (WideCharToMultiByte(CP_ACP, 0, w, -1, out, (int)cap - 1,
+                            NULL, NULL) <= 0) {
+        snprintf(out, cap, "(unconvertible)");
+    }
+}
+
+/* One 1060 call + placement verdicts. Returns 1 when wzPath names
+ * an existing file AND the returned handle is that file. */
+static int Run1060(PFN_MsoOrd1060 pfn1060, const char *tag,
+                   DWORD langIn, int *foundOut)
+{
+    DWORD lang = langIn;
+    WCHAR wpath[260];
+    char apath[520];
+    void *ret = NULL;
+    DWORD attr = INVALID_FILE_ATTRIBUTES;
+    int found = 0;
+    int hinstMatch = 0;
+
+    memset(wpath, 0, sizeof(wpath));
+    ret = pfn1060(2, &lang, 0x22, wpath, 0x104, 0x8007);
+    wpath[259] = L'\0';
+    WideToAnsi(wpath, apath, sizeof(apath));
+    Emit("MSOPROBE-ORD1060 langsrc=%s langin=0x%lX langout=0x%lX "
+         "ret=0x%p wzPath=%s",
+         tag, (unsigned long)langIn, (unsigned long)lang, ret,
+         apath[0] != '\0' ? apath : "(empty)");
+    if (wpath[0] != L'\0') {
+        attr = GetFileAttributesW(wpath);
+        if (attr != INVALID_FILE_ATTRIBUTES) {
+            found = 1;
+            Emit("MSOPROBE-FOUND langsrc=%s path=%s attr=0x%lX",
+                 tag, apath, (unsigned long)attr);
+        } else {
+            Emit("MSOPROBE-NOTFOUND langsrc=%s path=%s err=%lu",
+                 tag, apath, (unsigned long)GetLastError());
+        }
+    } else {
+        Emit("MSOPROBE-NOTFOUND langsrc=%s path=(empty) err=0", tag);
+    }
+    if (ret != NULL) {
+        WCHAR hpath[MAX_PATH];
+        char ahpath[520];
+        DWORD n = GetModuleFileNameW((HMODULE)ret, hpath, MAX_PATH);
+        if (n > 0) {
+            hpath[MAX_PATH - 1] = L'\0';
+            WideToAnsi(hpath, ahpath, sizeof(ahpath));
+            hinstMatch = (wpath[0] != L'\0' &&
+                          _wcsicmp(hpath, wpath) == 0) ? 1 : 0;
+            Emit("MSOPROBE-HINST langsrc=%s path=%s match=%d",
+                 tag, ahpath, hinstMatch);
+        } else {
+            Emit("MSOPROBE-HINST langsrc=%s ERR gle=%lu", tag,
+                 (unsigned long)GetLastError());
+        }
+    }
+    *foundOut = found;
+    return (found && ret != NULL && hinstMatch) ? 1 : 0;
+}
+
 static int RunChild(void)
 {
     char outPath[MAX_PATH];
     WCHAR winDirW[MAX_PATH];
     WCHAR dir[MAX_PATH];
     HMODULE hMso20 = NULL;
+    HMODULE hMso30 = NULL;
     HMODULE hMso99l = NULL;
+    DWORD lang1247 = 0;
+    int have1247 = 0;
+    int chainFound = 0;
+    int fixedFound = 0;
+    int chainClosed = 0;
+    int fixedClosed = 0;
+    int regSkuOk = 0;
+    int shgetOk = 0;
+    int ord1483pre = -1;
+    int ord1483post = -1;
 
     if (BuildOutPath(outPath, sizeof(outPath))) {
         g_outFile = fopen(outPath, "a");
@@ -187,8 +283,109 @@ static int RunChild(void)
     }
     dir[MAX_PATH - 1] = L'\0';
 
+    /* Repair-45 v2: registry seeds + user environment as seen from
+     * THIS 32-bit process (the view Word actually gets). Run 170
+     * proved a seed can read back at build time yet be invisible
+     * in the runtime view; SHGetFolderPath is the API Word's
+     * first-run path uses for APPDATA. All read-only. */
+    {
+        DWORD sku = 0;
+        DWORD cb = sizeof(sku);
+        LSTATUS st = RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            L"SOFTWARE\\Microsoft\\Office\\16.0\\Common\\LanguageResources",
+            L"SKULanguage", RRF_RT_REG_DWORD, NULL, &sku, &cb);
+        if (st == ERROR_SUCCESS) {
+            Emit("MSOPROBE-REG SKULanguage=%lu", (unsigned long)sku);
+            regSkuOk = (sku == 2052) ? 1 : 0;
+        } else {
+            Emit("MSOPROBE-REG SKULanguage=ABSENT err=%ld", (long)st);
+        }
+    }
+    {
+        static const WCHAR *names[2] = { L"UILanguage",
+                                         L"InstallLanguage" };
+        int i = 0;
+        for (i = 0; i < 2; i++) {
+            DWORD v = 0;
+            DWORD cb = sizeof(v);
+            char aname[64];
+            LSTATUS st = RegGetValueW(
+                HKEY_CURRENT_USER,
+                L"Software\\Microsoft\\Office\\16.0\\Common\\LanguageResources",
+                names[i], RRF_RT_REG_DWORD, NULL, &v, &cb);
+            WideToAnsi(names[i], aname, sizeof(aname));
+            if (st == ERROR_SUCCESS) {
+                Emit("MSOPROBE-REG %s=%lu", aname, (unsigned long)v);
+            } else {
+                Emit("MSOPROBE-REG %s=ABSENT err=%ld", aname, (long)st);
+            }
+        }
+    }
+    {
+        WCHAR vbuf[MAX_PATH];
+        DWORD cb = sizeof(vbuf);
+        char abuf[520];
+        LSTATUS st = RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            L"SOFTWARE\\Microsoft\\Office\\16.0\\Common\\InstallRoot",
+            L"Path", RRF_RT_REG_SZ, NULL, vbuf, &cb);
+        if (st == ERROR_SUCCESS) {
+            vbuf[MAX_PATH - 1] = L'\0';
+            WideToAnsi(vbuf, abuf, sizeof(abuf));
+            Emit("MSOPROBE-REG InstallRootPath=%s", abuf);
+        } else {
+            Emit("MSOPROBE-REG InstallRootPath=ABSENT err=%ld",
+                 (long)st);
+        }
+        cb = sizeof(vbuf);
+        st = RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            L"SOFTWARE\\Microsoft\\Office\\16.0\\Common\\FilesPaths",
+            L"mso.dll", RRF_RT_REG_SZ, NULL, vbuf, &cb);
+        if (st == ERROR_SUCCESS) {
+            vbuf[MAX_PATH - 1] = L'\0';
+            WideToAnsi(vbuf, abuf, sizeof(abuf));
+            Emit("MSOPROBE-REG FilesPathsMsoDll=%s", abuf);
+        } else {
+            Emit("MSOPROBE-REG FilesPathsMsoDll=ABSENT err=%ld",
+                 (long)st);
+        }
+    }
+    {
+        WCHAR pbuf[MAX_PATH];
+        char abuf[520];
+        HRESULT hr = SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL,
+                                      SHGFP_TYPE_CURRENT, pbuf);
+        if (SUCCEEDED(hr)) {
+            DWORD attr = GetFileAttributesW(pbuf);
+            WideToAnsi(pbuf, abuf, sizeof(abuf));
+            Emit("MSOPROBE-SHGET appdata=%s direxists=%d", abuf,
+                 (attr != INVALID_FILE_ATTRIBUTES &&
+                  (attr & FILE_ATTRIBUTE_DIRECTORY) != 0) ? 1 : 0);
+            shgetOk = (attr != INVALID_FILE_ATTRIBUTES) ? 1 : 0;
+        } else {
+            Emit("MSOPROBE-SHGET appdata=ERR hr=0x%08lX",
+                 (unsigned long)hr);
+        }
+        hr = SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL,
+                              SHGFP_TYPE_CURRENT, pbuf);
+        if (SUCCEEDED(hr)) {
+            DWORD attr = GetFileAttributesW(pbuf);
+            WideToAnsi(pbuf, abuf, sizeof(abuf));
+            Emit("MSOPROBE-SHGET localappdata=%s direxists=%d", abuf,
+                 (attr != INVALID_FILE_ATTRIBUTES &&
+                  (attr & FILE_ATTRIBUTE_DIRECTORY) != 0) ? 1 : 0);
+        } else {
+            Emit("MSOPROBE-SHGET localappdata=ERR hr=0x%08lX",
+                 (unsigned long)hr);
+        }
+    }
+
     hMso20 = LoadMsoDll(dir, L"Mso20Win32Client.dll",
                         "Mso20Win32Client.dll");
+    hMso30 = LoadMsoDll(dir, L"Mso30Win32Client.dll",
+                        "Mso30Win32Client.dll");
     hMso99l = LoadMsoDll(dir, L"MSO99LWIN32CLIENT.DLL",
                          "MSO99LWIN32CLIENT.DLL");
 
@@ -196,14 +393,37 @@ static int RunChild(void)
         PFN_MsoOrd1483 pfn1483 = (PFN_MsoOrd1483)GetProcAddress(
             hMso20, MAKEINTRESOURCEA(1483));
         if (pfn1483 == NULL) {
-            Emit("MSOPROBE-ORD1483 ERR gle=%lu",
+            Emit("MSOPROBE-ORD1483 phase=pre ERR gle=%lu",
                  (unsigned long)GetLastError());
         } else {
-            int ret = pfn1483();
-            Emit("MSOPROBE-ORD1483 ret=%d", ret);
+            ord1483pre = pfn1483();
+            Emit("MSOPROBE-ORD1483 phase=pre ret=%d", ord1483pre);
         }
     } else {
-        Emit("MSOPROBE-ORD1483 ERR mso20-not-loaded");
+        Emit("MSOPROBE-ORD1483 phase=pre ERR mso20-not-loaded");
+    }
+
+    /* Repair-45 v2: the REAL language chain. Mso30 ordinal 1247
+     * wraps LocaleNameToLCID(global locale name, 0) -- zero-arg
+     * form per the round-44 seed report (VA 0x10009157 reads the
+     * global at 0x102DEE20 itself). The v1 probe hard-coded 0x804,
+     * which only proved the 2052 placement, not the chain Word
+     * walks. A wrong signature crashes THIS child only; the
+     * parent records MSOPROBE-EXCEPTION, itself readable. */
+    if (hMso30 != NULL) {
+        PFN_MsoOrd1483 pfn1247 = (PFN_MsoOrd1483)GetProcAddress(
+            hMso30, MAKEINTRESOURCEA(1247));
+        if (pfn1247 == NULL) {
+            Emit("MSOPROBE-LANG1247 ERR gle=%lu",
+                 (unsigned long)GetLastError());
+        } else {
+            lang1247 = (DWORD)pfn1247();
+            have1247 = 1;
+            Emit("MSOPROBE-LANG1247 ret=0x%lX",
+                 (unsigned long)lang1247);
+        }
+    } else {
+        Emit("MSOPROBE-LANG1247 ERR mso30-not-loaded");
     }
 
     if (hMso99l != NULL) {
@@ -213,34 +433,92 @@ static int RunChild(void)
             Emit("MSOPROBE-ORD1060 ERR gle=%lu",
                  (unsigned long)GetLastError());
         } else {
-            DWORD lang = 0x804; /* zh-CN LCID (see header) */
-            WCHAR wpath[260];
-            char apath[520];
-            void *ret = NULL;
-            memset(wpath, 0, sizeof(wpath));
-            ret = pfn1060(2, &lang, 0x22, wpath, 0x104, 0x8007);
-            wpath[259] = L'\0';
-            apath[0] = '\0';
-            if (wpath[0] != L'\0') {
-                int n = WideCharToMultiByte(CP_ACP, 0, wpath, -1,
-                                            apath,
-                                            (int)sizeof(apath) - 1,
-                                            NULL, NULL);
-                if (n <= 0) {
-                    snprintf(apath, sizeof(apath),
-                             "(unconvertible)");
-                }
+            if (have1247) {
+                chainClosed = Run1060(pfn1060, "chain", lang1247,
+                                      &chainFound);
+            } else {
+                Emit("MSOPROBE-ORD1060 langsrc=chain SKIPPED "
+                     "no-1247");
             }
-            Emit("MSOPROBE-ORD1060 token=2 lang=0x804 ret=0x%p langout=0x%lx path=%s",
-                 ret, (unsigned long)lang,
-                 apath[0] != '\0' ? apath : "(empty)");
+            fixedClosed = Run1060(pfn1060, "fixed", 0x804,
+                                  &fixedFound);
         }
     } else {
         Emit("MSOPROBE-ORD1060 ERR mso99l-not-loaded");
     }
 
+    /* Expected-location placement, independent of the 1060 path
+     * composition: the two language segments next to the clients. */
+    {
+        static const WCHAR *segs[2] = { L"2052", L"1033" };
+        int i = 0;
+        for (i = 0; i < 2; i++) {
+            WCHAR epath[MAX_PATH];
+            char apath[520];
+            DWORD attr = INVALID_FILE_ATTRIBUTES;
+            swprintf(epath, MAX_PATH, L"%s%s\\MSOINTL.DLL", dir,
+                     segs[i]);
+            epath[MAX_PATH - 1] = L'\0';
+            WideToAnsi(epath, apath, sizeof(apath));
+            attr = GetFileAttributesW(epath);
+            if (attr != INVALID_FILE_ATTRIBUTES) {
+                Emit("MSOPROBE-EXPECTED seg=%s found=1 path=%s",
+                     i == 0 ? "2052" : "1033", apath);
+            } else {
+                Emit("MSOPROBE-EXPECTED seg=%s found=0 path=%s "
+                     "err=%lu",
+                     i == 0 ? "2052" : "1033", apath,
+                     (unsigned long)GetLastError());
+            }
+        }
+    }
+
+    if (hMso20 != NULL) {
+        PFN_MsoOrd1483 pfn1483 = (PFN_MsoOrd1483)GetProcAddress(
+            hMso20, MAKEINTRESOURCEA(1483));
+        if (pfn1483 != NULL) {
+            ord1483post = pfn1483();
+            Emit("MSOPROBE-ORD1483 phase=post ret=%d", ord1483post);
+        }
+    }
+
+    /* Repair-45 v2 discrimination classes (EVIDENCE-CHANNEL 4.3):
+     * A language chain not closed (1247 != 0x804, or chain
+     *   NOTFOUND while fixed FOUND);
+     * B placement/load not closed (chain path composed but file
+     *   missing, or handle identity wrong);
+     * C MSOINTL chain fully closed -- Word's self-exit is a
+     *   downstream gate (read with section-23 post-exit state). */
+    {
+        char cls = 'C';
+        const char *why = "chain-closed";
+        if (!have1247 || lang1247 != 0x804) {
+            cls = 'A';
+            why = "lang1247-not-0804";
+        } else if (!chainFound && fixedFound) {
+            cls = 'A';
+            why = "chain-notfound-fixed-found";
+        } else if (!chainClosed) {
+            cls = 'B';
+            why = "chain-load-or-hinst";
+        } else if (!regSkuOk || !shgetOk) {
+            cls = 'B';
+            why = "reg-or-shget";
+        }
+        Emit("MSOPROBE-VERDICT class=%c why=%s lang1247=0x%lX "
+             "chainfound=%d chainclosed=%d fixedfound=%d "
+             "fixedclosed=%d ord1483pre=%d ord1483post=%d "
+             "regsku=%d shget=%d",
+             cls, why, (unsigned long)lang1247, chainFound,
+             chainClosed, fixedFound, fixedClosed, ord1483pre,
+             ord1483post, regSkuOk, shgetOk);
+    }
+
     if (hMso99l != NULL) {
         FreeLibrary(hMso99l);
+    }
+    if (hMso30 != NULL) {
+        FreeLibrary(hMso30);
     }
     if (hMso20 != NULL) {
         FreeLibrary(hMso20);
@@ -324,6 +602,7 @@ static int RunParent(void)
     int timedOut = 0;
     DWORD childExit = 0;
     long traceCount = 0;
+    long shownCount = 0;
     int sawStartupBp = 0;
 
     if (BuildOutPath(outPath, sizeof(outPath))) {
@@ -383,14 +662,33 @@ static int RunParent(void)
         }
         if (ev.dwDebugEventCode == OUTPUT_DEBUG_STRING_EVENT) {
             char line[1024];
+            /* Repair-45 v2: forward only the deciding trace lines
+             * (token/wzPath/wzGuid/found/LoadLocalized); the rest
+             * are counted. v1 forwarded up to 128 lines, which
+             * buried the verdict lines in section 20b's pager
+             * footprint. Case-insensitive substring match. */
+            static const char *keys[5] = { "token", "wzPath",
+                                           "wzGuid", "found",
+                                           "LoadLocalized" };
+            int ki = 0;
+            int keep = 0;
             ReadDebugString(ev.dwProcessId, &ev, line, sizeof(line));
             traceCount++;
-            if (traceCount <= kMaxTraceLines) {
-                Emit("MSOPROBE-TRACE %s",
-                     line[0] != '\0' ? line : "(unreadable)");
-            } else if (traceCount == kMaxTraceLines + 1) {
-                Emit("MSOPROBE-TRACE-TRUNCATED cap=%d -- further debug strings counted, not forwarded",
-                     kMaxTraceLines);
+            for (ki = 0; ki < 5; ki++) {
+                if (StrStrIA(line, keys[ki]) != NULL) {
+                    keep = 1;
+                    break;
+                }
+            }
+            if (keep) {
+                shownCount++;
+                if (shownCount <= kMaxTraceLines) {
+                    Emit("MSOPROBE-TRACE %s",
+                         line[0] != '\0' ? line : "(unreadable)");
+                } else if (shownCount == kMaxTraceLines + 1) {
+                    Emit("MSOPROBE-TRACE-TRUNCATED cap=%d -- further deciding debug strings counted, not forwarded",
+                         kMaxTraceLines);
+                }
             }
             cont = DBG_CONTINUE;
         } else if (ev.dwDebugEventCode == EXCEPTION_DEBUG_EVENT) {
@@ -445,10 +743,10 @@ static int RunParent(void)
             childExit = (DWORD)-1;
         }
     }
-    if (traceCount > kMaxTraceLines) {
-        Emit("MSOPROBE-TRACE-COUNT total=%ld shown=%d",
-             traceCount, kMaxTraceLines);
-    }
+    Emit("MSOPROBE-TRACE-COUNT total=%ld shown=%ld",
+         traceCount,
+         shownCount > kMaxTraceLines ? (long)kMaxTraceLines
+                                      : shownCount);
     Emit("MSOPROBE-CHILD-EXIT code=0x%08lX (%lu)%s",
          (unsigned long)childExit, (unsigned long)childExit,
          timedOut ? " after-timeout" : "");

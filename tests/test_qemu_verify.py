@@ -890,7 +890,8 @@ class TestRepair8SxsBeepValidator(unittest.TestCase):
         self.assertIn("bel.txt", sec)
         self.assertIn("MessageBeep", sec)
         self.assertIn('tasklist | find /I "audiodg"', sec)
-        self.assertIn('tasklist >> "%LOG%" 2>&1', sec)
+        # Repair-45 cap: residency boolean instead of a full table.
+        self.assertIn("AUDIODG-RESIDENT-BEEP", sec)
         # The old call may still be named in the section's rem comment
         # explaining why it is gone; no command line may use it.
         commands = [ln for ln in sec.splitlines()
@@ -1787,7 +1788,9 @@ class TestRepair10ImeSnapshots(unittest.TestCase):
         start = src.index("[CTFMON-SNAPSHOT +0s]")
         end = src.index("[END ctfmon-snapshots]", start)
         sec = src[start:end]
-        self.assertEqual(sec.count('tasklist >> "%LOG%" 2>&1'), 4)
+        # Repair-45 cap: full tables only at SNAP+0s/+20s (first/last
+        # record); +5s/+10s keep finds + booleans + wmic.
+        self.assertEqual(sec.count('tasklist >> "%LOG%" 2>&1'), 2)
         self.assertEqual(sec.count('tasklist | find /I "ctfmon"'), 4)
         self.assertEqual(sec.count('tasklist | find /I "ChsIME"'), 4)
         cmd_lines = [ln.strip() for ln in sec.splitlines()
@@ -2252,7 +2255,7 @@ class TestRepair12ImeCtfmonTrace(unittest.TestCase):
         self.assertEqual(sec.count("&& echo CTFMON-LOADED-"), 16)
         self.assertEqual(sec.count("|| echo CTFMON-NOTLOADED-"), 16)
         for dll in ("msctf.dll", "msutb.dll", "MsCtfMonitor.dll", "InputService.dll"):
-            self.assertEqual(sec.count(f'tasklist /m {dll} >> "%LOG%" 2>&1'), 1)
+            self.assertEqual(sec.count(f"R45-MCOUNT-{dll}:"), 1)
             self.assertEqual(sec.count(f"CTFMON-LOADED-{dll}"), 4)
             self.assertEqual(sec.count(f"CTFMON-NOTLOADED-{dll}"), 4)
         self.assertEqual(sec.count("process where name='ctfmon.exe' get ProcessId,ParentProcessId,CommandLine /format:list"), 4)
@@ -2590,7 +2593,7 @@ class TestRepair12ValidatorTime(unittest.TestCase):
         scheduled (repair-29). The other ping -n 6 lines (segments
         digest hold, shell-wait poll) are untouched -- only
         :nextpage changed."""
-        nextpage = self.show.index(":nextpage")
+        nextpage = self.show.index("\n:nextpage\n")
         dwell = self.show[nextpage:nextpage + 400]
         self.assertIn("ping -n 4 127.0.0.1 >nul 2>&1", dwell)
         self.assertNotIn("ping -n 6 127.0.0.1", dwell)
@@ -2627,7 +2630,7 @@ class TestRepair12ValidatorTime(unittest.TestCase):
         self.assertNotIn("more +%SKIP%", self.probe)
         self.assertNotIn("set /a SKIP=DEVCOUNT-40", self.probe)
         self.assertNotIn("setupapi.dev.log tail 40 lines", self.probe)
-        self.assertIn('find /I "hdaudio" "%DEVLOG%"', self.probe)
+        self.assertIn('call :r45sample "%DEVLOG%" "hdaudio" setupapi-hdaudio', self.probe)
         self.assertIn('find "!!!" "%DEVLOG%"', self.probe)
 
     def test_probe_section10_startnet_dump_removed(self):
@@ -2695,9 +2698,13 @@ class TestRepair12ValidatorTime(unittest.TestCase):
         the final re-OCR did not."""
         with tempfile.TemporaryDirectory() as d:
             base = qemu_verify._unverified_content_gates("content-gates", Path(d))
+        # Repair-45: the four shell gates join the key set, so
+        # "all evaluated" now means all eight.
         merged = qemu_verify._merge_partial_gates(base, {
             "ime_chinese": True, "ime_candidate": True,
-            "office_word": True, "sndvol_window": True})
+            "office_word": True, "sndvol_window": True,
+            "shell_start_notepad": True, "shell_thispc_window": True,
+            "shell_new_folder": True, "shell_taskmgr_close": True})
         self.assertTrue(all(merged[k] is True for k in
                             ("ime_chinese", "ime_candidate", "office_word", "sndvol_window")))
         self.assertFalse(merged["unverified"])
@@ -3222,11 +3229,14 @@ class TestRepair13ImeMsctfReshoot(unittest.TestCase):
         for that case -- still exactly one per DLL)."""
         sec = self._snapshot_section()
         self.assertEqual(sec.count("MSCTF-LOADERS-SNAP-"), 4)
+        # Repair-45: the SNAP-0 /m tables became R45-MCOUNT counts
+        # (find /I /C form, asserted by label below); the census
+        # find /C count is unchanged.
         self.assertEqual(sec.count('find /C ".exe"'), 4)
         for mark in ("+0s", "+5s", "+10s", "+20s"):
             self.assertIn(f"echo MSCTF-LOADERS-SNAP-{mark}:", sec)
         for dll in ("msctf.dll", "msutb.dll", "MsCtfMonitor.dll", "InputService.dll"):
-            self.assertEqual(sec.count(f'tasklist /m {dll} >> "%LOG%" 2>&1'), 1)
+            self.assertEqual(sec.count(f"R45-MCOUNT-{dll}:"), 1)
 
     def test_snapshot_trace_has_no_fi_and_waits_unchanged(self):
         """No /FI on any snapshot tasklist line (FIX-IME-6B), and
@@ -3333,7 +3343,7 @@ class TestRepair13ProbePagerWaitsForEnd(unittest.TestCase):
         interaction suite started at ~21 min, so Word/IME never got
         scheduled. The wait fix this test belongs to did not touch
         the dwell; repair-29 did."""
-        nextpage = self.show.index(":nextpage")
+        nextpage = self.show.index("\n:nextpage\n")
         dwell = self.show[nextpage:nextpage + 400]
         self.assertIn("ping -n 4 127.0.0.1 >nul 2>&1", dwell)
         self.assertNotIn("ping -n 6 127.0.0.1", dwell)
@@ -6767,7 +6777,7 @@ class TestRepair31CandidateRuleAndSnapsCap(unittest.TestCase):
         msvcp_win / FAIL / LdrpLoadDll passes) and the capped
         comments say 10000, not 2000."""
         probe = self.probe
-        self.assertIn('find /I "0xc0000139"', probe)
+        self.assertIn('call :r45sample "%WinDir%\\Temp\\ldr-snaps-winword-full.txt" "0xc0000139" word-0139', probe)
         self.assertIn('find /I /C "0xc0000139"', probe)
         self.assertIn("full file capped 10000 lines", probe)
         self.assertNotIn("capped 2000", probe)
@@ -7917,9 +7927,14 @@ class TestRepair23ValidatorD(unittest.TestCase):
         self.assertIn(
             "dblclick_confirmed(dok, dok2, desktop_reference_trusted)",
             self.src)
+        # Repair-45 added the four shell gates; the pin moves
+        # with them (the repair-23 point -- no key silently
+        # dropped or renamed -- is unchanged).
         self.assertEqual(
             qemu_verify._GATE_KEYS,
-            ("ime_chinese", "ime_candidate", "office_word", "sndvol_window"))
+            ("ime_chinese", "ime_candidate", "office_word", "sndvol_window",
+             "shell_start_notepad", "shell_thispc_window",
+             "shell_new_folder", "shell_taskmgr_close"))
 
     def test_key_gate_stages_run_before_diagnostics(self):
         """Stage order after the repair-42 reorder: Office and
@@ -8037,7 +8052,8 @@ class TestRepair27SegmentedTypeBack(unittest.TestCase):
                         "CTFDBG-NO-EXCEPTION",
                         "CTFDBG-FAULT", "CTFDBG-EXCEPTION",
                         "CTFDBG-STACK", "CTFDBG-LAST-MODULES",
-                        "CTFDBG-ELAPSED-MS", "CTFDBG-TAIL",
+                        "CTFDBG-ELAPSED-MS", "CTFDBG-FAILFAST",
+                        "COM-PROBE-TIPBAR", "SNDVOLWATCH-DISCRIM",
                         "COM-PROBE LanguageBar",
                         "COM-PROBE ClassicLangBar",
                         "COM-PROBE-REG", "COM-PROBE-MODS",
@@ -8209,7 +8225,10 @@ class TestRepair29ProbeBudget(unittest.TestCase):
                       self.show)
         seg_next = self.show[self.show.index("\n:seg_next\n"):]
         seg_next = seg_next[:seg_next.index("exit /b 0")]
-        self.assertIn("ping -n 4 127.0.0.1", seg_next)
+        # Repair-45: segments dwell is 6s (ping -n 7); the digest
+        # is capped at <=4 pages and run 172's sparse capture
+        # recorded only 3 of 19 segment pages at 3s.
+        self.assertIn("ping -n 7 127.0.0.1", seg_next)
         self.assertNotIn('if exist "%SEGMENTS%" ping -n 6 127.0.0.1',
                          self.show)
     def test_probe_loop_poll_is_sleep_1(self):
@@ -8673,8 +8692,9 @@ class TestRepair36MsoNamingPassesAndProbeReserve(unittest.TestCase):
         cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
 
     def test_section20_naming_passes_present(self):
-        self.assertIn('find /I "0xc0000135"', self.probe_src)
-        self.assertIn('find /I "mso.dll"', self.probe_src)
+        # Repair-45: naming passes are capped samples now.
+        self.assertIn('"0xc0000135" word-0135', self.probe_src)
+        self.assertIn('"mso.dll" word-mso', self.probe_src)
         self.assertIn('find /I /C "0xc0000135"', self.probe_src)
         self.assertIn('find /I /C "mso.dll"', self.probe_src)
         self.assertIn("Repair-36", self.probe_src)
@@ -8684,8 +8704,11 @@ class TestRepair36MsoNamingPassesAndProbeReserve(unittest.TestCase):
         self.assertIn("echo === SEGMENT 20 DONE", src)
         seg = src.index("echo === SEGMENT 20 DONE")
         self.assertLess(seg, src.index("echo === SEGMENT 21 DONE"))
+        # Repair-45: segments carries the count, not raw lines
+        # (run 172 flood); the naming samples live in the LOG.
+        self.assertIn("SEG20-0135-COUNT", src)
         self.assertIn(
-            'find /I "0xc0000135" '
+            'find /I /C "0xc0000135" '
             '"%WinDir%\\Temp\\ldr-snaps-winword-full.txt" '
             '>> "%SEGMENTS%"', src)
 
@@ -9120,7 +9143,10 @@ class TestRepair42WordSelfExitEvidence(unittest.TestCase):
         self.assertIn('for /f "skip=%FSKIP% delims="', src)
         self.assertIn('find /I "LDRSNAPS-ELAPSED-MS"', src)
         self.assertIn('find /I "LDRSNAPS-LAST-MODULES"', src)
-        self.assertIn('find /I "LDRSNAPS-TAIL"', src)
+        # Repair-45: TAIL lines stay in the LOG tail; FAULT rides
+        # the verdicts file.
+        self.assertIn('find /I "LDRSNAPS-FAULT"', src)
+        self.assertIn("last 40 lines verbatim, of %FUL%", src)
         # Load-order pass is ENTER-only now (run 164's
         # ENTER+RETURN pairs were most of the 173 pages).
         self.assertIn('find /I "LdrpLoadDllInternal - ENTER"', src)
@@ -9244,9 +9270,10 @@ class TestRepair43EvidenceChannelAndBudget(unittest.TestCase):
 
     def test_section20_physical_line_counts(self):
         src = self.probe_src
-        self.assertEqual(src.count('^| find /c /v ""'), 2)
-        self.assertIn("set /a FSKIP=FUL-80", src)
-        self.assertIn("set /a ESKIP=EFUL-80", src)
+        # Repair-45: +r45sample/ENTER counters; tails are 40 lines.
+        self.assertEqual(src.count('^| find /c /v ""'), 4)
+        self.assertIn("set /a FSKIP=FUL-40", src)
+        self.assertIn("set /a ESKIP=EFUL-40", src)
         self.assertIn('for /f "skip=%FSKIP% delims="', src)
         self.assertIn('for /f "skip=%ESKIP% delims="', src)
         # The empty-skipping for /f counters are gone.
@@ -9261,8 +9288,8 @@ class TestRepair43EvidenceChannelAndBudget(unittest.TestCase):
         excel_run = excel_run[:excel_run.index("[END ldr-snaps-excel]")]
         self.assertIn("--kill-on-timeout", excel_run)
         self.assertIn("ldr-snaps-excel-full TAIL", excel_run)
-        self.assertIn("last 80 lines verbatim, of %EFUL%", excel_run)
-        self.assertIn('find /I "oartgrfserver"', excel_run)
+        self.assertIn("last 40 lines verbatim, of %EFUL%", excel_run)
+        self.assertIn('"oartgrfserver" excel-oart', excel_run)
         self.assertIn("SEGMENT-20 ldr-snaps-excel.txt: MISSING",
                       excel_run)
         self.assertIn("SEGMENT-20 ldr-snaps-excel-full.txt: MISSING",
@@ -9270,7 +9297,7 @@ class TestRepair43EvidenceChannelAndBudget(unittest.TestCase):
         # Word gains the same oartgrfserver pass (log +
         # digest), and the Excel block sits inside §20:
         # after Word's block, before §21.
-        self.assertGreaterEqual(src.count('find /I "oartgrfserver"'), 4)
+        self.assertGreaterEqual(src.count('"oartgrfserver"'), 4)
         self.assertLess(src.index("[END ldr-snaps-word]"),
                         src.index("[BEGIN ldr-snaps-excel]"))
         self.assertLess(src.index("[END ldr-snaps-excel]"),
@@ -9579,8 +9606,10 @@ class TestRepair44WordEnvironmentAndPlacement(unittest.TestCase):
         probe = self.probe_src
         self.assertIn("echo [BEGIN mso-probe]", probe)
         self.assertIn("SEGMENT-20 mso-probe.txt: MISSING", probe)
-        self.assertIn('find /I "MSOPROBE-ORD1483"', probe)
-        self.assertIn('find /I "wzPath"', probe)
+        # Repair-45 v2 digest: VERDICT + chain lines, capped.
+        self.assertIn('find /I "MSOPROBE-ORD1483 phase=post"', probe)
+        self.assertIn('find /I "MSOPROBE-VERDICT"', probe)
+        self.assertIn('find /I "MSOPROBE-LANG1247"', probe)
         verify = self.verify_src
         self.assertIn('"word_mso_probe_ord1483"', verify)
         self.assertIn('"word_mso_probe_ord1060"', verify)
@@ -10005,5 +10034,249 @@ class TestRepair44SndvolDiscrimination(unittest.TestCase):
         self.assertIn("DwmIsCompositionEnabled", c)
 
 
+class TestRepair45ShellIntegration(unittest.TestCase):
+    """MICPE-Shell v0.5.0 (WinXShell swap) PE integration.
+
+    Regression evidence: the v0.5.0 release zip (run 84,
+    MICPE-Shell.zip 2,389,260 bytes) contains MICPE-Shell.exe +
+    five sibling component exes + WinXShell.jcfg + wallpaper.jpg
+    and NO MICPE-ShellHook.dll, while Build-MICPE.ps1 at
+    a17401c (run 172) threw on the missing hook dll, copied only
+    the core exe, hard-linked taskmgr.exe at the core (which no
+    longer dispatches on argv0), and asserted the hook dll in
+    the final image -- the first v0.5.0 builder run would have
+    failed at shell staging. The core resolves components and
+    jcfg relative to its own module directory
+    (shell-core/micpe/micpe_components.cpp MicpeSiblingPath),
+    so every sibling must be staged next to it.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_build_stages_all_v050_siblings(self):
+        for name in ("MICPE-Shell.exe", "MICPE-TaskMgr.exe",
+                     "MICPE-Settings.exe", "MICPE-Panels.exe",
+                     "MICPE-Archive.exe", "MICPE-PhotoView.exe",
+                     "WinXShell.jcfg", "wallpaper.jpg"):
+            self.assertIn(f"'{name}'", self.build_src)
+        self.assertNotIn("MICPE-ShellHook.dll", self.build_src)
+
+    def test_taskmgr_alias_points_at_component_not_core(self):
+        self.assertIn("$taskMgrExe = Join-Path $components 'MICPE-TaskMgr.exe'",
+                      self.build_src)
+        self.assertIn("'taskmgr.exe') -Target $taskMgrExe", self.build_src)
+
+    def test_final_image_asserts_siblings(self):
+        for name in ("MICPE-TaskMgr.exe", "MICPE-Settings.exe",
+                     "MICPE-Panels.exe", "MICPE-Archive.exe",
+                     "MICPE-PhotoView.exe", "WinXShell.jcfg",
+                     "wallpaper.jpg"):
+            self.assertIn(
+                f"\\Windows\\System32\\MICPE\\MICPE-Shell\\{name}",
+                self.build_src)
+
+    def _shell_gates(self, ocr_map):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            frames = Path(tmp)
+            for name in ocr_map:
+                (frames / name).write_bytes(b"png")
+            def fake_ocr(path, langs, crop=None):
+                return ocr_map.get(Path(path).name)
+            with mock.patch.object(qemu_verify, "ocr_text", fake_ocr):
+                return qemu_verify.gate_shell(frames)
+
+    def test_shell_gates_pass_on_good_frames(self):
+        gates = self._shell_gates({
+            "start.png": "Explore 任务管理器 命令提示符 此电脑 记事本 设置",
+            "explorer.png": "此电脑 本地磁盘 (X:) 容量",
+            "shell-newfolder-dir.png": "X:\\Users\\Default\\Desktop 新建文件夹",
+            "shell-taskmgr.png": "任务管理器 进程 性能",
+            "shell-taskmgr-closed.png": "C:\\> tasklist",
+            "shell-taskmgr-tasklist.png": "MICPE-Shell.exe 1234 Console",
+        })
+        self.assertTrue(gates["shell_start_notepad"])
+        self.assertTrue(gates["shell_thispc_window"])
+        self.assertTrue(gates["shell_new_folder"])
+        self.assertTrue(gates["shell_taskmgr_close"])
+
+    def test_shell_gates_fail_closed(self):
+        # v0.4.0 real-PE shape: no notepad entry, explorer frame
+        # is a console, no folder on disk, tray popup on close.
+        gates = self._shell_gates({
+            "start.png": "Explore 设置 Programs",
+            "explorer.png": "C:\\Windows\\System32\\cmd.exe",
+            "shell-newfolder-dir.png": "File Not Found",
+            "shell-taskmgr.png": "任务管理器 进程",
+            "shell-taskmgr-closed.png": "是否继续在托盘中运行？",
+            "shell-taskmgr-tasklist.png": "MICPE-TaskMgr.exe 4321 Console",
+        })
+        self.assertFalse(gates["shell_start_notepad"])
+        self.assertFalse(gates["shell_thispc_window"])
+        self.assertFalse(gates["shell_new_folder"])
+        self.assertFalse(gates["shell_taskmgr_close"])
+
+    def test_shell_gates_missing_frames_fail(self):
+        gates = self._shell_gates({})
+        self.assertFalse(gates["shell_start_notepad"])
+        self.assertFalse(gates["shell_thispc_window"])
+        self.assertFalse(gates["shell_new_folder"])
+        self.assertFalse(gates["shell_taskmgr_close"])
+
+    def test_ocr_find_word_line_grouping(self):
+        """Chinese menu labels OCR as separate word boxes; the
+        line-grouped concatenation must still locate 新建."""
+        from unittest import mock
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            frame = Path(tmp) / "menu.png"
+            Image.new("RGB", (1000, 800), "white").save(frame)
+            tsv = (
+                "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\t"
+                "left\ttop\twidth\theight\tconf\ttext\n"
+                "5\t1\t1\t1\t1\t1\t520\t320\t30\t20\t90\t新\n"
+                "5\t1\t1\t1\t1\t2\t552\t320\t30\t20\t90\t建\n"
+                "5\t1\t1\t1\t2\t1\t520\t350\t60\t20\t90\tRefresh\n"
+            )
+            fake = mock.Mock(stdout=tsv)
+            with mock.patch.object(qemu_verify.shutil, "which",
+                                   return_value="/usr/bin/tesseract"), \
+                    mock.patch.object(qemu_verify.subprocess, "run",
+                                      return_value=fake):
+                xy = qemu_verify.ocr_find_word(frame, "chi_sim+eng",
+                                               ("新建", "New"))
+            self.assertIsNotNone(xy)
+            self.assertAlmostEqual(xy[0], 0.551, delta=0.01)
+            self.assertAlmostEqual(xy[1], 0.4125, delta=0.01)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRepair45Evidence(unittest.TestCase):
+    """Repair-45: IME class cluster + evidence channel + mso-probe
+    v2 discrimination (run 172: ctfmon REGDB_E_CLASSNOTREG line
+    0x11c; mso-probe/section-23/CMREG/DISCRIM evidence lost to
+    pager truncation, segment flooding, dead serial, viewport
+    scroll)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.show = (REPO / "config" / "input-probe-show.cmd").read_text()
+        cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.ime_files = (REPO / "config" / "ime-files.txt").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.mso = (REPO / "tools" / "mso-probe" / "mso-probe.c").read_text()
+
+    def test_ime_class_cluster_unconditional(self):
+        self.assertIn("Windows.Internal.ApplicationModel.WindowManagement.AppViewInProc",
+                      self.hives)
+        self.assertIn("Microsoft\\WindowsRuntime\\Server\\WindowManagement",
+                      self.hives)
+        self.assertIn("ActivatableClassId\\$cls\" $m \"Microsoft\\WindowsRuntime\\ActivatableClassId\\$cls\" -Critical", self.hives)
+        self.assertIn("/Windows/System32/WindowManagementAPI.dll",
+                      self.ime_files)
+        self.assertIn("/Windows/System32/twinapi.appcore.dll",
+                      self.ime_files)
+        self.assertIn("repair-45 assertion failed", self.build)
+        self.assertIn("WindowManagementAPI.dll", self.build)
+
+    def test_probe_caps_and_verdicts(self):
+        # No unbounded 0xc0000135 find into segments (run 172 flood).
+        self.assertNotIn(
+            'find /I "0xc0000135" "%WinDir%\\Temp\\ldr-snaps-winword-full.txt" >> "%SEGMENTS%"',
+            self.probe)
+        self.assertIn("SEG20-0135-COUNT", self.probe)
+        self.assertIn("call :r45sample", self.probe)
+        self.assertIn("input-probe-verdicts.log", self.probe)
+        self.assertIn("=== VERDICTS-END ===", self.probe)
+        # Section 20b physically before section 20.
+        self.assertLess(self.probe.index("[BEGIN mso-probe]"),
+                        self.probe.index("[BEGIN ldr-snaps-word]"))
+        # FAILFAST + TIPBAR + DISCRIM digest coverage.
+        self.assertIn('"CTFDBG-FAILFAST"', self.probe)
+        self.assertIn('"COM-PROBE-TIPBAR"', self.probe)
+        self.assertIn('"SNDVOLWATCH-DISCRIM"', self.probe)
+        self.assertIn('"APPDATA-DIR"', self.probe)
+        # Pager: verdicts first, segments dwell 6s.
+        self.assertIn("PROBE-PAGE VERDICTS", self.show)
+        self.assertIn("ping -n 7", self.show)
+        # prep: CMREG inside prep-verdict, END after sc-starts.
+        self.assertIn('CMREG-HOSTED %TIME% >> "%WinDir%\\Temp\\prep-verdict.txt"',
+                      self.prep)
+        self.assertGreater(self.prep.index("echo [END prep-verdict]"),
+                           self.prep.index("sc-start-EventLog-exit"))
+
+    def test_mso_probe_v2_surface(self):
+        for token in ("MSOPROBE-LANG1247", "MSOPROBE-VERDICT",
+                      "MSOPROBE-FOUND", "MSOPROBE-HINST",
+                      "MSOPROBE-EXPECTED", "MSOPROBE-SHGET",
+                      "phase=post", "langsrc=%s", "StrStrIA"):
+            self.assertIn(token, self.mso)
+
+    def test_parse_mso_probe_classes(self):
+        base = (
+            "MSOPROBE-ORD1483 phase=pre ret=1\n"
+            "MSOPROBE-ORD1483 phase=post ret=1\n"
+            "MSOPROBE-LANG1247 ret=0x804\n"
+            "MSOPROBE-ORD1060 langsrc=chain langin=0x804 langout=0x804 "
+            "ret=0x1234 wzPath=X:\\Office16\\2052\\MSOINTL.DLL\n"
+            "MSOPROBE-FOUND langsrc=chain path=X:\\Office16\\2052\\MSOINTL.DLL attr=0x20\n"
+            "MSOPROBE-HINST langsrc=chain path=X:\\Office16\\2052\\MSOINTL.DLL match=1\n"
+            "MSOPROBE-EXPECTED seg=2052 found=1 path=X:\\Office16\\2052\\MSOINTL.DLL\n"
+            "MSOPROBE-REG SKULanguage=2052\n"
+            "MSOPROBE-SHGET appdata=X:\\Users\\Default\\AppData\\Roaming direxists=1\n"
+            "MSOPROBE-VERDICT class=C why=chain-closed lang1247=0x804\n")
+        v = qemu_verify.parse_mso_probe_text(base)
+        self.assertTrue(v["present"])
+        self.assertEqual(v["ord1483_post"], 1)
+        self.assertEqual(v["lang1247"], "0x804")
+        self.assertTrue(v["found_chain"])
+        self.assertTrue(v["hinst_chain"])
+        self.assertEqual(v["verdict_class"], "C")
+        self.assertEqual(v["expected"], {"2052": True})
+        a = qemu_verify.parse_mso_probe_text(
+            base.replace("ret=0x804\n", "ret=0x409\n", 1).replace(
+                "class=C", "class=A"))
+        self.assertEqual(a["verdict_class"], "A")
+        self.assertEqual(a["lang1247"], "0x409")
+        b = qemu_verify.parse_mso_probe_text(
+            base.replace("MSOPROBE-FOUND langsrc=chain",
+                         "MSOPROBE-NOTFOUND langsrc=chain").replace(
+                             "class=C", "class=B"))
+        self.assertFalse(b["found_chain"])
+        self.assertEqual(b["verdict_class"], "B")
+        empty = qemu_verify.parse_mso_probe_text("")
+        self.assertFalse(empty["present"])
+
+    def test_record_probe_page_segments_key_and_cap(self):
+        pages, seen = [], set()
+        text = "=== PROBE-PAGE SEGMENTS 2/4 ===\n" + ("x" * 7000)
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "f1.png", text))
+        self.assertFalse(qemu_verify.record_probe_page(
+            pages, seen, "f2.png", text))
+        self.assertEqual(len(pages[0]["text"]), 6000)
+        self.assertTrue(qemu_verify.record_probe_page(
+            pages, seen, "f3.png",
+            "=== PROBE-PAGE SEGMENTS 3/4 ===\nMSOPROBE-VERDICT"))
+
+    def test_sndvol_discrim_parse_and_missing_frames(self):
+        v = qemu_verify.parse_sndvol_watch_text(
+            "SNDVOLWATCH-DISCRIM NotifyIconGetRect hr=0x00000000 "
+            "rect=1,2,3,4 guid=7820AE73\n"
+            "SNDVOLWATCH-DISCRIM IsThemeActive=1 DwmComposition=0 "
+            "hr=0x00000000\n"
+            "SNDVOLWATCH-EXIT 0x00000000 EXIT-0 LIFETIME 344ms\n")
+        self.assertEqual(len(v["discrim"]), 2)
+        self.assertIn("NOTIFYICONGETRECT", v["discrim"][0])
+        with tempfile.TemporaryDirectory() as td:
+            mv = qemu_verify.mso_probe_verdicts(Path(td))
+            self.assertEqual(mv["word_mso_probe_source"], "missing")
+            sv = qemu_verify.sndvol_watch_verdicts(Path(td))
+            self.assertEqual(sv["audio_sndvol_watch_discrim"], [])

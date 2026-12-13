@@ -100,7 +100,22 @@ class Qmp:
         events += [{"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": c}}} for c in reversed(codes)]
         return self.execute("input-send-event", {"events": events})
 
-    def mouse_click(self, x_frac, y_frac, double=False, press_s=0.15, gap_s=0.25):
+    def mouse_move(self, x_frac, y_frac):
+        # Content-gates-repair-45: bare pointer move, for hovering a
+        # context-menu row until its submenu opens (shell stage).
+        x = int(x_frac * 32767)
+        y = int(y_frac * 32767)
+        self.execute("input-send-event", {"events": [
+            {"type": "abs", "data": {"axis": "x", "value": x}},
+            {"type": "abs", "data": {"axis": "y", "value": y}},
+        ]})
+        time.sleep(0.4)
+
+    def mouse_click(self, x_frac, y_frac, double=False, press_s=0.15, gap_s=0.25,
+                    button="left"):
+        # Content-gates-repair-45: `button` added for the shell
+        # stage's desktop right-click; every existing call site
+        # keeps the left-button default.
         x = int(x_frac * 32767)
         y = int(y_frac * 32767)
         self.execute("input-send-event", {"events": [
@@ -109,9 +124,9 @@ class Qmp:
         ]})
         time.sleep(0.4)
         for _ in range(2 if double else 1):
-            self.execute("input-send-event", {"events": [{"type": "btn", "data": {"down": True, "button": "left"}}]})
+            self.execute("input-send-event", {"events": [{"type": "btn", "data": {"down": True, "button": button}}]})
             time.sleep(press_s)
-            self.execute("input-send-event", {"events": [{"type": "btn", "data": {"down": False, "button": "left"}}]})
+            self.execute("input-send-event", {"events": [{"type": "btn", "data": {"down": False, "button": button}}]})
             time.sleep(gap_s)
 
     def close(self):
@@ -428,6 +443,75 @@ def ocr_text(path, langs, crop=None):
         return None
 
 
+def ocr_find_word(path, langs, needles):
+    """Locate a menu label in a screenshot by OCR bounding boxes.
+
+    Content-gates-repair-45 (shell stage): context-menu row
+    positions cannot be hard-coded -- the PExplorer desktop menu
+    gains/loses rows with the shell extensions present in the
+    image -- so the stage clicks where OCR actually sees the
+    label. Uses tesseract TSV output (word boxes grouped by
+    block/paragraph/line); a needle matches a whole line's
+    concatenated words first (Chinese labels OCR as separate
+    characters or fragments), then any single word. Returns the
+    (x_frac, y_frac) centre of the match, or None when tesseract
+    is unavailable, the frame is missing, or no needle is found
+    (the stage then records the miss and the gate fails closed).
+    """
+    if not path or not os.path.exists(path):
+        return None
+    if not shutil.which("tesseract"):
+        log("tesseract not installed; cannot locate menu label (unverified)")
+        return None
+    try:
+        from PIL import Image
+        with Image.open(path) as img:
+            img_w, img_h = img.size
+    except Exception as exc:  # noqa: BLE001
+        log(f"cannot size {path} for OCR locate: {exc!r}")
+        return None
+    try:
+        out = subprocess.run(
+            ["tesseract", str(path), "stdout", "-l", langs,
+             "--psm", "6", "tsv"],
+            capture_output=True, text=True, timeout=120)
+        rows = [ln.split("\t") for ln in (out.stdout or "").splitlines()[1:]]
+    except Exception as exc:  # noqa: BLE001
+        log(f"OCR locate failed on {path}: {exc!r}")
+        return None
+    words = []
+    for r in rows:
+        if len(r) < 12 or not r[11].strip():
+            continue
+        try:
+            left, top, width, height = (int(r[6]), int(r[7]),
+                                        int(r[8]), int(r[9]))
+        except ValueError:
+            continue
+        words.append({"line": (r[2], r[3], r[4]), "text": r[11].strip(),
+                      "left": left, "top": top,
+                      "right": left + width, "bottom": top + height})
+    lines = {}
+    for w in words:
+        lines.setdefault(w["line"], []).append(w)
+    candidates = []
+    for line_words in lines.values():
+        candidates.append({
+            "text": "".join(w["text"] for w in line_words),
+            "left": min(w["left"] for w in line_words),
+            "top": min(w["top"] for w in line_words),
+            "right": max(w["right"] for w in line_words),
+            "bottom": max(w["bottom"] for w in line_words),
+        })
+    candidates.extend(words)
+    for needle in needles:
+        for cand in candidates:
+            if needle in cand["text"]:
+                return ((cand["left"] + cand["right"]) / 2 / img_w,
+                        (cand["top"] + cand["bottom"]) / 2 / img_h)
+    return None
+
+
 def gate_ime(frames_dir):
     """IME gates only (ime_chinese + ime_candidate), OCRed from the
     Notepad frames. Split out of content_gates() by repair-12 C so the
@@ -535,6 +619,61 @@ def gate_sndvol(frames_dir):
     return gates
 
 
+def gate_shell(frames_dir):
+    """MICPE-Shell v0.5.0 PE acceptance gates (repair-45).
+
+    The user's 2026-12-13 real-PE failures of v0.4.0, as gates:
+    - shell_start_notepad: the Start menu frame (start.png, shot
+      by the start-menu stage) OCRs the literal 记事本 entry --
+      v0.4.0's PE had notepad.exe but no Start entry for it.
+    - shell_thispc_window: the accepted file-window frame
+      (explorer.png) OCRs 此电脑/本地磁盘/This PC -- the window
+      really rendered the This PC view, not a black console
+      (run 115's failure mode, which diff-only scoring accepted).
+    - shell_new_folder: the shell stage's post-creation dir
+      listing (shell-newfolder-dir.png) OCRs 新建文件夹 -- the
+      folder exists on disk, not just a menu that opened.
+    - shell_taskmgr_close: the task-manager frame OCRs
+      任务管理器, the post-close frame OCRs neither it nor the
+      old tray popup text, and the tasklist frame no longer
+      lists MICPE-TaskMgr -- closed means exited, no popup
+      (the user's explicit v0.5.0 requirement).
+    A gate that cannot run (no tesseract / no frame) is False,
+    never passed. Negative control: gate_proof.py's bad fixtures
+    contain none of these frames, so all four must read False
+    there; discrimination on the positive side is covered by
+    tests/test_qemu_verify.py TestShellGates (mocked OCR) plus
+    the coordinator's frame-by-frame read of the real run.
+    """
+    gates = {}
+    start_text = ocr_text(frames_dir / "start.png", "chi_sim+eng")
+    gates["shell_start_ocr_text"] = (start_text or "")[:300]
+    gates["shell_start_notepad"] = "记事本" in (start_text or "")
+    explorer_text = ocr_text(frames_dir / "explorer.png", "chi_sim+eng")
+    gates["shell_thispc_ocr_text"] = (explorer_text or "")[:300]
+    explorer_low = (explorer_text or "").lower()
+    gates["shell_thispc_window"] = (
+        "此电脑" in (explorer_text or "")
+        or "本地磁盘" in (explorer_text or "")
+        or "this pc" in explorer_low)
+    dir_text = ocr_text(frames_dir / "shell-newfolder-dir.png", "chi_sim+eng")
+    gates["shell_newfolder_ocr_text"] = (dir_text or "")[:300]
+    gates["shell_new_folder"] = "新建文件夹" in (dir_text or "")
+    tm_text = ocr_text(frames_dir / "shell-taskmgr.png", "chi_sim+eng")
+    closed_text = ocr_text(frames_dir / "shell-taskmgr-closed.png", "chi_sim+eng")
+    tasklist_text = ocr_text(frames_dir / "shell-taskmgr-tasklist.png", "chi_sim+eng")
+    gates["shell_taskmgr_ocr_text"] = (tm_text or "")[:300]
+    popup_present = any(w in (closed_text or "")
+                        for w in ("托盘中运行", "继续在托盘"))
+    gates["shell_taskmgr_close"] = bool(
+        tm_text and ("任务管理器" in tm_text or "进程" in tm_text)
+        and closed_text is not None and "任务管理器" not in closed_text
+        and not popup_present
+        and tasklist_text is not None
+        and "micpe-taskmgr" not in tasklist_text.lower())
+    return gates
+
+
 def content_gates(frames_dir):
     """Content assertions for the three builder-27 fixes, OCRed from the
     screenshots. Each gate must FAIL on the builder-26 bad screenshots:
@@ -557,9 +696,14 @@ def content_gates(frames_dir):
     gates.update(gate_ime(frames_dir))
     gates.update(gate_office(frames_dir))
     gates.update(gate_sndvol(frames_dir))
+    gates.update(gate_shell(frames_dir))
     log(f"content gates: ime_chinese={gates['ime_chinese']} "
         f"ime_candidate={gates['ime_candidate']} (diff_pct={gates['ime_candidate_diff_pct']}) "
-        f"office_word={gates['office_word']} sndvol_window={gates['sndvol_window']}")
+        f"office_word={gates['office_word']} sndvol_window={gates['sndvol_window']} "
+        f"shell_start_notepad={gates['shell_start_notepad']} "
+        f"shell_thispc_window={gates['shell_thispc_window']} "
+        f"shell_new_folder={gates['shell_new_folder']} "
+        f"shell_taskmgr_close={gates['shell_taskmgr_close']}")
     return gates
 
 
@@ -806,6 +950,16 @@ def probe_ime_verdicts(attempt_dir):
         "word_mso_probe_ord1060": None,
         "word_mso_probe_loads": [],
         "word_mso_probe_trace": [],
+        "word_mso_probe_lang1247": None,
+        "word_mso_probe_verdict_class": None,
+        "word_mso_probe_verdict": None,
+        "word_mso_probe_found_chain": None,
+        "word_mso_probe_found_fixed": None,
+        "word_mso_probe_hinst_chain": None,
+        "word_mso_probe_expected": {},
+        "word_mso_probe_reg": {},
+        "word_mso_probe_shget": {},
+        "word_mso_probe_source": "missing",
         "ime_probe_verdicts_present": False,
         "ime_probe_verdicts_source": "missing",
         "ime_probe_verdicts_reason": None,
@@ -1197,6 +1351,8 @@ def probe_ime_verdicts(attempt_dir):
             f"wer_nofault={verdicts['ime_ctfmon_wer_nofault_entries']}")
     except Exception as exc:  # noqa: BLE001
         log(f"ime probe verdicts failed to parse: {exc!r}")
+    # Repair-45: dedicated-frame fill (FAILFAST/TIPBAR/mso-probe).
+    verdicts = _frame_probe_fill(verdicts, attempt_dir)
     # Repair-13 D: say WHERE the verdicts came from -- or why the
     # verifier cannot read them. This runs even when the parse
     # above raised: a half-parsed log still counts as "serial"
@@ -1221,6 +1377,216 @@ def probe_ime_verdicts(attempt_dir):
                 f"{serial_note}; no evidence the probe ran "
                 "(no ime-com-activation.png / ime-tip-vbs.png / probe-pages.txt)")
     log(f"ime probe verdicts source={verdicts['ime_probe_verdicts_source']}")
+    return verdicts
+
+
+def parse_mso_probe_text(text):
+    """Parse the repair-45 mso-probe v2 verdict lines as OCRed from
+    its dedicated frames (mso-probe.png + mso-probe-trace.png).
+    Pure function over text. Discrimination classes (EVIDENCE-
+    CHANNEL 4.3): A language chain not closed, B placement/load
+    not closed, C MSOINTL chain closed (downstream gate). The
+    class is read from the probe's own MSOPROBE-VERDICT line when
+    OCR carries it; the component fields are parsed independently
+    so a mangled VERDICT line still leaves the evidence readable.
+    wzPath/path tails are kept verbatim (upper-cased): OCR mangles
+    paths beyond reliable repair, the coordinator reads them."""
+    verdict = {"present": False, "ord1483_pre": None,
+               "ord1483_post": None, "lang1247": None,
+               "ord1060_chain": None, "ord1060_fixed": None,
+               "found_chain": None, "found_fixed": None,
+               "hinst_chain": None, "hinst_fixed": None,
+               "expected": {}, "reg": {}, "shget": {},
+               "verdict_class": None, "verdict_line": None,
+               "loads": [], "trace": []}
+    if not text:
+        return verdict
+    for raw in text.splitlines():
+        line = raw.strip().upper()
+        if "MSOPROBE" not in line:
+            continue
+        verdict["present"] = True
+        tail = line.split("MSOPROBE", 1)[1].lstrip("- ")
+        if tail.startswith("ORD1483 "):
+            m = re.search(r"PHASE=(PRE|POST) RET=(-?\d+)", tail)
+            if m:
+                if m.group(1) == "PRE":
+                    verdict["ord1483_pre"] = int(m.group(2))
+                else:
+                    verdict["ord1483_post"] = int(m.group(2))
+            else:
+                m = re.search(r"RET=(-?\d+)", tail)
+                if m and verdict["ord1483_post"] is None:
+                    verdict["ord1483_post"] = int(m.group(1))
+        elif tail.startswith("LANG1247 "):
+            m = re.search(r"RET=0X([0-9A-F]+)", tail)
+            if m:
+                verdict["lang1247"] = "0x" + m.group(1)
+        elif tail.startswith("ORD1060 "):
+            body = tail[len("ORD1060 "):]
+            if "LANGSRC=CHAIN" in body:
+                verdict["ord1060_chain"] = body
+            elif "LANGSRC=FIXED" in body:
+                verdict["ord1060_fixed"] = body
+        elif tail.startswith("FOUND "):
+            if "LANGSRC=CHAIN" in tail:
+                verdict["found_chain"] = True
+            elif "LANGSRC=FIXED" in tail:
+                verdict["found_fixed"] = True
+        elif tail.startswith("NOTFOUND "):
+            if "LANGSRC=CHAIN" in tail:
+                verdict["found_chain"] = False
+            elif "LANGSRC=FIXED" in tail:
+                verdict["found_fixed"] = False
+        elif tail.startswith("HINST "):
+            m = re.search(r"MATCH=(\d)", tail)
+            if m:
+                if "LANGSRC=CHAIN" in tail:
+                    verdict["hinst_chain"] = m.group(1) == "1"
+                elif "LANGSRC=FIXED" in tail:
+                    verdict["hinst_fixed"] = m.group(1) == "1"
+        elif tail.startswith("EXPECTED "):
+            m = re.search(r"SEG=(\d+) FOUND=(\d)", tail)
+            if m:
+                verdict["expected"][m.group(1)] = m.group(2) == "1"
+        elif tail.startswith("REG "):
+            body = tail[len("REG "):]
+            if "=" in body:
+                k, v = body.split("=", 1)
+                verdict["reg"][k.strip()] = v.strip()
+        elif tail.startswith("SHGET "):
+            body = tail[len("SHGET "):]
+            if "=" in body:
+                k, v = body.split("=", 1)
+                verdict["shget"][k.strip()] = v.strip()
+        elif tail.startswith("VERDICT "):
+            verdict["verdict_line"] = tail[len("VERDICT "):]
+            m = re.search(r"CLASS=([ABC])\b", tail)
+            if m:
+                verdict["verdict_class"] = m.group(1)
+        elif tail.startswith("LOAD "):
+            verdict["loads"].append(tail[len("LOAD "):])
+        elif tail.startswith("TRACE "):
+            verdict["trace"].append(tail[len("TRACE "):])
+    return verdict
+
+
+def mso_probe_verdicts(frames_dir):
+    """Read the repair-45 mso-probe v2 verdicts off the dedicated
+    frames (mso-probe.png + mso-probe-trace.png). Diagnostic only;
+    total (missing frames read as source "missing"). Frame results
+    take priority over the serial parse in probe_ime_verdicts:
+    COM1 is dead in this PE, so the frames are the only channel
+    that provably carries section 20b (run 172)."""
+    verdicts = {"word_mso_probe_present": False,
+                "word_mso_probe_ord1483": None,
+                "word_mso_probe_ord1060": None,
+                "word_mso_probe_lang1247": None,
+                "word_mso_probe_verdict_class": None,
+                "word_mso_probe_verdict": None,
+                "word_mso_probe_found_chain": None,
+                "word_mso_probe_found_fixed": None,
+                "word_mso_probe_hinst_chain": None,
+                "word_mso_probe_expected": {},
+                "word_mso_probe_reg": {},
+                "word_mso_probe_shget": {},
+                "word_mso_probe_loads": [],
+                "word_mso_probe_trace": [],
+                "word_mso_probe_source": "missing"}
+    try:
+        frames_dir = Path(frames_dir)
+        texts = []
+        for name in ("mso-probe.png", "mso-probe-trace.png"):
+            path = frames_dir / name
+            if path.exists():
+                texts.append(ocr_text(path, "eng") or "")
+        if not texts:
+            return verdicts
+        parsed = parse_mso_probe_text("\n".join(texts))
+        if not parsed["present"]:
+            verdicts["word_mso_probe_source"] = "unreadable-by-verifier"
+            return verdicts
+        verdicts["word_mso_probe_present"] = True
+        verdicts["word_mso_probe_source"] = "frame-ocr"
+        post = parsed["ord1483_post"]
+        pre = parsed["ord1483_pre"]
+        if post is not None or pre is not None:
+            verdicts["word_mso_probe_ord1483"] = (
+                f"pre={pre} post={post}")
+        verdicts["word_mso_probe_ord1060"] = (
+            parsed["ord1060_chain"] or parsed["ord1060_fixed"])
+        verdicts["word_mso_probe_lang1247"] = parsed["lang1247"]
+        verdicts["word_mso_probe_verdict_class"] = (
+            parsed["verdict_class"])
+        verdicts["word_mso_probe_verdict"] = parsed["verdict_line"]
+        verdicts["word_mso_probe_found_chain"] = parsed["found_chain"]
+        verdicts["word_mso_probe_found_fixed"] = parsed["found_fixed"]
+        verdicts["word_mso_probe_hinst_chain"] = parsed["hinst_chain"]
+        verdicts["word_mso_probe_expected"] = parsed["expected"]
+        verdicts["word_mso_probe_reg"] = parsed["reg"]
+        verdicts["word_mso_probe_shget"] = parsed["shget"]
+        verdicts["word_mso_probe_loads"] = parsed["loads"]
+        verdicts["word_mso_probe_trace"] = parsed["trace"]
+        log(f"mso probe verdicts: class="
+            f"{verdicts['word_mso_probe_verdict_class']} "
+            f"lang1247={verdicts['word_mso_probe_lang1247']} "
+            f"found_chain={verdicts['word_mso_probe_found_chain']}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"mso probe verdicts failed to parse: {exc!r}")
+    return verdicts
+
+
+def _frame_probe_fill(verdicts, attempt_dir):
+    """Repair-45: fill FAILFAST/TIPBAR/mso-probe verdicts from the
+    dedicated frames when the serial parse left them empty. COM1
+    is dead in this PE (run 104+), so without this the structured
+    summary never carries section 19/18/20b discriminators (run
+    172: FAILFAST and TIPBAR were eye-read only). Frame values
+    fill gaps only -- a serial value, when present, stands."""
+    try:
+        attempt_dir = Path(attempt_dir)
+        ctfdbg_path = attempt_dir / "ime-ctfdbg.png"
+        if ctfdbg_path.exists():
+            text = ocr_text(ctfdbg_path, "eng") or ""
+            for raw in text.splitlines():
+                s = raw.strip()
+                if s.startswith("CTFDBG-FAILFAST ") and \
+                        not verdicts["ime_ctfmon_dbg_failfast"]:
+                    verdicts["ime_ctfmon_dbg_failfast"].append(
+                        s[len("CTFDBG-FAILFAST "):])
+                elif s.startswith("CTFDBG-EXIT "):
+                    m = re.search(
+                        r"CTFDBG-EXIT (0x[0-9A-Fa-f]+|STILL-ALIVE|UNKNOWN)", s)
+                    if m and verdicts["ime_ctfmon_dbg_exit_code"] is None:
+                        code = m.group(1)
+                        verdicts["ime_ctfmon_dbg_exit_code"] = (
+                            None if code in ("STILL-ALIVE", "UNKNOWN")
+                            else code)
+                    m = re.search(r"LIFETIME (\d+)ms", s)
+                    if m and verdicts["ime_ctfmon_dbg_lifetime_ms"] is None:
+                        verdicts["ime_ctfmon_dbg_lifetime_ms"] = int(
+                            m.group(1))
+                elif s.startswith("COM-PROBE-TIPBAR "):
+                    tail18 = s[len("COM-PROBE-TIPBAR "):]
+                    if tail18.startswith("TF-IsLanguageBarEnabled "):
+                        if verdicts["ime_langbar_islangbar"] is None:
+                            verdicts["ime_langbar_islangbar"] = tail18[
+                                len("TF-IsLanguageBarEnabled "):]
+                    elif tail18.startswith("CtfActivated-OpenEvent "):
+                        if verdicts["ime_langbar_ctfactivated"] is None:
+                            verdicts["ime_langbar_ctfactivated"] = tail18[
+                                len("CtfActivated-OpenEvent "):]
+                    elif tail18 not in verdicts["ime_langbar_tipbar"]:
+                        verdicts["ime_langbar_tipbar"].append(tail18)
+        mso = mso_probe_verdicts(attempt_dir)
+        if mso["word_mso_probe_present"]:
+            for key, val in mso.items():
+                if key == "word_mso_probe_present":
+                    verdicts[key] = True
+                elif val not in (None, [], {}, False):
+                    verdicts[key] = val
+    except Exception as exc:  # noqa: BLE001
+        log(f"frame probe fill failed: {exc!r}")
     return verdicts
 
 
@@ -1771,16 +2137,31 @@ def sndvol_watch_verdicts(frames_dir):
                 "audio_sndvol_watch_snapshot_errs": None,
                 "audio_sndvol_watch_polls": None,
                 "audio_sndvol_watch_modules": {},
+                "audio_sndvol_watch_discrim": [],
                 "audio_sndvol_watch_source": "missing",
                 "audio_sndvol_watch_reason": None}
     try:
         frames_dir = Path(frames_dir)
         path = frames_dir / "sndvol-watch.png"
-        if not path.exists():
+        discrim_path = frames_dir / "sndvol-discrim.png"
+        if not path.exists() and not discrim_path.exists():
             verdicts["audio_sndvol_watch_reason"] = (
                 "no sndvol-watch.png in attempt dir")
             return verdicts
-        parsed = parse_sndvol_watch_text(ocr_text(path, "eng") or "")
+        # Repair-45: merge the dedicated DISCRIM frame (run 172: the
+        # whole-file type-back scrolled the DISCRIM header lines out
+        # of the viewport). The discrim frame's lines win by being
+        # parsed second into the same list, deduplicated below.
+        watch_text = ocr_text(path, "eng") or "" if path.exists() else ""
+        discrim_text = (ocr_text(discrim_path, "eng") or ""
+                        if discrim_path.exists() else "")
+        parsed = parse_sndvol_watch_text(
+            watch_text + "\n" + discrim_text)
+        seen_discrim = []
+        for item in parsed["discrim"]:
+            if item not in seen_discrim:
+                seen_discrim.append(item)
+        parsed["discrim"] = seen_discrim
         for key in ("present", "exit", "exit_name", "lifetime_ms",
                     "window_none", "audiodg_before",
                     "audiodg_before_pid", "audiodg_after",
@@ -1794,7 +2175,7 @@ def sndvol_watch_verdicts(frames_dir):
                     "audiosrv_err", "foreground", "dwm_composition",
                     "reg", "final_modules", "last_module",
                     "last_module_ms", "snapshot_errs", "polls",
-                    "modules"):
+                    "modules", "discrim"):
             verdicts["audio_sndvol_watch_" + key] = parsed[key]
         if parsed["present"]:
             verdicts["audio_sndvol_watch_source"] = "frame-ocr"
@@ -2400,13 +2781,30 @@ def record_probe_page(probe_pages, seen_probe_pages, filename, text):
     if "PROBE-END" in text:
         key = "END"
     else:
-        num = probe_page_number(text)
-        key = num if num is not None else None
+        # Repair-45: SEGMENTS/TAIL/VERDICTS headers carry their own
+        # numbering ("PROBE-PAGE SEGMENTS 2/4"); key them separately
+        # so the stall guard treats each digest page as new evidence
+        # (run 172: segments pages were unnumbered and the sparse
+        # capture recorded only 3 of 19).
+        mseg = re.search(r"SEGMENTS\s+(\d+)\s*/", text)
+        mtail = re.search(r"TAIL\s+(\d+)\s*/", text)
+        if mseg:
+            key = ("SEG", int(mseg.group(1)))
+        elif mtail:
+            key = ("TAIL", int(mtail.group(1)))
+        elif "VERDICTS" in text:
+            key = ("VERDICTS", 1)
+        else:
+            num = probe_page_number(text)
+            key = num if num is not None else None
     if key is not None:
         if key in seen_probe_pages:
             return False
         seen_probe_pages.add(key)
-    probe_pages.append({"file": filename, "text": text[:2000]})
+    # Repair-45: 2000 chars truncated dense pages at the bottom
+    # (run 172: segment pages OCRed past 2000 chars lost their
+    # deciding tail lines); 6000 keeps a full 20-line page.
+    probe_pages.append({"file": filename, "text": text[:6000]})
     return True
 
 
@@ -2512,6 +2910,21 @@ def probe_loop_stalled(last_new_page_at, now,
     return (now - last_new_page_at) >= stall_s
 
 
+class _ShellStageBail(Exception):
+    """Repair-45: the shell-actions stage hit its soft deadline.
+
+    Raised to stop the stage mid-way while keeping every frame
+    shot so far as evidence; the shell gates then read False
+    (unverified is never a pass) and the office/IME stages
+    behind it keep their budget.
+    """
+
+
+def _check_shell_deadline(shell_deadline):
+    if time.time() > shell_deadline:
+        raise _ShellStageBail()
+
+
 class _AttemptTimeout(Exception):
     """Raised at a stage entry when the per-attempt hard cap is hit.
 
@@ -2563,15 +2976,22 @@ def _unverified_content_gates(stage, frames_dir):
         "office": ((frames_dir / "office-settled.png").exists()
                    or (frames_dir / "office.png").exists()),
         "sndvol": (frames_dir / "sndvol.png").exists(),
+        "shell_start": (frames_dir / "start.png").exists(),
+        "shell_newfolder_dir": (frames_dir / "shell-newfolder-dir.png").exists(),
+        "shell_taskmgr": (frames_dir / "shell-taskmgr.png").exists(),
     }
     return {"ime_chinese": None, "ime_candidate": None,
             "office_word": None, "sndvol_window": None,
+            "shell_start_notepad": None, "shell_thispc_window": None,
+            "shell_new_folder": None, "shell_taskmgr_close": None,
             "unverified": True,
             "reason": f"attempt hard cap reached before {stage}",
             "frames_present": frames}
 
 
-_GATE_KEYS = ("ime_chinese", "ime_candidate", "office_word", "sndvol_window")
+_GATE_KEYS = ("ime_chinese", "ime_candidate", "office_word", "sndvol_window",
+              "shell_start_notepad", "shell_thispc_window",
+              "shell_new_folder", "shell_taskmgr_close")
 
 
 def _merge_partial_gates(unverified, partial):
@@ -3801,6 +4221,153 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                          "shell_present": dblclick_shell_present,
                                          "explorer_present": dblclick_explorer_present,
                                          "error": repr(exc)}
+        # MICPE-Shell v0.5.0 PE actions (content-gates-repair-45):
+        # the user's 2026-12-13 real-PE failures of v0.4.0 as
+        # interactions -- desktop New Folder must create a folder
+        # on disk, and the task manager must exit on close with
+        # no tray popup. (The Start-notepad and This-PC-render
+        # gates read frames the earlier stages already shot; see
+        # gate_shell.) Menu rows are clicked where OCR sees the
+        # label (ocr_find_word), never at hard-coded rows: the
+        # PExplorer desktop menu gains/loses rows with the shell
+        # extensions present in the image. Budget discipline:
+        # this stage must never starve the user's headline
+        # Word/IME stages behind it, so it self-limits -- it
+        # runs only with >=600s left before the attempt cap (its
+        # own ~150s worst case plus the ime-search 60 + office
+        # 200 + ime-notepad 90 reserves behind it) and bails out
+        # mid-stage past its soft deadline, leaving the frames
+        # shot so far as evidence and the shell gates False.
+        shell_actions = {"ran": False, "menu_seen": False,
+                         "submenu_seen": False, "folder_clicked": False,
+                         "dir_shot": False, "taskmgr_shot": False,
+                         "taskmgr_closed_shot": False}
+        result["shell_actions"] = shell_actions
+        if time.time() + 600 > attempt_deadline:
+            log("shell-actions stage skipped: <600s before attempt cap; "
+                "protecting office/ime-notepad reserves")
+        else:
+            shell_deadline = time.time() + 150
+            try:
+                shell_actions["ran"] = True
+                qmp.key_combo(["esc"])
+                time.sleep(2)
+                # Close the This PC window the double-click stage
+                # may have left open -- only when a window is
+                # known open (Alt+F4 on a bare desktop could
+                # close the shell, which ends WinPE).
+                if accepted or result.get("thispc_dblclick", {}).get("accepted"):
+                    qmp.key_combo(["alt", "f4"])
+                    time.sleep(3)
+                pre = qmp.screendump(attempt_dir / "shell-desktop-pre.png")
+                if pre:
+                    _save_frame(pre, "shell-desktop-pre.png", name, summary)
+                _check_shell_deadline(shell_deadline)
+                # Desktop right-click on empty area (icons live
+                # top-left; the taskbar is the bottom 48px).
+                qmp.mouse_click(0.52, 0.40, button="right")
+                time.sleep(3)
+                menu = qmp.screendump(attempt_dir / "shell-menu.png")
+                if menu:
+                    _save_frame(menu, "shell-menu.png", name, summary)
+                new_xy = (ocr_find_word(menu, "chi_sim+eng", ("新建", "New"))
+                          if menu else None)
+                shell_actions["menu_seen"] = new_xy is not None
+                log(f"shell menu New label at {new_xy}")
+                if new_xy is not None:
+                    _check_shell_deadline(shell_deadline)
+                    qmp.mouse_move(*new_xy)
+                    time.sleep(2.5)
+                    submenu = qmp.screendump(attempt_dir / "shell-submenu.png")
+                    if submenu:
+                        _save_frame(submenu, "shell-submenu.png", name, summary)
+                    folder_xy = (ocr_find_word(submenu, "chi_sim+eng",
+                                               ("文件夹", "Folder"))
+                                 if submenu else None)
+                    shell_actions["submenu_seen"] = folder_xy is not None
+                    log(f"shell submenu Folder label at {folder_xy}")
+                    if folder_xy is not None:
+                        _check_shell_deadline(shell_deadline)
+                        qmp.mouse_click(*folder_xy)
+                        shell_actions["folder_clicked"] = True
+                        time.sleep(3)
+                        created = qmp.screendump(attempt_dir / "shell-newfolder.png")
+                        if created:
+                            _save_frame(created, "shell-newfolder.png", name, summary)
+                        # End any label edit keeping the default
+                        # name (Esc cancels the edit, not the
+                        # folder); harmless if no edit is active.
+                        qmp.key_combo(["esc"])
+                        time.sleep(2)
+                        done = qmp.screendump(attempt_dir / "shell-newfolder-done.png")
+                        if done:
+                            _save_frame(done, "shell-newfolder-done.png", name, summary)
+                _check_shell_deadline(shell_deadline)
+                # Filesystem truth + task-manager close, from a
+                # console opened the same way the sndvol stage
+                # opens one (Win+R -> cmd).
+                qmp.key_combo(["meta_l", "r"])
+                time.sleep(3)
+                for ch in "cmd":
+                    qmp.key_combo([ch])
+                    time.sleep(0.4)
+                qmp.key_combo(["ret"])
+                time.sleep(5)
+                _check_shell_deadline(shell_deadline)
+                # The Desktop folder the shell writes to: repair-44
+                # points USERPROFILE and the User Shell Folders at
+                # X:\Users\Default; list both spellings in one
+                # frame so the gate OCR sees the created folder
+                # whichever path the shell used.
+                type_text(qmp, 'dir X:\\Users\\Default\\Desktop & dir "%USERPROFILE%\\Desktop"')
+                qmp.key_combo(["ret"])
+                time.sleep(3)
+                dir_shot = qmp.screendump(attempt_dir / "shell-newfolder-dir.png")
+                if dir_shot:
+                    _save_frame(dir_shot, "shell-newfolder-dir.png", name, summary)
+                    shell_actions["dir_shot"] = True
+                # Clean the created folder back off the desktop
+                # (wildcard: the CJK name cannot be typed through
+                # QMP key events; a fresh PE Desktop holds no
+                # other directories).
+                type_text(qmp, 'for /d %d in ("X:\\Users\\Default\\Desktop\\*") do rmdir /s /q "%d"')
+                qmp.key_combo(["ret"])
+                time.sleep(2)
+                _check_shell_deadline(shell_deadline)
+                # `taskmgr` resolves System32\taskmgr.exe, the
+                # hard link to MICPE-TaskMgr.exe (repair-45), so
+                # this also proves the alias chain end to end.
+                type_text(qmp, "start taskmgr")
+                qmp.key_combo(["ret"])
+                time.sleep(6)
+                tm_shot = qmp.screendump(attempt_dir / "shell-taskmgr.png")
+                if tm_shot:
+                    _save_frame(tm_shot, "shell-taskmgr.png", name, summary)
+                    shell_actions["taskmgr_shot"] = True
+                _check_shell_deadline(shell_deadline)
+                qmp.key_combo(["alt", "f4"])
+                time.sleep(3)
+                closed_shot = qmp.screendump(attempt_dir / "shell-taskmgr-closed.png")
+                if closed_shot:
+                    _save_frame(closed_shot, "shell-taskmgr-closed.png", name, summary)
+                    shell_actions["taskmgr_closed_shot"] = True
+                type_text(qmp, "tasklist")
+                qmp.key_combo(["ret"])
+                time.sleep(3)
+                tl_shot = qmp.screendump(attempt_dir / "shell-taskmgr-tasklist.png")
+                if tl_shot:
+                    _save_frame(tl_shot, "shell-taskmgr-tasklist.png", name, summary)
+                type_text(qmp, "exit")
+                qmp.key_combo(["ret"])
+                time.sleep(2)
+            except _ShellStageBail:
+                log("shell-actions stage bailed at its soft deadline; "
+                    "frames shot so far kept as evidence")
+                qmp.key_combo(["esc"])
+            except Exception as exc:  # noqa: BLE001
+                log(f"shell-actions stage failed: {exc!r}")
+                shell_actions["error"] = repr(exc)
+                qmp.key_combo(["esc"])
         # IME evidence: type pinyin into the Start search box and capture the
         # candidate window if the IME is alive. Recorded, not gated.
         # Repair-9 stage check (60s reserve: type + 1 shot).
@@ -3976,6 +4543,30 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             dlg_shot = qmp.screendump(attempt_dir / "dlg-watch.png")
             if dlg_shot:
                 _save_frame(dlg_shot, "dlg-watch.png", name, summary, result, "dlg_watch_frame")
+            # Repair-45: the one-page verdicts file and the mso-probe
+            # v2 discriminators, typed back for dedicated frames.
+            # Run 172 lost section 20b entirely (pager truncation +
+            # dead serial); these frames are the structured channel
+            # mso_probe_verdicts() reads. findstr is in the image
+            # since repair-44. Diagnostic only, ~20s in reserve.
+            type_text(qmp, "type %WinDir%\\Temp\\input-probe-verdicts.log")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            verdicts_shot = qmp.screendump(attempt_dir / "verdicts.png")
+            if verdicts_shot:
+                _save_frame(verdicts_shot, "verdicts.png", name, summary, result, "verdicts_frame")
+            type_text(qmp, "findstr /I \"VERDICT LANG1247 ORD1483 ORD1060 FOUND HINST\" %WinDir%\\Temp\\mso-probe.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            mso_shot = qmp.screendump(attempt_dir / "mso-probe.png")
+            if mso_shot:
+                _save_frame(mso_shot, "mso-probe.png", name, summary, result, "mso_probe_frame")
+            type_text(qmp, "findstr /I \"REG SHGET EXPECTED TRACE\" %WinDir%\\Temp\\mso-probe.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            mso_trace_shot = qmp.screendump(attempt_dir / "mso-probe-trace.png")
+            if mso_trace_shot:
+                _save_frame(mso_trace_shot, "mso-probe-trace.png", name, summary, result, "mso_probe_trace_frame")
             # Repair-43: the sxstrace stop/parse/find
             # frames and the SideBySide/winevt event hunt
             # that used to follow are retired with the
@@ -4442,6 +5033,21 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 log("ctfmon watch frame: CTFWATCH text visible but no module lines OCRed")
             else:
                 log("ctfmon watch frame: no CTFWATCH text -- file may be missing or the console is blocked")
+            # Repair-45: CTFDBG-FAILFAST + TIPBAR dedicated frame.
+            # Run 172's FAILFAST (hr=0x80040154 line=0x11c) and the
+            # TIPBAR trio reached summary only by eye; the serial
+            # parse that owns their keys reads a dead COM1. Two
+            # findstr read-backs, one frame; _frame_probe_fill()
+            # OCRs it into the ime_ctfmon_dbg_*/ime_langbar_* keys.
+            type_text(qmp, "findstr /I \"CTFDBG-FAILFAST CTFDBG-EXIT CTFDBG-FAULT\" %WinDir%\\Temp\\ctfmon-dbg.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR\" %WinDir%\\Temp\\com-probe.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            ctfdbg_shot = qmp.screendump(attempt_dir / "ime-ctfdbg.png")
+            if ctfdbg_shot:
+                _save_frame(ctfdbg_shot, "ime-ctfdbg.png", name, summary, result, "ime_ctfdbg_frame")
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)
@@ -4553,6 +5159,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             watch_shot = qmp.screendump(attempt_dir / "sndvol-watch.png")
             if watch_shot:
                 _save_frame(watch_shot, "sndvol-watch.png", name, summary, result, "sndvol_watch_frame")
+            # Repair-45: DISCRIM-only frame. Run 172 typed the whole
+            # sndvol-watch.txt into one frame and the DISCRIM header
+            # lines (MMDevice/GetRect/Theme) scrolled out of the
+            # viewport; sndvol_watch_verdicts() merges this frame.
+            type_text(qmp, "findstr /I \"DISCRIM\" %WinDir%\\Temp\\sndvol-watch.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            discrim_shot = qmp.screendump(attempt_dir / "sndvol-discrim.png")
+            if discrim_shot:
+                _save_frame(discrim_shot, "sndvol-discrim.png", name, summary, result, "sndvol_discrim_frame")
             type_text(qmp, "sndvol")
             qmp.key_combo(["ret"])
             time.sleep(8)
@@ -4980,7 +5596,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             log(f"content gates failed to run: {exc!r}")
             result["content_gates"] = {"ime_chinese": False, "ime_candidate": False,
                                        "office_word": False,
-                                       "sndvol_window": False, "error": repr(exc)}
+                                       "sndvol_window": False,
+                                       "shell_start_notepad": False,
+                                       "shell_thispc_window": False,
+                                       "shell_new_folder": False,
+                                       "shell_taskmgr_close": False,
+                                       "error": repr(exc)}
         # Content-gates-repair-12 D: read the probe's IME verdicts
         # (§16 COM activation, §17 VBScript cross-check, §10
         # post-start trace) out of serial.log. Diagnostic evidence
@@ -5103,13 +5724,24 @@ def main():
             # (double-click -> file window, confirmed by the 30s
             # re-shoot) must not pass even if every other gate is green.
             dblclick_ok = result.get("thispc_dblclick", {}).get("accepted") is True
-            if (dblclick_ok and gates.get("ime_chinese") and gates.get("ime_candidate")
+            # Repair-45: the v0.5.0 shell PE gates are hard gates,
+            # same standing as the repair-4 double-click gate --
+            # the user's 2026-12-13 real-PE verdict was that CI
+            # screenshots do not prove the shell works in PE, so a
+            # run that cannot prove Start-notepad / This PC render
+            # / new-folder-on-disk / taskmgr-close-exits in QEMU
+            # must not pass (and must not publish a Release).
+            shell_ok = (gates.get("shell_start_notepad")
+                        and gates.get("shell_thispc_window")
+                        and gates.get("shell_new_folder")
+                        and gates.get("shell_taskmgr_close"))
+            if (dblclick_ok and shell_ok and gates.get("ime_chinese") and gates.get("ime_candidate")
                     and gates.get("office_word") and gates.get("sndvol_window")):
                 summary["desktop_candidate"] = True
                 summary["start_changed"] = True
                 summary["explorer_changed"] = True
                 exit_code = 0
-                log("QEMU verification passed the desktop+start+explorer+thispc-double-click+content gates")
+                log("QEMU verification passed the desktop+start+explorer+thispc-double-click+shell+content gates")
                 break
             if not dblclick_ok:
                 log(f"attempt {name} passed desktop+start+explorer but This PC double-click was not confirmed by the 30s re-shoot: "
@@ -5117,7 +5749,11 @@ def main():
             else:
                 log(f"attempt {name} passed desktop+start+explorer but content gates failed: "
                     f"ime_chinese={gates.get('ime_chinese')} ime_candidate={gates.get('ime_candidate')} "
-                    f"office_word={gates.get('office_word')} sndvol_window={gates.get('sndvol_window')}")
+                    f"office_word={gates.get('office_word')} sndvol_window={gates.get('sndvol_window')} "
+                    f"shell_start_notepad={gates.get('shell_start_notepad')} "
+                    f"shell_thispc_window={gates.get('shell_thispc_window')} "
+                    f"shell_new_folder={gates.get('shell_new_folder')} "
+                    f"shell_taskmgr_close={gates.get('shell_taskmgr_close')}")
         # Repair-5: mirror the attempt's flags win or lose (see
         # merge_attempt_flags); the pass branch above is not the only
         # writer anymore.
@@ -5127,7 +5763,9 @@ def main():
         summary["error"] = ("QEMU screenshots did not prove desktop+taskbar+start+explorer "
                             "plus the This PC double-click confirmation "
                             "and the content gates (IME Chinese text + candidate window, "
-                            "Word window, volume mixer); see summary.json and attempt frames")
+                            "Word window, volume mixer, shell Start-notepad + This PC render "
+                            "+ new-folder-on-disk + taskmgr-close-exits); "
+                            "see summary.json and attempt frames")
     (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
     log(f"exit code {exit_code}")
     return exit_code

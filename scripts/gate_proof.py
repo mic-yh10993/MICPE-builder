@@ -12,6 +12,12 @@ all gates to be False:
   ime_chinese, diag-ime.md §6 P1-2), Office shows the SxS "并行配置不
   正确" dialog (which false-passed office_word, diag-word-sxs.md §4.4),
   and no candidate window appears in ime-candidate.png (diag-ime.md §6 P1-3).
+- repair-45 shell gates (shell_start_notepad, shell_thispc_window,
+  shell_new_folder, shell_taskmgr_close): neither fixture set contains
+  start.png / explorer.png / shell-*.png frames, so all four must read
+  False here (missing frame = failed, never passed). Their positive
+  discrimination is covered by tests/test_qemu_verify.py TestShellGates
+  (mocked OCR) and the coordinator's frame-by-frame read of real runs.
 
 The fixtures are copied to a temp dir first so the OCR crop side effect
 (ime-committed.png.crop.png) does not dirty the checkout.
@@ -31,7 +37,9 @@ import qemu_verify  # noqa: E402 -- import only; main() runs under __main__ guar
 
 DEFAULT_FIXTURE_DIRS = ("tests/fixtures/builder26-bad", "tests/fixtures/run111-bad")
 FIXTURE_FILES = ("ime-committed.png", "ime-candidate.png", "office.png", "sndvol.png")
-GATE_KEYS = ("ime_chinese", "ime_candidate", "office_word", "sndvol_window")
+GATE_KEYS = ("ime_chinese", "ime_candidate", "office_word", "sndvol_window",
+             "shell_start_notepad", "shell_thispc_window",
+             "shell_new_folder", "shell_taskmgr_close")
 
 
 def check_fixtures(fixtures):
@@ -57,7 +65,11 @@ def check_fixtures(fixtures):
     print(f"gate results ({fixtures}): ime_chinese={gates.get('ime_chinese')} "
           f"ime_candidate={gates.get('ime_candidate')} "
           f"(diff_pct={gates.get('ime_candidate_diff_pct')}) "
-          f"office_word={gates.get('office_word')} sndvol_window={gates.get('sndvol_window')}")
+          f"office_word={gates.get('office_word')} sndvol_window={gates.get('sndvol_window')} "
+          f"shell_start_notepad={gates.get('shell_start_notepad')} "
+          f"shell_thispc_window={gates.get('shell_thispc_window')} "
+          f"shell_new_folder={gates.get('shell_new_folder')} "
+          f"shell_taskmgr_close={gates.get('shell_taskmgr_close')}")
     # OCR must have produced text: otherwise all-False would prove nothing.
     for key in ("ime", "office", "sndvol"):
         if not (gates.get(f"{key}_ocr_text") or "").strip():

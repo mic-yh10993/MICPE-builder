@@ -87,7 +87,12 @@ if exist "X:\Users\Default\AppData\Roaming\Microsoft\Office" (echo USERDIR Offic
 if exist "X:\Users\Default\AppData\Roaming\Microsoft\Templates" (echo USERDIR Templates: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo USERDIR Templates: MISSING >> "%WinDir%\Temp\prep-verdict.txt")
 if exist "X:\Users\Default\AppData\Local\Microsoft\Office" (echo USERDIR Office-Local: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo USERDIR Office-Local: MISSING >> "%WinDir%\Temp\prep-verdict.txt")
 echo USERENV APPDATA=%APPDATA% USERPROFILE=%USERPROFILE% >> "%WinDir%\Temp\prep-verdict.txt"
-echo [END prep-verdict] >> "%WinDir%\Temp\prep-verdict.txt"
+rem content-gates-repair-45: [END prep-verdict] moved to after the
+rem sc-start exits + CMREG verdict below, so those lines land INSIDE
+rem the verdict file (run 172: CMREG-HOSTED/sc-start were only in the
+rem startnet log and were never captured). input-probe section 12
+rem types this file back; the probe starts after prep finishes, so
+rem the file is complete by then.
 rem content-gates-repair-7 R7-IME-3 (H1 control): start the Text Input
 rem Management Service BEFORE ctfmon, so the TF_InitSystem handshake
 rem cannot race a service that has not come up yet. sc.exe prints
@@ -96,6 +101,7 @@ rem evidence of its own -- the verdict comes from the R1 CTFMON-ALIVE /
 rem CTFMON-DEAD lines and the R4 exit-code probe.
 if exist "%WinDir%\System32\sc.exe" sc start TextInputManagementService >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-TextInputManagementService-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\sc.exe" echo sc-start-TextInputManagementService-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 rem content-gates-repair-44 (IME): start CoreMessagingRegistrar
 rem BEFORE ctfmon. ctfmon's TextInputFramework creates its text
 rem input server through CoreMessaging/CoreUI clients that connect
@@ -114,6 +120,7 @@ rem and the CMREG-HOSTED verdict (tasklist /svc shape) stays the
 rem hosting evidence -- never sc output alone.
 if exist "%WinDir%\System32\sc.exe" sc start CoreMessagingRegistrar >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
 rem content-gates-repair-14 C: ctfmon early-death forensics. The §10
 rem snapshots start ~8s after this line, so the first 8 seconds were
@@ -195,7 +202,7 @@ rem read NOT-HOSTED for a running service. HOSTED here + ctfmon
 rem alive past its old ~9.6s death point is the repair-44 IME
 rem service-side evidence; NOT-HOSTED with a dead ctfmon keeps
 rem the service-start link as the open suspect.
-tasklist /svc | find /I "CoreMessagingRegistrar" >nul && echo CMREG-HOSTED %TIME% >> "%WinDir%\Temp\MICPE-startnet.log" || echo CMREG-NOT-HOSTED %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+tasklist /svc | find /I "CoreMessagingRegistrar" >nul && (echo CMREG-HOSTED %TIME% >> "%WinDir%\Temp\MICPE-startnet.log" & echo CMREG-HOSTED %TIME% >> "%WinDir%\Temp\prep-verdict.txt") || (echo CMREG-NOT-HOSTED %TIME% >> "%WinDir%\Temp\MICPE-startnet.log" & echo CMREG-NOT-HOSTED %TIME% >> "%WinDir%\Temp\prep-verdict.txt")
 echo ctfmon +5s check done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem content-gates-repair-6 FIX-IME-6B: full tasklist table, not /FI (see
 rem FIX-IME-5A note above -- /FI is unusable in this PE).
@@ -213,8 +220,10 @@ rem so startup is fire-and-log only; verification is reg/tasklist/pnputil
 rem in qemu_verify.py, not sc. (diag-audio-probe.md §1.8 R-A1)
 if exist "%WinDir%\System32\sc.exe" sc start AudioEndpointBuilder >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-AudioEndpointBuilder-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\sc.exe" echo sc-start-AudioEndpointBuilder-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\sc.exe" sc start Audiosrv >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-Audiosrv-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\sc.exe" echo sc-start-Audiosrv-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 rem content-gates-repair-5 FIX-WORD-1: start the event log service before
 rem input-probe runs, so its §11 SideBySide export (and the verifier's
 rem post-Word export) can actually open the Application log. Run 119
@@ -224,6 +233,8 @@ rem exists yet. Fire-and-log only: sc.exe prints nothing usable here,
 rem the wevtutil output itself is the proof.
 if exist "%WinDir%\System32\sc.exe" sc start EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-EventLog-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\sc.exe" echo sc-start-EventLog-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+echo [END prep-verdict] >> "%WinDir%\Temp\prep-verdict.txt"
 rem Input runtime probe (diag-audio-probe.md §2.2): the display pager must
 rem start DETACHED (it waits for [END input-probe] then pages 20
 rem lines/page, 5s/page, and must not block the startup chain). Repair-28:

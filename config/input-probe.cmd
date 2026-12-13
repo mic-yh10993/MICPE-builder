@@ -91,6 +91,7 @@ rem ~40s (25s dialog wait + census + two cleanup attempts).
 setlocal
 set "LOG=%WinDir%\Temp\input-probe.log"
 set "SEGMENTS=%WinDir%\Temp\input-probe-segments.log"
+set "VERDICTS=%WinDir%\Temp\input-probe-verdicts.log"
 set "CS=HKLM\SYSTEM\CurrentControlSet"
 set "DEVLOG=%WinDir%\INF\setupapi.dev.log"
 echo PROBE-MARKER > COM1
@@ -102,6 +103,17 @@ rem still reports where it got to. The pager pages this file FIRST
 rem (see input-probe-show.cmd). Overwrite here: a fresh boot gets a
 rem fresh digest, never a stale one from a previous run.
 echo --- input-probe segments digest (one block per instrumented section; the pager pages this file first) --- > "%SEGMENTS%"
+rem content-gates-repair-45 evidence-channel caps (run 172: the log
+rem paged 192 pages, capture stopped at ~150, and mso-probe/section-23/
+rem CMREG/DISCRIM evidence fell outside the budget; segments itself
+rem flooded to 19 pages from unbounded section-20 finds). Discipline
+rem from here on: every raw dump carries a count line plus capped
+rem head/tail samples (:r45sample at file end); segments writes at
+rem most ~10 lines per section and NEVER an unbounded find; the
+rem verdicts file below holds <=20 deciding lines total and is paged
+rem FIRST (input-probe-show.cmd), so the discriminators survive any
+rem later truncation. VERDICTS-END missing = probe never finished.
+echo === VERDICTS %DATE% %TIME% === > "%VERDICTS%"
 echo WinDir=%WinDir% >> "%LOG%"
 echo --- 0 tool presence (if exist; where.exe is absent in this PE, run 108) --- >> "%LOG%"
 echo [BEGIN tools] >> "%LOG%"
@@ -192,14 +204,14 @@ if exist "%DEVLOG%" for /f "tokens=3" %%N in ('find /c /v "" ^< "%DEVLOG%"') do 
 if exist "%DEVLOG%" (
   echo setupapi.dev.log lines: %DEVCOUNT% >> "%LOG%"
   echo --- setupapi.dev.log filtered i8042 kbdclass mouclass hidusb hidclass PNP0303 PNP0F03 VID_0627 hdaudio wdmaudio wave AudioEndpoint --- >> "%LOG%"
-  find /I "i8042" "%DEVLOG%" >> "%LOG%" 2>&1
-  find /I "kbdclass" "%DEVLOG%" >> "%LOG%" 2>&1
-  find /I "mouclass" "%DEVLOG%" >> "%LOG%" 2>&1
-  find /I "hidusb" "%DEVLOG%" >> "%LOG%" 2>&1
-  find /I "hidclass" "%DEVLOG%" >> "%LOG%" 2>&1
-  find /I "PNP0303" "%DEVLOG%" >> "%LOG%" 2>&1
-  find /I "PNP0F03" "%DEVLOG%" >> "%LOG%" 2>&1
-  find /I "VID_0627" "%DEVLOG%" >> "%LOG%" 2>&1
+  call :r45sample "%DEVLOG%" "i8042" setupapi-i8042
+  call :r45sample "%DEVLOG%" "kbdclass" setupapi-kbdclass
+  call :r45sample "%DEVLOG%" "mouclass" setupapi-mouclass
+  call :r45sample "%DEVLOG%" "hidusb" setupapi-hidusb
+  call :r45sample "%DEVLOG%" "hidclass" setupapi-hidclass
+  call :r45sample "%DEVLOG%" "PNP0303" setupapi-PNP0303
+  call :r45sample "%DEVLOG%" "PNP0F03" setupapi-PNP0F03
+  call :r45sample "%DEVLOG%" "VID_0627" setupapi-VID_0627
   rem content-gates-repair-4 FIX-AUD-1: audio install lines were never
   rem filtered, so the old tail-40 section only showed the NIC install.
   rem These four filters + the !!! error lines below are the evidence
@@ -208,10 +220,10 @@ if exist "%DEVLOG%" (
   rem 40 lines = 2 pager pages for NIC-install noise (run 130: the
   rem probe paged 117 pages at 8s and the content gates never ran);
   rem the filters + !!! lines + the line count above are the record.
-  find /I "hdaudio" "%DEVLOG%" >> "%LOG%" 2>&1
-  find /I "wdmaudio" "%DEVLOG%" >> "%LOG%" 2>&1
-  find /I "wave" "%DEVLOG%" >> "%LOG%" 2>&1
-  find /I "AudioEndpoint" "%DEVLOG%" >> "%LOG%" 2>&1
+  call :r45sample "%DEVLOG%" "hdaudio" setupapi-hdaudio
+  call :r45sample "%DEVLOG%" "wdmaudio" setupapi-wdmaudio
+  call :r45sample "%DEVLOG%" "wave" setupapi-wave
+  call :r45sample "%DEVLOG%" "AudioEndpoint" setupapi-AudioEndpoint
   echo --- setupapi.dev.log error marker lines --- >> "%LOG%"
   find "!!!" "%DEVLOG%" >> "%LOG%" 2>&1
 )
@@ -245,7 +257,12 @@ rem and running; absent = sc start silently failed). The raw sc output
 rem is in the startnet log the verifier re-types as startnet-log-2.png
 rem (repair-12 C: no longer typed in this section) -- read it together
 rem with section 5, never alone: sc.exe prints nothing usable in this PE.
-reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render" /s >> "%LOG%" 2>&1
+rem Repair-45 cap: the full /s Properties tree cost pages without
+rem adding discrimination (section 18 AUD-CLIENT is the audio-chain
+rem authority); keep DeviceState lines + the endpoint key count.
+reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render" /s 2>&1 | find /I "DeviceState" >> "%LOG%" 2>&1
+echo Render endpoint key count: >> "%LOG%"
+reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render" 2>&1 | find /I /C "{" >> "%LOG%" 2>&1
 rem content-gates-repair-4 FIX-IME-2: ctfmon/ChsIME liveness belongs in
 rem the probe log, not only in the startnet log -- run 118 proved the
 rem "log has 1 line" signal was only found by a human reading a
@@ -342,10 +359,14 @@ if not exist "%WinDir%\System32\wbem\wmic.exe" echo wmic.exe: ABSENT -- ctfmon p
 echo [WMIC ChsIME SNAP-+0s] >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\wbem\wmic.exe" "%WinDir%\System32\wbem\wmic.exe" process where name='ChsIME.exe' get ProcessId,ParentProcessId,CommandLine /format:list >> "%LOG%" 2>&1
 if not exist "%WinDir%\System32\wbem\wmic.exe" echo wmic.exe: ABSENT -- ChsIME parentage untestable >> "%LOG%"
-tasklist /m msctf.dll >> "%LOG%" 2>&1
-tasklist /m msutb.dll >> "%LOG%" 2>&1
-tasklist /m MsCtfMonitor.dll >> "%LOG%" 2>&1
-tasklist /m InputService.dll >> "%LOG%" 2>&1
+echo R45-MCOUNT-msctf.dll: >> "%LOG%"
+tasklist /m msctf.dll 2>&1 | find /I /C ".exe" >> "%LOG%" 2>&1
+echo R45-MCOUNT-msutb.dll: >> "%LOG%"
+tasklist /m msutb.dll 2>&1 | find /I /C ".exe" >> "%LOG%" 2>&1
+echo R45-MCOUNT-MsCtfMonitor.dll: >> "%LOG%"
+tasklist /m MsCtfMonitor.dll 2>&1 | find /I /C ".exe" >> "%LOG%" 2>&1
+echo R45-MCOUNT-InputService.dll: >> "%LOG%"
+tasklist /m InputService.dll 2>&1 | find /I /C ".exe" >> "%LOG%" 2>&1
 tasklist /m msctf.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msctf.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msctf.dll >> "%LOG%"
 tasklist /m msutb.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-msutb.dll >> "%LOG%" || echo CTFMON-NOTLOADED-msutb.dll >> "%LOG%"
 tasklist /m MsCtfMonitor.dll 2>&1 | find /I "ctfmon.exe" >nul && echo CTFMON-LOADED-MsCtfMonitor.dll >> "%LOG%" || echo CTFMON-NOTLOADED-MsCtfMonitor.dll >> "%LOG%"
@@ -373,7 +394,10 @@ tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
 rem content-gates-repair-13 E: existence booleans, same as SNAP-0.
 tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-ALIVE-SNAP-+5s >> "%LOG%" || echo CTFMON-DEAD-SNAP-+5s >> "%LOG%"
 tasklist | find /I "ChsIME.exe" >nul && echo CHSIME-SEEN-SNAP-+5s >> "%LOG%" || echo CHSIME-ABSENT-SNAP-+5s >> "%LOG%"
-tasklist >> "%LOG%" 2>&1
+rem Repair-45 cap: no full tasklist table at SNAP+5s (SNAP+0s and
+rem SNAP+20s keep theirs as the first/last record); the find lines,
+rem ALIVE/DEAD booleans, /m booleans and wmic lines below are the
+rem deciding rows for this snapshot.
 rem content-gates-repair-12 D: post-start trace, same block as SNAP-0
 rem (unfiltered tasklist /m tables only at SNAP-0; booleans + wmic
 rem at all four snapshots). See the SNAP-0 comment for the reading.
@@ -400,7 +424,10 @@ tasklist | find /I "ChsIME" >> "%LOG%" 2>&1
 rem content-gates-repair-13 E: existence booleans, same as SNAP-0.
 tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-ALIVE-SNAP-+10s >> "%LOG%" || echo CTFMON-DEAD-SNAP-+10s >> "%LOG%"
 tasklist | find /I "ChsIME.exe" >nul && echo CHSIME-SEEN-SNAP-+10s >> "%LOG%" || echo CHSIME-ABSENT-SNAP-+10s >> "%LOG%"
-tasklist >> "%LOG%" 2>&1
+rem Repair-45 cap: no full tasklist table at SNAP+10s (SNAP+0s and
+rem SNAP+20s keep theirs as the first/last record); the find lines,
+rem ALIVE/DEAD booleans, /m booleans and wmic lines below are the
+rem deciding rows for this snapshot.
 rem content-gates-repair-12 D: post-start trace, same block as SNAP-0
 rem (unfiltered tasklist /m tables only at SNAP-0; booleans + wmic
 rem at all four snapshots). See the SNAP-0 comment for the reading.
@@ -496,6 +523,14 @@ rem means the next round copies the two keys; two zeros means it does
 rem not. A MISSING line is itself the verdict that prep.cmd never
 rem recorded the codes -- do not read it as "exit 0".
 if exist "%WinDir%\Temp\prep-verdict.txt" (type "%WinDir%\Temp\prep-verdict.txt") else (echo prep-verdict.txt: MISSING -- regsvr32 exit codes not recorded) >> "%LOG%" 2>&1
+rem Repair-45: CMREG + sc-start verdicts ride segments AND verdicts
+rem (run 172: they lived only in the startnet log and were never
+rem captured; prep.cmd now double-writes them into prep-verdict.txt).
+if exist "%WinDir%\Temp\prep-verdict.txt" find /I "CMREG" "%WinDir%\Temp\prep-verdict.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\prep-verdict.txt" find /I "sc-start-CoreMessagingRegistrar" "%WinDir%\Temp\prep-verdict.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\prep-verdict.txt" find /I "CMREG" "%WinDir%\Temp\prep-verdict.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\prep-verdict.txt" find /I "sc-start-CoreMessagingRegistrar" "%WinDir%\Temp\prep-verdict.txt" >> "%VERDICTS%" 2>&1
+if not exist "%WinDir%\Temp\prep-verdict.txt" echo CMREG prep-verdict: MISSING >> "%VERDICTS%"
 echo [END prep-verdict-readback] >> "%LOG%"
 echo --- 13 native beep + audiodg spawn (content-gates-repair-8) --- >> "%LOG%"
 echo [BEGIN native-beep] >> "%LOG%"
@@ -526,7 +561,9 @@ if exist "%WinDir%\System32\rundll32.exe" rundll32 user32.dll,MessageBeep
 if not exist "%WinDir%\System32\rundll32.exe" echo rundll32.exe: ABSENT -- MessageBeep skipped >> "%LOG%"
 ping -n 4 127.0.0.1 >nul 2>&1
 tasklist | find /I "audiodg" >> "%LOG%" 2>&1
-tasklist >> "%LOG%" 2>&1
+rem Repair-45 cap: boolean instead of a second full table (section 10
+rem already records full tables; audiodg residency is the question).
+tasklist | find /I "audiodg.exe" >nul && echo AUDIODG-RESIDENT-BEEP >> "%LOG%" || echo AUDIODG-ABSENT-BEEP >> "%LOG%"
 echo [END native-beep] >> "%LOG%"
 echo --- 14 native COM enum, VBScript, no PowerShell (content-gates-repair-9) --- >> "%LOG%"
 echo [BEGIN audio-com-enum-probe] >> "%LOG%"
@@ -1069,6 +1106,12 @@ if exist "%COMPROBE%" find /I "COM-PROBE-REG" "%COMPROBE%" >> "%SEGMENTS%" 2>&1
 if exist "%COMPROBE%" find /I "COM-PROBE-MODS" "%COMPROBE%" >> "%SEGMENTS%" 2>&1
 if exist "%COMPROBE%" find /I "COM-PROBE-DIRECT" "%COMPROBE%" >> "%SEGMENTS%" 2>&1
 if exist "%COMPROBE%" find /I "COM-PROBE-TF-LANGBARMGR" "%COMPROBE%" >> "%SEGMENTS%" 2>&1
+rem Repair-45: TIPBAR three-piece was missing from the digest (run 172
+rem needed a dedicated frame to see it); segments + verdicts carry it.
+if exist "%COMPROBE%" find /I "COM-PROBE-TIPBAR" "%COMPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%COMPROBE%" find /I "CtfActivated-OpenEvent" "%COMPROBE%" >> "%VERDICTS%" 2>&1
+if exist "%COMPROBE%" find /I "LanguageBar-after-tipbar" "%COMPROBE%" >> "%VERDICTS%" 2>&1
+if not exist "%COMPROBE%" echo TIPBAR com-probe: MISSING >> "%VERDICTS%"
 if not exist "%COMPROBE%" echo SEGMENT-18 com-probe.txt: MISSING >> "%SEGMENTS%"
 echo --- 19 ctfmon watch replay, first-8-seconds forensics (content-gates-repair-14 C) --- >> "%LOG%"
 echo [BEGIN ctfmon-watch] >> "%LOG%"
@@ -1223,12 +1266,63 @@ rem exception detail, stack candidates, last-loaded modules,
 rem elapsed lifetime, debug-string tail) rides the segments digest
 rem -- run 165's paged OCR never carried the exception line whole.
 if exist "%CTFDBG%" find /I "CTFDBG-FAULT" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+rem Repair-45: FAILFAST (hr + source line) was missing from the digest
+rem find list; it is the ctfmon discriminator, segments + verdicts now.
+if exist "%CTFDBG%" find /I "CTFDBG-FAILFAST" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-FAILFAST" "%CTFDBG%" >> "%VERDICTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-EXIT" "%CTFDBG%" >> "%VERDICTS%" 2>&1
+if not exist "%CTFDBG%" echo CTFDBG verdicts: MISSING >> "%VERDICTS%"
 if exist "%CTFDBG%" find /I "CTFDBG-EXCEPTION" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-STACK" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-LAST-MODULES" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-ELAPSED-MS" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
-if exist "%CTFDBG%" find /I "CTFDBG-TAIL" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+rem Repair-45 cap: CTFDBG-TAIL (8 lines) stays in the LOG type-back
+rem above, not in segments (digest budget); FAULT/FAILFAST/ELAPSED
+rem lines above carry the discrimination.
 if not exist "%CTFDBG%" echo SEGMENT-19 ctfmon-dbg.txt: MISSING >> "%SEGMENTS%"
+rem Repair-45: section 20b physically moved BEFORE section 20 (run 172:
+rem the section-20 raw dumps pushed it past the pager budget; mso-probe
+rem has no dependency on ldr-snaps). Section number and BEGIN/END
+rem markers unchanged.
+echo --- 20b mso localized-library discrimination probe (content-gates-repair-44) --- >> "%LOG%"
+echo [BEGIN mso-probe] >> "%LOG%"
+rem Repair-44: run 168's Excel failfast (MSO99LWIN32CLIENT.DLL
+rem +0xC82EF, write to 0, second-chance) is convicted offline as
+rem the __fastfail stub reached only when MsoGimmeLocalizedLibrary
+rem (MSO99L ordinal 1060, token=2) returns NULL -- the localized
+rem library found neither at its expected location nor via the
+rem installer component lookup (MsoFGimmeComponentFull), under
+rem Mso20 ordinal 1483 (install-form verdict) not in {3,4} and
+rem MsoGetHinstIntl()==0 (MSO99L-C82EF.md). This round stages
+rem MSOINTL/MSOINTL30 into the application-directory language
+rem subdirs and seeds the HKLM Office installation registration;
+rem mso-probe.exe is the discrimination instrument: it prints
+rem the ordinal 1483 verdict, the ordinal 1060 result and the
+rem composed wzPath, and captures the MSO trace (called on
+rem token / wzPath= / wzGuid= / file found|not found) through a
+rem debug-string listener. Verdict reading: wzPath hits an
+rem existing file and ordinal 1060 returns a handle = placement
+rem closed the chain; wzPath composed but load still fails =
+rem MSOINTL's own dependencies are next; ordinal 1483 in {3,4}
+rem = the installation seeds were recognized. Guards follow the
+rem section 19 line shapes (bare if exist, no paren blocks).
+set "MSOPROBE=%WinDir%\Temp\mso-probe.txt"
+if exist "%WinDir%\System32\mso-probe.exe" "%WinDir%\System32\mso-probe.exe" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\mso-probe.exe" echo mso-probe.exe exit=%errorlevel% >> "%LOG%"
+if not exist "%WinDir%\System32\mso-probe.exe" echo mso-probe.exe: ABSENT -- Mso discrimination probe not in image, ordinal 1483/1060 verdicts unavailable >> "%LOG%"
+if exist "%MSOPROBE%" type "%MSOPROBE%" >> "%LOG%" 2>&1
+if not exist "%MSOPROBE%" echo mso-probe.txt: MISSING -- Mso discrimination probe produced no verdict file >> "%LOG%"
+rem Repair-45: capped digest (the old wzPath find was unbounded) --
+rem the v2 VERDICT line plus the chain-language lines are the
+rem discrimination; full trace stays in the LOG type-back above.
+if exist "%MSOPROBE%" find /I "MSOPROBE-VERDICT" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%MSOPROBE%" find /I "MSOPROBE-LANG1247" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%MSOPROBE%" find /I "MSOPROBE-ORD1060 langsrc=chain" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%MSOPROBE%" find /I "MSOPROBE-ORD1483 phase=post" "%MSOPROBE%" >> "%VERDICTS%" 2>&1
+if exist "%MSOPROBE%" find /I "MSOPROBE-VERDICT" "%MSOPROBE%" >> "%VERDICTS%" 2>&1
+if not exist "%MSOPROBE%" echo SEGMENT-20 mso-probe.txt: MISSING >> "%SEGMENTS%"
+if not exist "%MSOPROBE%" echo MSOPROBE verdicts: MISSING >> "%VERDICTS%"
+echo [END mso-probe] >> "%LOG%"
 echo --- 20 loader-snaps Word capture, missing-DLL name (content-gates-repair-17 A) --- >> "%LOG%"
 echo [BEGIN ldr-snaps-word] >> "%LOG%"
 rem Repair-17 A: run 136 still has Word/Excel/charmap all at 0xc0000135
@@ -1297,9 +1391,18 @@ rem ENTER+RETURN pairs were most of those pages, and the
 rem truncation ate exactly this section. ENTER-only keeps the
 rem load order and roughly halves the pass.
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full filtered回打 (msvcp_win / FAIL / LdrpLoadDll ENTER / 0xc0000139 / 0xc0000135 / mso.dll / oartgrfserver only; full file capped 10000 lines) --- >> "%LOG%"
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "msvcp_win" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "FAIL" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "LdrpLoadDllInternal - ENTER" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+rem Repair-45 cap: count + head5/tail5 samples (:r45sample), never an
+rem unbounded find (run 172: these passes were ~40 pager pages and
+rem pushed sections 20b/23 past the capture budget). ENTER keeps its
+rem load-order tail (last 15) -- the deciding end.
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-winword-full.txt" "FAIL" word-FAIL
+set WENT=0
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "LdrpLoadDllInternal - ENTER" "%WinDir%\Temp\ldr-snaps-winword-full.txt" > "%WinDir%\Temp\r45-enter.txt" 2>nul
+if exist "%WinDir%\Temp\r45-enter.txt" for /f %%N in ('type "%WinDir%\Temp\r45-enter.txt" ^| find /c /v ""') do set WENT=%%N
+echo R45-SAMPLE word-ENTER count=%WENT% tail15 >> "%LOG%"
+set /a WESKIP=WENT-15
+if %WENT% LEQ 15 if exist "%WinDir%\Temp\r45-enter.txt" type "%WinDir%\Temp\r45-enter.txt" >> "%LOG%"
+if %WENT% GTR 15 if exist "%WinDir%\Temp\r45-enter.txt" for /f "skip=%WESKIP% delims=" %%L in ('type "%WinDir%\Temp\r45-enter.txt"') do echo(%%L >> "%LOG%"
 rem Repair-31: run 152's fatal loader line reads `"Unknown" failed
 rem with status: 0xc0000139.` -- the loader itself names the failing
 rem DLL "Unknown", so the name is NOT in that line; it has to come
@@ -1307,7 +1410,7 @@ rem from the load order around it (the LdrpLoadDll pass above shows
 rem which DLL was being loaded when Word died). This pass surfaces
 rem the fatal-status line itself, from the full log whose cap was
 rem raised to 10000 so the tail is no longer cut off.
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "0xc0000139" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-winword-full.txt" "0xc0000139" word-0139
 rem Repair-36: name mso.dll's failing import. Run 154-157 all die
 rem the same way (DEBUGSTRINGS 4217, LOADED-COUNT 45): mso.dll
 rem ENTER then RETURN 0xc0000135 with NO nested DLL ENTER between
@@ -1329,8 +1432,8 @@ rem line (all snaps functions, not just LdrpLoadDllInternal).
 rem The 0xc0000135 lines also go to the segments digest, which
 rem the pager pages FIRST, so the naming evidence survives even
 rem if tail paging is truncated by the probe-loop reserve.
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "0xc0000135" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "mso.dll" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-winword-full.txt" "0xc0000135" word-0135
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-winword-full.txt" "mso.dll" word-mso
 rem Repair-43: run 165's last load attempt before the
 rem shutdown sequence is LoadLibrary oartgrfserver.dll
 rem failing 0xc0000135 (the file is absent from the
@@ -1341,10 +1444,15 @@ rem paging truncated in run 165 -- a dedicated pass
 rem puts every mention (search path, status, caller
 rem context lines that name it) in the log and the
 rem digest regardless of paging.
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "oartgrfserver" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-winword-full.txt" "oartgrfserver" word-oart
 echo === SEGMENT 20 DONE %TIME% === >> "%SEGMENTS%"
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "0xc0000135" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%SEGMENTS%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I "oartgrfserver" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%SEGMENTS%" 2>&1
+rem Repair-45: segments gets counts, not the raw lines (run 172: the
+rem unbounded 0xc0000135 find flooded segments to 19 pages and buried
+rem the mso-probe lines behind it).
+echo SEG20-0135-COUNT: >> "%SEGMENTS%"
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "0xc0000135" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%SEGMENTS%" 2>&1
+echo SEG20-OART-COUNT: >> "%SEGMENTS%"
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" find /I /C "oartgrfserver" "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%SEGMENTS%" 2>&1
 rem Repair-40: run 161 dies 0xC0000005 with the faulting module
 rem unnamed -- the debug-string trace ends at the gdiplus SxS
 rem redirect lines, which are only the last loader activity.
@@ -1378,7 +1486,9 @@ rem timestamps or text, never ';', so nothing deciding is
 rem lost that way.
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-ELAPSED-MS" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-LAST-MODULES" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-TAIL" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%SEGMENTS%" 2>&1
+rem Repair-45 cap: LDRSNAPS-TAIL stays in the LOG (40-line tail below),
+rem not segments; FAULT rides verdicts as the one-line summary.
+if exist "%WinDir%\Temp\ldr-snaps-winword.txt" find /I "LDRSNAPS-FAULT" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%VERDICTS%" 2>&1
 rem Repair-43: count PHYSICAL lines for the skip below.
 rem The repair-42 for /f count skipped empty (and
 rem ';'-leading) lines while skip= skips physical
@@ -1392,10 +1502,10 @@ rem branch types the whole file -- degraded, never
 rem empty evidence.
 set FUL=0
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" for /f %%N in ('type "%WinDir%\Temp\ldr-snaps-winword-full.txt" ^| find /c /v ""') do set FUL=%%N
-if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full TAIL (last 80 lines verbatim, of %FUL%) --- >> "%LOG%"
-set /a FSKIP=FUL-80
-if %FUL% LEQ 80 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" type "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
-if %FUL% GTR 80 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" for /f "skip=%FSKIP% delims=" %%L in ('type "%WinDir%\Temp\ldr-snaps-winword-full.txt"') do echo(%%L >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo --- ldr-snaps-winword-full TAIL (last 40 lines verbatim, of %FUL%) --- >> "%LOG%"
+set /a FSKIP=FUL-40
+if %FUL% LEQ 40 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" type "%WinDir%\Temp\ldr-snaps-winword-full.txt" >> "%LOG%" 2>&1
+if %FUL% GTR 40 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" for /f "skip=%FSKIP% delims=" %%L in ('type "%WinDir%\Temp\ldr-snaps-winword-full.txt"') do echo(%%L >> "%LOG%"
 if not exist "%WinDir%\Temp\ldr-snaps-winword.txt" echo SEGMENT-20 ldr-snaps-winword.txt: MISSING >> "%SEGMENTS%"
 if not exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo SEGMENT-20 ldr-snaps-winword-full.txt: MISSING >> "%SEGMENTS%"
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" echo ldr-snaps-winword-full.txt: filtered回打 done -- match counts below (msvcp_win, then LdrpLoadDll ENTER, then 0xc0000139, then 0xc0000135, then mso.dll, then oartgrfserver) >> "%LOG%"
@@ -1442,20 +1552,23 @@ if not exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps.exe: ABSENT -- Exc
 if exist "%WinDir%\Temp\ldr-snaps-excel.txt" type "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%LOG%" 2>&1
 if not exist "%WinDir%\Temp\ldr-snaps-excel.txt" echo ldr-snaps-excel.txt: MISSING -- Excel loader-snaps capture produced no verdict file >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo --- ldr-snaps-excel-full filtered回打 (FAIL / 0xc0000135 / oartgrfserver only; full file capped 10000 lines) --- >> "%LOG%"
-if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I "FAIL" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I "0xc0000135" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I "oartgrfserver" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-excel-full.txt" "FAIL" excel-FAIL
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-excel-full.txt" "0xc0000135" excel-0135
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-excel-full.txt" "oartgrfserver" excel-oart
 if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find /I "LDRSNAPS-ELAPSED-MS" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%SEGMENTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find /I "LDRSNAPS-LAST-MODULES" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%SEGMENTS%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find /I "LDRSNAPS-TAIL" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%SEGMENTS%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I "0xc0000135" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%SEGMENTS%" 2>&1
-if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I "oartgrfserver" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%SEGMENTS%" 2>&1
+rem Repair-45 cap: counts to segments, FAULT to verdicts (see Word).
+echo SEG20X-0135-COUNT: >> "%SEGMENTS%"
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I /C "0xc0000135" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%SEGMENTS%" 2>&1
+echo SEG20X-OART-COUNT: >> "%SEGMENTS%"
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I /C "oartgrfserver" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find /I "LDRSNAPS-FAULT" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%VERDICTS%" 2>&1
 set EFUL=0
 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" for /f %%N in ('type "%WinDir%\Temp\ldr-snaps-excel-full.txt" ^| find /c /v ""') do set EFUL=%%N
-if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo --- ldr-snaps-excel-full TAIL (last 80 lines verbatim, of %EFUL%) --- >> "%LOG%"
-set /a ESKIP=EFUL-80
-if %EFUL% LEQ 80 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" type "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
-if %EFUL% GTR 80 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" for /f "skip=%ESKIP% delims=" %%L in ('type "%WinDir%\Temp\ldr-snaps-excel-full.txt"') do echo(%%L >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo --- ldr-snaps-excel-full TAIL (last 40 lines verbatim, of %EFUL%) --- >> "%LOG%"
+set /a ESKIP=EFUL-40
+if %EFUL% LEQ 40 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" type "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
+if %EFUL% GTR 40 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" for /f "skip=%ESKIP% delims=" %%L in ('type "%WinDir%\Temp\ldr-snaps-excel-full.txt"') do echo(%%L >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo ldr-snaps-excel-full.txt: filtered回打 done -- match counts below (0xc0000135, then oartgrfserver) >> "%LOG%"
 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I /C "0xc0000135" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I /C "oartgrfserver" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%LOG%" 2>&1
@@ -1463,40 +1576,6 @@ if not exist "%WinDir%\Temp\ldr-snaps-excel.txt" echo SEGMENT-20 ldr-snaps-excel
 if not exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo SEGMENT-20 ldr-snaps-excel-full.txt: MISSING >> "%SEGMENTS%"
 if not exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo ldr-snaps-excel-full.txt: MISSING -- Excel full loader trace not produced, filtered回打 skipped >> "%LOG%"
 echo [END ldr-snaps-excel] >> "%LOG%"
-echo --- 20b mso localized-library discrimination probe (content-gates-repair-44) --- >> "%LOG%"
-echo [BEGIN mso-probe] >> "%LOG%"
-rem Repair-44: run 168's Excel failfast (MSO99LWIN32CLIENT.DLL
-rem +0xC82EF, write to 0, second-chance) is convicted offline as
-rem the __fastfail stub reached only when MsoGimmeLocalizedLibrary
-rem (MSO99L ordinal 1060, token=2) returns NULL -- the localized
-rem library found neither at its expected location nor via the
-rem installer component lookup (MsoFGimmeComponentFull), under
-rem Mso20 ordinal 1483 (install-form verdict) not in {3,4} and
-rem MsoGetHinstIntl()==0 (MSO99L-C82EF.md). This round stages
-rem MSOINTL/MSOINTL30 into the application-directory language
-rem subdirs and seeds the HKLM Office installation registration;
-rem mso-probe.exe is the discrimination instrument: it prints
-rem the ordinal 1483 verdict, the ordinal 1060 result and the
-rem composed wzPath, and captures the MSO trace (called on
-rem token / wzPath= / wzGuid= / file found|not found) through a
-rem debug-string listener. Verdict reading: wzPath hits an
-rem existing file and ordinal 1060 returns a handle = placement
-rem closed the chain; wzPath composed but load still fails =
-rem MSOINTL's own dependencies are next; ordinal 1483 in {3,4}
-rem = the installation seeds were recognized. Guards follow the
-rem section 19 line shapes (bare if exist, no paren blocks).
-set "MSOPROBE=%WinDir%\Temp\mso-probe.txt"
-if exist "%WinDir%\System32\mso-probe.exe" "%WinDir%\System32\mso-probe.exe" >> "%LOG%" 2>&1
-if exist "%WinDir%\System32\mso-probe.exe" echo mso-probe.exe exit=%errorlevel% >> "%LOG%"
-if not exist "%WinDir%\System32\mso-probe.exe" echo mso-probe.exe: ABSENT -- Mso discrimination probe not in image, ordinal 1483/1060 verdicts unavailable >> "%LOG%"
-if exist "%MSOPROBE%" type "%MSOPROBE%" >> "%LOG%" 2>&1
-if not exist "%MSOPROBE%" echo mso-probe.txt: MISSING -- Mso discrimination probe produced no verdict file >> "%LOG%"
-if exist "%MSOPROBE%" find /I "MSOPROBE-ORD1483" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
-if exist "%MSOPROBE%" find /I "MSOPROBE-ORD1060" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
-if exist "%MSOPROBE%" find /I "wzPath" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
-if exist "%MSOPROBE%" find /I "MSOPROBE-LOAD" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
-if not exist "%MSOPROBE%" echo SEGMENT-20 mso-probe.txt: MISSING >> "%SEGMENTS%"
-echo [END mso-probe] >> "%LOG%"
 echo --- 21 sndvol watch replay, first-10-seconds forensics (content-gates-repair-17 C) --- >> "%LOG%"
 echo [BEGIN sndvol-watch] >> "%LOG%"
 rem Repair-17 C: run 136 corrected the audio story -- the §18 native
@@ -1590,6 +1669,17 @@ if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-EXIT" "%SNDVOLWATCH%" >> "%SEGMENT
 if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-MUTEX-" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
 if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-TRAY" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
 if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-DWM" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
+rem Repair-45: DISCRIM three lines ride segments + verdicts (run 172:
+rem the verifier typed the whole sndvol-watch.txt into one frame and
+rem the DISCRIM header lines scrolled out of the viewport).
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-DISCRIM" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
+rem Verdicts quota: the three deciding DISCRIM lines only (the full
+rem five ride segments above).
+if exist "%SNDVOLWATCH%" find /I "DISCRIM MMDeviceEnumerator" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "DISCRIM NotifyIconGetRect" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "DISCRIM IsThemeActive" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-EXIT" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
+if not exist "%SNDVOLWATCH%" echo SNDVOLWATCH verdicts: MISSING >> "%VERDICTS%"
 if not exist "%SNDVOLWATCH%" echo SEGMENT-21 sndvol-watch.txt: MISSING >> "%SEGMENTS%"
 echo --- 22 loader-snaps sndvol capture, loader trace for the 281ms exit (content-gates-repair-20 C) --- >> "%LOG%"
 echo [BEGIN ldr-snaps-sndvol] >> "%LOG%"
@@ -1887,8 +1977,18 @@ if exist "%LOG%" find /I "WORD-ALIVE" "%LOG%" >> "%SEGMENTS%" 2>&1
 if exist "%LOG%" find /I "WORD-DOC" "%LOG%" >> "%SEGMENTS%" 2>&1
 if exist "%LOG%" find /I "WINWORD-GONE" "%LOG%" >> "%SEGMENTS%" 2>&1
 if exist "%LOG%" find /I "DLGWATCH-WINWORD" "%LOG%" >> "%SEGMENTS%" 2>&1
+rem Repair-45: post-exit state rides segments + verdicts (run 172: it
+rem sat past the pager truncation line; APPDATA-DIR/HKCU-Office/
+rem OfficeClickToRun are the downstream-gate discriminators).
+if exist "%LOG%" find /I "APPDATA-DIR" "%LOG%" >> "%SEGMENTS%" 2>&1
+if exist "%LOG%" find /I "OFFICECLICKTORUN" "%LOG%" >> "%SEGMENTS%" 2>&1
+reg query "HKCU\Software\Microsoft\Office" >nul 2>&1 && echo HKCU-OFFICE-KEY EXISTS >> "%SEGMENTS%" || echo HKCU-OFFICE-KEY ABSENT >> "%SEGMENTS%"
+if exist "%LOG%" find /I "WORD-ALIVE" "%LOG%" >> "%VERDICTS%" 2>&1
+if exist "%LOG%" find /I "APPDATA-DIR" "%LOG%" >> "%VERDICTS%" 2>&1
+reg query "HKCU\Software\Microsoft\Office" >nul 2>&1 && echo HKCU-OFFICE-KEY EXISTS >> "%VERDICTS%" || echo HKCU-OFFICE-KEY ABSENT >> "%VERDICTS%"
 echo === SEGMENT 23 DONE %TIME% === >> "%SEGMENTS%"
 echo [END dlg-watch-word] >> "%LOG%"
+echo === VERDICTS-END === >> "%VERDICTS%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
 rem to a SEPARATE file (input-probe-appendix.log), NOT appended to the main
@@ -1908,3 +2008,27 @@ type "%APPENDIX%" > COM1
 ping -n 11 127.0.0.1 >nul 2>&1
 endlocal
 exit /b 0
+
+rem content-gates-repair-45: capped sample dump. %1=file %2=pattern
+rem (quoted, may contain spaces) %3=label. Writes one count line,
+rem head5 (findstr /N numbering + ^[1-5]: -- findstr is in the image
+rem since repair-44; if it ever goes missing the count line and the
+rem tail still land), tail5 (skip= physical-line technique, same as
+rem the TAIL blocks above). No delayed expansion; echo inside the
+rem FOR body keeps '&' safe.
+:r45sample
+set "R45TMP=%WinDir%\Temp\r45sample.txt"
+set "R45NUM=%WinDir%\Temp\r45sample-num.txt"
+find /I %2 %1 > "%R45TMP%" 2>nul
+set R45C=0
+for /f %%N in ('type "%R45TMP%" ^| find /c /v ""') do set R45C=%%N
+echo R45-SAMPLE %3 count=%R45C% head5/tail5 >> "%LOG%"
+if %R45C%==0 goto :eof
+findstr /N /R "." "%R45TMP%" > "%R45NUM%" 2>nul
+echo --- %3 head5 --- >> "%LOG%"
+findstr /R "^[1-5]:" "%R45NUM%" >> "%LOG%" 2>nul
+echo --- %3 tail5 --- >> "%LOG%"
+set /a R45SKIP=R45C-5
+if %R45C% LEQ 5 type "%R45TMP%" >> "%LOG%"
+if %R45C% GTR 5 for /f "skip=%R45SKIP% delims=" %%L in ('type "%R45TMP%"') do echo(%%L >> "%LOG%"
+goto :eof
