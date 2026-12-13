@@ -2089,6 +2089,11 @@ rem result + exit code so the start-failure reason is data.
 sc start sppsvc > "%WinDir%\Temp\svc-spp-start.txt" 2>&1
 find "STATE" "%WinDir%\Temp\svc-spp-start.txt" >> "%VERDICTS%" 2>&1
 sc queryex sppsvc > "%WinDir%\Temp\svc-spp2.txt" 2>&1
+sc queryex osppsvc > "%WinDir%\Temp\svc-ospp.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-ospp.txt" >> "%VERDICTS%" 2>&1
+wevtutil qe System /q:"*[System[(EventID=7000 or EventID=7024 or EventID=7031)]]" /c:5 /f:text > "%WinDir%\Temp\scm-events.txt" 2>&1
+find /I "sppsvc" "%WinDir%\Temp\scm-events.txt" >> "%VERDICTS%" 2>&1
+find /I "osppsvc" "%WinDir%\Temp\scm-events.txt" >> "%VERDICTS%" 2>&1
 find "STATE" "%WinDir%\Temp\svc-spp2.txt" >> "%VERDICTS%" 2>&1
 find "WIN32_EXIT_CODE" "%WinDir%\Temp\svc-spp2.txt" >> "%VERDICTS%" 2>&1
 if exist "%MSOPROBE%" find /I "MSOPROBE-SLC" "%MSOPROBE%" >> "%VERDICTS%" 2>&1

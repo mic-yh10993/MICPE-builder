@@ -10601,3 +10601,26 @@ class TestRepair53Convictions(unittest.TestCase):
     def test_sppsvc_prestart_and_ctfmon_replay(self):
         self.assertIn("sc start sppsvc", self.prep)
         self.assertIn("taskkill /F /IM ctfmon.exe", self.probe)
+
+
+class TestRepair54Convictions(unittest.TestCase):
+    """Run 183 convictions: Word error-dialog false pass,
+    missing osppsvc licensing service."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_office_gate_rejects_error_dialog(self):
+        self.assertIn("_office_err", self.src)
+        self.assertIn("不能启动", self.src)
+
+    def test_osppsvc_platform(self):
+        self.assertIn("OfficeSoftwareProtectionPlatform", self.build)
+        self.assertIn("Services\\osppsvc", self.hives)
+        self.assertIn("sc start osppsvc", self.prep)
+        self.assertIn("svc-ospp.txt", self.probe)

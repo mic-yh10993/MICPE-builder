@@ -733,6 +733,22 @@ foreach ($f in @('MSO.DLL', 'MSO20WIN32CLIENT.DLL', 'MSO30WIN32CLIENT.DLL', 'MSO
     if (-not (Test-Path -LiteralPath (Join-Path $officeSharedDst $f))) { throw "Office shared staging misplaced (repair-41): $f not at Common Files Office16 root after staging (relative-path Substring misalignment; run 163)" }
 }
 Log "Office shared tree staged to Program Files (x86)\Common Files\Microsoft Shared\Office16 ($($officeSharedDstFiles.Count) files, full MShared\Office16 mirror; repair-41)"
+# Repair-54: Office Software Protection Platform. Run 183:
+# Word reaches its splash then shows "Word 不能启动。(6)" --
+# the Office licensing check fails with no osppsvc service in
+# the image (the package's MShared\ospp32 was never staged).
+# Stage ospp32 to the real install path; Edit-MICPEHives
+# registers the osppsvc service, prep.cmd starts it.
+$osppSrc = Join-Path $programFiles 'Office2016\MShared\ospp32'
+$osppDst = Join-Path $overlay 'Program Files (x86)\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform'
+if (-not (Test-Path -LiteralPath (Join-Path $osppSrc 'OSPPSVC.EXE'))) { throw "Office integration incomplete: OSPPSVC.EXE missing from $osppSrc (repair-54)" }
+New-Item -ItemType Directory -Force -Path $osppDst | Out-Null
+foreach ($f in @('OSPPSVC.EXE', 'OSPPC.DLL', 'OSPPCEXT.DLL', 'OSPPOBJS.DLL', 'OSPPWMI.DLL', 'OSPPWMI.MOF', 'osppobjs-spp-plugin-manifest-signed.xrm-ms')) {
+    $src = Join-Path $osppSrc $f
+    if (-not (Test-Path -LiteralPath $src)) { throw "Office integration incomplete: $f missing from $osppSrc (repair-54)" }
+    Copy-Item -LiteralPath $src -Destination (Join-Path $osppDst $f) -Force
+}
+Log 'Office SPP platform staged to Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform (repair-54)'
 # --- content-gates-repair-44: localized-library placement.
 # Run 168 named Excel's death by frame (MSO99LWIN32CLIENT.DLL
 # +0xC82EF, write to 0, second-chance). Offline disassembly

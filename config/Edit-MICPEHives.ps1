@@ -1013,6 +1013,24 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     $sppLp = (Get-ItemProperty -Path $sppPath -Name 'LaunchProtected' -ErrorAction SilentlyContinue).LaunchProtected
     if ($sppLp -ne 0) { throw "repair-51 sppsvc LaunchProtected readback failed: '$sppLp'" }
     Write-Host 'sppsvc service copied + AllowStart + PPL cleared (repair-50/51)'
+    # Repair-54: osppsvc service (Office licensing). Created
+    # (not copied -- install.wim has no osppsvc; Office setup
+    # registers it). ImagePath matches the Build-MICPE staging
+    # destination; demand-start (3) with prep.cmd starting it,
+    # LocalSystem like the real registration.
+    $osppSvc = "Registry::$m\$cs\Services\osppsvc"
+    New-Item -Path $osppSvc -Force | Out-Null
+    New-ItemProperty -Path $osppSvc -Name 'ImagePath' -Value '"%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPSVC.EXE"' -PropertyType ExpandString -Force | Out-Null
+    New-ItemProperty -Path $osppSvc -Name 'DisplayName' -Value 'Office Software Protection Platform' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $osppSvc -Name 'Start' -Value 3 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $osppSvc -Name 'Type' -Value 16 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $osppSvc -Name 'ErrorControl' -Value 1 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $osppSvc -Name 'ObjectName' -Value 'LocalSystem' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $osppSvc -Name 'DependOnService' -Value @('RpcSs') -PropertyType MultiString -Force | Out-Null
+    New-Item -Path "Registry::$m\Setup\AllowStart\osppsvc" -Force | Out-Null
+    $osppCheck = (Get-ItemProperty -Path $osppSvc -Name 'ImagePath' -ErrorAction SilentlyContinue).ImagePath
+    if (-not $osppCheck) { throw 'repair-54 osppsvc ImagePath readback failed' }
+    Write-Host 'osppsvc service created + AllowStart (repair-54)'
     # Repair-51: system locale pin (Nls Language). MSO locale
     # init falls back through system locale when the user
     # locale is unset; pin both to 0804 so every fallback in

@@ -124,6 +124,7 @@ rem (trigger-start service; run 181 STOPPED, run 182 manual
 rem sc start worked with exit 0). Start it here so the
 rem licensing RPC endpoint is up before any Office probe.
 if exist "%WinDir%\System32\sc.exe" sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\sc.exe" sc start osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"

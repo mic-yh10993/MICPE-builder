@@ -671,7 +671,16 @@ def gate_office(frames_dir):
     office_text_low = (office_text or "").lower()
     # The SxS failure dialog ("并行配置不正确", run 111) and any sxstrace
     # mention must not count as Word opening (diag-word-sxs.md §4.4).
+    # Repair-54: run 183's splash + "Word 不能启动。(6)" error
+    # dialog false-passed this gate (the word "Word" OCRs from
+    # the dialog title). A startup-error dialog is not Word
+    # opening; reject its text (and the Excel safe-mode /
+    # dictionary dialogs) explicitly.
+    _office_err = any(w in (office_text or "")
+                      for w in ("不能启动", "出现错误", "安全模式",
+                                "是否启动修复", "词典"))
     gates["office_word"] = ("word" in office_text_low
+                            and not _office_err
                             and "无法在你的电脑上运行" not in (office_text or "")
                             and "并行配置不正确" not in (office_text or "")
                             and "sxstrace" not in office_text_low)
