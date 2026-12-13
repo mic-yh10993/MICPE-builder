@@ -5439,6 +5439,33 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
             time.sleep(5)
+            # Repair-63: plain sndvol burst FIRST (gate
+            # evidence before diagnostics; run 192 BIOS hit
+            # the attempt hard cap before sndvol when the
+            # ldr-snaps/watch type-backs ran first).
+            # Repair-62: run 191 burst still missed the flyout:
+            # the Excel XLLEX dialog sits screen-center where
+            # the flyout opens (GetRect default 512,384) and
+            # the 0.51,0.53 click hit that dialog. Close the
+            # Excel dialog first (its OK button), then launch
+            # sndvol and burst without clicking (a click
+            # dismisses the flyout).
+            qmp.mouse_click(0.615, 0.66)
+            time.sleep(0.6)
+            type_text(qmp, "sndvol")
+            qmp.key_combo(["ret"])
+            time.sleep(0.2)
+            vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
+            if vol_shot:
+                _save_frame(vol_shot, "sndvol.png", name, summary, result, "sndvol_frame")
+            time.sleep(0.3)
+            vol_shot_b = qmp.screendump(attempt_dir / "sndvol-2.png")
+            if vol_shot_b:
+                _save_frame(vol_shot_b, "sndvol-2.png", name, summary, result, "sndvol_frame_2")
+            time.sleep(0.7)
+            vol_shot_c = qmp.screendump(attempt_dir / "sndvol-3.png")
+            if vol_shot_c:
+                _save_frame(vol_shot_c, "sndvol-3.png", name, summary, result, "sndvol_frame_3")
             # Content-gates-repair-20 C: loader-snaps sndvol capture.
             # Run 141 proved sndvol exits 0 in 281ms with a full
             # static module list and no audio-stack DLL ever loaded
@@ -5495,29 +5522,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             discrim_shot = qmp.screendump(attempt_dir / "sndvol-discrim.png")
             if discrim_shot:
                 _save_frame(discrim_shot, "sndvol-discrim.png", name, summary, result, "sndvol_discrim_frame")
-            # Repair-62: run 191 burst still missed the flyout:
-            # the Excel XLLEX dialog sits screen-center where
-            # the flyout opens (GetRect default 512,384) and
-            # the 0.51,0.53 click hit that dialog. Close the
-            # Excel dialog first (its OK button), then launch
-            # sndvol and burst without clicking (a click
-            # dismisses the flyout).
-            qmp.mouse_click(0.615, 0.66)
-            time.sleep(0.6)
-            type_text(qmp, "sndvol")
-            qmp.key_combo(["ret"])
-            time.sleep(0.2)
-            vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
-            if vol_shot:
-                _save_frame(vol_shot, "sndvol.png", name, summary, result, "sndvol_frame")
-            time.sleep(0.3)
-            vol_shot_b = qmp.screendump(attempt_dir / "sndvol-2.png")
-            if vol_shot_b:
-                _save_frame(vol_shot_b, "sndvol-2.png", name, summary, result, "sndvol_frame_2")
-            time.sleep(0.7)
-            vol_shot_c = qmp.screendump(attempt_dir / "sndvol-3.png")
-            if vol_shot_c:
-                _save_frame(vol_shot_c, "sndvol-3.png", name, summary, result, "sndvol_frame_3")
             type_text(qmp, "tasklist | find \"sndvol\"")
             qmp.key_combo(["ret"])
             time.sleep(4)

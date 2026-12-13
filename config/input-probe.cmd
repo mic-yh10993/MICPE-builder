@@ -2217,6 +2217,8 @@ find "STATE" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
 find "CHECKPOINT" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
 find "WIN32_EXIT_CODE" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
 find "SERVICE_EXIT_CODE" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
+dir /b "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
+icacls "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
 echo === VERDICTS-END === >> "%VERDICTS%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written

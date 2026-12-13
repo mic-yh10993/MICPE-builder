@@ -5720,8 +5720,11 @@ class TestRepair20CAudioSndvolSnaps(unittest.TestCase):
         self.assertIn('"ldr-snaps.exe --timeout 10000 sndvol"', src)
         self.assertIn('"type %WinDir%\\\\Temp\\\\ldr-snaps-sndvol.txt"', src)
         self.assertIn('"ldr-snaps-sndvol.png"', src)
-        self.assertLess(src.index('"ldr-snaps.exe --timeout 10000 sndvol"'),
-                        src.index('type_text(qmp, "sndvol")'))
+        # Repair-63: plain sndvol burst runs BEFORE the snaps
+        # diagnostics (gate evidence first; run 192 hard cap
+        # starved the stage when diagnostics ran first).
+        self.assertLess(src.index('type_text(qmp, "sndvol")'),
+                        src.index('"ldr-snaps.exe --timeout 10000 sndvol"'))
         self.assertIn('result["audio_sndvol_ldrsnaps"] = sndvol_snaps_verdicts(attempt_dir)',
                       src)
         self.assertEqual(
@@ -10788,3 +10791,25 @@ class TestRepair62Convictions(unittest.TestCase):
     def test_spp_exit_codes(self):
         self.assertIn("SERVICE_EXIT_CODE", self.probe)
         self.assertIn("事件 ID", self.probe)
+
+
+class TestRepair63Convictions(unittest.TestCase):
+    """Run 192 convictions: sppsvc WIN32_EXIT_CODE 5
+    (ACCESS_DENIED, NetworkService token-store write),
+    osppsvc exit 2; sndvol stage starved by hard cap."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_spp_acl_grants(self):
+        self.assertIn("icacls", self.prep)
+        self.assertIn("NETWORK SERVICE", self.prep)
+        self.assertIn("spp\\store", self.prep)
+
+    def test_sndvol_burst_first(self):
+        burst = self.src.index("plain sndvol burst FIRST")
+        snaps = self.src.index("loader-snaps sndvol capture")
+        self.assertLess(burst, snaps)
