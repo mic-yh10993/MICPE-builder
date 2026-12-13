@@ -444,6 +444,21 @@ def ocr_text(path, langs, crop=None):
         log("tesseract not installed; OCR gate cannot run (unverified)")
         return None
     target = str(path)
+    # Repair-52: upscale small frames 2x before OCR (run 181:
+    # the Start menu's 记事本 entry and the dir listing's
+    # 新建文件夹 were plainly visible yet the gates' OCR
+    # missed both at native 1024px; ocr_find_word's 2x path
+    # reads the same text fine).
+    try:
+        from PIL import Image as _OcrImg
+        _im = _OcrImg.open(path)
+        if _im.width < 1600:
+            _up = str(path) + ".ocr2x.png"
+            _im.resize((_im.width * 2, _im.height * 2),
+                       _OcrImg.LANCZOS).save(_up)
+            target = _up
+    except Exception:  # noqa: BLE001
+        pass
     if crop is not None:
         try:
             from PIL import Image

@@ -2076,6 +2076,22 @@ rem TAIL lines off the top).
 echo --- repair-51 discriminators --- >> "%VERDICTS%"
 find "STATE" "%WinDir%\Temp\svc-tim.txt" >> "%VERDICTS%" 2>&1
 find "STATE" "%WinDir%\Temp\svc-spp.txt" >> "%VERDICTS%" 2>&1
+rem repair-52: sppsvc was STOPPED at probe time (run 181) even
+rem with Start=2 and PPL cleared; force a start and report the
+rem result + exit code so the start-failure reason is data.
+sc start sppsvc > "%WinDir%\Temp\svc-spp-start.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-spp-start.txt" >> "%VERDICTS%" 2>&1
+sc queryex sppsvc > "%WinDir%\Temp\svc-spp2.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-spp2.txt" >> "%VERDICTS%" 2>&1
+find "WIN32_EXIT_CODE" "%WinDir%\Temp\svc-spp2.txt" >> "%VERDICTS%" 2>&1
+if exist "%MSOPROBE%" find /I "MSOPROBE-SLC" "%MSOPROBE%" >> "%VERDICTS%" 2>&1
+if exist "%MSOPROBE%" find /I "MSOPROBE-UILANG" "%MSOPROBE%" >> "%VERDICTS%" 2>&1
+if exist "%MSOPROBE%" find /I "MSOPROBE-LOCALEINIT" "%MSOPROBE%" >> "%VERDICTS%" 2>&1
+tasklist | find /I "ctfmon" >> "%VERDICTS%" 2>&1
+tasklist | find /I "ChsIME" >> "%VERDICTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-EXIT" "%CTFDBG%" >> "%VERDICTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-FAILFAST" "%CTFDBG%" >> "%VERDICTS%" 2>&1
+if not exist "%CTFDBG%" echo CTFDBG file: MISSING >> "%VERDICTS%"
 reg query "HKCU\Control Panel\International" /v LocaleName >> "%VERDICTS%" 2>&1
 if exist "%CTFDBG%" find /I "uiclient" "%CTFDBG%" >> "%VERDICTS%" 2>&1
 if exist "%CTFDBG%" find /I "mtfclient" "%CTFDBG%" >> "%VERDICTS%" 2>&1

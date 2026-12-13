@@ -501,6 +501,9 @@ static int RunChild(void)
             Emit("MSOPROBE-LOCALE user=%lu system=%lu",
                  (unsigned long)GetUserDefaultLCID(),
                  (unsigned long)GetSystemDefaultLCID());
+            Emit("MSOPROBE-UILANG user=0x%lX system=0x%lX",
+                 (unsigned long)GetUserDefaultUILanguage(),
+                 (unsigned long)GetSystemDefaultUILanguage());
             {
                 typedef int (WINAPI *PFN_LocaleInit)(int);
                 PFN_LocaleInit pInit = (PFN_LocaleInit)

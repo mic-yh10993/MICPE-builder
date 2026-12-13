@@ -438,6 +438,37 @@ static void EmitTray(void)
             POINT pt;
             HWND hp;
             int depth = 0;
+            /* Repair-52: probe three points (start-button,
+             * centre, clock/tray). Run 181: the centre point
+             * returned the desktop window (#32769) -- the
+             * bar's empty middle may be hit-test transparent;
+             * the ends settle whether any taskbar window
+             * covers the strip. */
+            {
+                static const int kFrac[3] = { 6, 50, 94 };
+                int pi;
+                for (pi = 0; pi < 3; ++pi) {
+                    POINT pp;
+                    HWND hh;
+                    char cls2[64];
+                    DWORD pid2 = 0;
+                    pp.x = sw * kFrac[pi] / 100;
+                    pp.y = sh - 12;
+                    hh = WindowFromPoint(pp);
+                    if (hh == NULL) {
+                        Emit("SNDVOLWATCH-TRAYPOINT pt=%d NONE at (%d,%d)",
+                             pi, pp.x, pp.y);
+                        continue;
+                    }
+                    GetWindowThreadProcessId(hh, &pid2);
+                    if (GetClassNameA(hh, cls2, (int)sizeof(cls2)) == 0) {
+                        snprintf(cls2, sizeof(cls2), "(unnamed)");
+                    }
+                    Emit("SNDVOLWATCH-TRAYPOINT pt=%d hwnd=0x%p pid=%lu CLASS=%s %s",
+                         pi, (void *)hh, (unsigned long)pid2, cls2,
+                         IsWindowVisible(hh) ? "VISIBLE" : "HIDDEN");
+                }
+            }
             pt.x = sw / 2;
             pt.y = sh - 12;
             hp = WindowFromPoint(pt);

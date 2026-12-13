@@ -1023,6 +1023,11 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
         New-ItemProperty -Path $nlsPath -Name 'InstallLanguage' -Value '0804' -PropertyType String -Force | Out-Null
         Write-Host 'Nls Language pinned 0804 (repair-51)'
     }
+    $muiPath = "Registry::$m\$cs\Control\MUI\UILanguages\zh-CN"
+    New-Item -Path $muiPath -Force | Out-Null
+    New-ItemProperty -Path $muiPath -Name 'LCID' -Value 2052 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $muiPath -Name 'Type' -Value 273 -PropertyType DWord -Force | Out-Null
+    Write-Host 'MUI UILanguages zh-CN entry written (repair-52)'
     foreach ($svc in @('Audiosrv', 'AudioEndpointBuilder', 'MMCSS', 'HDAudBus', 'Beep', 'camsvc')) {
         Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$svc" $m "$cs\Services\$svc"
         New-Item -Path "Registry::$m\Setup\AllowStart\$svc" -Force | Out-Null
@@ -1538,6 +1543,15 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     $intlCheck = (Get-ItemProperty -Path $intl -Name 'LocaleName' -ErrorAction SilentlyContinue).LocaleName
     if ($intlCheck -ne 'zh-CN') { throw "repair-51 International LocaleName readback failed: '$intlCheck'" }
     Write-Host 'DEFAULT hive International locale pinned zh-CN (repair-51)'
+    # Repair-52: MUI pins. Run 181: GetUserDefaultLCID=2052
+    # yet MSO30 locale init still resolves 0x409 -- its source
+    # is the UI language (GetUserDefaultUILanguage), which in
+    # this WinPE base resolves en-US. Pin PreferredUILanguages
+    # (HKCU) + the SYSTEM MUI UILanguages zh-CN entry.
+    $desk = "Registry::$m\Control Panel\Desktop"
+    New-Item -Path $desk -Force | Out-Null
+    New-ItemProperty -Path $desk -Name 'PreferredUILanguages' -Value @('zh-CN') -PropertyType MultiString -Force | Out-Null
+    Write-Host 'DEFAULT hive PreferredUILanguages pinned zh-CN (repair-52)'
     $officeUserSeeds = @(
         @{ Key = 'Software\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'UILanguage'; Value = 2052 },
         @{ Key = 'Software\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'InstallLanguage'; Value = 2052 },

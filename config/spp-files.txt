@@ -14,3 +14,5 @@
 /Windows/System32/spp/tokens/issuance/*.xrm-ms
 /Windows/System32/spp/tokens/legacy/*.xrm-ms
 /Windows/System32/spp/tokens/pkeyconfig/*.xrm-ms
+/Windows/System32/CRYPTXML.dll
+/Windows/System32/XmlLite.dll

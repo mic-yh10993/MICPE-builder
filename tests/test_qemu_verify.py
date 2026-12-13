@@ -10547,3 +10547,34 @@ class TestRepair51Convictions(unittest.TestCase):
     def test_submenu_geometry_and_census(self):
         self.assertIn("geometry fallback", self.src)
         self.assertIn("#define kMaxDeskClasses 24", self.sndvol)
+
+
+class TestRepair52Convictions(unittest.TestCase):
+    """Run 181 convictions: MUI language pins, sppsvc force
+    start, three-point tray probe, ctfmon process evidence,
+    gate OCR upscale."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.msoprobe = (REPO / "tools" / "mso-probe" / "mso-probe.c").read_text()
+        cls.sndvol = (REPO / "tools" / "sndvol-watch" / "sndvol-watch.c").read_text()
+
+    def test_mui_pins(self):
+        self.assertIn("PreferredUILanguages", self.hives)
+        self.assertIn("MUI\\UILanguages\\zh-CN", self.hives)
+        self.assertIn("MSOPROBE-UILANG", self.msoprobe)
+
+    def test_sppsvc_force_start(self):
+        self.assertIn("sc start sppsvc", self.probe)
+        self.assertIn("WIN32_EXIT_CODE", self.probe)
+
+    def test_tray_three_points(self):
+        self.assertIn("kFrac[3]", self.sndvol)
+        self.assertIn("SNDVOLWATCH-TRAYPOINT pt=%d", self.sndvol)
+
+    def test_ctfmon_process_evidence_and_ocr_upscale(self):
+        self.assertIn('tasklist | find /I "ctfmon"', self.probe)
+        self.assertIn(".ocr2x.png", self.src)
