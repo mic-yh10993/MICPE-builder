@@ -10666,3 +10666,24 @@ class TestRepair56Convictions(unittest.TestCase):
         self.assertIn("ctfmon-mods.txt", self.probe)
         self.assertIn("MsCtfMonitor", self.probe)
         self.assertNotIn('/C:"regist"', self.probe)
+
+
+class TestRepair57Convictions(unittest.TestCase):
+    """Run 186 convictions: osppsvc exits code 2, token store
+    empty -- OSPP registry/plugin registration missing."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_ospp_registry_plugin(self):
+        self.assertIn("ba38975c-7786-44bc-b924-147c77920328", self.hives)
+        self.assertIn("ManifestFile", self.hives)
+        self.assertIn("InactivityShutdownDelay", self.hives)
+        self.assertIn("WOW6432Node\\Microsoft\\OfficeSoftwareProtectionPlatform", self.hives)
+
+    def test_tail_scm_display_name(self):
+        self.assertIn("Office Software Protection", self.probe)
+        self.assertIn("svc-ospp-qc.txt", self.probe)
+        self.assertIn("ospp-reg.txt", self.probe)

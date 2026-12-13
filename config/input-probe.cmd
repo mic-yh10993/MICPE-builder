@@ -2136,6 +2136,17 @@ find "WIN32_EXIT_CODE" "%WinDir%\Temp\svc-ospp2.txt" >> "%VERDICTS%" 2>&1
 wevtutil qe System /q:"*[System[(EventID=7000 or EventID=7024 or EventID=7031)]]" /c:8 /f:text > "%WinDir%\Temp\scm-events2.txt" 2>&1
 find /I "osppsvc" "%WinDir%\Temp\scm-events2.txt" >> "%VERDICTS%" 2>&1
 find /I "sppsvc" "%WinDir%\Temp\scm-events2.txt" >> "%VERDICTS%" 2>&1
+rem repair-57: SCM events carry the display name, not the
+rem service name; qc + registry readback name the start path.
+find /I "Office Software Protection" "%WinDir%\Temp\scm-events2.txt" >> "%VERDICTS%" 2>&1
+sc qc osppsvc > "%WinDir%\Temp\svc-ospp-qc.txt" 2>&1
+find "BINARY_PATH_NAME" "%WinDir%\Temp\svc-ospp-qc.txt" >> "%VERDICTS%" 2>&1
+find "START_TYPE" "%WinDir%\Temp\svc-ospp-qc.txt" >> "%VERDICTS%" 2>&1
+reg query "HKLM\SOFTWARE\WOW6432Node\Microsoft\OfficeSoftwareProtectionPlatform" /s > "%WinDir%\Temp\ospp-reg.txt" 2>&1
+find /I "ManifestFile" "%WinDir%\Temp\ospp-reg.txt" >> "%VERDICTS%" 2>&1
+find /I "ActivePlugins" "%WinDir%\Temp\ospp-reg.txt" >> "%VERDICTS%" 2>&1
+find /I "InactivityShutdownDelay" "%WinDir%\Temp\ospp-reg.txt" >> "%VERDICTS%" 2>&1
+dir "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPSVC.EXE" >> "%VERDICTS%" 2>&1
 rem repair-56 IME: is MsCtfMonitor loaded into ctfmon?
 tasklist /m /fi "imagename eq ctfmon.exe" > "%WinDir%\Temp\ctfmon-mods.txt" 2>&1
 find /I "MsCtfMonitor" "%WinDir%\Temp\ctfmon-mods.txt" >> "%VERDICTS%" 2>&1

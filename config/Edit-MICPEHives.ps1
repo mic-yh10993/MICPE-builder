@@ -1224,6 +1224,38 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         if ($seedKind -ne $wantKind) { throw "repair-44 Office HKLM-seed assertion failed: $($seed.Key)\$($seed.Name) kind is $seedKind, expected $wantKind (Mso requires REG_SZ for FilesPaths)" }
     }
     Write-Host 'Office HKLM installation seeds (FilesPaths/SKULanguage/InstallRoot) written + read back (repair-44)'
+    # Repair-57: Office SPP registry. Run 186: osppsvc exits
+    # with WIN32_EXIT_CODE 2 and the token-store dir stays
+    # empty. Offline strings on OSPPSVC.EXE: it reads
+    # HKLM\SOFTWARE\Microsoft\OfficeSoftwareProtectionPlatform
+    # (InactivityShutdownDelay), its Plugins subkey
+    # (ActivePlugins / ManifestFile value names) and builds
+    # the token store under %ALLUSERSPROFILE%\Microsoft\
+    # OfficeSoftwareProtectionPlatform. A real Office setup
+    # registers the osppobjs plugin (moduleId
+    # ba38975c-7786-44bc-b924-147c77920328, from the signed
+    # manifest) there; our file-copy install never did, so
+    # SLSvcInit_TokenStore has no plugin/manifest to load.
+    # osppsvc is a 32-bit service: seed both registry views.
+    # InactivityShutdownDelay pinned long so the service
+    # cannot idle-stop between prep and the Word launch.
+    $osppGuid = '{ba38975c-7786-44bc-b924-147c77920328}'
+    $osppManifest = 'X:\Program Files (x86)\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\osppobjs-spp-plugin-manifest-signed.xrm-ms'
+    foreach ($osppView in @('Microsoft\OfficeSoftwareProtectionPlatform', 'WOW6432Node\Microsoft\OfficeSoftwareProtectionPlatform')) {
+        $osppBaseRel = "$($m -replace '^HKLM\\', '')\$osppView"
+        $osppBase = Open-TargetKey $osppBaseRel
+        try { $osppBase.SetValue('InactivityShutdownDelay', 86400, [Microsoft.Win32.RegistryValueKind]::DWord) } finally { $osppBase.Dispose() }
+        $osppPlugRel = "$osppBaseRel\Plugins"
+        $osppPlug = Open-TargetKey $osppPlugRel
+        try { $osppPlug.SetValue('ActivePlugins', [string[]]@($osppGuid), [Microsoft.Win32.RegistryValueKind]::MultiString) } finally { $osppPlug.Dispose() }
+        $osppEntry = Open-TargetKey "$osppPlugRel\$osppGuid"
+        try { $osppEntry.SetValue('ManifestFile', $osppManifest, [Microsoft.Win32.RegistryValueKind]::String) } finally { $osppEntry.Dispose() }
+        $osppEntryRead = Open-TargetKeyRead "$osppPlugRel\$osppGuid"
+        if (-not $osppEntryRead) { throw "repair-57 OSPP plugin key missing on read-back: $osppView" }
+        try { $osppMf = $osppEntryRead.GetValue('ManifestFile', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $osppEntryRead.Dispose() }
+        if ($osppMf -ne $osppManifest) { throw "repair-57 OSPP ManifestFile readback failed in $osppView : '$osppMf'" }
+    }
+    Write-Host 'Office SPP registry (OSPP key + osppobjs plugin, both views) written + read back (repair-57)'
     $policy = "Registry::$m\Microsoft\Windows\CurrentVersion\Policies\System"
     New-Item -Path $policy -Force | Out-Null
     New-ItemProperty -Path $policy -Name 'EnableCursorSuppression' -Value 0 -PropertyType DWord -Force | Out-Null
