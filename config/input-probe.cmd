@@ -1277,18 +1277,18 @@ rem dies in InputService InsertVKey with mtfclient/uiclient
 rem failures; TabSvc registration is complete offline, so whether
 rem the service actually runs is the open question).
 sc queryex TextInputManagementService > "%WinDir%\Temp\svc-tim.txt" 2>&1
-find "STATE" "%WinDir%\Temp\svc-tim.txt" >> "%VERDICTS%" 2>&1
+find "STATE" "%WinDir%\Temp\svc-tim.txt" >> "%SEGMENTS%" 2>&1
 sc queryex CoreMessagingRegistrar > "%WinDir%\Temp\svc-cmr.txt" 2>&1
-find "STATE" "%WinDir%\Temp\svc-cmr.txt" >> "%VERDICTS%" 2>&1
+find "STATE" "%WinDir%\Temp\svc-cmr.txt" >> "%SEGMENTS%" 2>&1
 sc queryex sppsvc > "%WinDir%\Temp\svc-spp.txt" 2>&1
-find "STATE" "%WinDir%\Temp\svc-spp.txt" >> "%VERDICTS%" 2>&1
-reg query "HKCU\Control Panel\International" /v LocaleName >> "%VERDICTS%" 2>&1
+find "STATE" "%WinDir%\Temp\svc-spp.txt" >> "%SEGMENTS%" 2>&1
+reg query "HKCU\Control Panel\International" /v LocaleName >> "%SEGMENTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-TAIL" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
-if exist "%CTFDBG%" find /I "uiclient" "%CTFDBG%" >> "%VERDICTS%" 2>&1
-if exist "%CTFDBG%" find /I "mtfclient" "%CTFDBG%" >> "%VERDICTS%" 2>&1
-if exist "%CTFDBG%" find /I "InsertVKey" "%CTFDBG%" >> "%VERDICTS%" 2>&1
-if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-TRAYPOINT" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
-if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-DESKTOP" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
+if exist "%CTFDBG%" find /I "uiclient" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFDBG%" find /I "mtfclient" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if exist "%CTFDBG%" find /I "InsertVKey" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-TRAYPOINT" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-DESKTOP" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
 rem repair-49: shell namespace registration readbacks (This PC
 rem double-click selects but opens nothing, run 177; the desktop
 rem icon is a .lnk into the shell namespace).
@@ -2069,6 +2069,18 @@ if not exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" echo SHELLTRACE verdict-f
 :shell_trace_done
 echo [END shell-trace] >> "%LOG%"
 echo === SEGMENT 24 DONE %TIME% === >> "%SEGMENTS%"
+rem repair-51: the verdicts frame shows the BOTTOM of the file;
+rem the live discriminators are re-emitted here so they land on
+rem the visible screenful (runs 178/180 lost STATE/TRAYPOINT/
+rem TAIL lines off the top).
+echo --- repair-51 discriminators --- >> "%VERDICTS%"
+find "STATE" "%WinDir%\Temp\svc-tim.txt" >> "%VERDICTS%" 2>&1
+find "STATE" "%WinDir%\Temp\svc-spp.txt" >> "%VERDICTS%" 2>&1
+reg query "HKCU\Control Panel\International" /v LocaleName >> "%VERDICTS%" 2>&1
+if exist "%CTFDBG%" find /I "uiclient" "%CTFDBG%" >> "%VERDICTS%" 2>&1
+if exist "%CTFDBG%" find /I "mtfclient" "%CTFDBG%" >> "%VERDICTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-TRAYPOINT" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-SHELLWINDOW" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
 echo === VERDICTS-END === >> "%VERDICTS%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written

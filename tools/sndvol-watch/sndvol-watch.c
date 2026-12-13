@@ -507,7 +507,7 @@ static void EmitShellWindow(void)
  * verdict file typable: a desktop with more classes still
  * reports its total, and the taskbar class is among the first
  * entries (the shell's windows exist before the watch runs). */
-#define kMaxDeskClasses 16
+#define kMaxDeskClasses 24
 static char g_deskClasses[kMaxDeskClasses][64];
 static int g_deskShown = 0;
 static int g_deskTotal = 0;

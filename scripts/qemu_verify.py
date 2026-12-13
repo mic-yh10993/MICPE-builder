@@ -4518,6 +4518,21 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     folder_xy = (ocr_find_word(submenu, "chi_sim+eng",
                                                ("文件夹", "Folder"))
                                  if submenu else None)
+                    if folder_xy is None and submenu and menu:
+                        # Repair-51 geometry fallback: run 180's
+                        # submenu rendered 文件夹(F) clearly but
+                        # OCR missed the label. The submenu is
+                        # the diff region between the menu frame
+                        # and the submenu frame; 文件夹 is its
+                        # first row.
+                        _sb = image_tools.diff_bbox(str(menu), str(submenu))
+                        if _sb is not None:
+                            from PIL import Image as _Img2
+                            with _Img2.open(submenu) as _im2:
+                                _w2, _h2 = _im2.size
+                            folder_xy = ((_sb["x0"] + 45) / _w2,
+                                         (_sb["y0"] + 16) / _h2)
+                            log(f"shell submenu geometry fallback at {folder_xy}")
                     shell_actions["submenu_seen"] = folder_xy is not None
                     log(f"shell submenu Folder label at {folder_xy}")
                     if folder_xy is not None:

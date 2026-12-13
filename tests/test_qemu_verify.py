@@ -10515,3 +10515,35 @@ class TestRepair50Convictions(unittest.TestCase):
     def test_shell_right_click_hardening(self):
         self.assertIn("shell-pre-close-{_pass}.png", self.src)
         self.assertIn('mouse_click(0.85, 0.88, button="right")', self.src)
+
+
+class TestRepair51Convictions(unittest.TestCase):
+    """Run 180 convictions: zh-CN locale pins, sppsvc PPL
+    cleared, verdicts discriminators at file bottom, submenu
+    geometry fallback, desktop census cap."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.sndvol = (REPO / "tools" / "sndvol-watch" / "sndvol-watch.c").read_text()
+
+    def test_locale_pins(self):
+        self.assertIn("'LocaleName' -Value 'zh-CN'", self.hives)
+        self.assertIn("Nls\\Language", self.hives)
+        self.assertIn("Name = 'UILanguage'; Value = 2052; Type = 'DWord'", self.hives)
+
+    def test_sppsvc_ppl_cleared(self):
+        self.assertIn("'LaunchProtected' -Value 0", self.hives)
+        self.assertIn("'DelayedAutoStart' -Value 0", self.hives)
+
+    def test_verdicts_discriminators_at_bottom(self):
+        tail = self.probe.rindex("repair-51 discriminators")
+        end = self.probe.rindex("VERDICTS-END")
+        self.assertLess(tail, end)
+        self.assertIn("SNDVOLWATCH-SHELLWINDOW", self.probe[tail:end])
+
+    def test_submenu_geometry_and_census(self):
+        self.assertIn("geometry fallback", self.src)
+        self.assertIn("#define kMaxDeskClasses 24", self.sndvol)

@@ -1002,7 +1002,27 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # sppsvc.exe, RpcSs). Copy + AllowStart like the audio set.
     Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\sppsvc' $m "$cs\Services\sppsvc" -Critical -VerifySubkeys @('Security', 'TriggerInfo')
     New-Item -Path "Registry::$m\Setup\AllowStart\sppsvc" -Force | Out-Null
-    Write-Host 'sppsvc service copied + AllowStart (repair-50)'
+    # Repair-51: sppsvc ships LaunchProtected=1 (PPL) with
+    # DelayedAutoStart=1. WinPE has no ELAM driver, so a PPL
+    # service start is refused and sppc's RPC lands on a dead
+    # endpoint (run 180: SLOpen 0xC0000022 ACCESS_DENIED).
+    # PE needs no PPL: clear both flags on the copied key.
+    $sppPath = "Registry::$m\$cs\Services\sppsvc"
+    New-ItemProperty -Path $sppPath -Name 'LaunchProtected' -Value 0 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $sppPath -Name 'DelayedAutoStart' -Value 0 -PropertyType DWord -Force | Out-Null
+    $sppLp = (Get-ItemProperty -Path $sppPath -Name 'LaunchProtected' -ErrorAction SilentlyContinue).LaunchProtected
+    if ($sppLp -ne 0) { throw "repair-51 sppsvc LaunchProtected readback failed: '$sppLp'" }
+    Write-Host 'sppsvc service copied + AllowStart + PPL cleared (repair-50/51)'
+    # Repair-51: system locale pin (Nls Language). MSO locale
+    # init falls back through system locale when the user
+    # locale is unset; pin both to 0804 so every fallback in
+    # the chain lands on zh-CN.
+    $nlsPath = "Registry::$m\$cs\Control\Nls\Language"
+    if (Test-Path -Path $nlsPath) {
+        New-ItemProperty -Path $nlsPath -Name 'Default' -Value '0804' -PropertyType String -Force | Out-Null
+        New-ItemProperty -Path $nlsPath -Name 'InstallLanguage' -Value '0804' -PropertyType String -Force | Out-Null
+        Write-Host 'Nls Language pinned 0804 (repair-51)'
+    }
     foreach ($svc in @('Audiosrv', 'AudioEndpointBuilder', 'MMCSS', 'HDAudBus', 'Beep', 'camsvc')) {
         Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$svc" $m "$cs\Services\$svc"
         New-Item -Path "Registry::$m\Setup\AllowStart\$svc" -Force | Out-Null
@@ -1131,6 +1151,9 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\FilesPaths'; Name = 'office.odf'; Value = 'X:\Program Files (x86)\Common Files\Microsoft Shared\Office16\Cultures\Office.odf'; Type = 'String' },
         @{ Key = 'Microsoft\Office\16.0\Common\FilesPaths'; Name = 'office.odf'; Value = 'X:\Program Files (x86)\Common Files\Microsoft Shared\Office16\Cultures\Office.odf'; Type = 'String' },
         @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'SKULanguage'; Value = 2052; Type = 'DWord' },
+        @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'UILanguage'; Value = 2052; Type = 'DWord' },
+        @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'InstallLanguage'; Value = 2052; Type = 'DWord' },
+        @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'HelpLanguage'; Value = 2052; Type = 'DWord' },
         @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Common\InstallRoot'; Name = 'Path'; Value = 'X:\Program Files\Office2016\Office16\'; Type = 'String' }
     )
     # Write/read through Open-TargetKey/Open-TargetKeyRead (.NET
@@ -1499,6 +1522,22 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     # DisableBootToOfficeStart=1 keep first-run dialogs and the
     # Office Start screen out of the way. Every value is read
     # back and throws if missing.
+    # Repair-51: user-locale seeds. Run 180: MSO30's locale
+    # lazy-init (mso-probe LOCALEINIT) resolves 0x409 (en-US)
+    # in the PE SYSTEM session even with UILanguage=2052
+    # seeded -- the init's locale source is the user locale
+    # (HKCU Control Panel\International), which the WinPE
+    # base DEFAULT hive leaves en-US. Pin the zh-CN set so
+    # GetUserDefaultLocaleName yields zh-CN (0x804) and the
+    # composed MSOINTL path lands on 2052.
+    $intl = "Registry::$m\Control Panel\International"
+    New-Item -Path $intl -Force | Out-Null
+    New-ItemProperty -Path $intl -Name 'LocaleName' -Value 'zh-CN' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $intl -Name 'sLanguage' -Value 'CHS' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $intl -Name 'Locale' -Value '00000804' -PropertyType String -Force | Out-Null
+    $intlCheck = (Get-ItemProperty -Path $intl -Name 'LocaleName' -ErrorAction SilentlyContinue).LocaleName
+    if ($intlCheck -ne 'zh-CN') { throw "repair-51 International LocaleName readback failed: '$intlCheck'" }
+    Write-Host 'DEFAULT hive International locale pinned zh-CN (repair-51)'
     $officeUserSeeds = @(
         @{ Key = 'Software\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'UILanguage'; Value = 2052 },
         @{ Key = 'Software\Microsoft\Office\16.0\Common\LanguageResources'; Name = 'InstallLanguage'; Value = 2052 },
