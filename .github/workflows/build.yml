@@ -115,9 +115,26 @@ jobs:
 
       - name: Download Win11 23H2 r3 base (boot.wim + install.wim + ISO media)
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = 'win11-23h2-22631.2428-zh-cn-professional-20261204-r3'
-          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/mic-yh10993/Win11-23H2-Image/releases/tags/$tag" -Headers @{ 'User-Agent' = 'MICPE-builder' }
+          # Repair-47: authenticate (run 175 died on the
+          # unauthenticated 60/hr shared-IP rate limit) + bounded
+          # retry so a transient limit cannot kill the build.
+          $headers = @{ 'User-Agent' = 'MICPE-builder' }
+          if ($env:GITHUB_TOKEN) { $headers['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+          $rel = $null
+          foreach ($try in 1..4) {
+            try {
+              $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/mic-yh10993/Win11-23H2-Image/releases/tags/$tag" -Headers $headers
+              break
+            } catch {
+              if ($try -eq 4) { throw }
+              Write-Host "base release fetch try $try failed: $($_.Exception.Message); retrying in 20s"
+              Start-Sleep -Seconds 20
+            }
+          }
           New-Item -ItemType Directory -Force base | Out-Null
           $names = @('boot.wim','install.wim.001','install.wim.002','install.wim.003','win11-23h2-22631.2428-zh-cn-professional.iso.001','win11-23h2-22631.2428-zh-cn-professional.iso.002','win11-23h2-22631.2428-zh-cn-professional.iso.003','win11-23h2-22631.2428-zh-cn-professional.iso.004','checksums.sha256')
           $jobs = foreach ($name in $names) {
