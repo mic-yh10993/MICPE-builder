@@ -10770,3 +10770,21 @@ class TestRepair61Convictions(unittest.TestCase):
         self.assertIn("CurrentVersion\\SoftwareProtectionPlatform", self.hives)
         self.assertIn("spp-events.txt", self.probe)
         self.assertIn("svc-spp-last.txt", self.probe)
+
+
+class TestRepair62Convictions(unittest.TestCase):
+    """Run 191 convictions: Excel dialog covers flyout spot;
+    SPP services STOPPED by tail query, exit codes unknown;
+    zh-CN event text defeats English finds."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_sndvol_dialog_close_first(self):
+        self.assertIn("0.615, 0.66", self.src)
+
+    def test_spp_exit_codes(self):
+        self.assertIn("SERVICE_EXIT_CODE", self.probe)
+        self.assertIn("事件 ID", self.probe)

@@ -2199,14 +2199,24 @@ wevtutil qe Application /q:"*[System[Provider[@Name='Security-SPP']]]" /c:5 /f:t
 find /I "failed" "%WinDir%\Temp\spp-events.txt" >> "%VERDICTS%" 2>&1
 find /I "error" "%WinDir%\Temp\spp-events.txt" >> "%VERDICTS%" 2>&1
 find /I "token" "%WinDir%\Temp\spp-events.txt" >> "%VERDICTS%" 2>&1
+rem repair-62: zh-CN event text -- English finds match
+rem nothing. Event IDs + Chinese keywords instead.
+find "事件 ID" "%WinDir%\Temp\spp-events.txt" >> "%VERDICTS%" 2>&1
+find "失败" "%WinDir%\Temp\spp-events.txt" >> "%VERDICTS%" 2>&1
+find "错误" "%WinDir%\Temp\spp-events.txt" >> "%VERDICTS%" 2>&1
+find /I "Software Protection" "%WinDir%\Temp\scm-events2.txt" >> "%VERDICTS%" 2>&1
 find "STATE" "%WinDir%\Temp\svc-keyiso2.txt" >> "%VERDICTS%" 2>&1
 find "STATE" "%WinDir%\Temp\svc-winmgmt.txt" >> "%VERDICTS%" 2>&1
 sc queryex sppsvc > "%WinDir%\Temp\svc-spp-last.txt" 2>&1
 find "STATE" "%WinDir%\Temp\svc-spp-last.txt" >> "%VERDICTS%" 2>&1
 find "CHECKPOINT" "%WinDir%\Temp\svc-spp-last.txt" >> "%VERDICTS%" 2>&1
+find "WIN32_EXIT_CODE" "%WinDir%\Temp\svc-spp-last.txt" >> "%VERDICTS%" 2>&1
+find "SERVICE_EXIT_CODE" "%WinDir%\Temp\svc-spp-last.txt" >> "%VERDICTS%" 2>&1
 sc queryex osppsvc > "%WinDir%\Temp\svc-ospp-last.txt" 2>&1
 find "STATE" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
 find "CHECKPOINT" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
+find "WIN32_EXIT_CODE" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
+find "SERVICE_EXIT_CODE" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
 echo === VERDICTS-END === >> "%VERDICTS%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written

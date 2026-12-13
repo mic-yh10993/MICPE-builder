@@ -5495,27 +5495,26 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             discrim_shot = qmp.screendump(attempt_dir / "sndvol-discrim.png")
             if discrim_shot:
                 _save_frame(discrim_shot, "sndvol-discrim.png", name, summary, result, "sndvol_discrim_frame")
+            # Repair-62: run 191 burst still missed the flyout:
+            # the Excel XLLEX dialog sits screen-center where
+            # the flyout opens (GetRect default 512,384) and
+            # the 0.51,0.53 click hit that dialog. Close the
+            # Excel dialog first (its OK button), then launch
+            # sndvol and burst without clicking (a click
+            # dismisses the flyout).
+            qmp.mouse_click(0.615, 0.66)
+            time.sleep(0.6)
             type_text(qmp, "sndvol")
             qmp.key_combo(["ret"])
-            # Repair-61: run 190 watch (10ms polls) sighted
-            # sndvol windows (4 sightings, 3 classes) inside a
-            # ~500ms lifetime -- the flyout DOES open, then
-            # dismisses on deactivation long before the old
-            # single 8s screenshot. Burst-capture the flyout:
-            # first shot at ~0.4s, click its center (the
-            # GetRect default rect is screen-center 512,384)
-            # to hold focus, then two more shots. gate_sndvol
-            # OCRs all three frames.
-            time.sleep(0.4)
+            time.sleep(0.2)
             vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
             if vol_shot:
                 _save_frame(vol_shot, "sndvol.png", name, summary, result, "sndvol_frame")
-            qmp.mouse_click(0.51, 0.53)
-            time.sleep(0.5)
+            time.sleep(0.3)
             vol_shot_b = qmp.screendump(attempt_dir / "sndvol-2.png")
             if vol_shot_b:
                 _save_frame(vol_shot_b, "sndvol-2.png", name, summary, result, "sndvol_frame_2")
-            time.sleep(2)
+            time.sleep(0.7)
             vol_shot_c = qmp.screendump(attempt_dir / "sndvol-3.png")
             if vol_shot_c:
                 _save_frame(vol_shot_c, "sndvol-3.png", name, summary, result, "sndvol_frame_3")
