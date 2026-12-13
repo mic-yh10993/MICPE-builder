@@ -342,7 +342,10 @@ static const char *kWatch[] = {
     "propsys.dll"         /* dynamic: property-system helpers */
 };
 #define kWatchCount (sizeof(kWatch) / sizeof(kWatch[0]))
-#define kPollMs 50
+/* Repair-60: 50ms polls can miss a sub-50ms flyout window
+ * (run 189: lifetime 156ms, WINDOW-NONE). 10ms polls give
+ * ~15 scans across that lifetime. */
+#define kPollMs 10
 #define kCapMs 10000
 
 static FILE *g_outFile = NULL;

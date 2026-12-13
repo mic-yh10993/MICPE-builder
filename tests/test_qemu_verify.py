@@ -5264,7 +5264,7 @@ class TestRepair17CAudioSndvolWatch(unittest.TestCase):
         qemu_verify sndvol stage starts clean."""
         self.assertIn("SNDVOLWATCH-SKIPPED-ALREADY-ALIVE", self.w)
         self.assertIn("SNDVOLWATCH-SNDVOL-ABSENT", self.w)
-        self.assertIn("#define kPollMs 50", self.w)
+        self.assertIn("#define kPollMs 10", self.w)
         self.assertIn("#define kCapMs 10000", self.w)
         self.assertIn("TerminateProcess(pi.hProcess, 0)", self.w)
         self.assertIn("SNDVOLWATCH-EXIT STILL-ALIVE", self.w)
@@ -10730,3 +10730,22 @@ class TestRepair59Convictions(unittest.TestCase):
     def test_tray_guid_add(self):
         self.assertIn("NotifyIconAdd", self.sndvol)
         self.assertIn("NIM_ADD", self.sndvol)
+
+
+class TestRepair60Convictions(unittest.TestCase):
+    """Run 189 convictions: SPP still checkpoint 1 with
+    KeyIso present; sndvol window may live under one poll."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.sndvol = (REPO / "tools" / "sndvol-watch" / "sndvol-watch.c").read_text()
+
+    def test_winmgmt_and_tail(self):
+        self.assertIn("sc start Winmgmt", self.prep)
+        self.assertIn("svc-winmgmt.txt", self.probe)
+        self.assertIn("svc-keyiso2.txt", self.probe)
+
+    def test_poll_10ms(self):
+        self.assertIn("#define kPollMs 10", self.sndvol)

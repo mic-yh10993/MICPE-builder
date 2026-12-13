@@ -756,6 +756,9 @@ New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Micro
 # precreated (SPP token-store init creates keys/files here).
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Microsoft\Crypto\Keys') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'Windows\System32\spp\store\2.0') | Out-Null
+# Repair-60: DPAPI machine-key store dir (SPP token-store
+# encryption creates machine keys here).
+New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'Windows\System32\Microsoft\Protect') | Out-Null
 # Repair-55: Office license files for osppsvc's token store.
 $licSrc = Join-Path $programFiles 'Office2016\data\Licenses'
 $licDst = Join-Path $osppDst 'Licenses'

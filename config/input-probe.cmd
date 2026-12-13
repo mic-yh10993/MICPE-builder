@@ -2181,6 +2181,17 @@ find /I "MsCtfMonitor" "%WinDir%\Temp\ctfmon-mods.txt" >> "%VERDICTS%" 2>&1
 find /I "msctf" "%WinDir%\Temp\ctfmon-mods.txt" >> "%VERDICTS%" 2>&1
 rem repair-56 volume: Shell_TrayWnd in the desktop census?
 if exist "%SNDVOLWATCH%" find /I "Shell_TrayWnd" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1
+rem repair-60: SPP dependency block re-sent LAST (run 189:
+rem KeyIso lines scrolled off the verdicts frame).
+sc queryex KeyIso > "%WinDir%\Temp\svc-keyiso2.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-keyiso2.txt" >> "%VERDICTS%" 2>&1
+find "PID" "%WinDir%\Temp\svc-keyiso2.txt" >> "%VERDICTS%" 2>&1
+sc queryex Winmgmt > "%WinDir%\Temp\svc-winmgmt.txt" 2>&1
+find "STATE" "%WinDir%\Temp\svc-winmgmt.txt" >> "%VERDICTS%" 2>&1
+find "PID" "%WinDir%\Temp\svc-winmgmt.txt" >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\wbem\Repository" >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\Microsoft\Protect" >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
 echo === VERDICTS-END === >> "%VERDICTS%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
