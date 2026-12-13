@@ -1396,7 +1396,7 @@ class TestRepair9DoubleClickPrecheck(unittest.TestCase):
         and the 30s re-shoot still decides."""
         src = (REPO / "scripts" / "qemu_verify.py").read_text()
         precheck = src.index("prepare_desktop_for_double_click(")
-        click = src.index('qmp.mouse_click(0.042, 0.045, double=True)', precheck)
+        click = src.index('qmp.mouse_click(*locate_thispc(desktop_png), double=True)', precheck)
         self.assertLess(precheck, click)
         self.assertIn("deadline=attempt_deadline", src[precheck:click + 100])
         self.assertIn("thispc-dblclick-forced-retry.png", src)
@@ -7233,9 +7233,9 @@ class TestRepair20ValidatorBiosProbeTailNoDesktop(unittest.TestCase):
             "# Forced This PC double-click (content-gates-repair-3"):
             self.src.index('result["thispc_dblclick"]')]
         self.assertEqual(
-            forced.count("qmp.mouse_click(0.042, 0.045, double=True"), 2)
+            forced.count("qmp.mouse_click(*locate_thispc(desktop_png), double=True"), 2)
         self.assertIn(
-            "qmp.mouse_click(0.042, 0.045, double=True, press_s=0.10, gap_s=0.10)",
+            "qmp.mouse_click(*locate_thispc(desktop_png), double=True, press_s=0.10, gap_s=0.10)",
             forced)
         self.assertIn("thispc-dblclick-forced-retry.png", forced)
         self.assertIn("time.sleep(30)", forced)
@@ -7456,9 +7456,9 @@ class TestRepair21ValidatorDCharmapBiosDblclick(unittest.TestCase):
         paren) and asserts the kwargs separately."""
         block = self._forced_dblclick_block()
         self.assertEqual(
-            block.count("qmp.mouse_click(0.042, 0.045, double=True"), 2)
+            block.count("qmp.mouse_click(*locate_thispc(desktop_png), double=True"), 2)
         self.assertIn(
-            "qmp.mouse_click(0.042, 0.045, double=True, press_s=0.10, gap_s=0.10)",
+            "qmp.mouse_click(*locate_thispc(desktop_png), double=True, press_s=0.10, gap_s=0.10)",
             block)
         self.assertIn("time.sleep(30)", block)
         self.assertIn(
@@ -7908,7 +7908,7 @@ class TestRepair23ValidatorD(unittest.TestCase):
             "# Forced This PC double-click (content-gates-repair-3"):
             self.src.index('result["thispc_dblclick"]')]
         self.assertIn(
-            "qmp.mouse_click(0.042, 0.045, double=True, press_s=0.10, gap_s=0.10)",
+            "qmp.mouse_click(*locate_thispc(desktop_png), double=True, press_s=0.10, gap_s=0.10)",
             block)
         self.assertIn('"retry_variant": dblclick_retry_variant', self.src)
         self.assertEqual(
@@ -10167,8 +10167,10 @@ class TestRepair45ShellIntegration(unittest.TestCase):
                 xy = qemu_verify.ocr_find_word(frame, "chi_sim+eng",
                                                ("新建", "New"))
             self.assertIsNotNone(xy)
-            self.assertAlmostEqual(xy[0], 0.551, delta=0.01)
-            self.assertAlmostEqual(xy[1], 0.4125, delta=0.01)
+            # Repair-48: ocr_find_word upscales 2x; the fake TSV
+            # boxes land in scaled space, so centres halve.
+            self.assertAlmostEqual(xy[0], 0.551 / 2, delta=0.01)
+            self.assertAlmostEqual(xy[1], 0.4125 / 2, delta=0.01)
 
 
 if __name__ == "__main__":
@@ -10195,9 +10197,12 @@ class TestRepair45Evidence(unittest.TestCase):
     def test_ime_class_cluster_unconditional(self):
         self.assertIn("Windows.Internal.ApplicationModel.WindowManagement.AppViewInProc",
                       self.hives)
-        self.assertIn("Microsoft\\WindowsRuntime\\Server\\WindowManagement",
+        self.assertIn("Copy-InstallKey 'SOFTWARE' 'Microsoft\\WindowsRuntime\\Server' $m 'Microsoft\\WindowsRuntime\\Server' -Critical -VerifySubkeys @('WindowManagement')",
                       self.hives)
-        self.assertIn("ActivatableClassId\\$cls\" $m \"Microsoft\\WindowsRuntime\\ActivatableClassId\\$cls\" -Critical", self.hives)
+        # Repair-48: the per-class loop is superseded by the
+        # whole-tree copy with critical-class readbacks.
+        self.assertIn("Copy-InstallKey 'SOFTWARE' 'Microsoft\\WindowsRuntime\\ActivatableClassId' $m 'Microsoft\\WindowsRuntime\\ActivatableClassId' -Critical", self.hives)
+        self.assertIn("Windows.UI.Internal.Text.Core.CoreInputViewManager", self.hives)
         self.assertIn("/Windows/System32/WindowManagementAPI.dll",
                       self.ime_files)
         self.assertIn("/Windows/System32/twinapi.appcore.dll",
@@ -10399,3 +10404,43 @@ class TestRepair47SafeCloseAndResilience(unittest.TestCase):
     def test_shell_launch_compile_step(self):
         self.assertIn("Compile shell-launch (repair-47)", self.yml_src)
         self.assertIn("/SUBSYSTEM:WINDOWS", self.yml_src)
+
+
+class TestRepair48Convictions(unittest.TestCase):
+    """Run 176 convictions: InputService next hop (whole WinRT
+    registration tree + text-input DLLs), sndvol DISCRIM GUID
+    typo + tray point probe, mso-probe WOW64 Sysnative child,
+    OCR-located This PC double-click, Run-dialog polling."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.sndvol = (REPO / "tools" / "sndvol-watch" / "sndvol-watch.c").read_text()
+        cls.msoprobe = (REPO / "tools" / "mso-probe" / "mso-probe.c").read_text()
+
+    def test_whole_winrt_tree_copy(self):
+        self.assertIn("Copy-InstallKey 'SOFTWARE' 'Microsoft\\WindowsRuntime\\ActivatableClassId'", self.hives)
+        self.assertIn("Copy-InstallKey 'SOFTWARE' 'Microsoft\\WindowsRuntime\\Server'", self.hives)
+        self.assertIn("rtCount -lt 4000", self.hives)
+
+    def test_sndvol_guid_fixed_and_traypoint(self):
+        self.assertIn("{ 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E }", self.sndvol)
+        self.assertNotIn("0x92, 0x96, 0x9, 0x2E", self.sndvol)
+        self.assertIn("SNDVOLWATCH-TRAYPOINT", self.sndvol)
+        self.assertIn("WindowFromPoint", self.sndvol)
+
+    def test_mso_probe_sysnative_and_slc(self):
+        self.assertIn("Sysnative", self.msoprobe)
+        self.assertIn("MSOPROBE-SLC", self.msoprobe)
+        self.assertIn("MSOPROBE-SELF", self.msoprobe)
+
+    def test_thispc_located_by_ocr(self):
+        self.assertIn("def locate_thispc(frame):", self.src)
+        self.assertEqual(self.src.count("locate_thispc(desktop_png)"), 3)
+        self.assertNotIn("mouse_click(0.042, 0.045", self.src)
+
+    def test_ocr_upscale_and_console_poll(self):
+        self.assertIn("ocr_scale = 2", self.src)
+        self.assertIn("shell-run-dialog.png", self.src)
+        self.assertIn("console_open", self.src)

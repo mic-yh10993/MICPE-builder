@@ -1579,6 +1579,17 @@ foreach ($f in @('CoreMessaging.dll', 'CoreUIComponents.dll')) {
 foreach ($f in @('WindowManagementAPI.dll', 'twinapi.appcore.dll')) {
     if (-not (Test-InFinal "\Windows\System32\$f")) { throw "boot.wim repair-45 assertion failed, missing: \Windows\System32\$f (TextInputFramework RoGetActivationFactory cluster; run 172 CTFDBG-FAILFAST line 0x11c)" }
 }
+# (repair-48) WinRT in-proc servers for the classes InputService.dll
+# activates past the WindowManagement cluster (run 176: ctfmon
+# death moved into InputService InsertVKey with uiclient/mtfclient
+# failures in CTFDBG-TAIL). Edit-MICPEHives.ps1 copies the whole
+# ActivatableClassId+Server trees; these DLLs back the
+# text-input-relevant classes (CoreInputViewManager is in
+# Windows.UI.Core.TextInput.dll, already listed; RoamingDictionary
+# in MsSpellCheckingFacility.dll; UISettings in Windows.UI.dll).
+foreach ($f in @('MsSpellCheckingFacility.dll', 'BCP47Langs.dll', 'Windows.UI.dll', 'Windows.UI.Accessibility.dll', 'twinapi.dll', 'InputViewExperience.dll', 'Windows.UI.Core.TextInput.dll')) {
+    if (-not (Test-InFinal "\Windows\System32\$f")) { throw "boot.wim repair-48 assertion failed, missing: \Windows\System32\$f (InputService WinRT activation cluster; run 176 InputService InsertVKey failfast)" }
+}
 # (repair-44) The pre-created Office user directory tree must be
 # in the final boot.wim. The placeholder file is the assertable
 # proof (wimlib dir cannot prove an empty directory survived);

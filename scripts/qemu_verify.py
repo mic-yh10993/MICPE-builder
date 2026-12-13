@@ -489,9 +489,32 @@ def ocr_find_word(path, langs, needles):
     except Exception as exc:  # noqa: BLE001
         log(f"cannot size {path} for OCR locate: {exc!r}")
         return None
+    # Repair-48: upscale 2x before OCR. Run 176's desktop menu
+    # rendered 新建(W) plainly in the frame, yet the 1280px-wide
+    # capture OCRed no match -- small CJK menu text needs the
+    # extra pixels. Boxes are scaled back by img_w/img_h below
+    # (they are computed against the scaled image, so divide by
+    # the same factor via ocr_scale).
+    ocr_scale = 1
+    ocr_path = str(path)
+    try:
+        from PIL import Image
+        if img_w < 1600:
+            ocr_scale = 2
+            with Image.open(path) as img:
+                scaled = img.resize((img_w * ocr_scale, img_h * ocr_scale),
+                                    Image.LANCZOS)
+                tmp = Path(path).with_name(
+                    Path(path).stem + "-ocr2x.png")
+                scaled.save(tmp)
+                ocr_path = str(tmp)
+    except Exception as exc:  # noqa: BLE001
+        log(f"OCR upscale failed on {path}: {exc!r}; using original")
+        ocr_scale = 1
+        ocr_path = str(path)
     try:
         out = subprocess.run(
-            ["tesseract", str(path), "stdout", "-l", langs,
+            ["tesseract", ocr_path, "stdout", "-l", langs,
              "--psm", "6", "tsv"],
             capture_output=True, text=True, timeout=120)
         rows = [ln.split("\t") for ln in (out.stdout or "").splitlines()[1:]]
@@ -526,9 +549,25 @@ def ocr_find_word(path, langs, needles):
     for needle in needles:
         for cand in candidates:
             if needle in cand["text"]:
-                return ((cand["left"] + cand["right"]) / 2 / img_w,
-                        (cand["top"] + cand["bottom"]) / 2 / img_h)
+                return ((cand["left"] + cand["right"]) / 2 / ocr_scale / img_w,
+                        (cand["top"] + cand["bottom"]) / 2 / ocr_scale / img_h)
     return None
+
+
+def locate_thispc(frame):
+    """Repair-48: This PC desktop-icon click point.
+
+    The hard-coded (0.042, 0.045) predates the PExplorer desktop
+    layout: run 176's double-click selected the Recycle Bin
+    (first icon) while This PC sits second, and no window
+    opened. Locate the 此电脑/This PC label by OCR and click
+    the icon just above it; fall back to the second-icon slot
+    when OCR is unavailable.
+    """
+    xy = ocr_find_word(frame, "chi_sim+eng", ("此电脑", "This PC")) if frame else None
+    if xy is not None:
+        return (xy[0], max(0.02, xy[1] - 0.035))
+    return (0.042, 0.16)
 
 
 def gate_ime(frames_dir):
@@ -4101,7 +4140,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Double-click the This PC desktop icon.
             qmp.key_combo(["esc"])
             time.sleep(2)
-            qmp.mouse_click(0.042, 0.045, double=True)
+            qmp.mouse_click(*locate_thispc(desktop_png), double=True)
             time.sleep(8)
             cand = qmp.screendump(attempt_dir / "explorer-thispc-dblclick.png")
             d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand, require_title=True)
@@ -4208,7 +4247,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     qmp, attempt_dir, desktop_png, deadline=attempt_deadline)
                 result["desktop_reference_trusted"] = desktop_reference_trusted
             dblclick_times["initial"] = time.strftime("%H:%M:%S", time.localtime())
-            qmp.mouse_click(0.042, 0.045, double=True)
+            qmp.mouse_click(*locate_thispc(desktop_png), double=True)
             time.sleep(8)
             dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced.png")
             dd, ds, dok = explorer_score(desktop_png, start_png, dbl, require_title=True)
@@ -4244,7 +4283,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 dblclick_retry_used = True
                 dblclick_retry_variant = "tight-gap-200ms"
                 dblclick_times["retry"] = time.strftime("%H:%M:%S", time.localtime())
-                qmp.mouse_click(0.042, 0.045, double=True, press_s=0.10, gap_s=0.10)
+                qmp.mouse_click(*locate_thispc(desktop_png), double=True, press_s=0.10, gap_s=0.10)
                 time.sleep(8)
                 dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced-retry.png")
                 dd, ds, dok = explorer_score(desktop_png, start_png, dbl, require_title=True)
@@ -4306,13 +4345,42 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if eok:
                     close_covering_window(qmp, attempt_dir, desktop_png,
                                           "thispc-dblclick-enter-close.png")
-                qmp.key_combo(["meta_l", "r"])
-                time.sleep(3)
-                for ch in "cmd":
-                    qmp.key_combo([ch])
-                    time.sleep(0.4)
-                qmp.key_combo(["ret"])
-                time.sleep(5)
+                # Repair-48: poll for the Run dialog and then for
+                # the console instead of fixed sleeps. Run 176's
+                # fixed timing typed into a not-yet-focused Run
+                # dialog and both evidence shots showed the stuck
+                # dialog. Retry the whole open once.
+                console_open = False
+                for _attempt in range(2):
+                    qmp.key_combo(["meta_l", "r"])
+                    run_seen = False
+                    for _poll in range(4):
+                        time.sleep(2)
+                        shot = qmp.screendump(attempt_dir / "shell-run-dialog.png")
+                        if shot and ocr_find_word(shot, "chi_sim+eng",
+                                                  ("运行", "Run")):
+                            run_seen = True
+                            break
+                    if not run_seen:
+                        log("shell-actions: Run dialog not OCR-seen; typing anyway")
+                    for ch in "cmd":
+                        qmp.key_combo([ch])
+                        time.sleep(0.4)
+                    qmp.key_combo(["ret"])
+                    for _poll in range(4):
+                        time.sleep(2)
+                        shot = qmp.screendump(attempt_dir / "shell-console.png")
+                        if shot and ocr_find_word(shot, "chi_sim+eng",
+                                                  ("Microsoft Windows",
+                                                   "System32")):
+                            console_open = True
+                            break
+                    if console_open:
+                        break
+                    qmp.key_combo(["esc"])
+                    time.sleep(2)
+                shell_actions["console_open"] = console_open
+                log(f"shell-actions console_open={console_open}")
                 type_text(qmp, "tasklist | find \"MICPE-Shell\"")
                 qmp.key_combo(["ret"])
                 time.sleep(3)

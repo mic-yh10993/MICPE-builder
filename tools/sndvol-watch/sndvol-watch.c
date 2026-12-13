@@ -424,6 +424,40 @@ static void EmitTray(void)
          * bar is up. The desktop census below names the class
          * the taskbar actually registers. */
         Emit("SNDVOLWATCH-TRAY Shell_TrayWnd ABSENT -- FindWindowW returned NULL (no window of that class is registered; MICPE-Shell's taskbar does not expose Shell_TrayWnd, so ABSENT says nothing about whether the bar is up)");
+        /* Repair-48: name the window physically sitting where the
+         * taskbar renders (bottom-center point probe + parent
+         * chain). Run 176: taskbar visible in every frame yet
+         * FindWindowW(Shell_TrayWnd) NULL and GetRect E_FAIL at
+         * stage time; PExplorer source registers Shell_TrayWnd
+         * as a WS_POPUP, so either the class name differs at
+         * runtime or the bar is a child window FindWindowW
+         * cannot see. The point probe settles which. */
+        {
+            int sw = GetSystemMetrics(SM_CXSCREEN);
+            int sh = GetSystemMetrics(SM_CYSCREEN);
+            POINT pt;
+            HWND hp;
+            int depth = 0;
+            pt.x = sw / 2;
+            pt.y = sh - 12;
+            hp = WindowFromPoint(pt);
+            if (hp == NULL) {
+                Emit("SNDVOLWATCH-TRAYPOINT NONE at (%d,%d)", pt.x, pt.y);
+            }
+            while (hp != NULL && depth < 6) {
+                char cls[64];
+                DWORD pid = 0;
+                GetWindowThreadProcessId(hp, &pid);
+                if (GetClassNameA(hp, cls, (int)sizeof(cls)) == 0) {
+                    snprintf(cls, sizeof(cls), "(unnamed)");
+                }
+                Emit("SNDVOLWATCH-TRAYPOINT depth=%d hwnd=0x%p pid=%lu CLASS=%s %s",
+                     depth, (void *)hp, (unsigned long)pid, cls,
+                     IsWindowVisible(hp) ? "VISIBLE" : "HIDDEN");
+                hp = GetParent(hp);
+                ++depth;
+            }
+        }
     } else {
         DWORD pid = 0;
         GetWindowThreadProcessId(hwnd, &pid);
@@ -714,7 +748,7 @@ static const GUID kVolumeIconGuid = {
  * com-probe.c carries as kIID_IMMDeviceEnumerator). */
 static const GUID kCLSID_MMDeviceEnumerator = {
     0xBCDE0395, 0xE52F, 0x467C,
-    { 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x96, 0x9, 0x2E }
+    { 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E }
 };
 static const GUID kIID_IMMDeviceEnumerator = {
     0xA95664D2, 0x9614, 0x4F35,

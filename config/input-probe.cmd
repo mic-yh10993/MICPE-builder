@@ -1268,6 +1268,11 @@ rem -- run 165's paged OCR never carried the exception line whole.
 if exist "%CTFDBG%" find /I "CTFDBG-FAULT" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
 rem Repair-45: FAILFAST (hr + source line) was missing from the digest
 rem find list; it is the ctfmon discriminator, segments + verdicts now.
+rem repair-48: previous-version Pinyin policy readback (the classic
+rem candidate window path depends on it; run 176 ctfmon died in
+rem InputService uiclient/mtfclient, so the policy state is evidence).
+reg query "HKLM\SOFTWARE\Policies\Microsoft\InputMethod\Settings\CHS" /v ConfigureImeVersion >> "%SEGMENTS%" 2>&1
+if exist "%CTFDBG%" find /I "CTFDBG-TAIL" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-FAILFAST" "%CTFDBG%" >> "%SEGMENTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-FAILFAST" "%CTFDBG%" >> "%VERDICTS%" 2>&1
 if exist "%CTFDBG%" find /I "CTFDBG-EXIT" "%CTFDBG%" >> "%VERDICTS%" 2>&1
@@ -1316,6 +1321,8 @@ rem Repair-45: capped digest (the old wzPath find was unbounded) --
 rem the v2 VERDICT line plus the chain-language lines are the
 rem discrimination; full trace stays in the LOG type-back above.
 if exist "%MSOPROBE%" find /I "MSOPROBE-VERDICT" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%MSOPROBE%" find /I "MSOPROBE-SLC" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
+if exist "%MSOPROBE%" find /I "MSOPROBE-SLC" "%MSOPROBE%" >> "%VERDICTS%" 2>&1
 if exist "%MSOPROBE%" find /I "MSOPROBE-LANG1247" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
 if exist "%MSOPROBE%" find /I "MSOPROBE-ORD1060 langsrc=chain" "%MSOPROBE%" >> "%SEGMENTS%" 2>&1
 if exist "%MSOPROBE%" find /I "MSOPROBE-ORD1483 phase=post" "%MSOPROBE%" >> "%VERDICTS%" 2>&1
@@ -1673,6 +1680,12 @@ rem Repair-45: DISCRIM three lines ride segments + verdicts (run 172:
 rem the verifier typed the whole sndvol-watch.txt into one frame and
 rem the DISCRIM header lines scrolled out of the viewport).
 if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-DISCRIM" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
+rem repair-48: tray census lines ride the segments too (run 176:
+rem taskbar visible yet Shell_TrayWnd ABSENT; the DESKTOP census +
+rem TRAYPOINT point probe name the bar's real class/parentage).
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-TRAY" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-DESKTOP" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
+if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-SHELLWINDOW" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
 rem Verdicts quota: the three deciding DISCRIM lines only (the full
 rem five ride segments above).
 if exist "%SNDVOLWATCH%" find /I "DISCRIM MMDeviceEnumerator" "%SNDVOLWATCH%" >> "%VERDICTS%" 2>&1

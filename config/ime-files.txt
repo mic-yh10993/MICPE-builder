@@ -79,3 +79,17 @@
 /Windows/System32/chs_singlechar_pinyin.dat
 /Windows/System32/ChsStrokeDS.dll
 /Windows/SystemApps/MicrosoftWindows.Client.Core_cw5n1h2txyewy/SystemTray/Assets/AXPIcons.ttf
+# repair-48: WinRT in-proc servers for the classes InputService.dll
+# (ChsIME TSF3 processor) activates after the WindowManagement
+# cluster (run 176: ctfmon death moved to InputService InsertVKey;
+# CTFDBG-TAIL uiclient/mtfclient failures). Registrations land via
+# the whole ActivatableClassId tree copy in Edit-MICPEHives.ps1.
+# Import closures verified offline (api-ms heavy; non-api imports
+# are in-image system DLLs; CoreMessaging.dll already ships).
+/Windows/System32/MsSpellCheckingFacility.dll
+/Windows/System32/BCP47Langs.dll
+/Windows/System32/Windows.UI.dll
+/Windows/System32/Windows.UI.Accessibility.dll
+/Windows/System32/twinapi.dll
+/Windows/System32/CoreUIComponents.dll
+/Windows/System32/InputViewExperience.dll
