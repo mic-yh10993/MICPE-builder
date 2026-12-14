@@ -10786,7 +10786,9 @@ class TestRepair62Convictions(unittest.TestCase):
         cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
 
     def test_sndvol_dialog_close_first(self):
-        self.assertIn("0.615, 0.66", self.src)
+        # Repair-64 supersedes the OK-click (run 193: dialog
+        # survived it) with wmic terminate.
+        self.assertIn("name='EXCEL.EXE' call terminate", self.src)
 
     def test_spp_exit_codes(self):
         self.assertIn("SERVICE_EXIT_CODE", self.probe)
@@ -10813,3 +10815,22 @@ class TestRepair63Convictions(unittest.TestCase):
         burst = self.src.index("plain sndvol burst FIRST")
         snaps = self.src.index("loader-snaps sndvol capture")
         self.assertLess(burst, snaps)
+
+
+class TestRepair64Convictions(unittest.TestCase):
+    """Run 193 convictions: SPP ACL grant landed (exit codes
+    0) but SLOpen measured during START_PENDING; Excel
+    dialog survived the OK click."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_spp_wait_running(self):
+        self.assertIn("goto spprun", self.probe)
+        self.assertIn("sc queryex sppsvc", self.probe)
+
+    def test_office_kill_before_sndvol(self):
+        self.assertIn("name='EXCEL.EXE' call terminate", self.src)
+        self.assertNotIn("0.615, 0.66", self.src)

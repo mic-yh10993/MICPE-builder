@@ -1344,6 +1344,17 @@ rem before mso-probe measures SLOpen (run 185: osppsvc was
 rem STOPPED by probe time, SLOpen still 0xC0000022).
 if exist "%WinDir%\System32\sc.exe" sc start sppsvc >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start osppsvc >> "%LOG%" 2>&1
+rem repair-64: wait for sppsvc to reach RUNNING before
+rem mso-probe measures SLOpen (run 193: ACL grant landed,
+rem exit codes 0, but SLOpen still 0xC0000022 while the
+rem service was START_PENDING at probe time).
+for /L %%i in (1,1,15) do (
+  sc query sppsvc | find "RUNNING" >nul && goto spprun
+  ping -n 3 127.0.0.1 >nul
+)
+:spprun
+sc queryex sppsvc >> "%LOG%" 2>&1
+sc queryex osppsvc >> "%LOG%" 2>&1
 set "MSOPROBE=%WinDir%\Temp\mso-probe.txt"
 if exist "%WinDir%\System32\mso-probe.exe" "%WinDir%\System32\mso-probe.exe" >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\mso-probe.exe" echo mso-probe.exe exit=%errorlevel% >> "%LOG%"

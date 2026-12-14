@@ -5450,8 +5450,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Excel dialog first (its OK button), then launch
             # sndvol and burst without clicking (a click
             # dismisses the flyout).
-            qmp.mouse_click(0.615, 0.66)
-            time.sleep(0.6)
+            # Repair-64: run 193 frame shows the Excel dialog
+            # still open after the OK click -- kill the Office
+            # processes instead (deterministic, no coords).
+            type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='EXCEL.EXE' call terminate")
+            qmp.key_combo(["ret"])
+            time.sleep(1.5)
+            type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='WINWORD.EXE' call terminate")
+            qmp.key_combo(["ret"])
+            time.sleep(1.5)
             type_text(qmp, "sndvol")
             qmp.key_combo(["ret"])
             time.sleep(0.2)
