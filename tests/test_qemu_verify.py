@@ -10853,3 +10853,21 @@ class TestRepair65Convictions(unittest.TestCase):
 
     def test_spprun_result(self):
         self.assertIn("SPPRUN-RESULT", self.probe)
+
+
+class TestRepair66Convictions(unittest.TestCase):
+    """Run 196 convictions: sppsvc START_PENDING past SCM
+    30s pipe timeout; WMI hardware-hash path unmeasured."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_services_pipe_timeout(self):
+        self.assertIn("ServicesPipeTimeout", self.hives)
+        self.assertIn("180000", self.hives)
+
+    def test_wmic_bounded_evidence(self):
+        self.assertIn("wmic-uuid.txt", self.probe)
+        self.assertIn("cimwin32.dll", self.probe)

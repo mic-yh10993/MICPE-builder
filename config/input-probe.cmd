@@ -1355,6 +1355,14 @@ for /L %%i in (1,1,30) do (
 )
 :spprun
 echo SPPRUN-RESULT %SPPRUN% >> "%LOG%"
+rem repair-66: SPP hardware binding queries WMI; bounded
+rem wmic evidence (hang = empty file + wmic still running).
+start /b "" "%WinDir%\System32\wbem\wmic.exe" csproduct get uuid > "%WinDir%\Temp\wmic-uuid.txt" 2>&1
+ping -n 11 127.0.0.1 >nul
+type "%WinDir%\Temp\wmic-uuid.txt" >> "%LOG%" 2>&1
+tasklist | find "wmic" >> "%LOG%" 2>&1
+reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform\Plugins" /s >> "%LOG%" 2>&1
+dir "%WinDir%\System32\wbem\cimwin32.dll" >> "%LOG%" 2>&1
 sc queryex sppsvc >> "%LOG%" 2>&1
 sc queryex osppsvc >> "%LOG%" 2>&1
 set "MSOPROBE=%WinDir%\Temp\mso-probe.txt"

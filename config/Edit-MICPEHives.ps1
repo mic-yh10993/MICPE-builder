@@ -1059,6 +1059,16 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     New-ItemProperty -Path $muiPath -Name 'LCID' -Value 2052 -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $muiPath -Name 'Type' -Value 273 -PropertyType DWord -Force | Out-Null
     Write-Host 'MUI UILanguages zh-CN entry written (repair-52)'
+    # Repair-66: SCM kills a service that stays START_PENDING
+    # past ServicesPipeTimeout (default 30s). SPP init in PE
+    # (plugin load + token store + WMI hardware hash) runs
+    # longer; run 196 sppsvc never reached RUNNING in 60s and
+    # ended STOPPED. Give services 180s to finish starting.
+    $ctrlPath = "Registry::$m\$cs\Control"
+    New-ItemProperty -Path $ctrlPath -Name 'ServicesPipeTimeout' -Value 180000 -PropertyType DWord -Force | Out-Null
+    $spt = (Get-ItemProperty -Path $ctrlPath -Name 'ServicesPipeTimeout').ServicesPipeTimeout
+    if ($spt -ne 180000) { throw "repair-66 ServicesPipeTimeout readback failed: $spt" }
+    Write-Host 'ServicesPipeTimeout 180000 written + read back (repair-66)'
     foreach ($svc in @('Audiosrv', 'AudioEndpointBuilder', 'MMCSS', 'HDAudBus', 'Beep', 'camsvc')) {
         Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$svc" $m "$cs\Services\$svc"
         New-Item -Path "Registry::$m\Setup\AllowStart\$svc" -Force | Out-Null
