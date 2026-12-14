@@ -321,6 +321,15 @@ for /L %%i in (1,1,45) do (
 :osppdone
 sc query osppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 findstr /I /C:"OSPP" /C:"inslic" /C:"LICENSE" "%WinDir%\Temp\MICPE-startnet.log" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+rem repair-76: SPP state into prep-verdict (run 210 lost the
+rem SPPRUN/SLOpen evidence to pager races; prep-verdict is the
+rem reliably captured frame). Service states + token store.
+sc queryex sppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+sc queryex sppsvc | find "WIN32_EXIT_CODE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+sc queryex osppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+sc queryex osppsvc | find "WIN32_EXIT_CODE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+dir /b "%WinDir%\System32\spp\store\2.0" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-TOKENS: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo SPP-TOKENS: ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
 echo prep-done %DATE% %TIME% > "%WinDir%\Temp\prep-done.flag"
 rem content-gates-repair-5 FIX-IME-5B: second ctfmon survival checkpoint
 rem (~+35s after the probe is LAUNCHED -- repair-28: the probe runs

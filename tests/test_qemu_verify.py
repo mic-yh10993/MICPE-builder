@@ -756,7 +756,7 @@ class TestRepair9ImeWmicPath(unittest.TestCase):
         fallbacks); no bare `wmic process where` line survives."""
         src = self.verifier_src
         full = src.count("%windir%\\\\System32\\\\wbem\\\\wmic.exe process where name=")
-        self.assertEqual(full, 11, "expected 2 watchdogs + 2 fallbacks + repair-64 EXCEL/WINWORD + repair-69 notepad + repair-72 MICPE-TaskMgr before sndvol burst + repair-72 IME-stage EXCEL/WINWORD/cmd")
+        self.assertEqual(full, 12, "expected 2 watchdogs + 2 fallbacks + repair-64 EXCEL/WINWORD + repair-69 notepad + repair-72 MICPE-TaskMgr before sndvol burst + repair-72 IME-stage EXCEL/WINWORD/cmd + repair-76 pager cmd.exe kill")
         self.assertNotIn("wmic process where name=", src)
         self.assertNotIn('"wmic process where', src)
 
@@ -10096,10 +10096,13 @@ class TestRepair45ShellIntegration(unittest.TestCase):
         cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
 
     def test_build_stages_all_v050_siblings(self):
-        for name in ("MICPE-Shell.exe", "MICPE-TaskMgr.exe",
+        # Repair-76: v0.6.0 adds MICPE-Explorer.exe and renames
+        # WinXShell.jcfg -> MICPEShellthemes.mic.
+        for name in ("MICPE-Shell.exe", "MICPE-Explorer.exe",
+                     "MICPE-TaskMgr.exe",
                      "MICPE-Settings.exe", "MICPE-Panels.exe",
                      "MICPE-Archive.exe", "MICPE-PhotoView.exe",
-                     "WinXShell.jcfg", "wallpaper.jpg"):
+                     "MICPEShellthemes.mic", "wallpaper.jpg"):
             self.assertIn(f"'{name}'", self.build_src)
         self.assertNotIn("MICPE-ShellHook.dll", self.build_src)
 
@@ -10109,9 +10112,10 @@ class TestRepair45ShellIntegration(unittest.TestCase):
         self.assertIn("'taskmgr.exe') -Target $taskMgrExe", self.build_src)
 
     def test_final_image_asserts_siblings(self):
-        for name in ("MICPE-TaskMgr.exe", "MICPE-Settings.exe",
+        for name in ("MICPE-Explorer.exe", "MICPE-TaskMgr.exe",
+                     "MICPE-Settings.exe",
                      "MICPE-Panels.exe", "MICPE-Archive.exe",
-                     "MICPE-PhotoView.exe", "WinXShell.jcfg",
+                     "MICPE-PhotoView.exe", "MICPEShellthemes.mic",
                      "wallpaper.jpg"):
             self.assertIn(
                 f"\\Windows\\System32\\MICPE\\MICPE-Shell\\{name}",
@@ -11087,7 +11091,7 @@ class TestRepair72Run206(unittest.TestCase):
     def test_tf_threadmgr_discriminator(self):
         src = Path("tools/com-probe/com-probe.c").read_text(encoding="utf-8")
         self.assertIn("COM-PROBE-TF-ACTIVATE", src)
-        self.assertIn("COM-PROBE-TF-ACTIVEPROFILE", src)
+        self.assertIn("COM-PROBE-TF-ENUM", src)
         self.assertIn("ReportTfThreadMgr(f);", src)
 
     def test_new_folder_gate_accepts_done_frame(self):
@@ -11185,10 +11189,47 @@ class TestRepair75Run209(unittest.TestCase):
 
     def test_tf_seh_guard(self):
         src = Path("tools/com-probe/com-probe.c").read_text(encoding="utf-8")
-        self.assertIn("COM-PROBE-TF-ACTIVEPROFILE EXCEPTION", src)
+        self.assertIn("COM-PROBE-TF-ENUM EXCEPTION", src)
         self.assertIn("__except", src)
 
     def test_spp_frame_osppsvc_and_store(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
         self.assertIn("sc queryex osppsvc", src)
         self.assertIn("Microsoft Word 16.0", src)
+
+
+class TestRepair76Run210(unittest.TestCase):
+    """Run 210 convictions: TF slot-11 AV, pager ate shell
+    typing, menu OCR miss, v0.6.0 integration."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_v060_staging(self):
+        self.assertIn("'MICPE-Explorer.exe'", self.build_src)
+        self.assertIn("'MICPEShellthemes.mic'", self.build_src)
+        self.assertNotIn("'WinXShell.jcfg',", self.build_src)
+        self.assertIn("MICPE-Shell v0.6.0 layout staged", self.build_src)
+
+    def test_tf_slots(self):
+        self.assertIn("COM-PROBE-TF-ENUM", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-DEFAULTPROFILE", self.comprobe_src)
+        self.assertNotIn("pvtbl[11]", self.comprobe_src)
+
+    def test_probe_verdicts_xllex_slopen(self):
+        self.assertIn('find "XLLEX"', self.probe_src)
+        self.assertIn('MICPEShellthemes.mic', self.probe_src)
+
+    def test_prep_verdict_spp(self):
+        self.assertIn("SPP-TOKENS", self.prep_src)
+
+    def test_shell_stage_pager_kill_and_menu_crop(self):
+        self.assertIn("shell-menu-crop.png", self.verify_src)
+        self.assertIn("name='cmd.exe' call terminate", self.verify_src)
+        self.assertIn("sndvol-6.png", self.verify_src)
+        self.assertIn("explorer-confirm.png", self.verify_src)

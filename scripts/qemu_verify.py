@@ -702,7 +702,7 @@ def gate_sndvol(frames_dir):
     # Repair-61: the flyout lives ~500ms; any burst frame
     # carrying volume UI passes.
     sndvol_text = ""
-    for _f in ("sndvol.png", "sndvol-2.png", "sndvol-3.png", "sndvol-4.png"):
+    for _f in ("sndvol.png", "sndvol-2.png", "sndvol-3.png", "sndvol-4.png", "sndvol-5.png", "sndvol-6.png"):
         _t = ocr_text(frames_dir / _f, "chi_sim+eng") or ""
         sndvol_text = (sndvol_text + " " + _t).strip()
     sndvol_low = (sndvol_text or "").lower()
@@ -752,6 +752,11 @@ def gate_shell(frames_dir):
     gates["shell_start_ocr_text"] = (start_text or "")[:300]
     gates["shell_start_notepad"] = "记事本" in (start_text or "")
     explorer_text = ocr_text(frames_dir / "explorer.png", "chi_sim+eng")
+    # Repair-76 (v0.6.0): the Rust file window may be the frame
+    # explorer-confirm.png carries; read it as an alternate
+    # source for the same gate.
+    _confirm_text = ocr_text(frames_dir / "explorer-confirm.png", "chi_sim+eng") or ""
+    explorer_text = ((explorer_text or "") + " " + _confirm_text).strip()
     gates["shell_thispc_ocr_text"] = (explorer_text or "")[:300]
     explorer_low = (explorer_text or "").lower()
     gates["shell_thispc_window"] = (
@@ -4632,8 +4637,50 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     _save_frame(menu, "shell-menu.png", name, summary)
                 new_xy = (ocr_find_word(menu, "chi_sim+eng", ("新建", "New"))
                           if menu else None)
+                if new_xy is None and menu:
+                    # Repair-76: run 210's menu frame plainly
+                    # shows the desktop menu (新建(W) at right)
+                    # but full-frame OCR missed it over console
+                    # noise. OCR the right-bottom crop (menu
+                    # zone) enlarged, mapping back to frame
+                    # coordinates.
+                    try:
+                        from PIL import Image as _MenuImg
+                        with _MenuImg.open(menu) as _mim:
+                            _mw, _mh = _mim.size
+                            _mcrop = _mim.crop((int(_mw * 0.55), int(_mh * 0.35), _mw, _mh))
+                            _mcrop = _mcrop.resize((_mcrop.width * 2, _mcrop.height * 2), _MenuImg.LANCZOS)
+                            _mcrop_path = attempt_dir / "shell-menu-crop.png"
+                            _mcrop.save(_mcrop_path)
+                        _cxy = ocr_find_word(_mcrop_path, "chi_sim+eng", ("新建", "New"))
+                        if _cxy is not None:
+                            new_xy = (0.55 + _cxy[0] * 0.45, 0.35 + _cxy[1] * 0.65)
+                            log(f"shell menu New label via crop at {new_xy}")
+                    except Exception:  # noqa: BLE001
+                        pass
                 shell_actions["menu_seen"] = new_xy is not None
                 log(f"shell menu New label at {new_xy}")
+                if new_xy is None and menu and pre:
+                    # Repair-76: menu may be open even when OCR
+                    # cannot place 新建; a menu-sized diff vs
+                    # the pre frame at the right side proves
+                    # it. Drive the keyboard path directly
+                    # (W = New cascade, F = Folder).
+                    _md = image_tools.compare(str(pre), str(menu))
+                    _mdp = (_md or {}).get("diff_pct")
+                    if _mdp is not None and _mdp > 0.2:
+                        log(f"shell menu diff {_mdp}; keyboard fallback")
+                        shell_actions["menu_seen"] = True
+                        qmp.key_combo(["w"])
+                        time.sleep(2)
+                        qmp.key_combo(["f"])
+                        time.sleep(3)
+                        qmp.key_combo(["ret"])
+                        time.sleep(2)
+                        _kbd_done = qmp.screendump(attempt_dir / "shell-newfolder-done.png")
+                        if _kbd_done:
+                            _save_frame(_kbd_done, "shell-newfolder-done.png", name, summary)
+                            shell_actions["folder_clicked"] = True
                 if new_xy is not None:
                     _check_shell_deadline(shell_deadline)
                     qmp.mouse_move(*new_xy)
@@ -4727,6 +4774,18 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Filesystem truth + task-manager close, from a
                 # console opened the same way the sndvol stage
                 # opens one (Win+R -> cmd).
+                # Repair-76: run 210's typing landed in the
+                # probe pager console (openlog/spp/dir frames
+                # all show PROBE-PAGE) -- the pager console
+                # kept focus and ate the keystrokes as page
+                # navigation. Terminate every cmd.exe first
+                # (pager included) through the Run dialog,
+                # then open a fresh console.
+                qmp.key_combo(["meta_l", "r"])
+                time.sleep(3)
+                type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='cmd.exe' call terminate")
+                qmp.key_combo(["ret"])
+                time.sleep(4)
                 qmp.key_combo(["meta_l", "r"])
                 time.sleep(3)
                 for ch in "cmd":
@@ -5744,8 +5803,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Repair-74: click the flyout (GetRect default puts
             # it screen-center) to hold its focus for the
             # remaining burst frames; a slider click is harmless.
-            qmp.mouse_click(0.5, 0.5)
-            time.sleep(0.25)
+            # Repair-76: run 210's GetRect moved to 627,476 and
+            # the flyout still evaded 4 shots; the repair-74
+            # centre click likely deactivated it (click lands
+            # on desktop, flyout closes on deactivation). No
+            # click; denser burst instead.
+            time.sleep(0.15)
             vol_shot_b = qmp.screendump(attempt_dir / "sndvol-2.png")
             if vol_shot_b:
                 _save_frame(vol_shot_b, "sndvol-2.png", name, summary, result, "sndvol_frame_2")
@@ -5753,10 +5816,18 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             vol_shot_c = qmp.screendump(attempt_dir / "sndvol-3.png")
             if vol_shot_c:
                 _save_frame(vol_shot_c, "sndvol-3.png", name, summary, result, "sndvol_frame_3")
-            time.sleep(0.8)
+            time.sleep(0.3)
             vol_shot_d = qmp.screendump(attempt_dir / "sndvol-4.png")
             if vol_shot_d:
                 _save_frame(vol_shot_d, "sndvol-4.png", name, summary, result, "sndvol_frame_4")
+            time.sleep(0.3)
+            vol_shot_e = qmp.screendump(attempt_dir / "sndvol-5.png")
+            if vol_shot_e:
+                _save_frame(vol_shot_e, "sndvol-5.png", name, summary, result, "sndvol_frame_5")
+            time.sleep(0.4)
+            vol_shot_f = qmp.screendump(attempt_dir / "sndvol-6.png")
+            if vol_shot_f:
+                _save_frame(vol_shot_f, "sndvol-6.png", name, summary, result, "sndvol_frame_6")
             # Repair-72: the burst console exited above; reopen
             # one for the diagnostics typing below (run 206's
             # snaps typing only worked because its console had

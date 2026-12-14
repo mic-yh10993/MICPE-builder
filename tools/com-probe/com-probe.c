@@ -1039,38 +1039,96 @@ static void ReportTfThreadMgr(FILE *f)
     }
     if (profiles != NULL) {
         void **pvtbl = *(void ***)profiles;
-        memset(profile, 0, sizeof(profile));
-        /* Repair-75: run 209 printed PROFILES OK and then no
-         * ACTIVEPROFILE line -- the slot-11 call faults.
-         * Guard it with SEH so the fault becomes evidence
-         * (exception code) instead of a silent probe death. */
+        /* Repair-76: run 210's SEH guard caught 0xC0000005 at
+         * the slot-11 call -- slot 11 of
+         * ITfInputProcessorProfiles is not GetActiveProfile
+         * with that signature (GetActiveProfile belongs to
+         * ITfInputProcessorProfileMgr). Use the two certain
+         * early slots instead: slot 3 EnumInputProcessorInfo
+         * (first method) and slot 4 GetDefaultLanguageProfile
+         * (second method), both SEH-guarded. The enum's Next
+         * is slot 3 of IEnumTfInputProcessorProfiles.
+         * TF_INPUTPROCESSORPROFILE: DWORD dwProfileType @0,
+         * LANGID langid @4, CLSID clsid @8 (x64 layout). */
+        typedef HRESULT (WINAPI *PFN_EnumProfiles)(void *self, void **ppEnum);
+        typedef HRESULT (WINAPI *PFN_EnumNext)(void *self, ULONG celt,
+            unsigned char *rgelt, ULONG *pceltFetched);
+        typedef HRESULT (WINAPI *PFN_GetDefaultProfile)(void *self,
+            WORD langid, const GUID *catid, GUID *pclsid, GUID *pguidProfile);
         {
+            void *en = NULL;
             DWORD sehCode = 0;
             __try {
-                hr = ((PFN_GetActiveProfile)pvtbl[11])(
-                    profiles, &kCatTipKeyboard, 0x0804, profile);
+                hr = ((PFN_EnumProfiles)pvtbl[3])(profiles, &en);
             } __except (sehCode = GetExceptionCode(),
                         EXCEPTION_EXECUTE_HANDLER) {
                 hr = (HRESULT)sehCode;
             }
             if (sehCode != 0) {
-                EmitLang(f, "COM-PROBE-TF-ACTIVEPROFILE EXCEPTION code=0x%08X",
+                EmitLang(f, "COM-PROBE-TF-ENUM EXCEPTION code=0x%08X",
                          (unsigned int)sehCode);
             } else {
-                EmitLang(f, "COM-PROBE-TF-ACTIVEPROFILE %s hr=0x%08X %s "
-                         "clsidIsChsTip=%d fActive=%lu",
+                EmitLang(f, "COM-PROBE-TF-ENUM %s hr=0x%08X %s enum=%s",
                          SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
-                         HrName(hr),
-                         memcmp(profile, &kClsidChsTip, sizeof(GUID)) == 0,
-                         (unsigned long)*(DWORD *)(profile + 36));
+                         HrName(hr), en != NULL ? "nonnull" : "null");
+            }
+            if (en != NULL) {
+                void **evtbl = *(void ***)en;
+                int i;
+                for (i = 0; i < 4; i++) {
+                    unsigned char entry[128];
+                    ULONG fetched = 0;
+                    sehCode = 0;
+                    memset(entry, 0, sizeof(entry));
+                    __try {
+                        hr = ((PFN_EnumNext)evtbl[3])(en, 1, entry, &fetched);
+                    } __except (sehCode = GetExceptionCode(),
+                                EXCEPTION_EXECUTE_HANDLER) {
+                        hr = (HRESULT)sehCode;
+                    }
+                    if (sehCode != 0) {
+                        EmitLang(f, "COM-PROBE-TF-ENUMNEXT EXCEPTION code=0x%08X",
+                                 (unsigned int)sehCode);
+                        break;
+                    }
+                    if (FAILED(hr) || fetched == 0) {
+                        EmitLang(f, "COM-PROBE-TF-ENUMNEXT %s hr=0x%08X %s fetched=%lu",
+                                 SUCCEEDED(hr) ? "OK" : "ERR",
+                                 (unsigned int)hr, HrName(hr),
+                                 (unsigned long)fetched);
+                        break;
+                    }
+                    EmitLang(f, "COM-PROBE-TF-PROFILE idx=%d type=%lu langid=0x%04X clsidIsChsTip=%d",
+                             i, (unsigned long)*(DWORD *)(entry + 0),
+                             (unsigned int)*(WORD *)(entry + 4),
+                             memcmp(entry + 8, &kClsidChsTip, sizeof(GUID)) == 0);
+                }
+                ((IUnknown *)en)->lpVtbl->Release((IUnknown *)en);
             }
         }
-        /* Repair-74: ActivateProfile dropped -- run 208's
-         * com-probe.txt lost its whole tail (TF/TIPBAR/DEFVIEW
-         * lines absent), consistent with a crash in the new
-         * profiles section; GetActiveProfile alone separates
-         * "profile not the TIP" from "profile fine, server
-         * side dead", which is the discrimination needed. */
+        {
+            GUID defClsid;
+            GUID defGuid;
+            DWORD sehCode = 0;
+            memset(&defClsid, 0, sizeof(defClsid));
+            memset(&defGuid, 0, sizeof(defGuid));
+            __try {
+                hr = ((PFN_GetDefaultProfile)pvtbl[4])(
+                    profiles, 0x0804, &kCatTipKeyboard, &defClsid, &defGuid);
+            } __except (sehCode = GetExceptionCode(),
+                        EXCEPTION_EXECUTE_HANDLER) {
+                hr = (HRESULT)sehCode;
+            }
+            if (sehCode != 0) {
+                EmitLang(f, "COM-PROBE-TF-DEFAULTPROFILE EXCEPTION code=0x%08X",
+                         (unsigned int)sehCode);
+            } else {
+                EmitLang(f, "COM-PROBE-TF-DEFAULTPROFILE %s hr=0x%08X %s clsidIsChsTip=%d",
+                         SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                         HrName(hr),
+                         memcmp(&defClsid, &kClsidChsTip, sizeof(GUID)) == 0);
+            }
+        }
         ((IUnknown *)profiles)->lpVtbl->Release((IUnknown *)profiles);
     }
     if (tm != NULL) {

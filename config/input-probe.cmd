@@ -1363,6 +1363,8 @@ ping -n 11 127.0.0.1 >nul
 type "%WinDir%\Temp\wmic-uuid.txt" >> "%LOG%" 2>&1
 type "%WinDir%\Temp\wmic-uuid.txt" >> "%VERDICTS%" 2>&1
 find "SPPRUN-RESULT" "%LOG%" >> "%VERDICTS%" 2>&1
+find "SLOpen" "%LOG%" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find "XLLEX" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%VERDICTS%" 2>&1
 tasklist | find "wmic" >> "%LOG%" 2>&1
 reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform\Plugins" /s >> "%LOG%" 2>&1
 dir "%WinDir%\System32\wbem\cimwin32.dll" >> "%LOG%" 2>&1
@@ -2310,7 +2312,7 @@ dir /b "%ProgramData%\Microsoft\Crypto\RSA\MachineKeys" >> "%VERDICTS%" 2>&1
 rem repair-67: desktop render discrimination (user real-PE:
 rem wallpaper pure blue, icons oversized/scattered).
 dir "%WinDir%\System32\MICPE\MICPE-Shell\wallpaper.jpg" >> "%VERDICTS%" 2>&1
-findstr /I "wallpaper" "%WinDir%\System32\MICPE\MICPE-Shell\WinXShell.jcfg" >> "%VERDICTS%" 2>&1
+findstr /I "wallpaper" "%WinDir%\System32\MICPE\MICPE-Shell\MICPEShellthemes.mic" >> "%VERDICTS%" 2>&1
 reg query "HKCU\Control Panel\Desktop" /v Wallpaper >> "%VERDICTS%" 2>&1
 reg query "HKCU\Control Panel\Desktop\WindowMetrics" >> "%VERDICTS%" 2>&1
 reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v IconSize >> "%VERDICTS%" 2>&1

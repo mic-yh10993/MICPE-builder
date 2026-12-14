@@ -113,34 +113,39 @@ if (-not (Test-Path (Join-Path $release 'MICPE-Shell.exe'))) {
 # content-gates-repair-45 (MICPE-Shell v0.5.0 WinXShell swap): the
 # release layout changed from single-exe + hook dll to a C++ core
 # (MICPE-Shell.exe, PExplorer) plus sibling Rust component exes.
-# The core resolves every component and its WinXShell.jcfg config
+# The core resolves every component and its theme config
 # relative to its own module directory (MicpeSiblingPath /
 # GetModuleFileName in shell-core/micpe/micpe_components.cpp), and
-# the jcfg wallpaper path is ##{JVAR_MODULEPATH}\wallpaper.jpg --
+# the config wallpaper path is ##{JVAR_MODULEPATH}\wallpaper.jpg --
 # so ALL of these must land in $components together, or the PE
 # shell starts with no task manager/settings/panels/archive/photo
-# components, no jcfg (hook_GetShellWindow defaults ON upstream,
-# power hooks fall back to shutdown.exe instead of Wpeutil) and
-# no wallpaper. Every file is required: a missing one fails the
+# components, no theme config and no wallpaper. Every file is required: a missing one fails the
 # build here instead of shipping a shell with dead menu entries.
+# Repair-76 (MICPE-Shell v0.6.0): MICPE-Explorer.exe (Rust Win11
+# file window; the core open chain launches it first, falls back
+# to the core host window) joined the set, and the theme config
+# was renamed WinXShell.jcfg -> MICPEShellthemes.mic (unified
+# JS_THEME source; old name absent from the v0.6.0 package,
+# verified locally: 16 files, zip SHA256 196f0f4c...731b).
 $shellFiles = @(
     'MICPE-Shell.exe',
+    'MICPE-Explorer.exe',
     'MICPE-TaskMgr.exe',
     'MICPE-Settings.exe',
     'MICPE-Panels.exe',
     'MICPE-Archive.exe',
     'MICPE-PhotoView.exe',
-    'WinXShell.jcfg',
+    'MICPEShellthemes.mic',
     'wallpaper.jpg'
 )
 foreach ($f in $shellFiles) {
-    if (-not (Test-Path (Join-Path $release $f))) { throw "MICPE-Shell release is missing $f (v0.5.0 core + sibling components layout expected)" }
+    if (-not (Test-Path (Join-Path $release $f))) { throw "MICPE-Shell release is missing $f (v0.6.0 core + sibling components layout expected)" }
 }
 foreach ($f in $shellFiles) {
     Copy-Item -LiteralPath (Join-Path $release $f) -Destination $components
 }
-Log "MICPE-Shell v0.5.0 layout staged: $($shellFiles -join ', ')"
-foreach ($f in @('LICENSE', 'LICENSE-APACHE', 'LICENSE-MIT', 'README.md', 'startnet.cmd', '说明文档.md')) {
+Log "MICPE-Shell v0.6.0 layout staged: $($shellFiles -join ', ')"
+foreach ($f in @('LICENSE', 'LICENSE-APACHE', 'LICENSE-MIT', 'README.md', 'startnet.cmd', 'PECMD.ini', '说明文档.md')) {
     $p = Join-Path $release $f
     if (Test-Path $p) { Copy-Item -LiteralPath $p -Destination $components }
 }
@@ -1273,7 +1278,8 @@ $required = @(
     '\Windows\System32\MICPE\MICPE-Shell\MICPE-Panels.exe',
     '\Windows\System32\MICPE\MICPE-Shell\MICPE-Archive.exe',
     '\Windows\System32\MICPE\MICPE-Shell\MICPE-PhotoView.exe',
-    '\Windows\System32\MICPE\MICPE-Shell\WinXShell.jcfg',
+    '\Windows\System32\MICPE\MICPE-Shell\MICPEShellthemes.mic',
+    '\Windows\System32\MICPE\MICPE-Shell\MICPE-Explorer.exe',
     '\Windows\System32\MICPE\MICPE-Shell\wallpaper.jpg',
     '\Windows\System32\winpeshl.ini',
     '\Windows\System32\prep.cmd',
