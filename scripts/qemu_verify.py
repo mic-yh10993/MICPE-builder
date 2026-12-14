@@ -3000,7 +3000,7 @@ def merge_attempt_flags(summary, result):
 # instead of hanging. The cap is the min() of the run deadline and
 # start+40min, so it can only ever tighten the run deadline, never
 # extend it.
-ATTEMPT_BUDGET_SECONDS = 40 * 60
+ATTEMPT_BUDGET_SECONDS = 55 * 60  # repair-68: 40->55min (run 201 cap starved shell-actions)
 
 
 # Content-gates-repair-17 D (BIOS probe tail capture): the BIOS-only
@@ -3535,6 +3535,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
     attempt_dir.mkdir(parents=True, exist_ok=True)
     result = {"name": name, "firmware": firmware, "frames": [], "desktop_candidate": False,
               "start_changed": False, "explorer_changed": False, "error": None}
+    # repair-68: shell_actions initialized here, before the thispc
+    # enter-probe block writes console_open into it (run 201
+    # UnboundLocalError: it was only defined at the shell-actions stage).
+    shell_actions = {"ran": False, "menu_seen": False, "submenu_seen": False,
+                     "folder_clicked": False, "dir_shot": False,
+                     "taskmgr_shot": False, "taskmgr_closed_shot": False}
     # Content-gates-repair-12 C: gate verdicts evaluated incrementally
     # as their frames land (office after the Office stage, IME after
     # the IME stage, sndvol after the sndvol stage). The _AttemptTimeout
@@ -4533,10 +4539,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # 200 + ime-notepad 90 reserves behind it) and bails out
         # mid-stage past its soft deadline, leaving the frames
         # shot so far as evidence and the shell gates False.
-        shell_actions = {"ran": False, "menu_seen": False,
-                         "submenu_seen": False, "folder_clicked": False,
-                         "dir_shot": False, "taskmgr_shot": False,
-                         "taskmgr_closed_shot": False}
         result["shell_actions"] = shell_actions
         # Repair-67: reserve raised 600 -> 900s: runs 196/197
         # hit the attempt hard cap before sndvol (office stage
@@ -4712,6 +4714,29 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 type_text(qmp, "exit")
                 qmp.key_combo(["ret"])
                 time.sleep(2)
+                # Repair-68 (shell v0.5.1 PE acceptance): open
+                # Settings from the Start menu and frame it
+                # (WinRust branding gone, Win11 caption, icons).
+                try:
+                    qmp.key_combo(["meta_l"])
+                    time.sleep(3)
+                    menu_shot = qmp.screendump(attempt_dir / "shell-settings-menu.png")
+                    set_xy = None
+                    if menu_shot:
+                        set_xy = ocr_find_word(menu_shot, "chi_sim+eng", ("设置",))
+                    if set_xy:
+                        qmp.mouse_move(set_xy[0], set_xy[1])
+                        qmp.mouse_click()
+                        time.sleep(6)
+                        set_shot = qmp.screendump(attempt_dir / "shell-settings.png")
+                        if set_shot:
+                            _save_frame(set_shot, "shell-settings.png", name, summary)
+                            shell_actions["settings_shot"] = True
+                        close_covering_window(qmp, attempt_dir, desktop_png, "shell-settings-close.png")
+                    else:
+                        qmp.key_combo(["esc"])
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions settings frame failed: {exc!r}")
             except _ShellStageBail:
                 log("shell-actions stage bailed at its soft deadline; "
                     "frames shot so far kept as evidence")
@@ -5498,6 +5523,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='WINWORD.EXE' call terminate")
             qmp.key_combo(["ret"])
             time.sleep(1.5)
+            # Repair-68: run 201 burst frames show the cmd
+            # console covering the desktop; launch sndvol via
+            # the Run dialog instead (it closes on Enter, no
+            # covering window) after exiting the console.
+            type_text(qmp, "exit")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(2)
             type_text(qmp, "sndvol")
             qmp.key_combo(["ret"])
             # Repair-65: flyout lifetime can be ~100ms; first

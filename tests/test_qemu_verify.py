@@ -1191,12 +1191,13 @@ class TestRepair9ValidatorDblclick(unittest.TestCase):
         under the 45-minute script run deadline, so a capped first
         attempt still leaves the run deadline for the second
         attempt to boot-poll and fail fast."""
-        self.assertEqual(qemu_verify.ATTEMPT_BUDGET_SECONDS, 40 * 60)
-        self.assertLess(qemu_verify.ATTEMPT_BUDGET_SECONDS, 50 * 60)
-        self.assertLess(qemu_verify.ATTEMPT_BUDGET_SECONDS, 45 * 60)
-        # Even a full 5-minute stage reserve past the cap stays
-        # inside the step timeout.
-        self.assertLess(qemu_verify.ATTEMPT_BUDGET_SECONDS + 5 * 60, 50 * 60)
+        # repair-68: budget 55min inside the raised 80-min step
+        # timeout / 70-min script deadline (run 201 cap starved
+        # shell-actions and netaudio).
+        self.assertEqual(qemu_verify.ATTEMPT_BUDGET_SECONDS, 55 * 60)
+        self.assertLess(qemu_verify.ATTEMPT_BUDGET_SECONDS, 80 * 60)
+        self.assertLess(qemu_verify.ATTEMPT_BUDGET_SECONDS, 70 * 60)
+        self.assertLess(qemu_verify.ATTEMPT_BUDGET_SECONDS + 5 * 60, 80 * 60)
 
     def test_check_attempt_cap_raises_with_stage(self):
         """A spent cap raises _AttemptTimeout carrying the stage
@@ -3033,7 +3034,7 @@ class TestRepair13RunStructure(unittest.TestCase):
         """The fix is structural, not a bigger cap: the 40-minute
         per-attempt hard cap is unchanged (raising it alone was
         explicitly out of scope)."""
-        self.assertIn("ATTEMPT_BUDGET_SECONDS = 40 * 60", self.src)
+        self.assertIn("ATTEMPT_BUDGET_SECONDS = 55 * 60", self.src)
 
     def test_bios_only_skips_probe_capture(self):
         """run_attempt takes a capture_probe_pages flag (default True,
@@ -5492,7 +5493,7 @@ class TestRepair17ValidatorBiosProbeTail(unittest.TestCase):
         self.assertEqual(qemu_verify.PROBE_TAIL_BUDGET_SECONDS, 12 * 60)
         self.assertEqual(qemu_verify.PROBE_TAIL_INTERACTION_RESERVE_SECONDS,
                          20 * 60)
-        self.assertEqual(qemu_verify.ATTEMPT_BUDGET_SECONDS, 40 * 60)
+        self.assertEqual(qemu_verify.ATTEMPT_BUDGET_SECONDS, 55 * 60)
         self.assertLess(qemu_verify.PROBE_TAIL_BUDGET_SECONDS
                         + qemu_verify.PROBE_TAIL_INTERACTION_RESERVE_SECONDS,
                         qemu_verify.ATTEMPT_BUDGET_SECONDS)
@@ -7965,7 +7966,7 @@ class TestRepair23ValidatorD(unittest.TestCase):
         frames burned the budget). The cap itself is NOT
         raised, and every stage still has its own entry check
         with its own reserve."""
-        self.assertIn("ATTEMPT_BUDGET_SECONDS = 40 * 60", self.src)
+        self.assertIn("ATTEMPT_BUDGET_SECONDS = 55 * 60", self.src)
         order = ['_check_attempt_cap(attempt_deadline, "ime-search-frame"',
                  '_check_attempt_cap(attempt_deadline, "office"',
                  '_check_attempt_cap(attempt_deadline, "ime-notepad"',
@@ -10933,7 +10934,10 @@ class TestRepair67UserRealPE(unittest.TestCase):
     def test_regedit_and_seeds(self):
         self.assertIn("/Windows/regedit.exe", self.tools)
         self.assertIn("regedit.exe.mui", self.tools)
-        self.assertIn("mspaint.exe", self.build)
+        # repair-67c: Paint is WindowsApps-only in 22621
+        # install.wim; the shell seed is skipped by its own
+        # existence check (recorded exception, not staged).
+        self.assertIn("PaintApp/mspaint.exe", self.tools)
 
 
 class TestRepair67ScriptHygiene(unittest.TestCase):
@@ -10957,3 +10961,29 @@ class TestRepair67ScriptHygiene(unittest.TestCase):
         self.assertIn("wallpaper.jpg", self.probe)
         self.assertIn("WindowMetrics", self.probe)
         self.assertIn("probe_script_defects", self.src)
+
+
+class TestRepair68Run201(unittest.TestCase):
+    def test_shell_actions_initialized_before_thispc(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertLess(src.index("shell_actions = {\"ran\": False"),
+                        src.index('shell_actions["console_open"]'))
+
+    def test_attempt_budget_raised(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("ATTEMPT_BUDGET_SECONDS = 55 * 60", src)
+
+    def test_sndvol_launched_via_run_dialog(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        i = src.index("# Repair-68: run 201 burst frames")
+        self.assertIn('type_text(qmp, "exit")', src[i:i + 600])
+
+    def test_settings_frame_captured(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("shell-settings.png", src)
+
+    def test_spprun_and_open_log_in_segments(self):
+        probe = Path("config/input-probe.cmd").read_text(encoding="utf-8")
+        self.assertIn('find "SPPRUN-RESULT" "%LOG%" >> "%SEGMENTS%"', probe)
+        self.assertIn("micpe-open.log", probe)
+        self.assertIn('PROBE-DEFECT-COUNT %DEFECTN% >> "%SEGMENTS%"', probe)

@@ -532,7 +532,7 @@ jobs:
       fail-fast: false
       matrix:
         firmware: [uefi, bios]
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -553,9 +553,9 @@ jobs:
           ls -l /dev/kvm || echo "no /dev/kvm; TCG will be used"
 
       - name: QEMU boot screenshot verification
-        timeout-minutes: 50
+        timeout-minutes: 80
         run: |
-          python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 45 --firmware ${{ matrix.firmware }}
+          python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 70 --firmware ${{ matrix.firmware }}
 
       - name: Upload QEMU verification evidence
         if: always()

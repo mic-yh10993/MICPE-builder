@@ -1552,6 +1552,12 @@ rem context lines that name it) in the log and the
 rem digest regardless of paging.
 if exist "%WinDir%\Temp\ldr-snaps-winword-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-winword-full.txt" "oartgrfserver" word-oart
 echo === SEGMENT 20 DONE %TIME% === >> "%SEGMENTS%"
+rem repair-68: SPP result + shell open log into the segments digest
+rem (pager first pages; run 201 verdicts-tail copies were not captured).
+find "SPPRUN-RESULT" "%LOG%" >> "%SEGMENTS%" 2>&1
+find "SLOpen" "%LOG%" >> "%SEGMENTS%" 2>&1
+if exist "%TEMP%\micpe-open.log" type "%TEMP%\micpe-open.log" >> "%SEGMENTS%" 2>&1
+if not exist "%TEMP%\micpe-open.log" echo MICPE-OPEN-LOG MISSING >> "%SEGMENTS%"
 rem Repair-45: segments gets counts, not the raw lines (run 172: the
 rem unbounded 0xc0000135 find flooded segments to 19 pages and buried
 rem the mso-probe lines behind it).
@@ -2282,6 +2288,7 @@ findstr /N /C:"系统找不到指定的文件" "%LOG%" >> "%WinDir%\Temp\probe-d
 findstr /N /C:"内存资源不足" "%LOG%" >> "%WinDir%\Temp\probe-defects.txt" 2>&1
 for /f %%N in ('type "%WinDir%\Temp\probe-defects.txt" ^| find /c /v ""') do set DEFECTN=%%N
 echo PROBE-DEFECT-COUNT %DEFECTN% >> "%VERDICTS%"
+echo PROBE-DEFECT-COUNT %DEFECTN% >> "%SEGMENTS%"
 type "%WinDir%\Temp\probe-defects.txt" >> "%VERDICTS%" 2>&1
 echo PROBE-DEFECT-CHECK-DONE >> "%VERDICTS%"
 echo === VERDICTS-END === >> "%VERDICTS%"
