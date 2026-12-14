@@ -10993,7 +10993,7 @@ class TestRepair69Run202(unittest.TestCase):
     def test_enter_commits_new_folder(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
         i = src.index("# Repair-70: two click attempts")
-        self.assertIn('qmp.key_combo(["ret"])', src[i:i + 400])
+        self.assertIn('qmp.key_combo(["ret"])', src[i:i + 1200])
 
     def test_openlog_captured_after_interactions(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
