@@ -27,15 +27,15 @@ rem channel only, run 114 lesson -- paging it took ~40 minutes and covered
 rem every interaction screenshot).
 rem
 rem Tooling rule (historical, run 105): this PE had NO findstr.exe
-rem (probe-page-03 photographed "'findstr' 不是内部或外部命令";
+rem (probe-page-03 photographed "'findstr' zh";
 rem find.exe / more.com / reg.exe / sc.exe / ping.exe were present).
 rem Repair-44 adds findstr.exe to the image for real-hardware
 rem diagnosis, but this script still uses ONLY cmd builtins
 rem (for / type / set / call / cls / echo / ping): line counting and paging
 rem go through 'type' + for /f, the page break is tested in a per-line
 rem subroutine (parsed fresh per call, so %vars% are current), and the echo
-rem happens inside the FOR body (so '&' in PnP device IDs like
-rem ACPI\PNP0303\4&... is not re-parsed as a separator). No delayed
+rem happens inside the FOR body (so 'and' in PnP device IDs like
+rem ACPI\PNP0303\4and... is not re-parsed as a separator). No delayed
 rem expansion anywhere (so '!' in setupapi "!!!" lines survives).
 setlocal
 set "LOG=%WinDir%\Temp\input-probe.log"
@@ -157,7 +157,7 @@ cls
 :segments_done
 rem Repair-42 (widened by repair-43, see below): page the
 rem log TAIL right after the segments digest, BEFORE paging from
-rem page 1. The deciding sections (§20 Word tail, §23
+rem page 1. The deciding sections (S20 Word tail, S23
 rem verdicts, [END input-probe]) sit at the log's end, and
 rem full paging truncates exactly there when the probe
 rem loop's reserve bites (run 164 BIOS: 96/173 pages, the
@@ -169,18 +169,18 @@ rem carries no page number, so the verifier's recorder
 rem always keeps these frames (same as SEGMENTS). skip=
 rem takes the computed count because the options string
 rem expands before FOR runs; echo inside the FOR body
-rem keeps '&' safe, no delayed expansion keeps '!' safe.
+rem keeps 'and' safe, no delayed expansion keeps '!' safe.
 rem Repair-43: count PHYSICAL lines for the tail skip.
 rem Repair-42 counted LINES with for /f (which skips
 rem empty lines) but skip= skips physical lines, so the
 rem 60-line window landed early by the log's empty-line
-rem count and missed the §23 verdict lines on both
-rem firmwares (run 165: BIOS window ended at §22, UEFI
+rem count and missed the S23 verdict lines on both
+rem firmwares (run 165: BIOS window ended at S22, UEFI
 rem mid-census). find /c /v "" counts every physical
 rem line; piped through type it prints just the number.
 rem The window also grows 60 -> 120 lines (6 screens):
-rem §23's poll lines, doc-control lines and post-exit
-rem state plus the §20 tail header span more than 60
+rem S23's poll lines, doc-control lines and post-exit
+rem state plus the S20 tail header span more than 60
 rem lines, and the wider window keeps them together
 rem even if a section grows. LINES (the for /f count)
 rem is kept for the full pass below, whose page total

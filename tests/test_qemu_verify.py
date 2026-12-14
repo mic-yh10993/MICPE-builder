@@ -8159,10 +8159,17 @@ class TestRepair28ProbeDecoupled(unittest.TestCase):
         hides the pager for the whole run (348 / 245 frames, zero
         distinct pages). Minimized is still detached, never a
         synchronous call."""
+        # Repair-67: probe no longer auto-starts from prep;
+        # micpe-probe-run.cmd (CI-triggered) owns the detached
+        # minimized start.
+        prep_cmd_lines = [ln for ln in self.prep_src.splitlines()
+                          if not ln.strip().lower().startswith("rem")]
+        self.assertFalse(any("start /min" in ln for ln in prep_cmd_lines))
+        run_src = (REPO / "config" / "micpe-probe-run.cmd").read_text()
         self.assertIn(
             'if exist "%WinDir%\\System32\\input-probe.cmd" start /min "" '
             '"%WinDir%\\System32\\input-probe.cmd"',
-            self.prep_src)
+            run_src)
 
     def test_probe_no_longer_called_synchronously(self):
         """No synchronous `call input-probe.cmd` command line may
@@ -8181,7 +8188,8 @@ class TestRepair28ProbeDecoupled(unittest.TestCase):
         Repair-34: the line is `start /min \"\" ...`, so the match
         is on the start + input-probe.cmd pair, not the bare
         `start \"\"` spelling."""
-        probe_starts = [ln.strip() for ln in self.prep_src.splitlines()
+        run_src = (REPO / "config" / "micpe-probe-run.cmd").read_text()
+        probe_starts = [ln.strip() for ln in run_src.splitlines()
                         if ln.strip().startswith("if exist")
                         and "start" in ln and "input-probe.cmd" in ln
                         and "input-probe-show.cmd" not in ln]
@@ -8201,9 +8209,10 @@ class TestRepair28ProbeDecoupled(unittest.TestCase):
         # session on shell death); the bare-exe last item let a
         # dead shell reboot the PE with no evidence (run 173).
         self.assertIn("shell-launch.exe", self.winpeshl_src)
-        self.assertGreater(
-            self.winpeshl_src.index("shell-launch.exe"),
-            self.winpeshl_src.index("prep.cmd"))
+        # Repair-67 shell-first: prep.cmd is no longer a
+        # LaunchApps item at all (shell-launch spawns it
+        # hidden post-shell).
+        self.assertNotIn("prep.cmd", self.winpeshl_src)
         self.assertIn(
             'if not exist "%WinDir%\\System32\\MICPE\\MICPE-Shell\\'
             'MICPE-Shell.exe" (',
@@ -8589,6 +8598,8 @@ class TestRepair34ProbeConsoleMinimizedAndForegroundTaskkill(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        # Repair-67: probe launch moved to micpe-probe-run.cmd.
+        cls.run_src = (REPO / "config" / "micpe-probe-run.cmd").read_text()
         cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
 
     def test_probe_starts_minimized(self):
@@ -8598,13 +8609,13 @@ class TestRepair34ProbeConsoleMinimizedAndForegroundTaskkill(unittest.TestCase):
         self.assertIn(
             'if exist "%WinDir%\\System32\\input-probe.cmd" start /min "" '
             '"%WinDir%\\System32\\input-probe.cmd"',
-            self.prep_src)
+            self.run_src)
         self.assertIn("repair-34", self.prep_src.lower())
 
     def test_pager_starts_normal_window(self):
         """The pager itself stays a normal (non-minimized) window:
         minimizing it too would leave no visible console at all."""
-        pager = [ln for ln in self.prep_src.splitlines()
+        pager = [ln for ln in self.run_src.splitlines()
                  if "input-probe-show.cmd" in ln
                  and ln.strip().startswith("if exist")]
         self.assertEqual(len(pager), 1)
@@ -9293,7 +9304,8 @@ class TestRepair43EvidenceChannelAndBudget(unittest.TestCase):
     def test_section20_physical_line_counts(self):
         src = self.probe_src
         # Repair-45: +r45sample/ENTER counters; tails are 40 lines.
-        self.assertEqual(src.count('^| find /c /v ""'), 4)
+        # Repair-67: +1 for the probe-defect counter.
+        self.assertEqual(src.count('^| find /c /v ""'), 5)
         self.assertIn("set /a FSKIP=FUL-40", src)
         self.assertIn("set /a ESKIP=EFUL-40", src)
         self.assertIn('for /f "skip=%FSKIP% delims="', src)
@@ -10871,3 +10883,77 @@ class TestRepair66Convictions(unittest.TestCase):
     def test_wmic_bounded_evidence(self):
         self.assertIn("wmic-uuid.txt", self.probe)
         self.assertIn("cimwin32.dll", self.probe)
+
+
+class TestRepair67Convictions(unittest.TestCase):
+    """Run 197 convictions: sppsvc still exit 5 after pipe
+    timeout (registry ACL: NetworkService cannot write the
+    SPP key); sndvol starved by hard cap both paths."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_spp_key_acl(self):
+        self.assertIn("RegistryAccessRule", self.hives)
+        self.assertIn("NETWORK SERVICE", self.hives)
+
+    def test_shell_reserve_900(self):
+        self.assertIn("time.time() + 900 > attempt_deadline", self.src)
+
+    def test_spprun_in_verdicts(self):
+        self.assertIn('find "SPPRUN-RESULT" "%LOG%" >> "%VERDICTS%"', self.probe)
+
+
+class TestRepair67UserRealPE(unittest.TestCase):
+    """User real-PE 2026-12-14: slow boot/shell last, This PC
+    dead, TaskMgr icons generic, regedit missing."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.launch = (REPO / "tools" / "shell-launch" / "shell-launch.c").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.comprobe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.tools = (REPO / "config" / "tools-files.txt").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_shell_first_postsell(self):
+        self.assertIn("CREATE_NO_WINDOW", self.launch)
+        self.assertIn("desktop-visible", self.launch)
+        self.assertIn("boot_to_desktop_s", self.src)
+        self.assertIn("micpe-probe-run.cmd", self.src)
+
+    def test_shell_discrim(self):
+        self.assertIn("COM-PROBE-FILEDIALOG", self.comprobe)
+        self.assertIn("COM-PROBE-ICON", self.comprobe)
+        self.assertIn("SHELLEXEC-BEFORE", (REPO / "config" / "input-probe.cmd").read_text())
+
+    def test_regedit_and_seeds(self):
+        self.assertIn("/Windows/regedit.exe", self.tools)
+        self.assertIn("regedit.exe.mui", self.tools)
+        self.assertIn("mspaint.exe", self.build)
+
+
+class TestRepair67ScriptHygiene(unittest.TestCase):
+    """User real-PE run 196: probe script defects (rem line
+    executed, missing-file x2, resource x1); wallpaper blue;
+    icon layout scattered."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_rem_lines_sanitized(self):
+        for ln in self.probe.splitlines():
+            if ln.strip().lower().startswith("rem "):
+                self.assertTrue(all(ord(c) < 128 for c in ln), ln[:80])
+                self.assertEqual(ln.count('"') % 2, 0, ln[:80])
+
+    def test_self_check_and_wallpaper_discrim(self):
+        self.assertIn("PROBE-DEFECT-COUNT", self.probe)
+        self.assertIn("wallpaper.jpg", self.probe)
+        self.assertIn("WindowMetrics", self.probe)
+        self.assertIn("probe_script_defects", self.src)

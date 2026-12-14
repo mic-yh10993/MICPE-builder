@@ -134,6 +134,42 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         buf[sizeof(buf) - 1] = '\0';
         LogLine(buf);
     } else {
+        /* Repair-67: shell first. Spawn post-shell prep hidden
+         * (services/network/SPP/IME setup) so the desktop is
+         * not gated on it; winpeshl no longer runs prep.cmd
+         * before the shell. Then log when the taskbar window
+         * appears (boot-to-desktop evidence). */
+        {
+            WCHAR postCmd[MAX_PATH * 2];
+            _snwprintf(postCmd, MAX_PATH * 2,
+                       L"\"%s\\System32\\cmd.exe\" /c \"%s\\System32\\prep.cmd\"",
+                       g_winDir, g_winDir);
+            STARTUPINFOW psi;
+            PROCESS_INFORMATION ppi;
+            memset(&psi, 0, sizeof(psi));
+            memset(&ppi, 0, sizeof(ppi));
+            psi.cb = sizeof(psi);
+            if (CreateProcessW(NULL, postCmd, NULL, NULL, FALSE,
+                               CREATE_NO_WINDOW, NULL, NULL,
+                               &psi, &ppi)) {
+                LogLine("SHELLWATCH postshell prep spawned");
+                CloseHandle(ppi.hThread);
+                CloseHandle(ppi.hProcess);
+            } else {
+                LogLine("SHELLWATCH postshell spawn failed");
+            }
+            int waited = 0;
+            while (waited < 120) {
+                if (FindWindowW(L"Shell_TrayWnd", NULL) != NULL) {
+                    LogStamped("desktop-visible");
+                    break;
+                }
+                Sleep(500);
+                waited++;
+            }
+            if (waited >= 120)
+                LogLine("SHELLWATCH desktop-visible timeout");
+        }
         WaitForSingleObject(pi.hProcess, INFINITE);
         GetExitCodeProcess(pi.hProcess, &exitCode);
         CloseHandle(pi.hThread);

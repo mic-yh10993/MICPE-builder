@@ -31,3 +31,10 @@
 # image assertion in Build-MICPE.ps1 fails the build if the
 # extraction misses it.
 /Windows/System32/findstr.exe
+# repair-67: regedit.exe + MUI (user real-PE 2026-12-14:
+# "regedit is not an internal or external command" -- never
+# in any file list) and mspaint.exe (shell start-menu seed
+# target audit: seeds must exist in the PE image).
+/Windows/regedit.exe
+/Windows/zh-CN/regedit.exe.mui
+/Windows/System32/mspaint.exe

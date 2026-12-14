@@ -1279,6 +1279,20 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # base SOFTWARE hive may not carry it. Copy from install.
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform' $m 'Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform' -Critical
     Write-Host 'Windows SPP registry key copied (repair-61)'
+    # Repair-67: sppsvc runs as NetworkService and writes
+    # under SoftwareProtectionPlatform at token-store init;
+    # the copied key carries the default hive ACL (Users
+    # read-only) so init dies with ACCESS_DENIED (exit 5,
+    # runs 192-197). Grant NetworkService FullControl on
+    # the key tree, as on real Windows.
+    $sppKeyPath = "Registry::$m\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform"
+    $sppAcl = Get-Acl -Path $sppKeyPath
+    $nsRule = New-Object System.Security.AccessControl.RegistryAccessRule('NT AUTHORITY\NETWORK SERVICE', 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+    $sppAcl.AddAccessRule($nsRule)
+    Set-Acl -Path $sppKeyPath -AclObject $sppAcl
+    $sppRules = (Get-Acl -Path $sppKeyPath).Access | Where-Object { $_.IdentityReference -match 'NETWORK SERVICE' }
+    if (-not $sppRules) { throw 'repair-67 SPP key ACL readback failed' }
+    Write-Host 'SPP key NetworkService FullControl granted + read back (repair-67)'
     $policy = "Registry::$m\Microsoft\Windows\CurrentVersion\Policies\System"
     New-Item -Path $policy -Force | Out-Null
     New-ItemProperty -Path $policy -Name 'EnableCursorSuppression' -Value 0 -PropertyType DWord -Force | Out-Null

@@ -1130,6 +1130,85 @@ static void RunLangBarForensics(FILE *f)
     if (f != NULL) { fprintf(f, "[END langbar-forensics]\n"); }
 }
 
+
+/* Repair-67: shell-open + icon discrimination (user real-PE
+ * 2026-12-14: This PC click no reaction; TaskMgr icons
+ * generic). R1 file window = IFileOpenDialog host: if
+ * CoCreateInstance(FileOpenDialog) fails in PE, R1 cannot
+ * work and the IShellView-host plan B is mandatory
+ * (shell-side fix; builder reports this evidence).
+ * SHGetFileInfo icon lines decide whether the system icon
+ * chain works in PE or the shell must use built-in icons. */
+static const GUID kCLSID_FileOpenDialog = {
+    0xDC1C5A9C, 0xE88A, 0x4671,
+    { 0x8D, 0x99, 0x70, 0xE2, 0xF2, 0xFB, 0x6A, 0xE7 }
+};
+static const GUID kIID_IFileOpenDialog = {
+    0xD57C7288, 0xD4AD, 0x4768,
+    { 0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60 }
+};
+
+typedef struct {
+    HICON hIcon;
+    int iIcon;
+    DWORD dwAttributes;
+    WCHAR szDisplayName[260];
+    WCHAR szTypeName[80];
+} ProbeShFileInfoW;
+
+typedef DWORD_PTR (WINAPI *PFN_SHGetFileInfoW)(LPCWSTR, DWORD,
+    ProbeShFileInfoW *, UINT, UINT);
+
+static void RunShellDiscrim(FILE *f)
+{
+    HRESULT hrInit = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    IUnknown *dlg = NULL;
+    HRESULT hr = CoCreateInstance(&kCLSID_FileOpenDialog, NULL,
+                                  CLSCTX_INPROC_SERVER,
+                                  &kIID_IFileOpenDialog,
+                                  (void **)&dlg);
+    printf("COM-PROBE-FILEDIALOG hr=0x%08X %s obj=%p\n",
+           (unsigned)hr, HrName(hr), (void *)dlg);
+    if (f != NULL) {
+        fprintf(f, "COM-PROBE-FILEDIALOG hr=0x%08X %s obj=%p\n",
+                (unsigned)hr, HrName(hr), (void *)dlg);
+    }
+    if (dlg != NULL) { dlg->lpVtbl->Release(dlg); }
+    if (SUCCEEDED(hrInit)) { CoUninitialize(); }
+
+    {
+        HMODULE sh = LoadLibraryW(L"shell32.dll");
+        PFN_SHGetFileInfoW pfn = NULL;
+        static const WCHAR *targets[] = {
+            L"X:\\Windows\\System32\\notepad.exe",
+            L"X:\\Windows\\System32\\cmd.exe",
+            L"X:\\Windows\\regedit.exe"
+        };
+        size_t ti;
+        if (sh != NULL) {
+            pfn = (PFN_SHGetFileInfoW)GetProcAddress(sh, "SHGetFileInfoW");
+        }
+        for (ti = 0; ti < 3; ti++) {
+            ProbeShFileInfoW sfi;
+            DWORD_PTR ret = 0;
+            memset(&sfi, 0, sizeof(sfi));
+            if (pfn != NULL) {
+                /* SHGFI_ICON | SHGFI_LARGEICON = 0x100 | 0x0 */
+                ret = pfn(targets[ti], 0, &sfi, sizeof(sfi), 0x100);
+            }
+            printf("COM-PROBE-ICON %ls ret=%lu hIcon=%p iIcon=%d\n",
+                   targets[ti], (unsigned long)ret,
+                   (void *)sfi.hIcon, sfi.iIcon);
+            if (f != NULL) {
+                fprintf(f, "COM-PROBE-ICON %ls ret=%lu hIcon=%p iIcon=%d\n",
+                        targets[ti], (unsigned long)ret,
+                        (void *)sfi.hIcon, sfi.iIcon);
+            }
+            if (sfi.hIcon != NULL) { DestroyIcon(sfi.hIcon); }
+        }
+    }
+}
+
 int main(void)
 {
     char winDir[MAX_PATH];
@@ -1290,6 +1369,7 @@ int main(void)
         if (f != NULL) { fprintf(f, "COM-PROBE-IDISPATCH-SUMMARY ok=%d err=%d total=5\n", okDisp, errDisp); }
     }
 
+    RunShellDiscrim(f);
     printf("[END com-probe]\n");
     if (f != NULL) {
         fprintf(f, "[END com-probe]\n");

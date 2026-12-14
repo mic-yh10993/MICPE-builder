@@ -3685,8 +3685,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         log(f"frame {frame}: SHELLWATCH exit="
                             f"{sw['exit']} (shell died; wrapper "
                             "holding session)")
-                    if result.get("shell_watch") and \
-                            "PROBE-END" in boot_text:
+                    # Repair-67: probe no longer auto-runs at
+                    # boot (shell-first chain), so a dead shell
+                    # ends the boot loop on SHELLWATCH alone.
+                    if result.get("shell_watch"):
                         result["error"] = (
                             "shell exited during boot (SHELLWATCH "
                             f"exit={result['shell_watch']['exit']}); "
@@ -3704,6 +3706,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             f"{candidate_count}/2")
                     if candidate_count >= 2:
                         result["desktop_candidate"] = True
+                        # Repair-67: boot-to-desktop timing
+                        # (user real-PE: slow boot, shell last).
+                        result["boot_to_desktop_s"] = round(
+                            time.time() - attempt_start, 1)
+                        log(f"boot_to_desktop_s="
+                            f"{result['boot_to_desktop_s']}")
                         break
                 else:
                     candidate_count = 0
@@ -3785,6 +3793,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     "\n\n".join(f"=== {p['file']} ===\n{p['text']}" for p in probe_pages))
                 log(f"probe pages OCRed: {len(probe_pages)} pages (boot loop + bounded tail capture, no desktop candidate)")
                 summary["probe_pages_captured"] = True
+            # Repair-67: probe script self-check verdict (guest
+            # findstr over its own log; OCR reads the ASCII count).
+            _defects = []
+            for _pg in probe_pages:
+                for _ln in (_pg.get("text") or "").splitlines():
+                    if "PROBE-DEFECT-COUNT" in _ln:
+                        _defects.append(_ln.strip()[:160])
+            if _defects:
+                result["probe_script_defects"] = _defects
+                log(f"probe script self-check: {_defects}")
             result["probe_pages"] = probe_pages
             return result
         # Repair-10: single-write -- the desktop candidate frame
@@ -3842,6 +3860,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # deadline below, but that deadline must also respect the
         # attempt cap (was: run deadline minus 7 min -- the attempt
         # cap is <= the run deadline, so it is the tighter bound).
+        # Repair-67: trigger the CI probe now that the desktop
+        # is up (probe no longer auto-runs at boot; normal
+        # boots show no probe window). micpe-probe-run.cmd
+        # waits for prep-done.flag, then starts pager+probe.
+        qmp.key_combo(["meta_l", "r"])
+        time.sleep(2)
+        type_text(qmp, "X:\\Windows\\System32\\micpe-probe-run.cmd")
+        qmp.key_combo(["ret"])
+        time.sleep(3)
+        log("CI probe triggered via Run dialog (repair-67)")
         _check_attempt_cap(attempt_deadline, "probe-pages", reserve_s=60)
         if not capture_probe_pages:
             # Content-gates-repair-13 C: BIOS-only job -- the probe
@@ -4019,6 +4047,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     probe_close_verified = (closed == 2)
             except Exception as exc:  # noqa: BLE001
                 log(f"probe page capture failed: {exc!r}")
+        _defects = []
+        for _pg in probe_pages:
+            for _ln in (_pg.get("text") or "").splitlines():
+                if "PROBE-DEFECT-COUNT" in _ln:
+                    _defects.append(_ln.strip()[:160])
+        if _defects:
+            result["probe_script_defects"] = _defects
+            log(f"probe script self-check: {_defects}")
         result["probe_pages"] = probe_pages
         # Every attempt waits for a clean desktop before interacting: the
         # probe loop above only runs on the first attempt, so the second
@@ -4502,9 +4538,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                          "dir_shot": False, "taskmgr_shot": False,
                          "taskmgr_closed_shot": False}
         result["shell_actions"] = shell_actions
-        if time.time() + 600 > attempt_deadline:
-            log("shell-actions stage skipped: <600s before attempt cap; "
-                "protecting office/ime-notepad reserves")
+        # Repair-67: reserve raised 600 -> 900s: runs 196/197
+        # hit the attempt hard cap before sndvol (office stage
+        # overran its 200s reserve).
+        if time.time() + 900 > attempt_deadline:
+            log("shell-actions stage skipped: <900s before attempt cap; "
+                "protecting office/ime-notepad/sndvol reserves")
         else:
             shell_deadline = time.time() + 150
             try:

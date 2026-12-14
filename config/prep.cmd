@@ -154,7 +154,7 @@ cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%Win
 if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
-rem content-gates-repair-14 C: ctfmon early-death forensics. The §10
+rem content-gates-repair-14 C: ctfmon early-death forensics. The S10
 rem snapshots start ~8s after this line, so the first 8 seconds were
 rem invisible -- and a process that dies in under a second leaves no
 rem trace there (run 132: DEAD at all four snapshots, msctf never
@@ -163,7 +163,7 @@ rem re-types it as startnet-log-2.png, so these lines are readable):
 rem (1) launch timestamp; (2) the tasklist row itself, which carries
 rem ctfmon's PID while it lives (empty = already dead at +0s);
 rem (3) whether TextInputManagementService is hosted under a svchost
-rem at launch -- tasklist /svc is the proven mapping (§5 of the
+rem at launch -- tasklist /svc is the proven mapping (S5 of the
 rem probe uses it for Audiosrv); sc query is NOT used here because
 rem it prints nothing usable in this PE (run 111 audio.png: `sc
 rem query audiosrv` zero output + errorlevel 0), so a sc-based
@@ -172,12 +172,12 @@ echo CTFMON-EARLY-START %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 tasklist | find /I "ctfmon.exe" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 tasklist /svc | find /I "TextInputManagementService" >nul && echo TIMS-HOSTED %TIME% >> "%WinDir%\Temp\MICPE-startnet.log" || echo TIMS-NOT-HOSTED %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem content-gates-repair-5 FIX-IME-5A: visible ctfmon survival evidence.
-rem Run 119 proved "tasklist | find" prints NOTHING when ctfmon is dead,
+rem Run 119 proved "tasklist / find" prints NOTHING when ctfmon is dead,
 rem so absence was invisible until a human read a screenshot.
 rem Content-gates-repair-6 FIX-IME-6B: the /FI form that was supposed to
 rem fix that is systemically unusable in this PE -- run 120 proved
-rem `tasklist /FI` prints "无法识别搜索/筛选器" on all four channels
-rem (prep +5s/+35s, probe §10, verifier), so the /FI lines are replaced
+rem `tasklist /FI` prints "zh/zh" on all four channels
+rem (prep +5s/+35s, probe S10, verifier), so the /FI lines are replaced
 rem by a dump of the FULL tasklist table into the startnet log: the
 rem table itself is the visible evidence (ctfmon line present = alive,
 rem whole table present with no ctfmon line = dead). Two checkpoints:
@@ -192,18 +192,18 @@ if exist "%WinDir%\System32\msutb.dll" (echo ctfmon-dep msutb.dll: PRESENT >> "%
 if exist "%WinDir%\System32\msctf.dll" (echo ctfmon-dep msctf.dll: PRESENT >> "%WinDir%\Temp\MICPE-startnet.log") else (echo ctfmon-dep msctf.dll: ABSENT >> "%WinDir%\Temp\MICPE-startnet.log")
 if exist "%WinDir%\System32\InputService.dll" (echo ctfmon-dep InputService.dll: PRESENT >> "%WinDir%\Temp\MICPE-startnet.log") else (echo ctfmon-dep InputService.dll: ABSENT >> "%WinDir%\Temp\MICPE-startnet.log")
 if exist "%WinDir%\System32\TabSvc.dll" (echo ctfmon-dep TabSvc.dll: PRESENT >> "%WinDir%\Temp\MICPE-startnet.log") else (echo ctfmon-dep TabSvc.dll: ABSENT >> "%WinDir%\Temp\MICPE-startnet.log")
-rem ctfmon must be verified alive, not just started (diag-ime.md §6 P0-3):
+rem ctfmon must be verified alive, not just started (diag-ime.md S6 P0-3):
 rem run 111 had no evidence ctfmon ever lived. The bare 5s wait that
 rem used to sit here (ping -n 6) is replaced by the repair-14 C early
 rem loop below: five ~1s ticks, each filing an ALIVE/DEAD boolean, so
 rem the death window is bracketed to ~1s instead of one point at +5s.
 rem The msctf check (tasklist /m, the slow call) runs on ticks 1, 3
 rem and 5 only -- every tick would triple the loop cost for ~2s of
-rem extra granularity, and the 50ms-native watch replay (§19 of the
+rem extra granularity, and the 50ms-native watch replay (S19 of the
 rem probe) is the fine instrument. Each tick carries its own %TIME%
 rem line, so the loop's real span is visible even though tasklist
 rem time stretches it past 5s; the +5s check after the loop therefore
-rem lands at loop end (timestamped), and the probe's §10 SNAP-0
+rem lands at loop end (timestamped), and the probe's S10 SNAP-0
 rem lands later than the old ~+8s -- align via the %TIME% stamps
 rem (CTFMON-EARLY-START vs [CTFMON-SNAPSHOT +0s]), not the labels.
 rem Log-only: a dead ctfmon must not block the startup chain.
@@ -247,9 +247,9 @@ rem line is valid negative evidence, not a failure of this line.
 tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-ALIVE %TIME% >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-DEAD %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem Audio: start the endpoint builder before the audio service (Audiosrv
 rem depends on AudioEndpointBuilder). No sc query here: sc.exe prints
-rem nothing in this PE (run 111 audio.png, run 108 probe-page-03 §4),
+rem nothing in this PE (run 111 audio.png, run 108 probe-page-03 S4),
 rem so startup is fire-and-log only; verification is reg/tasklist/pnputil
-rem in qemu_verify.py, not sc. (diag-audio-probe.md §1.8 R-A1)
+rem in qemu_verify.py, not sc. (diag-audio-probe.md S1.8 R-A1)
 if exist "%WinDir%\System32\sc.exe" sc start AudioEndpointBuilder >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-AudioEndpointBuilder-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" echo sc-start-AudioEndpointBuilder-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
@@ -257,17 +257,17 @@ if exist "%WinDir%\System32\sc.exe" sc start Audiosrv >> "%WinDir%\Temp\MICPE-st
 if exist "%WinDir%\System32\sc.exe" echo sc-start-Audiosrv-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" echo sc-start-Audiosrv-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 rem content-gates-repair-5 FIX-WORD-1: start the event log service before
-rem input-probe runs, so its §11 SideBySide export (and the verifier's
+rem input-probe runs, so its S11 SideBySide export (and the verifier's
 rem post-Word export) can actually open the Application log. Run 119
-rem proved wevtutil itself runs but cannot open the log ("system cannot
-rem find the file") because the service never started / no log file
+rem proved wevtutil itself runs but cannot open the log (system cannot
+rem find the file) because the service never started / no log file
 rem exists yet. Fire-and-log only: sc.exe prints nothing usable here,
 rem the wevtutil output itself is the proof.
 if exist "%WinDir%\System32\sc.exe" sc start EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-EventLog-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" echo sc-start-EventLog-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 echo [END prep-verdict] >> "%WinDir%\Temp\prep-verdict.txt"
-rem Input runtime probe (diag-audio-probe.md §2.2): the display pager must
+rem Input runtime probe (diag-audio-probe.md S2.2): the display pager must
 rem start DETACHED (it waits for [END input-probe] then pages 20
 rem lines/page, 5s/page, and must not block the startup chain). Repair-28:
 rem the probe ITSELF now also starts DETACHED -- it is a diagnostic tool
@@ -298,12 +298,15 @@ rem then the visible window, and the probe's own output goes to the
 rem log file anyway, so nothing is lost. This holds even when the
 rem probe itself is stuck: the pager keeps paging its partial log
 rem + segments digest, so the stuck point stays readable.
-if exist "%WinDir%\System32\input-probe-show.cmd" start "" "%WinDir%\System32\input-probe-show.cmd"
-if exist "%WinDir%\System32\input-probe.cmd" start /min "" "%WinDir%\System32\input-probe.cmd"
+rem repair-67: the probe no longer auto-starts at boot (user
+rem real-PE report 2026-12-14: probe windows on the desktop,
+rem slow boot). CI triggers micpe-probe-run.cmd after the
+rem desktop appears; normal boots never show a probe window.
+echo prep-done %DATE% %TIME% > "%WinDir%\Temp\prep-done.flag"
 rem content-gates-repair-5 FIX-IME-5B: second ctfmon survival checkpoint
 rem (~+35s after the probe is LAUNCHED -- repair-28: the probe runs
 rem detached, so this check no longer waits for the probe to return;
-rem it brackets ctfmon survival from launch, and probe §10/§19 cover
+rem it brackets ctfmon survival from launch, and probe S10/S19 cover
 rem the death window in detail). Together with the +5s check above
 rem this brackets the death window: alive at +5s but dead here means it
 rem died in between; dead at both means it never survived startup.

@@ -195,6 +195,7 @@ Copy-Item -LiteralPath (Join-Path $config 'winpeshl.ini') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'prep.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'input-probe.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'input-probe-show.cmd') -Destination $system32
+Copy-Item -LiteralPath (Join-Path $config 'micpe-probe-run.cmd') -Destination $system32
 # content-gates-repair-46/47: shell-launch is the last LaunchApps
 # item (run 173: the bare shell exited in seconds and WinPE rebooted
 # with no evidence). GUI-subsystem exe (repair-47: the repair-46 cmd
@@ -326,14 +327,15 @@ if ($prepText -notmatch 'ctfmon\.exe') { throw 'prep.cmd assertion failed: ctfmo
 if ($prepText -notmatch 'tasklist' -or $prepText -notmatch 'find /I "ctfmon') { throw 'prep.cmd assertion failed: ctfmon launch must be followed by a tasklist | find /I "ctfmon" liveness check (diag-ime.md §6 P0-3)' }
 if ($prepText -notmatch 'tasklist >> "%WinDir%\\Temp\\MICPE-startnet\.log"') { throw 'prep.cmd assertion failed: ctfmon survival evidence must dump the full tasklist table into MICPE-startnet.log -- /FI is systemically unusable in this PE (run 120: "无法识别搜索/筛选器" on all four channels), so the table itself is the visible evidence (content-gates-repair-6 FIX-IME-6B)' }
 if ($prepText -notmatch 'sc start AudioEndpointBuilder' -or $prepText -notmatch 'sc start Audiosrv') { throw 'prep.cmd assertion failed: audio services must be started explicitly (diag-audio-probe.md §1.8 R-A1)' }
-if ($prepText -notmatch 'input-probe\.cmd' -or $prepText -notmatch 'input-probe-show\.cmd') { throw 'prep.cmd assertion failed: input-probe hooks missing (diag-audio-probe.md §2.2)' }
+if ($prepText -notmatch 'prep-done\.flag') { throw 'prep.cmd assertion failed: prep-done.flag touch missing (repair-67 probe trigger waits on it)' }
+if ($prepText -match 'start /min.*input-probe\.cmd') { throw 'prep.cmd assertion failed: probe must not auto-start at boot (repair-67, user real-PE report)' }
 if ($prepText -match 'start\s+""\s+.*MICPE-Shell\.exe') { throw 'prep.cmd assertion failed: shell must NOT be launched detached (start "" ...) -- the shell itself is the last LaunchApps item' }
 if ($prepText -notmatch 'MICPE-Shell\.exe') { throw 'prep.cmd assertion failed: missing-shell fallback (MICPE-Shell.exe existence check) missing' }
 $winpeshlText = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
 if ($winpeshlText -match 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: startnet.cmd is gone; use prep.cmd' }
-if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'prep\.cmd' -or $winpeshlText -notmatch 'shell-launch\.exe') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + prep.cmd + shell-launch.exe LaunchApps entries' }
-if ($winpeshlText.IndexOf('shell-launch.exe') -lt $winpeshlText.IndexOf('prep.cmd')) { throw 'winpeshl.ini assertion failed: shell-launch.exe must be the last LaunchApps item, after prep.cmd' }
-Log 'Native startup chain staged: winpeshl.ini (wpeinit + prep.cmd + shell-launch.exe last, foreground)'
+if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'shell-launch\.exe') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + shell-launch.exe LaunchApps entries (repair-67 shell-first)' }
+if ($winpeshlText -match 'prep\.cmd') { throw 'winpeshl.ini assertion failed: prep.cmd must not gate the shell (repair-67: shell-launch spawns it hidden post-shell)' }
+Log 'Native startup chain staged: winpeshl.ini (wpeinit + shell-launch.exe; prep post-shell hidden, repair-67)'
 
 # --- content-gates-repair-8 (worker-c): native-beep BEL file. This PE
 # has no powershell.exe (run 122: the guard line proved ABSENT), so the
@@ -1289,6 +1291,16 @@ $required = @(
     # (The user's 2026-12-13 "no notepad" report is the
     # MICPE-Shell v0.4.0 entry side, not a missing file.)
     '\Windows\System32\notepad.exe',
+    # repair-67: shell start-menu seed targets (v0.5.0 seeds
+    # existence-check each target; the builder commits to
+    # these being present so no seed is silently skipped --
+    # user real-PE 2026-12-14: regedit missing). PowerShell
+    # is the documented exception (no .NET in this PE; the
+    # shell skips that seed by design).
+    '\Windows\regedit.exe',
+    '\Windows\zh-CN\regedit.exe.mui',
+    '\Windows\System32\mspaint.exe',
+    '\Windows\System32\cmd.exe',
     # content-gates-repair-8 (worker-c): the native-beep BEL file the
     # build writes to the overlay above; input-probe.cmd §12 and
     # qemu_verify.py both `type` it to trigger a real audio stream.

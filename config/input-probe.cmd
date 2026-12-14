@@ -34,28 +34,28 @@ rem content-gates-repair-3: section 5 no longer queries Enum subkeys for
 rem Win32 services (they have none -- driver-only key); it uses
 rem tasklist /svc service-to-process mapping instead.
 rem Run 108 correction: section 0 first used `where`, but where.exe is
-rem absent from this WinPE (all three calls printed "'where' 不是内部或外部
-rem 命令"), so section 0 now uses `if exist` file checks instead; section 4
+rem absent from this WinPE (all three calls printed 'where' zh
+rem zh), so section 0 now uses `if exist` file checks instead; section 4
 rem gains one UNFILTERED `sc query i8042prt` because the STATE/FAILED
 rem filters came back blank in run 108 and the raw output is needed to tell
 rem "sc.exe absent" from "SCM has no such service".
-rem content-gates-repair-12 D: §10 snapshots gain a post-start trace
+rem content-gates-repair-12 D: S10 snapshots gain a post-start trace
 rem (tasklist /m LOADED/NOTLOADED booleans + wmic parentage per
-rem snapshot); §17 is the VBScript TIP cross-check. §16 JScript was
+rem snapshot); S17 is the VBScript TIP cross-check. S16 JScript was
 rem believed to be the raw-HRESULT source (repair-14 B, run 132: it
 rem is NOT -- JScript maps every activation failure to 0x800A01AD);
 rem VBScript reports a failed CreateObject as 429, not the HRESULT.
-rem content-gates-repair-13 B: §18 is the native COM probe
+rem content-gates-repair-13 B: S18 is the native COM probe
 rem (com-probe.exe): CoCreateInstance from native code, raw HRESULT per
-rem CLSID -- §16/§17 stay as the script-engine cross-checks, §18 is the
+rem CLSID -- S16/S17 stay as the script-engine cross-checks, S18 is the
 rem authoritative source now that run 131 proved the engines mask the code.
-rem content-gates-repair-14 C: §19 is the native ctfmon watch replay
+rem content-gates-repair-14 C: S19 is the native ctfmon watch replay
 rem (ctfmon-watch.exe): it re-launches ctfmon suspended, resumes it, and
 rem polls its module list every 50ms, so a msctf.dll that loads only
 rem transiently before the process dies is still recorded with its
-rem first-seen time. §10's snapshots start ~8s after prep.cmd starts
+rem first-seen time. S10's snapshots start ~8s after prep.cmd starts
 rem ctfmon (later still since repair-14 C's prep early loop precedes
-rem them -- align via %TIME% stamps, not the SNAP labels); §19 is the
+rem them -- align via %TIME% stamps, not the SNAP labels); S19 is the
 rem instrument for the first 8 seconds. Repair-23 B adds a second
 rem replay after the watch in the same section: ctfmon-dbg.exe
 rem re-launches ctfmon under a debugger (DEBUG_PROCESS) and records
@@ -64,7 +64,7 @@ rem Report.wer is dead as a fault-module source (run 144: two queue
 rem entries, both UTF-16LE, both NOFAULT after a correct-encoding
 rem read) and a WerFault module snapshot cannot name the faulting
 rem module.
-rem content-gates-repair-14 D: §18 also runs the audio-client path
+rem content-gates-repair-14 D: S18 also runs the audio-client path
 rem (com-probe.exe, after the four in-proc CLSIDs, before the TIP):
 rem enumerator -> default endpoint -> Activate IAudioClient ->
 rem GetMixFormat -> Initialize -> Start, one AUD-CLIENT line per step
@@ -73,16 +73,16 @@ rem first call, after Start and after Stop. Run 132 proved activation
 rem S_OK while sndvol still exits at once, so the breakpoint is
 rem downstream of activation; run 136 then proved the whole audio
 rem path green (every step S_OK, audiodg present pid=1284 after
-rem Start), so the breakpoint is sndvol's own startup -- §21
-rem (repair-17 C sndvol-watch) is the test that names it; the §18
+rem Start), so the breakpoint is sndvol's own startup -- S21
+rem (repair-17 C sndvol-watch) is the test that names it; the S18
 rem stdout/file type-back below carries the
 rem AUD-CLIENT and AUDIODG lines with no new wiring.
-rem content-gates-repair-23 A: §23 is the blank-dialog census
+rem content-gates-repair-23 A: S23 is the blank-dialog census
 rem (dlg-watch.exe): run 144 has Word/Excel at STATUS TIMEOUT with
 rem a blank modal dialog (no title, no visible text, one button)
-rem that OCR cannot name and the loader trace cannot see. §20's
+rem that OCR cannot name and the loader trace cannot see. S20's
 rem ldr-snaps run uses --kill-on-timeout, so its Word is dead by
-rem the time §20 ends -- §23 launches WINWORD.EXE plain (the
+rem the time S20 ends -- S23 launches WINWORD.EXE plain (the
 rem office gate's own launch shape), waits ~25s for the dialog,
 rem runs the census, types the verdict file back, and terminates
 rem the Word it launched (wmic terminate + tasklist verify) so the
@@ -98,7 +98,7 @@ echo PROBE-MARKER > COM1
 mode COM1: BAUD=115200 PARITY=n DATA=8 STOP=1 >nul 2>&1
 echo [BEGIN input-probe] %DATE% %TIME% > "%LOG%"
 rem Repair-27: segment digest -- one block per instrumented section
-rem (§19/§21/§22), appended as each section completes, so a hung probe
+rem (S19/S21/S22), appended as each section completes, so a hung probe
 rem still reports where it got to. The pager pages this file FIRST
 rem (see input-probe-show.cmd). Overwrite here: a fresh boot gets a
 rem fresh digest, never a stale one from a previous run.
@@ -274,16 +274,16 @@ rem content-gates-repair-5 FIX-IME-5C: the find line above prints nothing
 rem when ctfmon is dead, so absence was invisible in the probe log.
 rem Content-gates-repair-6 FIX-IME-6B: the /FI form that was supposed to
 rem fix that is systemically unusable in this PE -- run 120 proved
-rem `tasklist /FI` prints "无法识别搜索/筛选器" on all four channels.
+rem `tasklist /FI` prints "zh/zh" on all four channels.
 rem The ctfmon check below is now the FULL tasklist table (the table
 rem itself is the visible evidence). The audiodg /FI line after it is
 rem NOT touched here -- it belongs to the audio worker's anchor.
 tasklist >> "%LOG%" 2>&1
 rem content-gates-repair-7 W-7: FIX-IME-6C concluded (run 121 probe
-rem p.48/68, eyeballed): lowercase /FI fails identically -- "无法识别搜索筛选器。" -- case is not the cause. /FI is unusable on all channels; full tables above/below are the evidence. The two /FI lines are deleted, not kept as an experiment.
+rem p.48/68, eyeballed): lowercase /FI fails identically -- "zh" -- case is not the cause. /FI is unusable on all channels; full tables above/below are the evidence. The two /FI lines are deleted, not kept as an experiment.
 rem content-gates-repair-6 FIX-AUD-6B: /FI is systemically unusable in
-rem this PE (run 120: every /FI line printed "cannot recognize the
-rem filter"), and find prints nothing when a process is dead -- so a
+rem this PE (run 120: every /FI line printed cannot recognize the
+rem filter), and find prints nothing when a process is dead -- so a
 rem bare full-table dump is the only visible evidence of whether
 rem audiodg (or anything else) is actually resident. Keep the find
 rem lines: they are the cheap greps, this is the record.
@@ -310,12 +310,12 @@ rem offsets are probe-relative AND pre-date the prep.cmd early loop,
 rem which now sits between the ctfmon start and this section -- SNAP-0
 rem lands later than the old ~+8s by the loop's real span. Align with
 rem the %TIME% stamps (prep's CTFMON-EARLY-START vs the snapshot
-rem headers below), not with these nominal offsets. RE-QUALIFICATION (diag §2.5):
+rem headers below), not with these nominal offsets. RE-QUALIFICATION (diag S2.5):
 rem ChsIME exit 0 is no longer read as a fault -- a LocalServer TIP
 rem with no activation request arriving exits 0 cleanly, which may be
 rem NORMAL. The ChsIME find lines below are therefore only an
 rem OBSERVATION of whether the TIP was ever launched, NOT the TIP
-rem verdict; the verdict is §16's COM-activation HRESULT
+rem verdict; the verdict is S16's COM-activation HRESULT
 rem (TIP-CHSIME-OK/ERR). Full tables, never /FI (see FIX-IME-6B
 rem above). Cost: ~20s of ping waits + 4 tables in the log (~8 extra
 rem probe pages); the probe budget note at the top of this file is
@@ -337,7 +337,7 @@ tasklist >> "%LOG%" 2>&1
 rem content-gates-repair-12 D: post-start trace, per snapshot. The
 rem table + find lines above only prove LISTING; these lines prove
 rem what ctfmon DID: (a) which CTF DLLs it loaded -- tasklist /m
-rem lists the processes that loaded a DLL; the && / || line prints
+rem lists the processes that loaded a DLL; the andand / // line prints
 rem one explicit boolean per DLL (CTFMON-LOADED-xxx.dll /
 rem CTFMON-NOTLOADED-xxx.dll) so a negative is visible, never a
 rem silent empty find (run 119). The four DLLs are the CTF stack
@@ -585,8 +585,8 @@ rem No new file is baked into the image: Build-MICPE.ps1 copies only
 rem enumerated config files, so the .vbs is generated here with echo
 rem lines (the same trick prep.cmd uses for its verdict file). The
 rem echo lines are BARE lines, never inside a paren block, and the
-rem script text itself contains no cmd metacharacters: no & (no string
-rem concatenation -- every datum is its own WriteLine), no < > | %,
+rem script text itself contains no cmd metacharacters: no and (no string
+rem concatenation -- every datum is its own WriteLine), no < > / %,
 rem no <> (comparisons are "= 0"), and the one counted loop is written
 rem so no digit sits directly before a redirect. The braced CLSID
 rem never goes through QMP typing (repair-8: QEMU rejects bare
@@ -729,9 +729,9 @@ rem Repair-9 C proved the breakpoint is INSIDE COM activation: VBScript
 rem CoCreate of the MMDeviceEnumerator CLSID string fails 429, while the
 rem same script's Scripting.FileSystemObject creation succeeds -- general
 rem COM works, this class does not. This section is the SEGMENTED probe
-rem (diag-round10-offline.md §3.5): three segments that separate load
+rem (diag-round10-offline.md S3.5): three segments that separate load
 rem failure from object-construction failure, because VBScript's 429
-rem masks the raw HRESULT (do not re-run the §14 probe: 429 is known).
+rem masks the raw HRESULT (do not re-run the S14 probe: 429 is known).
 rem Segment A -- LOAD: regsvr32 /s MMDevAPI.dll loads the DLL and calls
 rem DllRegisterServer; its exit code IS the HRESULT. Exit 0 = the DLL
 rem LOADS and its registration entry point runs, so the break is past
@@ -739,12 +739,12 @@ rem load -- inside DllGetClassObject / the class factory, or in object
 rem construction after load (RPC to AudioEndpointBuilder, apiset
 rem target). Non-zero = the DLL itself fails to load (a missing
 rem import); the msvcp_win.dll presence line below then decides it.
-rem CORRECTION to the first draft of this section (diag §3.2):
+rem CORRECTION to the first draft of this section (diag S3.2):
 rem MMDevAPI.dll HAS delay imports -- AudioSes.DLL, OLEAUT32, RPCRT4,
 rem DEVOBJ.dll, PROPSYS.dll (named DLLs, all in System32 per the
 rem run-123 System32 listing) plus apiset forwarders (ext-ms-win-audiocore-pal-*,
 rem api-ms-win-devices-*, ext-ms-win-session-winsta) whose hosts are
-rem resolved through the apisets schema, NOT yet verified (§3.4c).
+rem resolved through the apisets schema, NOT yet verified (S3.4c).
 rem Static imports are msvcp_win.dll + ntdll.dll + api-ms only.
 rem Segment B -- ACTIVATION (VBScript): FSO control + the same
 rem CreateObject, now also printing Hex(Err.Number) beside the decimal.
@@ -763,18 +763,18 @@ rem codes the diag names: 0x80040154 unregistered / 0x8007007E module
 rem not found / 0x800706BA RPC server unavailable -- each points at a
 rem different breakpoint. Branch table: A=0 + C=0x800706BA = enumerator
 rem object construction cannot reach AudioEndpointBuilder's RPC
-rem (most likely, diag §3.5.1); A=0 + C=0x80040154 = registration
+rem (most likely, diag S3.5.1); A=0 + C=0x80040154 = registration
 rem (contradicts the hive evidence -- recheck); A non-zero =
 rem load failure (read the regsvr32 HRESULT + the msvcp_win line).
-rem PowerShell [Activator]::CreateInstance (diag §3.5 step 2) is NOT
+rem PowerShell [Activator]::CreateInstance (diag S3.5 step 2) is NOT
 rem used: powershell.exe is ABSENT in this PE (established since run
 rem 122); no script host preserves the raw HRESULT for activation
 rem failures (repair-14 B, run 132) -- only section 18 does.
 rem Re-registering is idempotent: DllRegisterServer rewrites the same
 rem keys the image already carries (verified in the shipped SOFTWARE
-rem hive, Build-MICPE.ps1 audio readback). Same echo-line rules as §14:
+rem hive, Build-MICPE.ps1 audio readback). Same echo-line rules as S14:
 rem bare lines, no cmd metacharacters in the script text; the JScript
-rem segment additionally avoids & | % and any < > (hex comes from
+rem segment additionally avoids and / % and any < > (hex comes from
 rem .toString(16) on the negative number, giving "-80040154" form --
 rem no >>> shift, which would need > in an echo line).
 set "VBS2=%WinDir%\Temp\audio-mmdevapi.vbs"
@@ -819,12 +819,12 @@ if not exist "%WinDir%\System32\vbscript.dll" echo vbscript.dll: ABSENT -- VBScr
 if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%VBS2%" "%MMD%" >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\cscript.exe" echo cscript audio-mmdevapi exit=%errorlevel% >> "%LOG%"
 if not exist "%WinDir%\System32\cscript.exe" echo cscript.exe: ABSENT -- MMDevAPI COM control skipped >> "%LOG%"
-rem Segment C -- JScript activation (diag §3.5 step 2, PowerShell
+rem Segment C -- JScript activation (diag S3.5 step 2, PowerShell
 rem form replaced: powershell.exe is ABSENT in this PE). JScript's
 rem ActiveXObject throws an Error whose .number is the ENGINE-mapped
 rem 0x800A01AD for activation failures, unlike VBScript's 429 --
-rem neither is the raw HRESULT (repair-14 B, run 132; see §18).
-rem Same verdict file, appended after the VBScript segment; same echo-line rules (no & | % < > -- note the
+rem neither is the raw HRESULT (repair-14 B, run 132; see S18).
+rem Same verdict file, appended after the VBScript segment; same echo-line rules (no and / % < > -- note the
 rem hex line uses .toString(16) on the negative number, "-80040154"
 rem form, so no >>> shift and no > anywhere in the echoed text).
 rem content-gates-repair-12 E: the catch now ALSO writes a
@@ -890,7 +890,7 @@ if not exist "%MMD%" echo audio-mmdevapi-probe.txt: MISSING -- MMDevAPI probe pr
 echo [END audio-mmdevapi-probe] >> "%LOG%"
 echo --- 16 IME COM activation, JScript engine-mapped code, no PowerShell (content-gates-repair-10) --- >> "%LOG%"
 echo [BEGIN ime-com-activation-probe] >> "%LOG%"
-rem Repair-10 / diag-round10-offline.md §2.5-2.6: ChsIME exit 0 is
+rem Repair-10 / diag-round10-offline.md S2.5-2.6: ChsIME exit 0 is
 rem RE-QUALIFIED -- a LocalServer TIP with no activation request
 rem arriving exits 0 cleanly, which may be NORMAL behaviour, not a
 rem fault. "Direct-start ChsIME, is it in tasklist" is therefore NO
@@ -901,18 +901,18 @@ rem ENGINE-mapped code (.number decimal + .toString(16) hex +
 rem description). CORRECTION (repair-14 B, run 132): the hex is NOT
 rem the raw COM HRESULT -- every activation failure here reports the
 rem uniform 0x800A01AD (-2146827859), even for CLSIDs the native
-rem probe (§18) activates S_OK. The raw HRESULT lives only in §18.
-rem The 3 ctfmon CLSIDs (diag §2.6.1 -- DoMsCtfMonitor instantiates
+rem probe (S18) activates S_OK. The raw HRESULT lives only in S18.
+rem The 3 ctfmon CLSIDs (diag S2.6.1 -- DoMsCtfMonitor instantiates
 rem {01575CFE...} first): {01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}
 rem MsCtfMonitor task handler, {3318360C-1AFC-4D09-A86B-9F9CB6DCEB9C}
 rem ClassicLangBar, {540D8A8B-1C3F-4E32-8132-530F6A502090} Language
 rem bar. The TIP: {81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E} LocalServer32
 rem = ChsIME.exe -- CoCreate here is the real activation path ctfmon
 rem uses (not a bare command-line start). Branch table (repair-14 B:
-rem the COM-code readings below are STALE -- run 132 proved §16
+rem the COM-code readings below are STALE -- run 132 proved S16
 rem reports the uniform engine code 0x800A01AD for every activation
 rem failure, so a COM code here can never appear; read the COM
-rem verdict from §18's COM-PROBE lines instead): TIP
+rem verdict from S18's COM-PROBE lines instead): TIP
 rem 0x80040154 REGDB_E_CLASSNOTREG = registration problem (but the
 rem hive evidence says the key is present -- recheck); TIP OK = the
 rem TIP CAN activate, and any later exit is TIP internal init, not
@@ -926,7 +926,7 @@ rem failure. PowerShell [Activator]::CreateInstance is NOT used:
 rem powershell.exe is ABSENT in this PE; and no script host preserves
 rem the raw HRESULT for activation failures (repair-14 B, run 132) --
 rem VBScript reports 429, JScript reports 0x800A01AD. Same echo-line
-rem rules as §15 segment C (no & | % < >).
+rem rules as S15 segment C (no and / % < >).
 set "JS16=%WinDir%\Temp\ime-com-activation.js"
 set "IMEACT=%WinDir%\Temp\ime-com-activation.txt"
 echo var fso4 = new ActiveXObject("Scripting.FileSystemObject"); > "%JS16%"
@@ -988,31 +988,31 @@ if not exist "%IMEACT%" echo ime-com-activation.txt: MISSING -- IME COM activati
 echo [END ime-com-activation-probe] >> "%LOG%"
 echo --- 17 IME TIP VBScript cross-check, raw Err.Number (content-gates-repair-12 D) --- >> "%LOG%"
 echo [BEGIN ime-tip-vbs-probe] >> "%LOG%"
-rem Repair-12 D: §16 JScript was believed to be the HRESULT source;
+rem Repair-12 D: S16 JScript was believed to be the HRESULT source;
 rem CORRECTION (repair-14 B, run 132): it is NOT -- JScript maps
 rem every activation failure to the uniform 0x800A01AD, so this
 rem section is the INDEPENDENT cross-check from the other script
-rem host on the TIP CLSID only, and the raw HRESULT lives in §18.
-rem CORRECTION to the round-12 brief's premise ("VBScript's
-rem Err.Number IS the HRESULT"): for a failed CreateObject VBScript
+rem host on the TIP CLSID only, and the raw HRESULT lives in S18.
+rem CORRECTION to the round-12 brief's premise (VBScript's
+rem Err.Number IS the HRESULT): for a failed CreateObject VBScript
 rem surfaces 429 ("ActiveX component can't create object") -- the
-rem same masking §15 segment B vs C was believed to prove for audio
+rem same masking S15 segment B vs C was believed to prove for audio
 rem (VBScript 429 vs JScript supposedly preserving the raw HRESULT on
 rem the same CLSID), but run 132 proved BOTH hosts mask. So a TIP-VBS-ERR 429
-rem here does NOT name the HRESULT: read the raw code from §18's COM-PROBE-TIP
+rem here does NOT name the HRESULT: read the raw code from S18's COM-PROBE-TIP
 rem line instead. What this segment DOES prove,
 rem in the same script run: FSO-OK = general COM works here, so a
 rem TIP-VBS-ERR cannot be blamed on the scripting host; TIP-VBS-OK
 rem = the TIP CoCreates from VBScript too. Branch table: FSO-OK +
 rem TIP-VBS-OK = TIP activates from both hosts; FSO-OK + TIP-VBS-ERR
 rem 429 = TIP activation fails from the script host (raw HRESULT is
-rem §18's COM-PROBE TIP-ChsIME line, not §16's hex); FSO-ERR =
-rem the host itself is broken and §17 proves nothing about the TIP.
-rem Same echo-line rules as §14/§15/§16 (bare lines, no cmd
-rem metacharacters in the script text: no & | % < > -- the braced
+rem S18's COM-PROBE TIP-ChsIME line, not S16's hex); FSO-ERR =
+rem the host itself is broken and S17 proves nothing about the TIP.
+rem Same echo-line rules as S14/S15/S16 (bare lines, no cmd
+rem metacharacters in the script text: no and / % < > -- the braced
 rem CLSID never goes through QMP typing, it travels inside this
 rem file). No new file is baked into the image: the .vbs is
-rem generated here with echo lines, the §14 pattern.
+rem generated here with echo lines, the S14 pattern.
 set "VBS17=%WinDir%\Temp\ime-tip-vbs.vbs"
 set "TIPVBS=%WinDir%\Temp\ime-tip-vbs.txt"
 echo On Error Resume Next > "%VBS17%"
@@ -1079,7 +1079,7 @@ rem the audio path is fully green -- every AUD-CLIENT step S_OK,
 rem AUDIODG-AFTER-START present pid=1284, AUDIODG-AFTER-STOP still
 rem present pid=1284 -- so "audiodg never spawns" is refuted for a
 rem real WASAPI client and the breakpoint is sndvol's own startup,
-rem instrumented by the new §21 sndvol-watch. A failed
+rem instrumented by the new S21 sndvol-watch. A failed
 rem audio step is data too: the exe still exits 0 and the summary
 rem names the step it reached.
 rem The exe is compiled in CI (build.yml) and staged to System32 by
@@ -1115,7 +1115,7 @@ if not exist "%COMPROBE%" echo TIPBAR com-probe: MISSING >> "%VERDICTS%"
 if not exist "%COMPROBE%" echo SEGMENT-18 com-probe.txt: MISSING >> "%SEGMENTS%"
 echo --- 19 ctfmon watch replay, first-8-seconds forensics (content-gates-repair-14 C) --- >> "%LOG%"
 echo [BEGIN ctfmon-watch] >> "%LOG%"
-rem Repair-14 C: the §10 snapshots start ~8s after prep.cmd starts
+rem Repair-14 C: the S10 snapshots start ~8s after prep.cmd starts
 rem ctfmon, and run 132 has ctfmon DEAD at all four with msctf.dll
 rem never loaded -- the first 8 seconds are invisible, and a process
 rem that dies in under a second leaves no trace there. This section
@@ -1133,17 +1133,17 @@ rem and msutb.dll, so it can only appear once DoMsCtfMonitor runs far
 rem enough to touch it. A CTFWATCH-MODULE msctf.dll FIRST-SEEN line
 rem therefore means CTF init reached the delay-load; NEVER + a short
 rem lifetime means it died before that touch.
-rem Guards (same proven line shapes as §18, no parenthesised blocks:
+rem Guards (same proven line shapes as S18, no parenthesised blocks:
 rem %errorlevel% inside a block expands at parse time, not after the
 rem exe runs). The exit-echo line below relies on the SAME parse-time
-rem rule in its favour, exactly like §17's cscript pair: the whole
-rem line is expanded BEFORE its own `tasklist | find` runs, so the
+rem rule in its favour, exactly like S17's cscript pair: the whole
+rem line is expanded BEFORE its own `tasklist / find` runs, so the
 rem %errorlevel% it prints is the previous line's value -- the watch
 rem exe's exit code -- not the find's. Do not "fix" this by moving
 rem the echo into a block or onto the run line. If a ctfmon is still
 rem listed, the replay is SKIPPED --
 rem a second launch next to a live instance would be ambiguous, and
-rem the live instance's modules are already covered by §10. The
+rem the live instance's modules are already covered by S10. The
 rem MISSING line below is annotated for that case: SKIPPED means no
 rem verdict file is expected. Exit code is always 0 by design (a
 rem dead ctfmon is data, not a probe failure); the verdict is the
@@ -1195,8 +1195,8 @@ rem under the repair-20 ANSI read -- Report.wer is UTF-16 LE on
 rem most systems, so the ANSI read could never match "Fault". The
 rem watch now reads Report.wer by bytes, decides the encoding from
 rem the BOM (UTF-16LE / UTF-16BE / UTF-8 / ANSI), prints it per
-rem entry (CTFWATCH-WER-QUEUE-ENCODING), extracts "Fault Module
-rem Name=" on its own line (CTFWATCH-WER-QUEUE-FAULT-MODULE), and
+rem entry (CTFWATCH-WER-QUEUE-ENCODING), extracts Fault Module
+rem Name= on its own line (CTFWATCH-WER-QUEUE-FAULT-MODULE), and
 rem emits NOFAULT only after a full correct-encoding scan.
 rem Deliberately NOT done: reading WerFault's command line
 rem out of its PEB (its -p pid would only repeat the ppid the CHILD
@@ -1215,7 +1215,7 @@ tasklist | find /I "ctfmon.exe" >nul || if not exist "%WinDir%\System32\ctfmon-w
 if exist "%CTFWATCH%" type "%CTFWATCH%" >> "%LOG%" 2>&1
 if not exist "%CTFWATCH%" echo ctfmon-watch.txt: MISSING -- native ctfmon watch produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
 echo [END ctfmon-watch] >> "%LOG%"
-rem Repair-23 B: a second §19 replay, under a debugger
+rem Repair-23 B: a second S19 replay, under a debugger
 rem (ctfmon-dbg.exe) -- Report.wer is dead as a fault-module source
 rem (run 144: two queue entries, both UTF-16LE, both NOFAULT after a
 rem correct-encoding read), and snapshotting WerFault's own modules
@@ -1250,8 +1250,8 @@ if not exist "%WinDir%\System32\ctfmon-dbg.exe" echo ctfmon-dbg.exe: ABSENT -- n
 if exist "%CTFDBG%" type "%CTFDBG%" >> "%LOG%" 2>&1
 if not exist "%CTFDBG%" echo ctfmon-dbg.txt: MISSING -- native ctfmon debugger produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
 echo [END ctfmon-dbg] >> "%LOG%"
-rem Repair-27: segment digest -- type back §19 NOW, not at the end.
-rem Run 146/147/148: the probe hung after §19 and the verdicts never
+rem Repair-27: segment digest -- type back S19 NOW, not at the end.
+rem Run 146/147/148: the probe hung after S19 and the verdicts never
 rem reached any frame, because the pager only pages after [END
 rem input-probe] + the shell wait. Each instrumented section appends
 rem its deciding lines to input-probe-segments.log as it completes;
@@ -1332,7 +1332,7 @@ rem subdirs and seeds the HKLM Office installation registration;
 rem mso-probe.exe is the discrimination instrument: it prints
 rem the ordinal 1483 verdict, the ordinal 1060 result and the
 rem composed wzPath, and captures the MSO trace (called on
-rem token / wzPath= / wzGuid= / file found|not found) through a
+rem token / wzPath= / wzGuid= / file found/not found) through a
 rem debug-string listener. Verdict reading: wzPath hits an
 rem existing file and ordinal 1060 returns a handle = placement
 rem closed the chain; wzPath composed but load still fails =
@@ -1360,6 +1360,8 @@ rem wmic evidence (hang = empty file + wmic still running).
 start /b "" "%WinDir%\System32\wbem\wmic.exe" csproduct get uuid > "%WinDir%\Temp\wmic-uuid.txt" 2>&1
 ping -n 11 127.0.0.1 >nul
 type "%WinDir%\Temp\wmic-uuid.txt" >> "%LOG%" 2>&1
+type "%WinDir%\Temp\wmic-uuid.txt" >> "%VERDICTS%" 2>&1
+find "SPPRUN-RESULT" "%LOG%" >> "%VERDICTS%" 2>&1
 tasklist | find "wmic" >> "%LOG%" 2>&1
 reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform\Plugins" /s >> "%LOG%" 2>&1
 dir "%WinDir%\System32\wbem\cimwin32.dll" >> "%LOG%" 2>&1
@@ -1403,6 +1405,29 @@ if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" find /I "LDRSNAPS-ELAPSED" "%
 if exist "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" find /I "Exception" "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" find /I "OpenShellFolders" "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" find /I "FileExplorer" "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" >> "%VERDICTS%" 2>&1
+rem repair-67: ShellExecute IDList discrimination (user
+rem real-PE: This PC click no reaction). rundll32
+rem ShellExec_RunDLL opens the namespace through the same
+rem ShellExecuteEx(IDList) route the desktop double-click
+rem uses; process census before/after decides whether a
+rem new shell instance/window appeared.
+tasklist | find /I "MICPE-Shell" > "%WinDir%\Temp\shellopen-before.txt" 2>&1
+rundll32 shell32.dll,ShellExec_RunDLL ::{20D04FE0-3AEA-1069-A2D8-08002B30309D} >> "%LOG%" 2>&1
+ping -n 6 127.0.0.1 >nul 2>&1
+tasklist | find /I "MICPE-Shell" > "%WinDir%\Temp\shellopen-after.txt" 2>&1
+echo SHELLEXEC-BEFORE >> "%VERDICTS%"
+type "%WinDir%\Temp\shellopen-before.txt" >> "%VERDICTS%" 2>&1
+rem repair-67: PhotoView decode discrimination (wallpaper
+rem pure blue on real PE, files present): ldr-snaps capture
+rem of PhotoView opening wallpaper.jpg names decode-chain
+rem DLL failures if the image stack is broken in PE.
+if exist "%WinDir%\System32\ldr-snaps.exe" "%WinDir%\System32\ldr-snaps.exe" --timeout 15000 --kill-on-timeout "%WinDir%\System32\MICPE\MICPE-Shell\MICPE-PhotoView.exe" "%WinDir%\System32\MICPE\MICPE-Shell\wallpaper.jpg" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-photoview.txt" find /I "LDRSNAPS-FAULT" "%WinDir%\Temp\ldr-snaps-micpe-photoview.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-micpe-photoview.txt" find /I "LDRSNAPS-EXIT" "%WinDir%\Temp\ldr-snaps-micpe-photoview.txt" >> "%VERDICTS%" 2>&1
+echo SHELLEXEC-AFTER >> "%VERDICTS%"
+type "%WinDir%\Temp\shellopen-after.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\com-probe.txt" find /I "COM-PROBE-FILEDIALOG" "%WinDir%\Temp\com-probe.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\com-probe.txt" find /I "COM-PROBE-ICON" "%WinDir%\Temp\com-probe.txt" >> "%VERDICTS%" 2>&1
 echo [END ldr-snaps-shellopen] >> "%LOG%"
 echo --- 20 loader-snaps Word capture, missing-DLL name (content-gates-repair-17 A) --- >> "%LOG%"
 echo [BEGIN ldr-snaps-word] >> "%LOG%"
@@ -1434,7 +1459,7 @@ rem is a file, not QMP typing). --kill-on-timeout: at boot a Word
 rem that actually OPENS must not survive into shell startup, so the
 rem tool terminates it at the 30s cap; the verifier relaunches Word
 rem later for the gate. Typical cost is ~5s (fast 0xc0000135 death);
-rem worst case is the 30s cap. Guards follow the §19 line shapes
+rem worst case is the 30s cap. Guards follow the S19 line shapes
 rem (bare `if exist`, no paren blocks: %errorlevel% in a block
 rem expands at parse time). The tool's exit code is always 0 by
 rem design (a dead Word is data); the verdict is the LDRSNAPS
@@ -1460,7 +1485,7 @@ rem lines (load order: which DLL was being loaded when Word died).
 rem The two count lines after the passes say how many lines each
 rem matched, so a reader can tell whether the type-back was
 rem complete. A zero msvcp_win count is itself data (the loader
-rem never logged the name). Guards follow the §19 line shapes
+rem never logged the name). Guards follow the S19 line shapes
 rem (bare `if exist`, no paren blocks: %errorlevel% in a block
 rem expands at parse time).
 rem Repair-42: the load-order pass now takes ENTER lines only
@@ -1559,7 +1584,7 @@ rem type back the full file's last 80 lines verbatim into
 rem the log, so the exit tail survives even if full paging
 rem truncates again. The tail type-back uses for /f skip=
 rem with a computed count (the options string expands before
-rem FOR runs); echo inside the FOR body keeps '&' in lines
+rem FOR runs); echo inside the FOR body keeps 'and' in lines
 rem from re-parsing as a separator, and no delayed expansion
 rem keeps '!' intact. Lines starting with ';' are skipped by
 rem for /f's default eol -- loader/Office lines start with
@@ -1575,7 +1600,7 @@ rem The repair-42 for /f count skipped empty (and
 rem ';'-leading) lines while skip= skips physical
 rem lines, so the 80-line window landed early by that
 rem many lines -- the same defect that shifted the
-rem pager's TAIL window off the §23 verdicts in run
+rem pager's TAIL window off the S23 verdicts in run
 rem 165. find /c /v "" counts every physical line and
 rem prints just the number when fed through a pipe.
 rem If the count ever fails FUL stays 0 and the LEQ 80
@@ -1659,12 +1684,12 @@ if not exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo ldr-snaps-excel-full.
 echo [END ldr-snaps-excel] >> "%LOG%"
 echo --- 21 sndvol watch replay, first-10-seconds forensics (content-gates-repair-17 C) --- >> "%LOG%"
 echo [BEGIN sndvol-watch] >> "%LOG%"
-rem Repair-17 C: run 136 corrected the audio story -- the §18 native
+rem Repair-17 C: run 136 corrected the audio story -- the S18 native
 rem AUD-CLIENT path is fully green (every step S_OK, AUDIODG-AFTER-START
 rem present pid=1284), so AudioSrv DOES spawn audiodg on a real WASAPI
 rem stream and "audiodg never spawns" is refuted; the remaining failure
 rem is sndvol.exe itself, and no exit code was ever recorded for it
-rem (cmd does not wait for a GUI program -- run 111 proved `sndvol &
+rem (cmd does not wait for a GUI program -- run 111 proved `sndvol and
 rem call echo %errorlevel%` prints 0 while no window appears). This
 rem section replays sndvol startup under a native watch:
 rem sndvol-watch.exe launches SndVol.exe suspended, resumes it, and
@@ -1686,7 +1711,7 @@ rem uxtheme-themes (repair-21 C delay-directory re-parse). All
 rem named statics are staged in this image, so a
 rem 0xC0000135 would point at a forwarder target, not a plain-missing
 rem DLL -- the watch list proves which one never appeared.
-rem Guards (same proven line shapes as §18/§19, no parenthesised
+rem Guards (same proven line shapes as S18/S19, no parenthesised
 rem blocks: %errorlevel% inside a block expands at parse time, not
 rem after the exe runs). If a sndvol is still listed, the replay is
 rem SKIPPED -- a second launch next to a live instance would be
@@ -1705,8 +1730,8 @@ rem watch's own cap) and only when no sndvol is already alive; a
 rem live sndvol skips it in ~1s.
 rem Repair-21 C: the watch now takes a pre-launch census before
 rem it launches anything -- the mutex gate's preconditions
-rem (OpenMutexW on the named singleton mutex "Windows Volume
-rem App Window", handle closed at once so the watch can never
+rem (OpenMutexW on the named singleton mutex Windows Volume
+rem App Window, handle closed at once so the watch can never
 rem keep the object alive into sndvol's own CreateMutexW, plus
 rem the literal FindWindowW singleton check sndvol's WinMain
 rem makes), the tray (Shell_TrayWnd present/visible +
@@ -1744,7 +1769,7 @@ tasklist | find /I "SndVol.exe" >nul || if not exist "%WinDir%\System32\sndvol-w
 if exist "%SNDVOLWATCH%" type "%SNDVOLWATCH%" >> "%LOG%" 2>&1
 if not exist "%SNDVOLWATCH%" echo sndvol-watch.txt: MISSING -- native sndvol watch produced no verdict file (expected when SKIPPED-ALREADY-ALIVE above) >> "%LOG%"
 echo [END sndvol-watch] >> "%LOG%"
-rem Repair-27: segment digest for §21 (same reason as §19 above).
+rem Repair-27: segment digest for S21 (same reason as S19 above).
 echo === SEGMENT 21 DONE %TIME% === >> "%SEGMENTS%"
 if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-EXIT" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
 if exist "%SNDVOLWATCH%" find /I "SNDVOLWATCH-MUTEX-" "%SNDVOLWATCH%" >> "%SEGMENTS%" 2>&1
@@ -1809,7 +1834,7 @@ rem before sndvol -- repair-23 D's run-structure lane), and the
 rem probe-pages OCR text dropped pages 120-122: the long wrapped
 rem FAIL-LINEs push the PROBE-PAGE header off the top of the
 rem console, so those frames carry no PROBE marker and
-rem record_probe_page drops them (the one surviving §22 line in
+rem record_probe_page drops them (the one surviving S22 line in
 rem the OCR text is garbled "[END 1ar-snaps-sndvol]"). The full
 rem verdict file is still typed above; the digest below re-emits
 rem its six key lines on one screen (short lines, no wrap) so
@@ -1821,8 +1846,8 @@ echo --- ldr-snaps-sndvol digest (one-screen verdict; full file typed above) ---
 if exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" findstr /I "LDRSNAPS-TARGET LDRSNAPS-STATUS LDRSNAPS-EXIT LDRSNAPS-DEBUGSTRINGS LDRSNAPS-LOADED-COUNT LDRSNAPS-GDIPLUS-LOADED" "%WinDir%\Temp\ldr-snaps-sndvol.txt" >> "%LOG%" 2>&1
 if not exist "%WinDir%\Temp\ldr-snaps-sndvol.txt" echo ldr-snaps-sndvol.txt: MISSING -- digest skipped, no verdict file to re-emit >> "%LOG%"
 echo [END ldr-snaps-sndvol] >> "%LOG%"
-rem Repair-27: segment digest for §22 (same reason as §19 above).
-rem find.exe only -- the §22 digest in the log above uses findstr,
+rem Repair-27: segment digest for S22 (same reason as S19 above).
+rem find.exe only -- the S22 digest in the log above uses findstr,
 rem which does not exist in this PE (run 105), so that digest never
 rem runs; this one does.
 echo === SEGMENT 22 DONE %TIME% === >> "%SEGMENTS%"
@@ -1861,7 +1886,7 @@ rem (WORD-ALIVE-POLLS), followed after cleanup by a
 rem document-launch control (WORD-DOC-*) and a bounded
 rem post-exit state dump -- run 164's Word self-exits clean
 rem with no window, so lifetime + document-vs-bare +
-rem leftover state are the deciding evidence. Guards follow the §19/§21 line shapes (bare `if
+rem leftover state are the deciding evidence. Guards follow the S19/S21 line shapes (bare `if
 rem exist`, no paren blocks: %errorlevel% in a block expands at
 rem parse time). The census runs whenever dlg-watch.exe exists,
 rem even if Word died before it -- its own DLGWATCH-WINWORD NONE
@@ -1907,7 +1932,7 @@ rem alive (start "" returns before the process registers,
 rem so poll 1 can miss a live Word). WORD-ALIVE-POLLS is
 rem ~seconds alive; WORD-NEVER-SEEN means the process never
 rem registered in 30 polls (instant death or launch failure
-rem -- ldr-snaps ELAPSED-MS in §20 gives the precise
+rem -- ldr-snaps ELAPSED-MS in S20 gives the precise
 rem lifetime for the debugger launch). The census below
 rem runs right after the poll either way, so a Word still
 rem alive at 30 polls is censused at ~30s, close to the
@@ -1959,7 +1984,7 @@ tasklist | find /I "WINWORD.EXE" >nul && echo dlg-watch-word: WINWORD-STILL-LIST
 tasklist | find /I "WINWORD.EXE" >nul && start "wmic-term-word" /min "%WMICTERM%"
 tasklist | find /I "WINWORD.EXE" >nul && ping -n 6 127.0.0.1 >nul 2>&1
 rem Content-gates-repair-33: wmic terminate alone does not kill Word
-rem in this PE -- run 154 proved it: the "错误" dialog was still on
+rem in this PE -- run 154 proved it: the "zh" dialog was still on
 rem the desktop at 04:03 (desktop-clean.png) and still covering the
 rem probe type-back (probe-tail-251), so the mso.dll ENTER/RETURN
 rem lines (@00195234-00195421) stay hidden behind it. WMIC.exe is in
@@ -2057,9 +2082,9 @@ tasklist | find /I "OfficeClickToRun" >nul || echo OFFICECLICKTORUN ABSENT >> "%
 tasklist | find /I "osppsvc" >> "%LOG%" 2>&1
 tasklist | find /I "osppsvc" >nul || echo OSPPSVC ABSENT >> "%LOG%"
 echo --- end word post-exit state --- >> "%LOG%"
-rem Repair-42: §23 verdicts into the segments digest
+rem Repair-42: S23 verdicts into the segments digest
 rem (paged FIRST), so the lifetime/doc-control evidence
-rem survives pager truncation like the §20 lines do.
+rem survives pager truncation like the S20 lines do.
 if exist "%LOG%" find /I "WORD-ALIVE" "%LOG%" >> "%SEGMENTS%" 2>&1
 if exist "%LOG%" find /I "WORD-DOC" "%LOG%" >> "%SEGMENTS%" 2>&1
 if exist "%LOG%" find /I "WINWORD-GONE" "%LOG%" >> "%SEGMENTS%" 2>&1
@@ -2241,6 +2266,24 @@ find "SERVICE_EXIT_CODE" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
 dir /b "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
 icacls "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
 dir /b "%ProgramData%\Microsoft\Crypto\RSA\MachineKeys" >> "%VERDICTS%" 2>&1
+rem repair-67: desktop render discrimination (user real-PE:
+rem wallpaper pure blue, icons oversized/scattered).
+dir "%WinDir%\System32\MICPE\MICPE-Shell\wallpaper.jpg" >> "%VERDICTS%" 2>&1
+findstr /I "wallpaper" "%WinDir%\System32\MICPE\MICPE-Shell\WinXShell.jcfg" >> "%VERDICTS%" 2>&1
+reg query "HKCU\Control Panel\Desktop" /v Wallpaper >> "%VERDICTS%" 2>&1
+reg query "HKCU\Control Panel\Desktop\WindowMetrics" >> "%VERDICTS%" 2>&1
+reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v IconSize >> "%VERDICTS%" 2>&1
+rem repair-67: probe script self-check -- command errors in
+rem the log are script defects, named here so CI catches
+rem them without a user photo.
+findstr /N /C:"not recognized" "%LOG%" >> "%VERDICTS%" 2>&1
+findstr /N /C:"不是内部或外部命令" "%LOG%" > "%WinDir%\Temp\probe-defects.txt" 2>&1
+findstr /N /C:"系统找不到指定的文件" "%LOG%" >> "%WinDir%\Temp\probe-defects.txt" 2>&1
+findstr /N /C:"内存资源不足" "%LOG%" >> "%WinDir%\Temp\probe-defects.txt" 2>&1
+for /f %%N in ('type "%WinDir%\Temp\probe-defects.txt" ^| find /c /v ""') do set DEFECTN=%%N
+echo PROBE-DEFECT-COUNT %DEFECTN% >> "%VERDICTS%"
+type "%WinDir%\Temp\probe-defects.txt" >> "%VERDICTS%" 2>&1
+echo PROBE-DEFECT-CHECK-DONE >> "%VERDICTS%"
 echo === VERDICTS-END === >> "%VERDICTS%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written
@@ -2257,7 +2300,7 @@ echo [END enum-full-tree] >> "%APPENDIX%"
 type "%LOG%" > COM1
 echo COM1 type errorlevel=%errorlevel% >> "%LOG%"
 ping -n 11 127.0.0.1 >nul 2>&1
-type "%APPENDIX%" > COM1
+if exist "%APPENDIX%" type "%APPENDIX%" > COM1
 ping -n 11 127.0.0.1 >nul 2>&1
 endlocal
 exit /b 0
@@ -2268,7 +2311,7 @@ rem head5 (findstr /N numbering + ^[1-5]: -- findstr is in the image
 rem since repair-44; if it ever goes missing the count line and the
 rem tail still land), tail5 (skip= physical-line technique, same as
 rem the TAIL blocks above). No delayed expansion; echo inside the
-rem FOR body keeps '&' safe.
+rem FOR body keeps 'and' safe.
 :r45sample
 set "R45TMP=%WinDir%\Temp\r45sample.txt"
 set "R45NUM=%WinDir%\Temp\r45sample-num.txt"
@@ -2282,6 +2325,6 @@ echo --- %3 head5 --- >> "%LOG%"
 findstr /R "^[1-5]:" "%R45NUM%" >> "%LOG%" 2>nul
 echo --- %3 tail5 --- >> "%LOG%"
 set /a R45SKIP=R45C-5
-if %R45C% LEQ 5 type "%R45TMP%" >> "%LOG%"
-if %R45C% GTR 5 for /f "skip=%R45SKIP% delims=" %%L in ('type "%R45TMP%"') do echo(%%L >> "%LOG%"
+if exist "%R45TMP%" if %R45C% LEQ 5 type "%R45TMP%" >> "%LOG%"
+if exist "%R45TMP%" if %R45C% GTR 5 for /f "skip=%R45SKIP% delims=" %%L in ('type "%R45TMP%"') do echo(%%L >> "%LOG%"
 goto :eof
