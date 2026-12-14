@@ -845,6 +845,21 @@ $xllexRootDst = Join-Path $programFiles 'Office2016\Office16\XLLEX.DLL'
 Copy-Item -LiteralPath $xllexSrc -Destination $xllexRootDst -Force
 if (-not (Test-Path -LiteralPath $xllexRootDst)) { throw 'Excel lexicon staging misplaced (repair-73): Office16\XLLEX.DLL root copy not staged' }
 Log 'Excel lexicon staged to Office16\XLLEX.DLL root (bare-name load; repair-73)'
+# --- content-gates-repair-74: run 208 still popped the XLLEX
+# dialog with root+1033+2052 copies in the application tree.
+# The remaining composed-path candidate is the Common Files
+# mirror (MsoGimmeLocalizedLibrary composes against the
+# Common Files base, repair-44): stage XLLEX.DLL into the
+# mirror's 2052/1033 subdirs and its root as well.
+foreach ($xllexCfDst in @(
+    (Join-Path $officeSharedDst '2052\XLLEX.DLL'),
+    (Join-Path $officeSharedDst '1033\XLLEX.DLL'),
+    (Join-Path $officeSharedDst 'XLLEX.DLL'))) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $xllexCfDst) | Out-Null
+    Copy-Item -LiteralPath $xllexSrc -Destination $xllexCfDst -Force
+    if (-not (Test-Path -LiteralPath $xllexCfDst)) { throw "Excel lexicon staging misplaced (repair-74): $xllexCfDst not staged" }
+}
+Log 'Excel lexicon staged to Common Files Office16 2052/1033/root (repair-74)'
 # --- content-gates-repair-41 (supersedes repair-37): the four
 # Mso*Win32Client DLLs must NOT live in the Office application
 # directory. Repair-37 copied them there so mso.dll's static

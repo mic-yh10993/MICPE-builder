@@ -752,6 +752,10 @@ static void EmitLang(FILE *f, const char *fmt, ...)
     printf("%s\n", buf);
     if (f != NULL) {
         fprintf(f, "%s\n", buf);
+        /* Repair-74: flush per line -- run 208's com-probe.txt
+         * lost the whole TF/TIPBAR/DEFVIEW tail, consistent
+         * with a crash discarding the stdio buffer. */
+        fflush(f);
     }
 }
 
@@ -1044,15 +1048,12 @@ static void ReportTfThreadMgr(FILE *f)
                  HrName(hr),
                  memcmp(profile, &kClsidChsTip, sizeof(GUID)) == 0,
                  (unsigned long)*(DWORD *)(profile + 36));
-        if (SUCCEEDED(hr) &&
-            memcmp(profile, &kClsidChsTip, sizeof(GUID)) == 0) {
-            hr = ((PFN_ActivateProfile)pvtbl[10])(
-                profiles, &kCatTipKeyboard, 0x0804, &kClsidChsTip,
-                (const GUID *)(profile + 40), 0);
-            EmitLang(f, "COM-PROBE-TF-ACTIVATEPROFILE %s hr=0x%08X %s",
-                     SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
-                     HrName(hr));
-        }
+        /* Repair-74: ActivateProfile dropped -- run 208's
+         * com-probe.txt lost its whole tail (TF/TIPBAR/DEFVIEW
+         * lines absent), consistent with a crash in the new
+         * profiles section; GetActiveProfile alone separates
+         * "profile not the TIP" from "profile fine, server
+         * side dead", which is the discrimination needed. */
         ((IUnknown *)profiles)->lpVtbl->Release((IUnknown *)profiles);
     }
     if (tm != NULL) {

@@ -779,9 +779,15 @@ def gate_shell(frames_dir):
             from PIL import Image as _DoneImg
             with _DoneImg.open(_done_path) as _dim:
                 _dw, _dh = _dim.size
-            done_crop_text = ocr_text(
-                _done_path, "chi_sim+eng",
-                crop=(0, 0, int(_dw * 0.22), int(_dh * 0.48))) or ""
+                # Repair-74: ocr_text's crop path OCRs at native
+                # resolution; the label is ~14px. Enlarge the
+                # crop 3x first, then OCR the enlarged file.
+                _crop = _dim.crop((0, 0, int(_dw * 0.22), int(_dh * 0.48)))
+                _crop = _crop.resize((_crop.width * 3, _crop.height * 3),
+                                     _DoneImg.LANCZOS)
+                _crop_path = frames_dir / "shell-newfolder-done-crop3x.png"
+                _crop.save(_crop_path)
+            done_crop_text = ocr_text(_crop_path, "chi_sim+eng") or ""
         except Exception:  # noqa: BLE001
             done_crop_text = ""
     gates["shell_new_folder"] = (
@@ -4838,6 +4844,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     set_xy = None
                     if menu_shot:
                         set_xy = ocr_find_word(menu_shot, "chi_sim+eng", ("设置",))
+                    # Repair-74: run 208's menu frame plainly
+                    # shows the seed 设置 entry yet word-box OCR
+                    # returned nothing. Fall back to the seed
+                    # entry's stable menu fraction (left panel,
+                    # 6th seed row) when OCR cannot locate it.
+                    if not set_xy and menu_shot:
+                        _menu_text = ocr_text(menu_shot, "chi_sim+eng") or ""
+                        if "注册表编辑器" in _menu_text or "记事本" in _menu_text:
+                            set_xy = (0.055, 0.41)
+                            log("shell-actions: settings OCR missed; seed-row fraction click (repair-74)")
                     if set_xy:
                         qmp.mouse_move(set_xy[0], set_xy[1])
                         qmp.mouse_click()
@@ -5681,29 +5697,29 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # `start sndvol` and exit the console in the same
             # breath -- the flyout (GetRect default: screen
             # center) opens onto a clear desktop. Burst 4x.
-            type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-TaskMgr.exe' call terminate")
+            # Repair-74: run 208's preclose frame proves the
+            # image name is taskmgr.exe (launched via the
+            # System32 hard link), not MICPE-TaskMgr.exe --
+            # wmic answered "no instance". Terminate by the
+            # launched name; X-close via the taskmgr title's
+            # own row (the diff bbox spans console+taskmgr and
+            # its top-right is the console's X).
+            type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='taskmgr.exe' call terminate")
             qmp.key_combo(["ret"])
             time.sleep(1.5)
-            # Repair-73: run 207's taskmgr window survived the
-            # terminate and covered the flyout (SndVol process
-            # visible in its list). Verify by frame OCR and
-            # X-close it via the diff bbox if still up.
             _pre_vol = qmp.screendump(attempt_dir / "sndvol-preclose.png")
             if _pre_vol:
                 _pv_text = ocr_text(_pre_vol, "chi_sim+eng") or ""
                 if "任务管理器" in _pv_text or "运行新任务" in _pv_text:
-                    _tb3 = image_tools.diff_bbox(str(desktop_png), str(_pre_vol))
-                    if _tb3 is not None:
-                        from PIL import Image as _Img3
-                        with _Img3.open(_pre_vol) as _im3:
-                            _w3, _h3 = _im3.size
-                        qmp.mouse_click((_tb3["x1"] - 18) / _w3,
-                                        (_tb3["y0"] + 14) / _h3)
-                        time.sleep(2)
-                        log("sndvol: taskmgr still up; X-button close (repair-73)")
-            type_text(qmp, "start sndvol")
-            qmp.key_combo(["ret"])
-            type_text(qmp, "exit")
+                    _tm_xy = ocr_find_word(_pre_vol, "chi_sim+eng", ("任务管理器",))
+                    _tm_y = _tm_xy[1] if _tm_xy else 0.02
+                    qmp.mouse_click(0.975, _tm_y)
+                    time.sleep(2)
+                    log("sndvol: taskmgr still up; title-row X close (repair-74)")
+            # Repair-74: single-line launch+exit so the console
+            # never steals focus back from the flyout (typing
+            # exit after start deactivated it in run 208).
+            type_text(qmp, "start sndvol & exit")
             qmp.key_combo(["ret"])
             # Repair-65: flyout lifetime can be ~100ms; first
             # shot immediately (screendump latency included).
@@ -5711,6 +5727,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
             if vol_shot:
                 _save_frame(vol_shot, "sndvol.png", name, summary, result, "sndvol_frame")
+            # Repair-74: click the flyout (GetRect default puts
+            # it screen-center) to hold its focus for the
+            # remaining burst frames; a slider click is harmless.
+            qmp.mouse_click(0.5, 0.5)
             time.sleep(0.25)
             vol_shot_b = qmp.screendump(attempt_dir / "sndvol-2.png")
             if vol_shot_b:

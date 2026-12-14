@@ -1578,6 +1578,11 @@ wevtutil el | find /C /V "" >> "%SEGMENTS%" 2>&1
 dir "%WinDir%\System32\winevt\Logs" >> "%SEGMENTS%" 2>&1
 if exist "%WinDir%\Temp\MICPE-startnet.log" find /I "OSPP" "%WinDir%\Temp\MICPE-startnet.log" >> "%SEGMENTS%" 2>&1
 if exist "%WinDir%\Temp\MICPE-startnet.log" find /I "LICENSE STATUS" "%WinDir%\Temp\MICPE-startnet.log" >> "%SEGMENTS%" 2>&1
+rem repair-74: XLLEX placement census (Excel dialog persists
+rem through root/1033/2052 copies; verify every staged copy).
+dir "X:\Program Files\Office2016\Office16\XLLEX.DLL" >> "%SEGMENTS%" 2>&1
+dir "X:\Program Files (x86)\Common Files\Microsoft Shared\Office16\2052\XLLEX.DLL" >> "%SEGMENTS%" 2>&1
+dir "X:\Program Files (x86)\Common Files\Microsoft Shared\Office16\XLLEX.DLL" >> "%SEGMENTS%" 2>&1
 find "SLOpen" "%LOG%" >> "%SEGMENTS%" 2>&1
 if exist "%TEMP%\micpe-open.log" type "%TEMP%\micpe-open.log" >> "%SEGMENTS%" 2>&1
 if not exist "%TEMP%\micpe-open.log" echo MICPE-OPEN-LOG MISSING >> "%SEGMENTS%"

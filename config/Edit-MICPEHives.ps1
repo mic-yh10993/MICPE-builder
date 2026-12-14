@@ -1044,6 +1044,23 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     $osppCheck = (Get-ItemProperty -Path $osppSvc -Name 'ImagePath' -ErrorAction SilentlyContinue).ImagePath
     if (-not $osppCheck) { throw 'repair-54 osppsvc ImagePath readback failed' }
     Write-Host 'osppsvc service created + AllowStart (repair-54)'
+    # Repair-74: sppsvc still dies WIN32_EXIT_CODE=5 (runs
+    # 192-208) after the token-store dirs (repair-63/72) and
+    # the SoftwareProtectionPlatform key (repair-67) grants.
+    # Remaining ACCESS_DENIED surface: the service's own key
+    # tree (sppsvc opens Services\sppsvc\Parameters for write
+    # at init; the copied key carries the default SYSTEM-hive
+    # ACL where NetworkService is read-only). Grant
+    # NetworkService FullControl on both SPP service keys.
+    foreach ($svcKey in @($sppPath, $osppSvc)) {
+        $svcAcl = Get-Acl -Path $svcKey
+        $svcRule = New-Object System.Security.AccessControl.RegistryAccessRule('NT AUTHORITY\NETWORK SERVICE', 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $svcAcl.AddAccessRule($svcRule)
+        Set-Acl -Path $svcKey -AclObject $svcAcl
+        $svcRules = (Get-Acl -Path $svcKey).Access | Where-Object { $_.IdentityReference -match 'NETWORK SERVICE' }
+        if (-not $svcRules) { throw "repair-74 SPP service-key ACL readback failed: $svcKey" }
+    }
+    Write-Host 'SPP service keys NetworkService FullControl granted + read back (repair-74)'
     # Repair-51: system locale pin (Nls Language). MSO locale
     # init falls back through system locale when the user
     # locale is unset; pin both to 0804 so every fallback in
@@ -1273,6 +1290,20 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         if ($osppMf -ne $osppManifest) { throw "repair-57 OSPP ManifestFile readback failed in $osppView : '$osppMf'" }
     }
     Write-Host 'Office SPP registry (OSPP key + osppobjs plugin, both views) written + read back (repair-57)'
+    # Repair-74: the seeded OSPP keys carry the default hive
+    # ACL; osppsvc (LocalSystem) is unaffected, but the SL
+    # client path and sppsvc's Office-app handling touch this
+    # tree as NetworkService. Grant NS FullControl both views.
+    foreach ($osppView in @('Microsoft\OfficeSoftwareProtectionPlatform', 'WOW6432Node\Microsoft\OfficeSoftwareProtectionPlatform')) {
+        $osppAclPath = "Registry::$m\$osppView"
+        $osppAcl = Get-Acl -Path $osppAclPath
+        $osppRule = New-Object System.Security.AccessControl.RegistryAccessRule('NT AUTHORITY\NETWORK SERVICE', 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $osppAcl.AddAccessRule($osppRule)
+        Set-Acl -Path $osppAclPath -AclObject $osppAcl
+        $osppRules = (Get-Acl -Path $osppAclPath).Access | Where-Object { $_.IdentityReference -match 'NETWORK SERVICE' }
+        if (-not $osppRules) { throw "repair-74 OSPP key ACL readback failed: $osppView" }
+    }
+    Write-Host 'OSPP keys NetworkService FullControl granted + read back (repair-74)'
     # Repair-61: Windows SPP registry key. sppsvc reads
     # HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\
     # SoftwareProtectionPlatform at token-store init; the r3

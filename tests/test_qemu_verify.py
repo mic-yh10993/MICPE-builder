@@ -5726,7 +5726,7 @@ class TestRepair20CAudioSndvolSnaps(unittest.TestCase):
         # starved the stage when diagnostics ran first).
         # Repair-72: the burst launch is `start sndvol` from the
         # stage console (Run-dialog typing raced focus in 206).
-        self.assertLess(src.index('type_text(qmp, "start sndvol")'),
+        self.assertLess(src.index('type_text(qmp, "start sndvol & exit")'),
                         src.index('"ldr-snaps.exe --timeout 10000 sndvol"'))
         self.assertIn('result["audio_sndvol_ldrsnaps"] = sndvol_snaps_verdicts(attempt_dir)',
                       src)
@@ -6108,7 +6108,7 @@ class TestRepair21CAudioSndvolWatchCensus(unittest.TestCase):
         # Repair-72: the plain launch is the repair-63 burst
         # (`start sndvol`) BEFORE the diagnostics; the watch
         # frame is shot after the snaps frame in the stage.
-        self.assertLess(src.index('type_text(qmp, "start sndvol")'),
+        self.assertLess(src.index('type_text(qmp, "start sndvol & exit")'),
                         src.index('attempt_dir / "sndvol-watch.png"'))
         self.assertIn('result["audio_sndvol_watch"] = sndvol_watch_verdicts(attempt_dir)',
                       src)
@@ -10984,8 +10984,7 @@ class TestRepair68Run201(unittest.TestCase):
         # The stage console now starts sndvol and exits.
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
         i = src.index("# Repair-72: run 206's Run-dialog typing")
-        self.assertIn('type_text(qmp, "start sndvol")', src[i:i + 2400])
-        self.assertIn('type_text(qmp, "exit")', src[i:i + 2400])
+        self.assertIn('type_text(qmp, "start sndvol & exit")', src[i:i + 2400])
 
     def test_settings_frame_captured(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
@@ -11104,7 +11103,7 @@ class TestRepair72Run206(unittest.TestCase):
     def test_sndvol_four_frames_and_taskmgr_kill(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
         self.assertIn("sndvol-4.png", src)
-        self.assertIn("name='MICPE-TaskMgr.exe' call terminate", src)
+        self.assertIn("name='taskmgr.exe' call terminate", src)  # repair-74: launched image name
 
     def test_ime_stage_kills_office_first(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
@@ -11141,8 +11140,34 @@ class TestRepair73Run207(unittest.TestCase):
     def test_sndvol_taskmgr_preclose(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
         self.assertIn("sndvol-preclose.png", src)
-        self.assertIn("X-button close (repair-73)", src)
+        self.assertIn("title-row X close (repair-74)", src)
 
     def test_settings_retry(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
         self.assertIn("shell-settings-menu2.png", src)
+
+
+class TestRepair74Run208(unittest.TestCase):
+    def test_spp_service_key_acl(self):
+        hives = Path("config/Edit-MICPEHives.ps1").read_text(encoding="utf-8")
+        self.assertIn("SPP service keys NetworkService FullControl", hives)
+        self.assertIn("OSPP keys NetworkService FullControl", hives)
+
+    def test_xllex_common_files(self):
+        build = Path("Build-MICPE.ps1").read_text(encoding="utf-8")
+        self.assertIn("Common Files Office16 2052/1033/root (repair-74)", build)
+
+    def test_emitlang_fflush_and_no_activateprofile(self):
+        src = Path("tools/com-probe/com-probe.c").read_text(encoding="utf-8")
+        self.assertIn("fflush(f);", src)
+        self.assertNotIn("COM-PROBE-TF-ACTIVATEPROFILE %s", src)
+
+    def test_taskmgr_terminate_launched_name(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("name='taskmgr.exe' call terminate", src)
+        self.assertIn("start sndvol & exit", src)
+
+    def test_folder_crop3x_and_settings_fallback(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("shell-newfolder-done-crop3x.png", src)
+        self.assertIn("seed-row fraction click (repair-74)", src)
