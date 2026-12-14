@@ -11320,3 +11320,22 @@ class TestRepair80Run214(unittest.TestCase):
         self.assertIn('imagename eq ctfmon.exe', self.probe_src)
         self.assertIn("/dstatus", self.probe_src)
         self.assertIn("MsCtfMonitor InputService", self.verify_src)
+
+
+class TestRepair81Run215(unittest.TestCase):
+    """Run 215: geometry click for submenu folder row,
+    tasklist without /fi (unsupported in PE), ERROR token."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_geometry_click(self):
+        self.assertIn("Repair-81: geometry click", self.verify_src)
+        self.assertIn("new_xy[0] - 0.20", self.verify_src)
+
+    def test_tasklist_no_fi(self):
+        self.assertNotIn('/fi "imagename eq ctfmon.exe" >> "%VERDICTS%"', self.probe_src)
+        self.assertIn("tasklist /m >> \"%VERDICTS%\"", self.probe_src)
+        self.assertIn("osppobjs ERROR", self.verify_src)

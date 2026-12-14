@@ -4758,6 +4758,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     shell_actions["submenu_seen"] = folder_xy is not None
                     log(f"shell submenu Folder label at {folder_xy}")
                     if folder_xy is None:
+                        # Repair-81: geometry click -- run 215's
+                        # done frame showed the submenu open with
+                        # 文件夹(F) at ~(new_x-0.20, new_y) while
+                        # the W/F accelerators never fired (menu
+                        # lacks keyboard focus). Click the row.
+                        qmp.mouse_click(max(0.05, new_xy[0] - 0.20), new_xy[1])
+                        time.sleep(3)
+                        qmp.key_combo(["ret"])
+                        time.sleep(2)
+                    if folder_xy is None:
                         # Repair-80: run 214's submenu frame
                         # was missing/OCR-blind and no creation
                         # was attempted (keyboard fallback only
@@ -5226,7 +5236,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # the SPP/XLLEX lines (run 211: WindowMetrics
             # tail only). One findstr frame for the key
             # discriminator lines.
-            type_text(qmp, "findstr /I \"SPPRUN SLOpen XLLEX SPP-TOKENS DEFECT-COUNT LICENSE osppobjs MsCtfMonitor InputService\" %WinDir%\\Temp\\input-probe-verdicts.log")
+            type_text(qmp, "findstr /I \"SPPRUN SLOpen XLLEX SPP-TOKENS DEFECT-COUNT LICENSE osppobjs ERROR MsCtfMonitor InputService\" %WinDir%\\Temp\\input-probe-verdicts.log")
             qmp.key_combo(["ret"])
             time.sleep(3)
             vkey_shot = qmp.screendump(attempt_dir / "verdicts-key.png")
