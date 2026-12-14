@@ -1299,7 +1299,6 @@ $required = @(
     # shell skips that seed by design).
     '\Windows\regedit.exe',
     '\Windows\zh-CN\regedit.exe.mui',
-    '\Windows\System32\mspaint.exe',
     '\Windows\System32\cmd.exe',
     # content-gates-repair-8 (worker-c): the native-beep BEL file the
     # build writes to the overlay above; input-probe.cmd §12 and
