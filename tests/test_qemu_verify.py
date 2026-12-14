@@ -10992,7 +10992,7 @@ class TestRepair68Run201(unittest.TestCase):
 class TestRepair69Run202(unittest.TestCase):
     def test_enter_commits_new_folder(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
-        i = src.index("# Repair-69: commit the label edit")
+        i = src.index("# Repair-70: two click attempts")
         self.assertIn('qmp.key_combo(["ret"])', src[i:i + 400])
 
     def test_openlog_captured_after_interactions(self):
@@ -11014,3 +11014,23 @@ class TestRepair69Run202(unittest.TestCase):
         prep = Path("config/prep.cmd").read_text(encoding="utf-8")
         self.assertIn("for /L %%i in (1,1,60)", probe)
         self.assertIn(":sppdone", prep)
+
+
+class TestRepair70Run203(unittest.TestCase):
+    def test_newfolder_two_attempts(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("shell newfolder attempt", src)
+        self.assertIn("shell-menu2.png", src)
+
+    def test_spp_evidence_console_capture(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("shell-spp-evidence.png", src)
+        self.assertIn('find "DEFVIEW"', src)
+
+    def test_sndvol_preclose_loop(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("sndvol-preclose-", src)
+
+    def test_spp_events_in_segments(self):
+        probe = Path("config/input-probe.cmd").read_text(encoding="utf-8")
+        self.assertIn("spp-events.txt", probe)

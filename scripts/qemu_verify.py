@@ -4613,22 +4613,48 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     log(f"shell submenu Folder label at {folder_xy}")
                     if folder_xy is not None:
                         _check_shell_deadline(shell_deadline)
-                        qmp.mouse_click(*folder_xy)
-                        shell_actions["folder_clicked"] = True
-                        time.sleep(3)
-                        created = qmp.screendump(attempt_dir / "shell-newfolder.png")
-                        if created:
-                            _save_frame(created, "shell-newfolder.png", name, summary)
-                        # Repair-69: commit the label edit with
-                        # Enter (run 202: Esc left no folder on
-                        # disk under v0.5.1 -- the edit cancel
-                        # path removed the pending item).
-                        time.sleep(2)
-                        qmp.key_combo(["ret"])
-                        time.sleep(2)
-                        done = qmp.screendump(attempt_dir / "shell-newfolder-done.png")
-                        if done:
-                            _save_frame(done, "shell-newfolder-done.png", name, summary)
+                        # Repair-70: two click attempts (run 203:
+                        # single click left no folder; the
+                        # geometry fallback row offset is
+                        # uncertain). Attempt 2 shifts down one
+                        # menu row. Creation is confirmed by the
+                        # desktop frame changing (new icon/edit).
+                        for _attempt, _dy in ((1, 0.0), (2, 0.035)):
+                            qmp.mouse_click(folder_xy[0], folder_xy[1] + _dy)
+                            shell_actions["folder_clicked"] = True
+                            time.sleep(3)
+                            created = qmp.screendump(attempt_dir / "shell-newfolder.png")
+                            if created:
+                                _save_frame(created, "shell-newfolder.png", name, summary)
+                            time.sleep(2)
+                            qmp.key_combo(["ret"])
+                            time.sleep(2)
+                            done = qmp.screendump(attempt_dir / "shell-newfolder-done.png")
+                            if done:
+                                _save_frame(done, "shell-newfolder-done.png", name, summary)
+                                _cmp = image_tools.compare(str(desktop_png), str(done))
+                                _d = (_cmp or {}).get("diff_pct")
+                                log(f"shell newfolder attempt {_attempt} desktop diff {_d}")
+                                if _d is not None and _d > 0.05:
+                                    break
+                            if _attempt == 1:
+                                # Reopen the menu for attempt 2.
+                                qmp.mouse_move(0.85, 0.88)
+                                qmp.mouse_click(button="right")
+                                time.sleep(3)
+                                menu2 = qmp.screendump(attempt_dir / "shell-menu2.png")
+                                if menu2:
+                                    _save_frame(menu2, "shell-menu2.png", name, summary)
+                                    _nxy = ocr_find_word(menu2, "chi_sim+eng", ("新建", "New"))
+                                    if _nxy:
+                                        qmp.mouse_move(_nxy[0], _nxy[1])
+                                        time.sleep(2)
+                                        sub2 = qmp.screendump(attempt_dir / "shell-submenu2.png")
+                                        if sub2:
+                                            _save_frame(sub2, "shell-submenu2.png", name, summary)
+                                            _fxy = ocr_find_word(sub2, "chi_sim+eng", ("文件夹", "Folder"))
+                                            if _fxy:
+                                                folder_xy = _fxy
                 _check_shell_deadline(shell_deadline)
                 # Filesystem truth + task-manager close, from a
                 # console opened the same way the sndvol stage
@@ -4667,6 +4693,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if ol_shot:
                     _save_frame(ol_shot, "shell-openlog.png", name, summary)
                     shell_actions["openlog_shot"] = True
+                # Repair-70: SPP/DefView/defect evidence from
+                # the console (run 203: pager segments race
+                # lost SPPRUN; the log files are on disk).
+                type_text(qmp, 'find "SPPRUN" "%TEMP%\\input-probe.log" & find "SLOpen" "%TEMP%\\input-probe.log" & find "DEFVIEW" "%TEMP%\\com-probe.txt" & find "DEFECT-COUNT" "%TEMP%\\input-probe.log"')
+                qmp.key_combo(["ret"])
+                time.sleep(3)
+                spp_shot = qmp.screendump(attempt_dir / "shell-spp-evidence.png")
+                if spp_shot:
+                    _save_frame(spp_shot, "shell-spp-evidence.png", name, summary)
+                    shell_actions["spp_shot"] = True
                 type_text(qmp, 'for /d %d in ("X:\\Users\\Default\\Desktop\\*") do rmdir /s /q "%d"')
                 qmp.key_combo(["ret"])
                 time.sleep(2)
@@ -5453,6 +5489,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)
+            # Repair-70: other consoles may still cover the
+            # desktop (run 203 sndvol frame); close covering
+            # windows by their X before the Run launch.
+            for _ci in range(4):
+                close_covering_window(qmp, attempt_dir, desktop_png,
+                                      f"sndvol-preclose-{_ci}.png")
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
             for ch in "notepad":
