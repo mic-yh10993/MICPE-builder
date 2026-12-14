@@ -11171,3 +11171,24 @@ class TestRepair74Run208(unittest.TestCase):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
         self.assertIn("shell-newfolder-done-crop3x.png", src)
         self.assertIn("seed-row fraction click (repair-74)", src)
+
+
+class TestRepair75Run209(unittest.TestCase):
+    def test_sppsvc_localsystem(self):
+        hives = Path("config/Edit-MICPEHives.ps1").read_text(encoding="utf-8")
+        self.assertIn("sppsvc ObjectName set to LocalSystem (repair-75)", hives)
+
+    def test_xllex_trace_and_eventlog_probe(self):
+        probe = Path("config/input-probe.cmd").read_text(encoding="utf-8")
+        self.assertIn("excel-xllex", probe)
+        self.assertIn("sc queryex EventLog", probe)
+
+    def test_tf_seh_guard(self):
+        src = Path("tools/com-probe/com-probe.c").read_text(encoding="utf-8")
+        self.assertIn("COM-PROBE-TF-ACTIVEPROFILE EXCEPTION", src)
+        self.assertIn("__except", src)
+
+    def test_spp_frame_osppsvc_and_store(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("sc queryex osppsvc", src)
+        self.assertIn("Microsoft Word 16.0", src)

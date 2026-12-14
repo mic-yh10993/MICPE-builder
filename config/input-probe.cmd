@@ -1695,6 +1695,13 @@ if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" echo --- ldr-snaps-excel-full 
 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-excel-full.txt" "FAIL" excel-FAIL
 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-excel-full.txt" "0xc0000135" excel-0135
 if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-excel-full.txt" "oartgrfserver" excel-oart
+rem repair-75: XLLEX load lines from the Excel loader trace
+rem (dialog persists through every staged copy; the trace
+rem names the composed path + status).
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" call :r45sample "%WinDir%\Temp\ldr-snaps-excel-full.txt" "XLLEX" excel-xllex
+if exist "%WinDir%\Temp\ldr-snaps-excel-full.txt" find /I "XLLEX" "%WinDir%\Temp\ldr-snaps-excel-full.txt" >> "%SEGMENTS%" 2>&1
+sc queryex EventLog >> "%SEGMENTS%" 2>&1
+wevtutil qe System /c:2 /rd:true /f:text >> "%SEGMENTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find /I "LDRSNAPS-ELAPSED-MS" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%SEGMENTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find /I "LDRSNAPS-LAST-MODULES" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%SEGMENTS%" 2>&1
 rem Repair-45 cap: counts to segments, FAULT to verdicts (see Word).

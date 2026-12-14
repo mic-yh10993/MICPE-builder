@@ -1040,14 +1040,31 @@ static void ReportTfThreadMgr(FILE *f)
     if (profiles != NULL) {
         void **pvtbl = *(void ***)profiles;
         memset(profile, 0, sizeof(profile));
-        hr = ((PFN_GetActiveProfile)pvtbl[11])(
-            profiles, &kCatTipKeyboard, 0x0804, profile);
-        EmitLang(f, "COM-PROBE-TF-ACTIVEPROFILE %s hr=0x%08X %s "
-                 "clsidIsChsTip=%d fActive=%lu",
-                 SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
-                 HrName(hr),
-                 memcmp(profile, &kClsidChsTip, sizeof(GUID)) == 0,
-                 (unsigned long)*(DWORD *)(profile + 36));
+        /* Repair-75: run 209 printed PROFILES OK and then no
+         * ACTIVEPROFILE line -- the slot-11 call faults.
+         * Guard it with SEH so the fault becomes evidence
+         * (exception code) instead of a silent probe death. */
+        {
+            DWORD sehCode = 0;
+            __try {
+                hr = ((PFN_GetActiveProfile)pvtbl[11])(
+                    profiles, &kCatTipKeyboard, 0x0804, profile);
+            } __except (sehCode = GetExceptionCode(),
+                        EXCEPTION_EXECUTE_HANDLER) {
+                hr = (HRESULT)sehCode;
+            }
+            if (sehCode != 0) {
+                EmitLang(f, "COM-PROBE-TF-ACTIVEPROFILE EXCEPTION code=0x%08X",
+                         (unsigned int)sehCode);
+            } else {
+                EmitLang(f, "COM-PROBE-TF-ACTIVEPROFILE %s hr=0x%08X %s "
+                         "clsidIsChsTip=%d fActive=%lu",
+                         SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                         HrName(hr),
+                         memcmp(profile, &kClsidChsTip, sizeof(GUID)) == 0,
+                         (unsigned long)*(DWORD *)(profile + 36));
+            }
+        }
         /* Repair-74: ActivateProfile dropped -- run 208's
          * com-probe.txt lost its whole tail (TF/TIPBAR/DEFVIEW
          * lines absent), consistent with a crash in the new

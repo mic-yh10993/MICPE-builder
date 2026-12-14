@@ -1020,6 +1020,22 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     $sppLp = (Get-ItemProperty -Path $sppPath -Name 'LaunchProtected' -ErrorAction SilentlyContinue).LaunchProtected
     if ($sppLp -ne 0) { throw "repair-51 sppsvc LaunchProtected readback failed: '$sppLp'" }
     Write-Host 'sppsvc service copied + AllowStart + PPL cleared (repair-50/51)'
+    # Repair-75: sppsvc still dies WIN32_EXIT_CODE=5 after the
+    # token-store dir grants (63/72), the SPP registry-key
+    # grant (67) and the service-key grants (74). The
+    # remaining ACCESS_DENIED surface is the NetworkService
+    # account itself: SPP creates global named objects and
+    # touches machine-key crypto, which need privileges the
+    # PE's default account policy may not grant
+    # NetworkService. WinPE has no PPL/ELAM posture to
+    # protect (repair-51 already cleared LaunchProtected);
+    # run sppsvc as LocalSystem like osppsvc. Decisive test
+    # of the account/privilege theory: exit 5 gone = account
+    # layer; exit 5 persists = init logic layer.
+    New-ItemProperty -Path $sppPath -Name 'ObjectName' -Value 'LocalSystem' -PropertyType String -Force | Out-Null
+    $sppAcct = (Get-ItemProperty -Path $sppPath -Name 'ObjectName' -ErrorAction SilentlyContinue).ObjectName
+    if ($sppAcct -ne 'LocalSystem') { throw "repair-75 sppsvc ObjectName readback failed: '$sppAcct'" }
+    Write-Host 'sppsvc ObjectName set to LocalSystem (repair-75)'
     # Repair-54: osppsvc service (Office licensing). Created
     # (not copied -- install.wim has no osppsvc; Office setup
     # registers it). ImagePath matches the Build-MICPE staging

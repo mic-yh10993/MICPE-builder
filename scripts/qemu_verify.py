@@ -3820,6 +3820,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             if "PROBE-END" in ttext:
                                 tail_end_seen = True
                                 break
+                            # Repair-75: the probe's own Word
+                            # launch leaves the (6) error dialog
+                            # covering the pager console (run 209
+                            # tail pages half-hidden). Dismiss it
+                            # so later pages stay readable.
+                            if "Microsoft Word 16.0" in ttext:
+                                qmp.mouse_click(0.613, 0.62)
+                                time.sleep(1)
                     # Same ~2.3s poll as the long loop (sleep(1) +
                     # ~1.3s screendump+OCR): under the 3s dwell, so
                     # no page is skipped.
@@ -3969,6 +3977,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         if "PROBE-END" in ttext:
                             tail_end_seen = True
                             break
+                        # Repair-75: dismiss the probe's Word (6)
+                        # dialog covering the pager (see the
+                        # no-candidate copy above).
+                        if "Microsoft Word 16.0" in ttext:
+                            qmp.mouse_click(0.613, 0.62)
+                            time.sleep(1)
                 # Same ~2.3s poll as the long loop (sleep(1) +
                 # ~1.3s screendump+OCR): under the 3s dwell, so
                 # no page is skipped.
@@ -4750,7 +4764,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-70: SPP/DefView/defect evidence from
                 # the console (run 203: pager segments race
                 # lost SPPRUN; the log files are on disk).
-                type_text(qmp, 'find "SPPRUN" "%TEMP%\\input-probe.log" & find "SLOpen" "%TEMP%\\input-probe.log" & find "DEFVIEW" "%TEMP%\\com-probe.txt" & find "DEFECT-COUNT" "%TEMP%\\input-probe.log" & sc queryex sppsvc & type "%WinDir%\\Temp\\spp-events.txt"')
+                type_text(qmp, 'find "SPPRUN" "%TEMP%\\input-probe.log" & find "SLOpen" "%TEMP%\\input-probe.log" & find "DEFVIEW" "%TEMP%\\com-probe.txt" & find "DEFECT-COUNT" "%TEMP%\\input-probe.log" & sc queryex sppsvc & sc queryex osppsvc & dir "%WinDir%\\System32\\spp\\store\\2.0" & type "%WinDir%\\Temp\\spp-events.txt"')
                 qmp.key_combo(["ret"])
                 time.sleep(3)
                 spp_shot = qmp.screendump(attempt_dir / "shell-spp-evidence.png")
