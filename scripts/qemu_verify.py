@@ -5461,11 +5461,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             time.sleep(1.5)
             type_text(qmp, "sndvol")
             qmp.key_combo(["ret"])
-            time.sleep(0.2)
+            # Repair-65: flyout lifetime can be ~100ms; first
+            # shot immediately (screendump latency included).
+            time.sleep(0.05)
             vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
             if vol_shot:
                 _save_frame(vol_shot, "sndvol.png", name, summary, result, "sndvol_frame")
-            time.sleep(0.3)
+            time.sleep(0.2)
             vol_shot_b = qmp.screendump(attempt_dir / "sndvol-2.png")
             if vol_shot_b:
                 _save_frame(vol_shot_b, "sndvol-2.png", name, summary, result, "sndvol_frame_2")

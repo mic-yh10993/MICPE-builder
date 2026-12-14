@@ -755,6 +755,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Micro
 # Repair-59: CNG machine-key store + Windows SPP store dirs
 # precreated (SPP token-store init creates keys/files here).
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Microsoft\Crypto\Keys') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Microsoft\Crypto\RSA\MachineKeys') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'Windows\System32\spp\store\2.0') | Out-Null
 # Repair-60: DPAPI machine-key store dir (SPP token-store
 # encryption creates machine keys here).

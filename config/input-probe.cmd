@@ -1348,11 +1348,13 @@ rem repair-64: wait for sppsvc to reach RUNNING before
 rem mso-probe measures SLOpen (run 193: ACL grant landed,
 rem exit codes 0, but SLOpen still 0xC0000022 while the
 rem service was START_PENDING at probe time).
-for /L %%i in (1,1,15) do (
-  sc query sppsvc | find "RUNNING" >nul && goto spprun
+set SPPRUN=timeout
+for /L %%i in (1,1,30) do (
+  sc query sppsvc | find "RUNNING" >nul && set SPPRUN=running && goto spprun
   ping -n 3 127.0.0.1 >nul
 )
 :spprun
+echo SPPRUN-RESULT %SPPRUN% >> "%LOG%"
 sc queryex sppsvc >> "%LOG%" 2>&1
 sc queryex osppsvc >> "%LOG%" 2>&1
 set "MSOPROBE=%WinDir%\Temp\mso-probe.txt"
@@ -2230,6 +2232,7 @@ find "WIN32_EXIT_CODE" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
 find "SERVICE_EXIT_CODE" "%WinDir%\Temp\svc-ospp-last.txt" >> "%VERDICTS%" 2>&1
 dir /b "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
 icacls "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
+dir /b "%ProgramData%\Microsoft\Crypto\RSA\MachineKeys" >> "%VERDICTS%" 2>&1
 echo === VERDICTS-END === >> "%VERDICTS%"
 echo [END input-probe] %DATE% %TIME% >> "%LOG%"
 rem Appendix: full Enum tree goes to the SERIAL channel only. It is written

@@ -10834,3 +10834,22 @@ class TestRepair64Convictions(unittest.TestCase):
     def test_office_kill_before_sndvol(self):
         self.assertIn("name='EXCEL.EXE' call terminate", self.src)
         self.assertNotIn("0.615, 0.66", self.src)
+
+
+class TestRepair65Convictions(unittest.TestCase):
+    """Run 195 convictions: one SPP service still exit 5
+    (DPAPI machine keys in Crypto\\RSA\\MachineKeys);
+    sppsvc never RUNNING within 30s wait."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_machinekeys(self):
+        self.assertIn("Crypto\\RSA\\MachineKeys", self.build)
+        self.assertIn("RSA\\MachineKeys", self.prep)
+
+    def test_spprun_result(self):
+        self.assertIn("SPPRUN-RESULT", self.probe)
