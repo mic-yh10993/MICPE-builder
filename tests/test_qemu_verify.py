@@ -11357,3 +11357,16 @@ class TestRepair82Run216(unittest.TestCase):
     def test_spp_store_discrim(self):
         self.assertIn("MachineKeys", self.probe_src)
         self.assertIn("VaultSvc", self.probe_src)
+
+
+class TestRepair83Run217(unittest.TestCase):
+    """Run 217: geometry click for Explorer new-folder row,
+    SPP discriminator tokens in verdicts-key."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_geometry_and_tokens(self):
+        self.assertIn("Repair-83: run 217", self.verify_src)
+        self.assertIn("MachineKeys VaultSvc CryptSvc tokens", self.verify_src)

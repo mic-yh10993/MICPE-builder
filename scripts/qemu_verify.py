@@ -4354,7 +4354,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # click the folder entry by OCR, commit with Enter.
         # The shell stage dir listing stays the disk evidence.
         try:
-            if accepted:
+            if eshot:
                 qmp.mouse_click(0.060, 0.220)
                 time.sleep(4)
                 qmp.mouse_click(0.078, 0.135)
@@ -4365,6 +4365,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     _save_frame(_nf_menu, "shell-explorer-newmenu.png", name, summary)
                     _nf_xy = ocr_find_word(attempt_dir / "shell-explorer-newmenu.png", "chi_sim+eng", ("文件夹",))
                 log(f"explorer new-folder menu folder-entry at {_nf_xy}")
+                if _nf_xy is None:
+                    # Repair-83: run 217's menu frame shows the
+                    # folder entry at ~(0.066, 0.168) but OCR
+                    # missed it; click the row geometrically.
+                    _nf_xy = (0.066, 0.168)
                 if _nf_xy is not None:
                     qmp.mouse_click(_nf_xy[0], _nf_xy[1])
                     time.sleep(3)
@@ -5265,7 +5270,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # the SPP/XLLEX lines (run 211: WindowMetrics
             # tail only). One findstr frame for the key
             # discriminator lines.
-            type_text(qmp, "findstr /I \"SPPRUN SLOpen XLLEX SPP-TOKENS DEFECT-COUNT LICENSE osppobjs ERROR MsCtfMonitor InputService\" %WinDir%\\Temp\\input-probe-verdicts.log")
+            type_text(qmp, "findstr /I \"SPPRUN SLOpen XLLEX SPP-TOKENS DEFECT-COUNT LICENSE osppobjs ERROR MsCtfMonitor InputService MachineKeys VaultSvc CryptSvc tokens\" %WinDir%\\Temp\\input-probe-verdicts.log")
             qmp.key_combo(["ret"])
             time.sleep(3)
             vkey_shot = qmp.screendump(attempt_dir / "verdicts-key.png")
