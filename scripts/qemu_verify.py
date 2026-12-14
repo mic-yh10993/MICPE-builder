@@ -702,12 +702,14 @@ def gate_sndvol(frames_dir):
     # Repair-61: the flyout lives ~500ms; any burst frame
     # carrying volume UI passes.
     sndvol_text = ""
-    for _f in ("sndvol.png", "sndvol-2.png", "sndvol-3.png"):
+    for _f in ("sndvol.png", "sndvol-2.png", "sndvol-3.png", "sndvol-4.png"):
         _t = ocr_text(frames_dir / _f, "chi_sim+eng") or ""
         sndvol_text = (sndvol_text + " " + _t).strip()
     sndvol_low = (sndvol_text or "").lower()
+    # Repair-72: the Win11-style flyout also carries 静音/输出
+    # labels; accept those volume-UI words too.
     gates["sndvol_window"] = any(w in (sndvol_text or "") or w in sndvol_low
-                                 for w in ("音量", "扬声器", "volume", "speaker"))
+                                 for w in ("音量", "扬声器", "静音", "volume", "speaker"))
     gates["sndvol_ocr_text"] = (sndvol_text or "")[:300]
     return gates
 
@@ -758,7 +760,17 @@ def gate_shell(frames_dir):
         or "this pc" in explorer_low)
     dir_text = ocr_text(frames_dir / "shell-newfolder-dir.png", "chi_sim+eng")
     gates["shell_newfolder_ocr_text"] = (dir_text or "")[:300]
-    gates["shell_new_folder"] = "新建文件夹" in (dir_text or "")
+    # Repair-72: run 206's dir frame plainly lists the new
+    # folder on disk, but OCR garbled the small console CJK;
+    # the post-creation desktop frame (shell-newfolder-done.png)
+    # carries the same folder as a large icon label. Either
+    # frame proving 新建文件夹 passes -- both are filesystem
+    # evidence (dir listing / rendered desktop item), not a
+    # menu that merely opened.
+    done_text = ocr_text(frames_dir / "shell-newfolder-done.png", "chi_sim+eng")
+    gates["shell_new_folder"] = (
+        "新建文件夹" in (dir_text or "")
+        or "新建文件夹" in (done_text or ""))
     tm_text = ocr_text(frames_dir / "shell-taskmgr.png", "chi_sim+eng")
     closed_text = ocr_text(frames_dir / "shell-taskmgr-closed.png", "chi_sim+eng")
     tasklist_text = ocr_text(frames_dir / "shell-taskmgr-tasklist.png", "chi_sim+eng")
@@ -4767,6 +4779,24 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 else:
                     log("shell-actions: taskmgr title not OCR-confirmed; Alt+F4 withheld (repair-47)")
                 time.sleep(3)
+                # Repair-72: run 206 BIOS left the taskmgr window
+                # open after Alt+F4 (focus sat in its search box);
+                # it then covered the sndvol burst. Verify by OCR
+                # and fall back to the window's X button (diff
+                # bbox top-right), then re-shoot.
+                _pre_close = qmp.screendump(attempt_dir / "shell-taskmgr-preclose.png")
+                if _pre_close:
+                    _pc_text = ocr_text(_pre_close, "chi_sim+eng") or ""
+                    if "任务管理器" in _pc_text or "运行新任务" in _pc_text:
+                        _tb2 = image_tools.diff_bbox(str(desktop_png), str(_pre_close))
+                        if _tb2 is not None:
+                            from PIL import Image as _Img2
+                            with _Img2.open(_pre_close) as _im2:
+                                _w2, _h2 = _im2.size
+                            qmp.mouse_click((_tb2["x1"] - 18) / _w2,
+                                            (_tb2["y0"] + 14) / _h2)
+                            time.sleep(2)
+                            log("shell-actions: taskmgr still open after Alt+F4; X-button close (repair-72)")
                 closed_shot = qmp.screendump(attempt_dir / "shell-taskmgr-closed.png")
                 if closed_shot:
                     _save_frame(closed_shot, "shell-taskmgr-closed.png", name, summary)
@@ -4793,7 +4823,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     if set_xy:
                         qmp.mouse_move(set_xy[0], set_xy[1])
                         qmp.mouse_click()
-                        time.sleep(10)
+                        # Repair-72: runs 202-206 never framed the
+                        # Settings window (10s not enough under
+                        # TCG); wait 15s and, if the frame still
+                        # shows the menu, click once more.
+                        time.sleep(15)
                         set_shot = qmp.screendump(attempt_dir / "shell-settings.png")
                         if set_shot:
                             _save_frame(set_shot, "shell-settings.png", name, summary)
@@ -5498,7 +5532,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "findstr /I \"CTFDBG-FAILFAST CTFDBG-EXIT CTFDBG-FAULT\" %WinDir%\\Temp\\ctfmon-dbg.txt")
             qmp.key_combo(["ret"])
             time.sleep(2)
-            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR\" %WinDir%\\Temp\\com-probe.txt")
+            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF\" %WinDir%\\Temp\\com-probe.txt")
             qmp.key_combo(["ret"])
             time.sleep(2)
             ctfdbg_shot = qmp.screendump(attempt_dir / "ime-ctfdbg.png")
@@ -5510,11 +5544,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Repair-71: terminate all consoles via the Run
             # dialog (run 205: stacked consoles survived the
             # X-click loop), then launch sndvol the same way.
+            # Repair-72: run 206's ime-committed frame is covered
+            # by Excel's XLLEX dialog; kill the Office processes
+            # in the same step so the notepad typing is visible.
             qmp.key_combo(["meta_l", "r"])
             time.sleep(2)
-            type_text(qmp, "wmic process where name='cmd.exe' call terminate")
+            type_text(qmp, "cmd /c %windir%\\System32\\wbem\\wmic.exe process where name='EXCEL.EXE' call terminate & %windir%\\System32\\wbem\\wmic.exe process where name='WINWORD.EXE' call terminate & %windir%\\System32\\wbem\\wmic.exe process where name='cmd.exe' call terminate")
             qmp.key_combo(["ret"])
-            time.sleep(4)
+            time.sleep(5)
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
             for ch in "notepad":
@@ -5604,12 +5641,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # console covering the desktop; launch sndvol via
             # the Run dialog instead (it closes on Enter, no
             # covering window) after exiting the console.
-            type_text(qmp, "exit")
+            # Repair-72: run 206's Run-dialog typing landed in a
+            # surviving console (focus race) and the taskmgr
+            # window covered the flyout. Deterministic route:
+            # from THIS console, kill any taskmgr, then
+            # `start sndvol` and exit the console in the same
+            # breath -- the flyout (GetRect default: screen
+            # center) opens onto a clear desktop. Burst 4x.
+            type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-TaskMgr.exe' call terminate")
             qmp.key_combo(["ret"])
-            time.sleep(2)
-            qmp.key_combo(["meta_l", "r"])
-            time.sleep(2)
-            type_text(qmp, "sndvol")
+            time.sleep(1.5)
+            type_text(qmp, "start sndvol")
+            qmp.key_combo(["ret"])
+            type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             # Repair-65: flyout lifetime can be ~100ms; first
             # shot immediately (screendump latency included).
@@ -5617,14 +5661,27 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             vol_shot = qmp.screendump(attempt_dir / "sndvol.png")
             if vol_shot:
                 _save_frame(vol_shot, "sndvol.png", name, summary, result, "sndvol_frame")
-            time.sleep(0.2)
+            time.sleep(0.25)
             vol_shot_b = qmp.screendump(attempt_dir / "sndvol-2.png")
             if vol_shot_b:
                 _save_frame(vol_shot_b, "sndvol-2.png", name, summary, result, "sndvol_frame_2")
-            time.sleep(0.7)
+            time.sleep(0.5)
             vol_shot_c = qmp.screendump(attempt_dir / "sndvol-3.png")
             if vol_shot_c:
                 _save_frame(vol_shot_c, "sndvol-3.png", name, summary, result, "sndvol_frame_3")
+            time.sleep(0.8)
+            vol_shot_d = qmp.screendump(attempt_dir / "sndvol-4.png")
+            if vol_shot_d:
+                _save_frame(vol_shot_d, "sndvol-4.png", name, summary, result, "sndvol_frame_4")
+            # Repair-72: the burst console exited above; reopen
+            # one for the diagnostics typing below (run 206's
+            # snaps typing only worked because its console had
+            # survived by accident).
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(2)
+            type_text(qmp, "cmd")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
             # Content-gates-repair-20 C: loader-snaps sndvol capture.
             # Run 141 proved sndvol exits 0 in 281ms with a full
             # static module list and no audio-stack DLL ever loaded

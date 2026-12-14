@@ -756,7 +756,7 @@ class TestRepair9ImeWmicPath(unittest.TestCase):
         fallbacks); no bare `wmic process where` line survives."""
         src = self.verifier_src
         full = src.count("%windir%\\\\System32\\\\wbem\\\\wmic.exe process where name=")
-        self.assertEqual(full, 7, "expected 2 watchdogs + 2 fallbacks + repair-64 EXCEL/WINWORD + repair-69 notepad terminate before sndvol burst")
+        self.assertEqual(full, 11, "expected 2 watchdogs + 2 fallbacks + repair-64 EXCEL/WINWORD + repair-69 notepad + repair-72 MICPE-TaskMgr before sndvol burst + repair-72 IME-stage EXCEL/WINWORD/cmd")
         self.assertNotIn("wmic process where name=", src)
         self.assertNotIn('"wmic process where', src)
 
@@ -5724,7 +5724,9 @@ class TestRepair20CAudioSndvolSnaps(unittest.TestCase):
         # Repair-63: plain sndvol burst runs BEFORE the snaps
         # diagnostics (gate evidence first; run 192 hard cap
         # starved the stage when diagnostics ran first).
-        self.assertLess(src.index('type_text(qmp, "sndvol")'),
+        # Repair-72: the burst launch is `start sndvol` from the
+        # stage console (Run-dialog typing raced focus in 206).
+        self.assertLess(src.index('type_text(qmp, "start sndvol")'),
                         src.index('"ldr-snaps.exe --timeout 10000 sndvol"'))
         self.assertIn('result["audio_sndvol_ldrsnaps"] = sndvol_snaps_verdicts(attempt_dir)',
                       src)
@@ -6103,8 +6105,11 @@ class TestRepair21CAudioSndvolWatchCensus(unittest.TestCase):
         self.assertIn('"sndvol-watch.png"', src)
         self.assertLess(src.index('"ldr-snaps-sndvol.png"'),
                         src.index('"sndvol-watch.png"'))
-        self.assertLess(src.index('"sndvol-watch.png"'),
-                        src.index('type_text(qmp, "sndvol")'))
+        # Repair-72: the plain launch is the repair-63 burst
+        # (`start sndvol`) BEFORE the diagnostics; the watch
+        # frame is shot after the snaps frame in the stage.
+        self.assertLess(src.index('type_text(qmp, "start sndvol")'),
+                        src.index('attempt_dir / "sndvol-watch.png"'))
         self.assertIn('result["audio_sndvol_watch"] = sndvol_watch_verdicts(attempt_dir)',
                       src)
         self.assertEqual(
@@ -10974,9 +10979,13 @@ class TestRepair68Run201(unittest.TestCase):
         self.assertIn("ATTEMPT_BUDGET_SECONDS = 55 * 60", src)
 
     def test_sndvol_launched_via_run_dialog(self):
+        # Repair-72 supersedes the repair-68 Run-dialog route:
+        # run 206's Run typing landed in a surviving console.
+        # The stage console now starts sndvol and exits.
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
-        i = src.index("# Repair-68: run 201 burst frames")
-        self.assertIn('type_text(qmp, "exit")', src[i:i + 600])
+        i = src.index("# Repair-72: run 206's Run-dialog typing")
+        self.assertIn('type_text(qmp, "start sndvol")', src[i:i + 900])
+        self.assertIn('type_text(qmp, "exit")', src[i:i + 900])
 
     def test_settings_frame_captured(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
@@ -11050,9 +11059,54 @@ class TestRepair71Run205(unittest.TestCase):
 
     def test_sndvol_kills_consoles_via_run(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
-        self.assertIn("wmic process where name='cmd.exe' call terminate", src)
+        # Repair-72: full-path wmic (bare wmic never resolves).
+        self.assertIn("wmic.exe process where name='cmd.exe' call terminate", src)
 
     def test_spp_events_console_capture(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
         self.assertIn("spp-events.txt", src)
         self.assertIn("sc queryex sppsvc", src)
+
+
+class TestRepair72Run206(unittest.TestCase):
+    def test_xllex_1033_staging(self):
+        build = Path("Build-MICPE.ps1").read_text(encoding="utf-8")
+        self.assertIn("Office2016\\Office16\\1033\\XLLEX.DLL", build)
+        self.assertIn("repair-72", build)
+
+    def test_spp_grants_fullcontrol(self):
+        prep = Path("config/prep.cmd").read_text(encoding="utf-8")
+        self.assertIn('spp\\store" /grant "NT AUTHORITY\\NETWORK SERVICE:(OI)(CI)F"', prep)
+        self.assertNotIn("(OI)(CI)M", prep)
+
+    def test_spp_events_plain_dump(self):
+        probe = Path("config/input-probe.cmd").read_text(encoding="utf-8")
+        self.assertIn("wevtutil qe Application /c:60 /rd:true /f:text", probe)
+        self.assertIn("SPP-EVENTS MISSING", probe)
+        self.assertIn("sc qc sppsvc", probe)
+
+    def test_tf_threadmgr_discriminator(self):
+        src = Path("tools/com-probe/com-probe.c").read_text(encoding="utf-8")
+        self.assertIn("COM-PROBE-TF-ACTIVATE", src)
+        self.assertIn("COM-PROBE-TF-ACTIVEPROFILE", src)
+        self.assertIn("ReportTfThreadMgr(f);", src)
+
+    def test_new_folder_gate_accepts_done_frame(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("shell-newfolder-done.png", src)
+        self.assertIn("Repair-72: run 206's dir frame", src)
+
+    def test_taskmgr_x_fallback(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("shell-taskmgr-preclose.png", src)
+        self.assertIn("X-button close (repair-72)", src)
+
+    def test_sndvol_four_frames_and_taskmgr_kill(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("sndvol-4.png", src)
+        self.assertIn("name='MICPE-TaskMgr.exe' call terminate", src)
+
+    def test_ime_stage_kills_office_first(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        i = src.index("Repair-72: run 206's ime-committed frame")
+        self.assertIn("name='EXCEL.EXE' call terminate", src[i:i + 700])

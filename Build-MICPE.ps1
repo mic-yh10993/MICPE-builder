@@ -819,6 +819,21 @@ New-Item -ItemType Directory -Force -Path (Split-Path -Parent $msintl1033Dst) | 
 Copy-Item -LiteralPath $msintl1033Src -Destination $msintl1033Dst -Force
 if (-not (Test-Path -LiteralPath $msintl1033Dst)) { throw 'Office localized-library staging misplaced (repair-44): Common Files 1033\MSOINTL.DLL not staged' }
 Log 'Localized libraries staged to Office16\2052 + Office16\1033 + Common Files 1033 (MSOINTL/MSOINTL30; repair-44)'
+# --- content-gates-repair-72: Excel's lexicon resource DLL
+# XLLEX.DLL (zero imports, pure resources -- offline PE check
+# run 206) ships only under Office16\2052; Excel still pops
+# "XLLEX.DLL missing or corrupt" (runs 183-206), i.e. its
+# lexicon path composes the 1033 segment the same way the
+# MSOINTL chain did before the SKULanguage pin. Mirror the
+# 2052 file into Office16\1033 (resource DLL, loads under
+# either segment) and assert both placements.
+$xllexSrc = Join-Path $programFiles 'Office2016\Office16\2052\XLLEX.DLL'
+if (-not (Test-Path -LiteralPath $xllexSrc)) { throw 'Excel lexicon staging incomplete (repair-72): Office16\2052\XLLEX.DLL missing after extraction' }
+$xllex1033Dst = Join-Path $programFiles 'Office2016\Office16\1033\XLLEX.DLL'
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $xllex1033Dst) | Out-Null
+Copy-Item -LiteralPath $xllexSrc -Destination $xllex1033Dst -Force
+if (-not (Test-Path -LiteralPath $xllex1033Dst)) { throw 'Excel lexicon staging misplaced (repair-72): Office16\1033\XLLEX.DLL not staged' }
+Log 'Excel lexicon staged to Office16\1033\XLLEX.DLL (2052 mirror; repair-72)'
 # --- content-gates-repair-41 (supersedes repair-37): the four
 # Mso*Win32Client DLLs must NOT live in the Office application
 # directory. Repair-37 copied them there so mso.dll's static

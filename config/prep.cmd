@@ -130,13 +130,13 @@ rem (ACCESS_DENIED) at token-store init -- sppsvc runs as
 rem NetworkService and the builder-precreated store dirs
 rem do not grant it write. Grant at runtime before starting
 rem the SPP services.
-if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\spp\store" /grant "NT AUTHORITY\NETWORK SERVICE:(OI)(CI)M" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-if exist "%WinDir%\System32\icacls.exe" icacls "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" /grant "NT AUTHORITY\NETWORK SERVICE:(OI)(CI)M" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-if exist "%WinDir%\System32\icacls.exe" icacls "%ProgramData%\Microsoft\Crypto\Keys" /grant "NT AUTHORITY\NETWORK SERVICE:(OI)(CI)M" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\spp\store" /grant "NT AUTHORITY\NETWORK SERVICE:(OI)(CI)F" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\icacls.exe" icacls "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" /grant "NT AUTHORITY\NETWORK SERVICE:(OI)(CI)F" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\icacls.exe" icacls "%ProgramData%\Microsoft\Crypto\Keys" /grant "NT AUTHORITY\NETWORK SERVICE:(OI)(CI)F" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 rem repair-65: run 195 one SPP service still exit 5 --
 rem token-store DPAPI machine keys live in Crypto\RSA\
 rem MachineKeys (CAPI), not only CNG Crypto\Keys.
-if exist "%WinDir%\System32\icacls.exe" icacls "%ProgramData%\Microsoft\Crypto\RSA\MachineKeys" /grant "NT AUTHORITY\NETWORK SERVICE:(OI)(CI)M" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\icacls.exe" icacls "%ProgramData%\Microsoft\Crypto\RSA\MachineKeys" /grant "NT AUTHORITY\NETWORK SERVICE:(OI)(CI)F" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start Winmgmt >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start KeyIso >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1

@@ -930,6 +930,121 @@ static void ReportTfLangBarMgr(FILE *f)
     FreeLibrary(hMsctf);
 }
 
+/* ---- Repair-72: TSF thread-manager / profile discriminator ----
+ * Run 206: ctfmon stays alive (no failfast since run 183) yet
+ * notepad still commits Latin only -- the failure moved from
+ * "ctfmon dies" to "the zh-CN TIP profile never activates on
+ * the app thread". This runs the activation sequence a real
+ * app performs, on this STA thread, and reports each step:
+ *   TF_CreateThreadMgr -> ITfThreadMgr::Activate (vtable
+ *   slot 3) -> CreateDocumentMgr (slot 5);
+ *   ITfInputProcessorProfiles (CLSID_TF_InputProcessorProfiles
+ *   {33C53A50-F456-4884-B049-85FD643ECFED}, IID
+ *   {1F02C6D5-7842-4585-AE53-97DFFB80A1D8}) GetActiveProfile
+ *   (slot 11) for GUID_CAT_TIP_KEYBOARD
+ *   {34745C63-B2F0-4784-8B67-5E12C8701A31} langid 0x0804, then
+ *   ActivateProfile (slot 10) for the ChsIME TIP CLSID
+ *   {81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E} (the CLSID the
+ *   builder seeds; Edit-MICPEHives.ps1 repair-3).
+ * A profile whose clsid is not the TIP, or ActivateProfile
+ * failing, convicts the profile-activation layer; all-OK
+ * here with notepad still Latin convicts the ctfmon server
+ * side (profile active but no candidate UI served). */
+static void ReportTfThreadMgr(FILE *f)
+{
+    static const GUID kClsidProfiles =
+        {0x33C53A50, 0xF456, 0x4884, {0xB0, 0x49, 0x85, 0xFD, 0x64, 0x3E, 0xCF, 0xED}};
+    static const GUID kIidProfiles =
+        {0x1F02C6D5, 0x7842, 0x4585, {0xAE, 0x53, 0x97, 0xDF, 0xFB, 0x80, 0xA1, 0xD8}};
+    static const GUID kCatTipKeyboard =
+        {0x34745C63, 0xB2F0, 0x4784, {0x8B, 0x67, 0x5E, 0x12, 0xC8, 0x70, 0x1A, 0x31}};
+    static const GUID kClsidChsTip =
+        {0x81D4E9C9, 0x1D3B, 0x41BC, {0x9E, 0x6C, 0x4B, 0x40, 0xBF, 0x79, 0xE3, 0x5E}};
+    typedef HRESULT (WINAPI *PFN_TF_CreateThreadMgr)(void **ppMgr);
+    typedef HRESULT (WINAPI *PFN_TmActivate)(void *self, DWORD *ptid);
+    typedef HRESULT (WINAPI *PFN_TmCreateDocMgr)(void *self, void **ppDocMgr);
+    typedef HRESULT (WINAPI *PFN_GetActiveProfile)(void *self,
+        const GUID *catid, WORD langid, void *pProfile);
+    typedef HRESULT (WINAPI *PFN_ActivateProfile)(void *self,
+        const GUID *catid, WORD langid, const GUID *clsid,
+        const GUID *guidProfile, DWORD flags);
+    HMODULE hMsctf = LoadLibraryA("msctf.dll");
+    PFN_TF_CreateThreadMgr pfn = NULL;
+    void *tm = NULL;
+    void *docMgr = NULL;
+    void *profiles = NULL;
+    DWORD clientId = 0;
+    HRESULT hr;
+    /* TF_LANGUAGEPROFILE: CLSID clsid; LANGID langid; GUID
+     * catid; BOOL fActive; GUID guidProfile (56 bytes). */
+    unsigned char profile[64];
+    if (hMsctf == NULL) {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        EmitLang(f, "COM-PROBE-TF-THREADMGR ERR msctf-load hr=0x%08X %s",
+                 (unsigned int)hr, HrName(hr));
+        return;
+    }
+    pfn = (PFN_TF_CreateThreadMgr)GetProcAddress(
+        hMsctf, "TF_CreateThreadMgr");
+    if (pfn == NULL) {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        EmitLang(f, "COM-PROBE-TF-THREADMGR ERR proc-missing hr=0x%08X %s",
+                 (unsigned int)hr, HrName(hr));
+        FreeLibrary(hMsctf);
+        return;
+    }
+    hr = pfn(&tm);
+    EmitLang(f, "COM-PROBE-TF-THREADMGR %s hr=0x%08X %s mgr=%s",
+             SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+             HrName(hr), tm != NULL ? "nonnull" : "null");
+    if (tm != NULL) {
+        void **vtbl = *(void ***)tm;
+        hr = ((PFN_TmActivate)vtbl[3])(tm, &clientId);
+        EmitLang(f, "COM-PROBE-TF-ACTIVATE %s hr=0x%08X %s clientId=%lu",
+                 SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                 HrName(hr), (unsigned long)clientId);
+        hr = ((PFN_TmCreateDocMgr)vtbl[5])(tm, &docMgr);
+        EmitLang(f, "COM-PROBE-TF-DOCMGR %s hr=0x%08X %s docmgr=%s",
+                 SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                 HrName(hr), docMgr != NULL ? "nonnull" : "null");
+        if (docMgr != NULL) {
+            ((IUnknown *)docMgr)->lpVtbl->Release((IUnknown *)docMgr);
+        }
+    }
+    hr = CoCreateInstance(&kClsidProfiles, NULL,
+                          CLSCTX_INPROC_SERVER, &kIidProfiles,
+                          &profiles);
+    EmitLang(f, "COM-PROBE-TF-PROFILES %s hr=0x%08X %s obj=%s",
+             SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+             HrName(hr), profiles != NULL ? "nonnull" : "null");
+    if (profiles != NULL) {
+        void **pvtbl = *(void ***)profiles;
+        memset(profile, 0, sizeof(profile));
+        hr = ((PFN_GetActiveProfile)pvtbl[11])(
+            profiles, &kCatTipKeyboard, 0x0804, profile);
+        EmitLang(f, "COM-PROBE-TF-ACTIVEPROFILE %s hr=0x%08X %s "
+                 "clsidIsChsTip=%d fActive=%lu",
+                 SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                 HrName(hr),
+                 memcmp(profile, &kClsidChsTip, sizeof(GUID)) == 0,
+                 (unsigned long)*(DWORD *)(profile + 36));
+        if (SUCCEEDED(hr) &&
+            memcmp(profile, &kClsidChsTip, sizeof(GUID)) == 0) {
+            hr = ((PFN_ActivateProfile)pvtbl[10])(
+                profiles, &kCatTipKeyboard, 0x0804, &kClsidChsTip,
+                (const GUID *)(profile + 40), 0);
+            EmitLang(f, "COM-PROBE-TF-ACTIVATEPROFILE %s hr=0x%08X %s",
+                     SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                     HrName(hr));
+        }
+        ((IUnknown *)profiles)->lpVtbl->Release((IUnknown *)profiles);
+    }
+    if (tm != NULL) {
+        ((IUnknown *)tm)->lpVtbl->Release((IUnknown *)tm);
+    }
+    FreeLibrary(hMsctf);
+}
+
 /* ---- Repair-44: LanguageBar gate discriminator ----
  * Round-44 offline report C (msutb-LanguageBar.md) convicted
  * the E_FAIL mechanism: LanguageBar's CreateInstance returns
@@ -1117,6 +1232,7 @@ static void RunLangBarForensics(FILE *f)
     ReportClsidReg(f, "MsCtfMonitor",
                    "{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}");
     ReportTfLangBarMgr(f);
+    ReportTfThreadMgr(f);
     ReportMods(f, "BEFORE-DIRECT", "ClassicLangBar");
     ReportDirect(f, &kEntries[2]);
     ReportMods(f, "AFTER-DIRECT", "ClassicLangBar");

@@ -1558,8 +1558,16 @@ rem (pager first pages; run 201 verdicts-tail copies were not captured).
 find "SPPRUN-RESULT" "%LOG%" >> "%SEGMENTS%" 2>&1
 rem repair-70: Security-SPP provider events (sppsvc init
 rem failure reason; run 203 STATE 1 STOPPED at segment 19).
-wevtutil qe Application /q:"*[System[Provider[@Name='Security-SPP']]]" /c:3 /rd:true /f:text > "%WinDir%\Temp\spp-events.txt" 2>&1
+rem repair-72: the XPath provider name did not match the
+rem registered provider, wevtutil refused the query (run 206
+rem frame: cannot open event query, spp-events.txt absent).
+rem Dump the Application tail plain and filter SPP lines.
+wevtutil qe Application /c:60 /rd:true /f:text > "%WinDir%\Temp\app-events.txt" 2>&1
+if exist "%WinDir%\Temp\app-events.txt" findstr /I /C:"Security-SPP" /C:"Software Protection" /C:"sppsvc" "%WinDir%\Temp\app-events.txt" > "%WinDir%\Temp\spp-events.txt" 2>&1
 if exist "%WinDir%\Temp\spp-events.txt" type "%WinDir%\Temp\spp-events.txt" >> "%SEGMENTS%" 2>&1
+if not exist "%WinDir%\Temp\spp-events.txt" echo SPP-EVENTS MISSING >> "%SEGMENTS%"
+sc qc sppsvc >> "%SEGMENTS%" 2>&1
+dir "%WinDir%\System32\spp\store\2.0" >> "%SEGMENTS%" 2>&1
 find "SLOpen" "%LOG%" >> "%SEGMENTS%" 2>&1
 if exist "%TEMP%\micpe-open.log" type "%TEMP%\micpe-open.log" >> "%SEGMENTS%" 2>&1
 if not exist "%TEMP%\micpe-open.log" echo MICPE-OPEN-LOG MISSING >> "%SEGMENTS%"
