@@ -1326,6 +1326,16 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # base SOFTWARE hive may not carry it. Copy from install.
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform' $m 'Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform' -Critical
     Write-Host 'Windows SPP registry key copied (repair-61)'
+    # Repair-77: osppsvc still exits 2 with the plugin
+    # manifest staged and ACLs granted (run 211). The
+    # osppobjs plugin manifest is a SIGNED .xrm-ms; plugin
+    # load validates its signature chain, which needs the
+    # Microsoft root/CA certificate stores. The r3 base
+    # SOFTWARE hive's SystemCertificates may be empty.
+    # Copy ROOT + CA stores from install.
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\SystemCertificates\ROOT' $m 'Microsoft\SystemCertificates\ROOT' -Critical
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\SystemCertificates\CA' $m 'Microsoft\SystemCertificates\CA' -Critical
+    Write-Host 'SystemCertificates ROOT+CA copied (repair-77)'
     # Repair-67: sppsvc runs as NetworkService and writes
     # under SoftwareProtectionPlatform at token-store init;
     # the copied key carries the default hive ACL (Users

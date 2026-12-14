@@ -749,6 +749,22 @@ def gate_shell(frames_dir):
     if not _start_frame.exists():
         _start_frame = frames_dir / "start.png"
     start_text = ocr_text(_start_frame, "chi_sim+eng")
+    # Repair-77: run 211's start frame plainly lists 记事本
+    # but full-frame OCR missed it (menu is a narrow left
+    # column over the Explorer window). OCR the left-column
+    # crop enlarged as a second read.
+    if "记事本" not in (start_text or "") and _start_frame.exists():
+        try:
+            from PIL import Image as _StartImg
+            with _StartImg.open(_start_frame) as _sim:
+                _sw, _sh = _sim.size
+                _scrop = _sim.crop((0, 0, int(_sw * 0.30), _sh))
+                _scrop = _scrop.resize((_scrop.width * 2, _scrop.height * 2), _StartImg.LANCZOS)
+                _scrop_path = frames_dir / "start-win-crop2x.png"
+                _scrop.save(_scrop_path)
+            start_text = ((start_text or "") + " " + (ocr_text(_scrop_path, "chi_sim+eng") or "")).strip()
+        except Exception:  # noqa: BLE001
+            pass
     gates["shell_start_ocr_text"] = (start_text or "")[:300]
     gates["shell_start_notepad"] = "记事本" in (start_text or "")
     explorer_text = ocr_text(frames_dir / "explorer.png", "chi_sim+eng")
@@ -4602,7 +4618,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             log("shell-actions stage skipped: <900s before attempt cap; "
                 "protecting office/ime-notepad/sndvol reserves")
         else:
-            shell_deadline = time.time() + 150
+            shell_deadline = time.time() + 240
             try:
                 shell_actions["ran"] = True
                 qmp.key_combo(["esc"])
@@ -4619,11 +4635,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-50: loop the clear (run 178: a single
                 # pass left a console over the centre; the
                 # right-click at (0.52,0.40) landed on it).
-                for _pass in range(3):
-                    if not close_covering_window(
-                            qmp, attempt_dir, desktop_png,
-                            f"shell-pre-close-{_pass}.png"):
+                # Repair-77: run 211 stacked 2-3 maximized Rust
+                # Explorer windows; close_covering_window
+                # returns False while any window remains
+                # (diff >= 2), so the old loop broke after
+                # one pass and the shell right-click landed
+                # inside the Explorer window. Click the
+                # title-bar X repeatedly until the desktop
+                # diff clears (max 6 windows).
+                for _pass in range(6):
+                    _pre_shot = qmp.screendump(
+                        attempt_dir / f"shell-pre-close-{_pass}.png")
+                    if not _pre_shot or not desktop_png:
                         break
+                    try:
+                        _pd = image_tools.compare(
+                            str(desktop_png), str(_pre_shot))["diff_pct"]
+                    except Exception:  # noqa: BLE001
+                        break
+                    if _pd is None or _pd < 2:
+                        break
+                    qmp.mouse_click(0.985, 0.018)
+                    time.sleep(2)
                 pre = qmp.screendump(attempt_dir / "shell-desktop-pre.png")
                 if pre:
                     _save_frame(pre, "shell-desktop-pre.png", name, summary)
@@ -5167,6 +5200,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             verdicts_shot = qmp.screendump(attempt_dir / "verdicts.png")
             if verdicts_shot:
                 _save_frame(verdicts_shot, "verdicts.png", name, summary, result, "verdicts_frame")
+            # Repair-77: the verdicts type-back scrolls past
+            # the SPP/XLLEX lines (run 211: WindowMetrics
+            # tail only). One findstr frame for the key
+            # discriminator lines.
+            type_text(qmp, "findstr /I \"SPPRUN SLOpen XLLEX SPP-TOKENS DEFECT-COUNT\" %WinDir%\\Temp\\input-probe-verdicts.log")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            vkey_shot = qmp.screendump(attempt_dir / "verdicts-key.png")
+            if vkey_shot:
+                _save_frame(vkey_shot, "verdicts-key.png", name, summary, result, "verdicts_key_frame")
             type_text(qmp, "findstr /I \"VERDICT LANG1247 ORD1483 ORD1060 FOUND HINST\" %WinDir%\\Temp\\mso-probe.txt")
             qmp.key_combo(["ret"])
             time.sleep(3)
@@ -5657,6 +5700,17 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF\" %WinDir%\\Temp\\com-probe.txt")
             qmp.key_combo(["ret"])
             time.sleep(2)
+            # Repair-77: Excel's XLLEX dialog (relaunched by
+            # the guest probe's ldr-snaps stage) covers the
+            # TF lines in this frame (runs 210/211). Dismiss
+            # it when present, then re-shoot.
+            _pre_ctf = qmp.screendump(attempt_dir / "ime-ctfdbg-pre.png")
+            if _pre_ctf:
+                _pct = ocr_text(_pre_ctf, "chi_sim+eng") or ""
+                if "XLLEX" in _pct:
+                    qmp.mouse_click(0.615, 0.66)
+                    time.sleep(2)
+                    log("ime: dismissed Excel XLLEX dialog before ctfdbg frame (repair-77)")
             ctfdbg_shot = qmp.screendump(attempt_dir / "ime-ctfdbg.png")
             if ctfdbg_shot:
                 _save_frame(ctfdbg_shot, "ime-ctfdbg.png", name, summary, result, "ime_ctfdbg_frame")

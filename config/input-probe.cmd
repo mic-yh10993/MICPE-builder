@@ -1364,6 +1364,7 @@ type "%WinDir%\Temp\wmic-uuid.txt" >> "%LOG%" 2>&1
 type "%WinDir%\Temp\wmic-uuid.txt" >> "%VERDICTS%" 2>&1
 find "SPPRUN-RESULT" "%LOG%" >> "%VERDICTS%" 2>&1
 find "SLOpen" "%LOG%" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\prep-verdict.txt" find "SPP-TOKENS" "%WinDir%\Temp\prep-verdict.txt" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find "XLLEX" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%VERDICTS%" 2>&1
 tasklist | find "wmic" >> "%LOG%" 2>&1
 reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform\Plugins" /s >> "%LOG%" 2>&1

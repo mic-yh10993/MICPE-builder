@@ -1106,29 +1106,6 @@ static void ReportTfThreadMgr(FILE *f)
                 ((IUnknown *)en)->lpVtbl->Release((IUnknown *)en);
             }
         }
-        {
-            GUID defClsid;
-            GUID defGuid;
-            DWORD sehCode = 0;
-            memset(&defClsid, 0, sizeof(defClsid));
-            memset(&defGuid, 0, sizeof(defGuid));
-            __try {
-                hr = ((PFN_GetDefaultProfile)pvtbl[4])(
-                    profiles, 0x0804, &kCatTipKeyboard, &defClsid, &defGuid);
-            } __except (sehCode = GetExceptionCode(),
-                        EXCEPTION_EXECUTE_HANDLER) {
-                hr = (HRESULT)sehCode;
-            }
-            if (sehCode != 0) {
-                EmitLang(f, "COM-PROBE-TF-DEFAULTPROFILE EXCEPTION code=0x%08X",
-                         (unsigned int)sehCode);
-            } else {
-                EmitLang(f, "COM-PROBE-TF-DEFAULTPROFILE %s hr=0x%08X %s clsidIsChsTip=%d",
-                         SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
-                         HrName(hr),
-                         memcmp(&defClsid, &kClsidChsTip, sizeof(GUID)) == 0);
-            }
-        }
         ((IUnknown *)profiles)->lpVtbl->Release((IUnknown *)profiles);
     }
     if (tm != NULL) {

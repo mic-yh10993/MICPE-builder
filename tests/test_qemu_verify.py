@@ -10855,7 +10855,9 @@ class TestRepair64Convictions(unittest.TestCase):
 
     def test_office_kill_before_sndvol(self):
         self.assertIn("name='EXCEL.EXE' call terminate", self.src)
-        self.assertNotIn("0.615, 0.66", self.src)
+        # repair-77 reuses the coords only for the IME-stage
+        # XLLEX dismissal (OCR-gated), not the sndvol stage.
+        self.assertEqual(self.src.count("0.615, 0.66"), 1)
 
 
 class TestRepair65Convictions(unittest.TestCase):
@@ -11218,7 +11220,7 @@ class TestRepair76Run210(unittest.TestCase):
 
     def test_tf_slots(self):
         self.assertIn("COM-PROBE-TF-ENUM", self.comprobe_src)
-        self.assertIn("COM-PROBE-TF-DEFAULTPROFILE", self.comprobe_src)
+        self.assertNotIn("COM-PROBE-TF-DEFAULTPROFILE", self.comprobe_src)  # repair-77: slot 4 AV, dropped
         self.assertNotIn("pvtbl[11]", self.comprobe_src)
 
     def test_probe_verdicts_xllex_slopen(self):
@@ -11233,3 +11235,27 @@ class TestRepair76Run210(unittest.TestCase):
         self.assertIn("name='cmd.exe' call terminate", self.verify_src)
         self.assertIn("sndvol-6.png", self.verify_src)
         self.assertIn("explorer-confirm.png", self.verify_src)
+
+
+class TestRepair77Run211(unittest.TestCase):
+    """Run 211: Rust window works but stacks; TF slot4 AV;
+    SPP cert-store hypothesis."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.hives_src = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+
+    def test_stacked_window_close_loop(self):
+        self.assertIn("shell-pre-close-", self.verify_src)
+        self.assertIn("mouse_click(0.985, 0.018)", self.verify_src)
+        self.assertIn("time.time() + 240", self.verify_src)
+
+    def test_verdicts_key_and_dialog_dismissal(self):
+        self.assertIn("verdicts-key.png", self.verify_src)
+        self.assertIn("dismissed Excel XLLEX dialog", self.verify_src)
+        self.assertIn("start-win-crop2x.png", self.verify_src)
+
+    def test_cert_stores_copied(self):
+        self.assertIn("SystemCertificates\\ROOT", self.hives_src)
+        self.assertIn("SystemCertificates\\CA", self.hives_src)
