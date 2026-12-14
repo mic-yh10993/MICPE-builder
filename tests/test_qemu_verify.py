@@ -756,7 +756,7 @@ class TestRepair9ImeWmicPath(unittest.TestCase):
         fallbacks); no bare `wmic process where` line survives."""
         src = self.verifier_src
         full = src.count("%windir%\\\\System32\\\\wbem\\\\wmic.exe process where name=")
-        self.assertEqual(full, 12, "expected 2 watchdogs + 2 fallbacks + repair-64 EXCEL/WINWORD + repair-69 notepad + repair-72 MICPE-TaskMgr before sndvol burst + repair-72 IME-stage EXCEL/WINWORD/cmd + repair-76 pager cmd.exe kill")
+        self.assertEqual(full, 15, "expected 2 watchdogs + 2 fallbacks + repair-64 EXCEL/WINWORD + repair-69 notepad + repair-72 MICPE-TaskMgr before sndvol burst + repair-72 IME-stage EXCEL/WINWORD/cmd + repair-76 pager cmd.exe kill")
         self.assertNotIn("wmic process where name=", src)
         self.assertNotIn('"wmic process where', src)
 
@@ -11259,3 +11259,25 @@ class TestRepair77Run211(unittest.TestCase):
     def test_cert_stores_copied(self):
         self.assertIn("SystemCertificates\\ROOT", self.hives_src)
         self.assertIn("SystemCertificates\\CA", self.hives_src)
+
+
+class TestRepair78Run212(unittest.TestCase):
+    """Run 212: SPPRUN running + SLOpen 0xC0020036; office
+    gate false-pass on Explorer 新建; Explorer window
+    survives X clicks."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+
+    def test_office_gate_ribbon_trio(self):
+        self.assertIn('all(w in (office_text or "")', self.verify_src)
+
+    def test_explorer_kill(self):
+        self.assertEqual(self.verify_src.count("name='MICPE-Explorer.exe' call terminate"), 2)
+
+    def test_spp_cache_and_restart(self):
+        self.assertIn("OfficeSoftwareProtectionPlatform\\cache", self.build_src)
+        self.assertIn("sc stop osppsvc", self.prep_src)

@@ -682,8 +682,13 @@ def gate_office(frames_dir):
     # Repair-55: "word" alone false-passes on the error
     # dialog title (run 184: OCR missed the dialog body).
     # Require real Word UI text (ribbon/menu vocabulary).
-    _office_ui = any(w in (office_text or "")
-                     for w in ("文件", "开始", "插入", "文档", "新建"))
+    # Repair-78: run 212 UEFI false-passed on the Rust
+    # Explorer command bar's 新建 behind the Word (6)
+    # dialog (OCR missed 不能启动 in the dialog body).
+    # Require the Word ribbon trio 文件+开始+插入 together
+    # -- Explorer/Start frames never carry all three.
+    _office_ui = all(w in (office_text or "")
+                     for w in ("文件", "开始", "插入"))
     gates["office_word"] = ("word" in office_text_low
                             and _office_ui
                             and not _office_err
@@ -4635,6 +4640,17 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-50: loop the clear (run 178: a single
                 # pass left a console over the centre; the
                 # right-click at (0.52,0.40) landed on it).
+                # Repair-78: X clicks do not close the
+                # maximized Rust window (run 212: desktop-pre
+                # still Explorer after 6 passes). Terminate
+                # MICPE-Explorer.exe through the Run dialog
+                # first; the X loop below remains as cleanup
+                # for any other covering window.
+                qmp.key_combo(["meta_l", "r"])
+                time.sleep(3)
+                type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-Explorer.exe' call terminate")
+                qmp.key_combo(["ret"])
+                time.sleep(4)
                 # Repair-77: run 211 stacked 2-3 maximized Rust
                 # Explorer windows; close_covering_window
                 # returns False while any window remains
@@ -5697,6 +5713,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "findstr /I \"CTFDBG-FAILFAST CTFDBG-EXIT CTFDBG-FAULT\" %WinDir%\\Temp\\ctfmon-dbg.txt")
             qmp.key_combo(["ret"])
             time.sleep(2)
+            # Repair-78: kill Excel first so its XLLEX
+            # dialog cannot cover the TF lines (the
+            # repair-77 button click missed under console
+            # select mode).
+            type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='EXCEL.EXE' call terminate")
+            qmp.key_combo(["ret"])
+            time.sleep(2)
             type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF\" %WinDir%\\Temp\\com-probe.txt")
             qmp.key_combo(["ret"])
             time.sleep(2)
@@ -5831,6 +5854,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # launched name; X-close via the taskmgr title's
             # own row (the diff bbox spans console+taskmgr and
             # its top-right is the console's X).
+            # Repair-78: the Rust Explorer window also
+            # covers the desktop at sndvol time (run 212);
+            # terminate it with the taskmgr cleanup.
+            type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-Explorer.exe' call terminate")
+            qmp.key_combo(["ret"])
+            time.sleep(1.5)
             type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='taskmgr.exe' call terminate")
             qmp.key_combo(["ret"])
             time.sleep(1.5)

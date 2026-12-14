@@ -759,6 +759,8 @@ Log 'Office SPP platform staged to Common Files\Microsoft Shared\OfficeSoftwareP
 # Repair-56: pre-create the osppsvc token-store directory so
 # first start does not depend on the service creating it.
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Microsoft\OfficeSoftwareProtectionPlatform') | Out-Null
+# Repair-78: osppsvc token store also uses a cache subdir.
+New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Microsoft\OfficeSoftwareProtectionPlatform\cache') | Out-Null
 # Repair-59: CNG machine-key store + Windows SPP store dirs
 # precreated (SPP token-store init creates keys/files here).
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Microsoft\Crypto\Keys') | Out-Null

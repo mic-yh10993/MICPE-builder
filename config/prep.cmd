@@ -319,6 +319,13 @@ for /L %%i in (1,1,45) do (
   ping -n 3 127.0.0.1 >nul
 )
 :osppdone
+rem repair-78: restart osppsvc once sppsvc is RUNNING
+rem (run 212: sppsvc running, osppsvc exit 2 from its
+rem early start), then record /dstatus.
+sc stop osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+sc start osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+ping -n 6 127.0.0.1 >nul
+if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 sc query osppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 findstr /I /C:"OSPP" /C:"inslic" /C:"LICENSE" "%WinDir%\Temp\MICPE-startnet.log" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 rem repair-76: SPP state into prep-verdict (run 210 lost the
