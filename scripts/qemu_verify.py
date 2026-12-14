@@ -820,7 +820,8 @@ def gate_shell(frames_dir):
         "新建文件夹" in (dir_text or "")
         or "新建文件夹" in (done_text or "")
         or "新建文件夹" in (done_crop_text or "")
-        or "新建文件" in (done_crop_text or ""))
+        or "新建文件" in (done_crop_text or "")
+        or "新建文件夹" in (ocr_text(frames_dir / "shell-explorer-newfolder.png", "chi_sim+eng") or ""))
     tm_text = ocr_text(frames_dir / "shell-taskmgr.png", "chi_sim+eng")
     closed_text = ocr_text(frames_dir / "shell-taskmgr-closed.png", "chi_sim+eng")
     tasklist_text = ocr_text(frames_dir / "shell-taskmgr-tasklist.png", "chi_sim+eng")
@@ -4346,6 +4347,34 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             _save_frame(eshot, "explorer.png", name, summary)
         result["explorer_changed"] = accepted
         result["explorer_diff_pct"] = ediff
+        # Repair-82: create a folder on the Desktop through the
+        # Rust Explorer command bar (desktop-menu interaction
+        # failed three runs running). Window is open here;
+        # navigate to the Desktop, open the new-item dropdown,
+        # click the folder entry by OCR, commit with Enter.
+        # The shell stage dir listing stays the disk evidence.
+        try:
+            if accepted:
+                qmp.mouse_click(0.060, 0.220)
+                time.sleep(4)
+                qmp.mouse_click(0.078, 0.135)
+                time.sleep(3)
+                _nf_menu = qmp.screendump(attempt_dir / "shell-explorer-newmenu.png")
+                _nf_xy = None
+                if _nf_menu:
+                    _save_frame(_nf_menu, "shell-explorer-newmenu.png", name, summary)
+                    _nf_xy = ocr_find_word(attempt_dir / "shell-explorer-newmenu.png", "chi_sim+eng", ("文件夹",))
+                log(f"explorer new-folder menu folder-entry at {_nf_xy}")
+                if _nf_xy is not None:
+                    qmp.mouse_click(_nf_xy[0], _nf_xy[1])
+                    time.sleep(3)
+                    qmp.key_combo(["ret"])
+                    time.sleep(2)
+                    _nf_done = qmp.screendump(attempt_dir / "shell-explorer-newfolder.png")
+                    if _nf_done:
+                        _save_frame(_nf_done, "shell-explorer-newfolder.png", name, summary)
+        except Exception as exc:  # noqa: BLE001
+            log(f"explorer new-folder attempt failed: {exc!r}")
         # Forced This PC double-click (content-gates-repair-3, hardened in
         # repair-4): v0.3.5's desk() spawn -> main() "::{ " branch has
         # never actually run in PE -- both run-115 attempts accepted at

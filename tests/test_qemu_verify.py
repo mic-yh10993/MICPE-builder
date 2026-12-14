@@ -11339,3 +11339,21 @@ class TestRepair81Run215(unittest.TestCase):
         self.assertNotIn('/fi "imagename eq ctfmon.exe" >> "%VERDICTS%"', self.probe_src)
         self.assertIn("tasklist /m >> \"%VERDICTS%\"", self.probe_src)
         self.assertIn("osppobjs ERROR", self.verify_src)
+
+
+class TestRepair82Run216(unittest.TestCase):
+    """Run 216: Explorer command-bar folder creation,
+    SPP store/MachineKeys discriminators."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_explorer_create(self):
+        self.assertIn("Repair-82: create a folder", self.verify_src)
+        self.assertIn("shell-explorer-newfolder.png", self.verify_src)
+
+    def test_spp_store_discrim(self):
+        self.assertIn("MachineKeys", self.probe_src)
+        self.assertIn("VaultSvc", self.probe_src)

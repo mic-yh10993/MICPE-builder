@@ -1370,6 +1370,11 @@ if exist "%WinDir%\Temp\prep-verdict.txt" find "SPP-TOKENS" "%WinDir%\Temp\prep-
 tasklist /m >> "%VERDICTS%" 2>&1
 dir "%ALLUSERSPROFILE%\Microsoft\OfficeSoftwareProtectionPlatform" /s /b >> "%VERDICTS%" 2>&1
 sc queryex TextInputManagementService >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\spp\store" /s /b >> "%VERDICTS%" 2>&1
+dir "%ProgramData%\Microsoft\Crypto\RSA\MachineKeys" >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\Microsoft\Protect" >> "%VERDICTS%" 2>&1
+sc queryex CryptSvc >> "%VERDICTS%" 2>&1
+sc queryex VaultSvc >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find "XLLEX" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%VERDICTS%" 2>&1
 tasklist | find "wmic" >> "%LOG%" 2>&1
