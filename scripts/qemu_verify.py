@@ -4619,6 +4619,25 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         # uncertain). Attempt 2 shifts down one
                         # menu row. Creation is confirmed by the
                         # desktop frame changing (new icon/edit).
+                        # Repair-71: keyboard accelerators first
+                        # (menu: W = New, F = Folder; deterministic,
+                        # run 205 mouse attempts left no folder).
+                        qmp.key_combo(["w"])
+                        time.sleep(2)
+                        qmp.key_combo(["f"])
+                        time.sleep(3)
+                        created = qmp.screendump(attempt_dir / "shell-newfolder.png")
+                        if created:
+                            _save_frame(created, "shell-newfolder.png", name, summary)
+                        time.sleep(2)
+                        qmp.key_combo(["ret"])
+                        time.sleep(2)
+                        done = qmp.screendump(attempt_dir / "shell-newfolder-done.png")
+                        if done:
+                            _save_frame(done, "shell-newfolder-done.png", name, summary)
+                            _cmp = image_tools.compare(str(desktop_png), str(done))
+                            _d = (_cmp or {}).get("diff_pct")
+                            log(f"shell newfolder keyboard attempt desktop diff {_d}")
                         for _attempt, _dy in ((1, 0.0), (2, 0.035)):
                             qmp.mouse_click(folder_xy[0], folder_xy[1] + _dy)
                             shell_actions["folder_clicked"] = True
@@ -4639,8 +4658,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                     break
                             if _attempt == 1:
                                 # Reopen the menu for attempt 2.
-                                qmp.mouse_move(0.85, 0.88)
-                                qmp.mouse_click(button="right")
+                                qmp.mouse_click(0.85, 0.88, button="right")
                                 time.sleep(3)
                                 menu2 = qmp.screendump(attempt_dir / "shell-menu2.png")
                                 if menu2:
@@ -4696,7 +4714,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-70: SPP/DefView/defect evidence from
                 # the console (run 203: pager segments race
                 # lost SPPRUN; the log files are on disk).
-                type_text(qmp, 'find "SPPRUN" "%TEMP%\\input-probe.log" & find "SLOpen" "%TEMP%\\input-probe.log" & find "DEFVIEW" "%TEMP%\\com-probe.txt" & find "DEFECT-COUNT" "%TEMP%\\input-probe.log"')
+                type_text(qmp, 'find "SPPRUN" "%TEMP%\\input-probe.log" & find "SLOpen" "%TEMP%\\input-probe.log" & find "DEFVIEW" "%TEMP%\\com-probe.txt" & find "DEFECT-COUNT" "%TEMP%\\input-probe.log" & sc queryex sppsvc & type "%WinDir%\\Temp\\spp-events.txt"')
                 qmp.key_combo(["ret"])
                 time.sleep(3)
                 spp_shot = qmp.screendump(attempt_dir / "shell-spp-evidence.png")
@@ -5489,12 +5507,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)
-            # Repair-70: other consoles may still cover the
-            # desktop (run 203 sndvol frame); close covering
-            # windows by their X before the Run launch.
-            for _ci in range(4):
-                close_covering_window(qmp, attempt_dir, desktop_png,
-                                      f"sndvol-preclose-{_ci}.png")
+            # Repair-71: terminate all consoles via the Run
+            # dialog (run 205: stacked consoles survived the
+            # X-click loop), then launch sndvol the same way.
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(2)
+            type_text(qmp, "wmic process where name='cmd.exe' call terminate")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
             for ch in "notepad":

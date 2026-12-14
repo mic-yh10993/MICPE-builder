@@ -11028,9 +11028,31 @@ class TestRepair70Run203(unittest.TestCase):
         self.assertIn('find "DEFVIEW"', src)
 
     def test_sndvol_preclose_loop(self):
+        # repair-71 superseded the X-click loop with a Run-dialog
+        # wmic terminate of all consoles (run 205).
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
-        self.assertIn("sndvol-preclose-", src)
+        self.assertIn("Repair-71: terminate all consoles", src)
 
     def test_spp_events_in_segments(self):
         probe = Path("config/input-probe.cmd").read_text(encoding="utf-8")
         self.assertIn("spp-events.txt", probe)
+
+
+class TestRepair71Run205(unittest.TestCase):
+    def test_right_click_signature(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn('qmp.mouse_click(0.85, 0.88, button="right")', src)
+        self.assertNotIn('qmp.mouse_click(button="right")', src)
+
+    def test_keyboard_new_folder_attempt(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("shell newfolder keyboard attempt", src)
+
+    def test_sndvol_kills_consoles_via_run(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("wmic process where name='cmd.exe' call terminate", src)
+
+    def test_spp_events_console_capture(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("spp-events.txt", src)
+        self.assertIn("sc queryex sppsvc", src)
