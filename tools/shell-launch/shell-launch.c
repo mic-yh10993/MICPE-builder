@@ -23,6 +23,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#pragma comment(lib, "user32.lib") /* repair-67b: FindWindowW (run 198 LNK2019) */
+
 static WCHAR g_logPath[MAX_PATH];
 static WCHAR g_winDir[MAX_PATH];
 
