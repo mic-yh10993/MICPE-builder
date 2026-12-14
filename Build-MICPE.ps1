@@ -1920,7 +1920,7 @@ $system32Sxs = Test-InFinal '\Windows\System32\sxs.dll'
 Log "SxS loader amd64 (base image, log-only): System32\sxs.dll present=$system32Sxs"
 $winpeshlFinal = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
 if ($winpeshlFinal -match 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: startnet.cmd is gone; use prep.cmd' }
-if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -notmatch 'prep\.cmd' -or $winpeshlFinal -notmatch 'shell-launch\.exe') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + prep.cmd + shell-launch.exe LaunchApps entries' }
+if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -match 'prep\.cmd' -or $winpeshlFinal -notmatch 'shell-launch\.exe') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + shell-launch.exe LaunchApps entries and no prep.cmd (repair-67 shell-first)' }
 if ($winpeshlFinal.IndexOf('shell-launch.exe') -lt $winpeshlFinal.IndexOf('prep.cmd')) { throw 'winpeshl.ini assertion failed: shell-launch.exe must be the last LaunchApps item, after prep.cmd' }
 Log 'winpeshl.ini assertion passed (wpeinit + prep.cmd + shell-launch.exe last)'
 
