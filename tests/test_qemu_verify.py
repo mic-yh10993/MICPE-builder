@@ -756,7 +756,7 @@ class TestRepair9ImeWmicPath(unittest.TestCase):
         fallbacks); no bare `wmic process where` line survives."""
         src = self.verifier_src
         full = src.count("%windir%\\\\System32\\\\wbem\\\\wmic.exe process where name=")
-        self.assertEqual(full, 6, "expected 2 watchdogs + 2 fallbacks + repair-64 EXCEL/WINWORD terminate before sndvol burst")
+        self.assertEqual(full, 7, "expected 2 watchdogs + 2 fallbacks + repair-64 EXCEL/WINWORD + repair-69 notepad terminate before sndvol burst")
         self.assertNotIn("wmic process where name=", src)
         self.assertNotIn('"wmic process where', src)
 
@@ -10987,3 +10987,30 @@ class TestRepair68Run201(unittest.TestCase):
         self.assertIn('find "SPPRUN-RESULT" "%LOG%" >> "%SEGMENTS%"', probe)
         self.assertIn("micpe-open.log", probe)
         self.assertIn('PROBE-DEFECT-COUNT %DEFECTN% >> "%SEGMENTS%"', probe)
+
+
+class TestRepair69Run202(unittest.TestCase):
+    def test_enter_commits_new_folder(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        i = src.index("# Repair-69: commit the label edit")
+        self.assertIn('qmp.key_combo(["ret"])', src[i:i + 400])
+
+    def test_openlog_captured_after_interactions(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("shell-openlog.png", src)
+        self.assertIn('type "%TEMP%\\\\micpe-open.log"', src)
+
+    def test_sndvol_terminates_notepad(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("name='notepad.exe' call terminate", src)
+
+    def test_defview_discrim_in_com_probe(self):
+        src = Path("tools/com-probe/com-probe.c").read_text(encoding="utf-8")
+        self.assertIn("COM-PROBE-DEFVIEW", src)
+        self.assertIn("CreateViewWindow", src)
+
+    def test_spp_wait_windows(self):
+        probe = Path("config/input-probe.cmd").read_text(encoding="utf-8")
+        prep = Path("config/prep.cmd").read_text(encoding="utf-8")
+        self.assertIn("for /L %%i in (1,1,60)", probe)
+        self.assertIn(":sppdone", prep)

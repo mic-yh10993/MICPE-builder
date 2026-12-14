@@ -1349,10 +1349,11 @@ rem mso-probe measures SLOpen (run 193: ACL grant landed,
 rem exit codes 0, but SLOpen still 0xC0000022 while the
 rem service was START_PENDING at probe time).
 set SPPRUN=timeout
-for /L %%i in (1,1,30) do (
+for /L %%i in (1,1,60) do (
   sc query sppsvc | find "RUNNING" >nul && set SPPRUN=running && goto spprun
   ping -n 3 127.0.0.1 >nul
 )
+rem repair-69: poll window 60x~2s=120s (run 202 SPPRUN timeout at 60s)
 :spprun
 echo SPPRUN-RESULT %SPPRUN% >> "%LOG%"
 rem repair-66: SPP hardware binding queries WMI; bounded

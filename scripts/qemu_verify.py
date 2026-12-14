@@ -4619,10 +4619,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         created = qmp.screendump(attempt_dir / "shell-newfolder.png")
                         if created:
                             _save_frame(created, "shell-newfolder.png", name, summary)
-                        # End any label edit keeping the default
-                        # name (Esc cancels the edit, not the
-                        # folder); harmless if no edit is active.
-                        qmp.key_combo(["esc"])
+                        # Repair-69: commit the label edit with
+                        # Enter (run 202: Esc left no folder on
+                        # disk under v0.5.1 -- the edit cancel
+                        # path removed the pending item).
+                        time.sleep(2)
+                        qmp.key_combo(["ret"])
                         time.sleep(2)
                         done = qmp.screendump(attempt_dir / "shell-newfolder-done.png")
                         if done:
@@ -4655,6 +4657,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # (wildcard: the CJK name cannot be typed through
                 # QMP key events; a fresh PE Desktop holds no
                 # other directories).
+                # Repair-69: capture the shell open log after
+                # the This PC / folder interactions (run 202:
+                # probe captured it before the explorer stage).
+                type_text(qmp, 'type "%TEMP%\\micpe-open.log"')
+                qmp.key_combo(["ret"])
+                time.sleep(3)
+                ol_shot = qmp.screendump(attempt_dir / "shell-openlog.png")
+                if ol_shot:
+                    _save_frame(ol_shot, "shell-openlog.png", name, summary)
+                    shell_actions["openlog_shot"] = True
                 type_text(qmp, 'for /d %d in ("X:\\Users\\Default\\Desktop\\*") do rmdir /s /q "%d"')
                 qmp.key_combo(["ret"])
                 time.sleep(2)
@@ -4727,7 +4739,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     if set_xy:
                         qmp.mouse_move(set_xy[0], set_xy[1])
                         qmp.mouse_click()
-                        time.sleep(6)
+                        time.sleep(10)
                         set_shot = qmp.screendump(attempt_dir / "shell-settings.png")
                         if set_shot:
                             _save_frame(set_shot, "shell-settings.png", name, summary)
@@ -5521,6 +5533,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             qmp.key_combo(["ret"])
             time.sleep(1.5)
             type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='WINWORD.EXE' call terminate")
+            qmp.key_combo(["ret"])
+            time.sleep(1.5)
+            type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='notepad.exe' call terminate")
             qmp.key_combo(["ret"])
             time.sleep(1.5)
             # Repair-68: run 201 burst frames show the cmd

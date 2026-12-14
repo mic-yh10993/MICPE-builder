@@ -1174,6 +1174,92 @@ static void RunShellDiscrim(FILE *f)
                 (unsigned)hr, HrName(hr), (void *)dlg);
     }
     if (dlg != NULL) { dlg->lpVtbl->Release(dlg); }
+
+    /* Repair-69: DefView discrimination for the v0.5.1 IShellView
+       host failure (run 202: window opens, navigation fails
+       0x80070057 E_INVALIDARG). Reproduce the shell's chain in
+       isolation: desktop folder -> BindToObject(MyComputer,
+       IShellFolder) -> CreateViewObject(IShellView) ->
+       CreateViewWindow. The first failing hr separates a PE
+       DefView/registration gap (builder) from host parameters
+       (shell). All interfaces hand-declared (SDK shapes). */
+    {
+        static const GUID kIID_IShellFolder2 =
+            { 0x000214E6, 0x0000, 0x0000,
+              { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+        static const GUID kIID_IShellView2 =
+            { 0x000214E3, 0x0000, 0x0000,
+              { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+        HMODULE sh = LoadLibraryW(L"shell32.dll");
+        typedef HRESULT (WINAPI *PFN_SHGetDesktopFolder)(void **);
+        typedef HRESULT (WINAPI *PFN_SHParseDisplayName)(const WCHAR *,
+            void *, void **, ULONG, ULONG *);
+        PFN_SHGetDesktopFolder pDesk = NULL;
+        PFN_SHParseDisplayName pParse = NULL;
+        void *desk = NULL, *pidl = NULL, *folder = NULL, *view = NULL;
+        HRESULT h1 = E_FAIL, h2 = E_FAIL, h3 = E_FAIL, h4 = E_FAIL;
+        HWND hwndView = NULL;
+        if (sh != NULL) {
+            pDesk = (PFN_SHGetDesktopFolder)GetProcAddress(sh, "SHGetDesktopFolder");
+            pParse = (PFN_SHParseDisplayName)GetProcAddress(sh, "SHParseDisplayName");
+        }
+        if (pDesk != NULL) { h1 = pDesk(&desk); }
+        if (pParse != NULL) {
+            h2 = pParse(L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+                        NULL, &pidl, 0, NULL);
+        }
+        if (SUCCEEDED(h1) && SUCCEEDED(h2) && desk != NULL) {
+            /* IShellFolder::BindToObject is vtable slot 5
+               (IUnknown 0-2, ParseDisplayName 3, EnumObjects 4). */
+            typedef HRESULT (WINAPI *PFN_BindToObject)(void *, const void *,
+                void *, const GUID *, void **);
+            PFN_BindToObject pBind = *(PFN_BindToObject *)
+                (*(void ***)desk + 5);
+            h3 = pBind(desk, pidl, NULL, &kIID_IShellFolder2, &folder);
+        }
+        if (SUCCEEDED(h3) && folder != NULL) {
+            /* IShellFolder::CreateViewObject is vtable slot 8
+               (BindToObject 5, BindToStorage 6, CompareIDs 7). */
+            typedef HRESULT (WINAPI *PFN_CreateViewObject)(void *, HWND,
+                const GUID *, void **);
+            PFN_CreateViewObject pCvo = *(PFN_CreateViewObject *)
+                (*(void ***)folder + 8);
+            h4 = pCvo(folder, NULL, &kIID_IShellView2, &view);
+        }
+        if (SUCCEEDED(h4) && view != NULL) {
+            /* IShellView::CreateViewWindow is vtable slot 11
+               (IUnknown 0-2, IOleWindow 3-4, TranslateAccelerator 5,
+               EnableModeless 6, UIActivate 7, Refresh 8,
+               CreateViewWindow 9 in the classic layout; probe
+               both 9 and report). FOLDERSETTINGS: ViewMode
+               FVM_ICON=1, fFlags 0. */
+            typedef struct { UINT ViewMode; UINT fFlags; } ProbeFolderSettings;
+            typedef HRESULT (WINAPI *PFN_CreateViewWindow)(void *, void *,
+                const ProbeFolderSettings *, void *, RECT *, HWND *);
+            ProbeFolderSettings fs;
+            RECT rc;
+            PFN_CreateViewWindow pCvw;
+            fs.ViewMode = 1; fs.fFlags = 0;
+            rc.left = 0; rc.top = 0; rc.right = 640; rc.bottom = 480;
+            pCvw = *(PFN_CreateViewWindow *)(*(void ***)view + 9);
+            h4 = pCvw(view, NULL, &fs, NULL, &rc, &hwndView);
+            printf("COM-PROBE-DEFVIEW CreateViewWindow hr=0x%08X %s hwnd=%p\n",
+                   (unsigned)h4, HrName(h4), (void *)hwndView);
+            if (f != NULL) {
+                fprintf(f, "COM-PROBE-DEFVIEW CreateViewWindow hr=0x%08X %s hwnd=%p\n",
+                        (unsigned)h4, HrName(h4), (void *)hwndView);
+            }
+        }
+        printf("COM-PROBE-DEFVIEW desktop=0x%08X parse=0x%08X bind=0x%08X viewobj=0x%08X\n",
+               (unsigned)h1, (unsigned)h2, (unsigned)h3, (unsigned)h4);
+        if (f != NULL) {
+            fprintf(f, "COM-PROBE-DEFVIEW desktop=0x%08X parse=0x%08X bind=0x%08X viewobj=0x%08X\n",
+                    (unsigned)h1, (unsigned)h2, (unsigned)h3, (unsigned)h4);
+        }
+        if (view != NULL) { ((IUnknown *)view)->lpVtbl->Release((IUnknown *)view); }
+        if (folder != NULL) { ((IUnknown *)folder)->lpVtbl->Release((IUnknown *)folder); }
+        if (desk != NULL) { ((IUnknown *)desk)->lpVtbl->Release((IUnknown *)desk); }
+    }
     if (SUCCEEDED(hrInit)) { CoUninitialize(); }
 
     {

@@ -302,6 +302,14 @@ rem repair-67: the probe no longer auto-starts at boot (user
 rem real-PE report 2026-12-14: probe windows on the desktop,
 rem slow boot). CI triggers micpe-probe-run.cmd after the
 rem desktop appears; normal boots never show a probe window.
+rem repair-69: give sppsvc a bounded head start before the
+rem probe measures SLOpen (run 202 SPPRUN timeout).
+for /L %%i in (1,1,45) do (
+  sc query sppsvc | find "RUNNING" >nul && goto sppdone
+  ping -n 3 127.0.0.1 >nul
+)
+:sppdone
+sc query sppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 echo prep-done %DATE% %TIME% > "%WinDir%\Temp\prep-done.flag"
 rem content-gates-repair-5 FIX-IME-5B: second ctfmon survival checkpoint
 rem (~+35s after the probe is LAUNCHED -- repair-28: the probe runs
