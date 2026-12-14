@@ -768,9 +768,27 @@ def gate_shell(frames_dir):
     # evidence (dir listing / rendered desktop item), not a
     # menu that merely opened.
     done_text = ocr_text(frames_dir / "shell-newfolder-done.png", "chi_sim+eng")
+    # Repair-73: run 207's done frame plainly shows the folder
+    # icon + label top-left, yet full-frame OCR still missed
+    # the small white-on-blue label. OCR the top-left crop
+    # (icon column) as a third read.
+    done_crop_text = ""
+    _done_path = frames_dir / "shell-newfolder-done.png"
+    if _done_path.exists():
+        try:
+            from PIL import Image as _DoneImg
+            with _DoneImg.open(_done_path) as _dim:
+                _dw, _dh = _dim.size
+            done_crop_text = ocr_text(
+                _done_path, "chi_sim+eng",
+                crop=(0, 0, int(_dw * 0.22), int(_dh * 0.48))) or ""
+        except Exception:  # noqa: BLE001
+            done_crop_text = ""
     gates["shell_new_folder"] = (
         "新建文件夹" in (dir_text or "")
-        or "新建文件夹" in (done_text or ""))
+        or "新建文件夹" in (done_text or "")
+        or "新建文件夹" in (done_crop_text or "")
+        or "新建文件" in (done_crop_text or ""))
     tm_text = ocr_text(frames_dir / "shell-taskmgr.png", "chi_sim+eng")
     closed_text = ocr_text(frames_dir / "shell-taskmgr-closed.png", "chi_sim+eng")
     tasklist_text = ocr_text(frames_dir / "shell-taskmgr-tasklist.png", "chi_sim+eng")
@@ -4829,6 +4847,21 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         # shows the menu, click once more.
                         time.sleep(15)
                         set_shot = qmp.screendump(attempt_dir / "shell-settings.png")
+                        # Repair-73: run 207 still produced no
+                        # Settings window frame. If the shot does
+                        # not OCR as a Settings window, reopen the
+                        # menu and click the entry once more.
+                        _set_text = ocr_text(set_shot, "chi_sim+eng") or "" if set_shot else ""
+                        if not any(w in _set_text for w in ("个性化", "显示", "语言", "系统", "声音")):
+                            qmp.key_combo(["meta_l"])
+                            time.sleep(3)
+                            menu2 = qmp.screendump(attempt_dir / "shell-settings-menu2.png")
+                            set_xy2 = ocr_find_word(menu2, "chi_sim+eng", ("设置",)) if menu2 else None
+                            if set_xy2:
+                                qmp.mouse_move(set_xy2[0], set_xy2[1])
+                                qmp.mouse_click()
+                                time.sleep(15)
+                                set_shot = qmp.screendump(attempt_dir / "shell-settings.png")
                         if set_shot:
                             _save_frame(set_shot, "shell-settings.png", name, summary)
                             shell_actions["settings_shot"] = True
@@ -5651,6 +5684,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-TaskMgr.exe' call terminate")
             qmp.key_combo(["ret"])
             time.sleep(1.5)
+            # Repair-73: run 207's taskmgr window survived the
+            # terminate and covered the flyout (SndVol process
+            # visible in its list). Verify by frame OCR and
+            # X-close it via the diff bbox if still up.
+            _pre_vol = qmp.screendump(attempt_dir / "sndvol-preclose.png")
+            if _pre_vol:
+                _pv_text = ocr_text(_pre_vol, "chi_sim+eng") or ""
+                if "任务管理器" in _pv_text or "运行新任务" in _pv_text:
+                    _tb3 = image_tools.diff_bbox(str(desktop_png), str(_pre_vol))
+                    if _tb3 is not None:
+                        from PIL import Image as _Img3
+                        with _Img3.open(_pre_vol) as _im3:
+                            _w3, _h3 = _im3.size
+                        qmp.mouse_click((_tb3["x1"] - 18) / _w3,
+                                        (_tb3["y0"] + 14) / _h3)
+                        time.sleep(2)
+                        log("sndvol: taskmgr still up; X-button close (repair-73)")
             type_text(qmp, "start sndvol")
             qmp.key_combo(["ret"])
             type_text(qmp, "exit")

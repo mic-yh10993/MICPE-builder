@@ -834,6 +834,17 @@ New-Item -ItemType Directory -Force -Path (Split-Path -Parent $xllex1033Dst) | O
 Copy-Item -LiteralPath $xllexSrc -Destination $xllex1033Dst -Force
 if (-not (Test-Path -LiteralPath $xllex1033Dst)) { throw 'Excel lexicon staging misplaced (repair-72): Office16\1033\XLLEX.DLL not staged' }
 Log 'Excel lexicon staged to Office16\1033\XLLEX.DLL (2052 mirror; repair-72)'
+# --- content-gates-repair-73: run 207 still popped the XLLEX
+# dialog with the 1033 mirror in place. Offline strings check:
+# EXCEL.EXE references the bare name "XLLEX.DLL" (LoadLibrary
+# search path starts at the application directory), so the
+# load looks for Office16\XLLEX.DLL at the ROOT, which the
+# slim package never ships (only Office16\2052\XLLEX.DLL).
+# Stage the root copy too and assert it.
+$xllexRootDst = Join-Path $programFiles 'Office2016\Office16\XLLEX.DLL'
+Copy-Item -LiteralPath $xllexSrc -Destination $xllexRootDst -Force
+if (-not (Test-Path -LiteralPath $xllexRootDst)) { throw 'Excel lexicon staging misplaced (repair-73): Office16\XLLEX.DLL root copy not staged' }
+Log 'Excel lexicon staged to Office16\XLLEX.DLL root (bare-name load; repair-73)'
 # --- content-gates-repair-41 (supersedes repair-37): the four
 # Mso*Win32Client DLLs must NOT live in the Office application
 # directory. Repair-37 copied them there so mso.dll's static

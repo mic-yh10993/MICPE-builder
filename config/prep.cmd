@@ -310,6 +310,17 @@ for /L %%i in (1,1,45) do (
 )
 :sppdone
 sc query sppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+rem repair-73: Office licensing routes through osppsvc, not
+rem sppsvc (run 207: SPPRUN running yet SLOpen still
+rem 0xC0000022). Give osppsvc the same bounded head start and
+rem record both states.
+for /L %%i in (1,1,45) do (
+  sc query osppsvc | find "RUNNING" >nul && goto osppdone
+  ping -n 3 127.0.0.1 >nul
+)
+:osppdone
+sc query osppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+findstr /I /C:"OSPP" /C:"inslic" /C:"LICENSE" "%WinDir%\Temp\MICPE-startnet.log" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 echo prep-done %DATE% %TIME% > "%WinDir%\Temp\prep-done.flag"
 rem content-gates-repair-5 FIX-IME-5B: second ctfmon survival checkpoint
 rem (~+35s after the probe is LAUNCHED -- repair-28: the probe runs

@@ -1568,6 +1568,16 @@ if exist "%WinDir%\Temp\spp-events.txt" type "%WinDir%\Temp\spp-events.txt" >> "
 if not exist "%WinDir%\Temp\spp-events.txt" echo SPP-EVENTS MISSING >> "%SEGMENTS%"
 sc qc sppsvc >> "%SEGMENTS%" 2>&1
 dir "%WinDir%\System32\spp\store\2.0" >> "%SEGMENTS%" 2>&1
+rem repair-73: osppsvc is the Office licensing route; event
+rem query still refused in run 207, so record channel state.
+sc queryex osppsvc >> "%SEGMENTS%" 2>&1
+sc queryex TextInputManagementService >> "%SEGMENTS%" 2>&1
+sc queryex TabSvc >> "%SEGMENTS%" 2>&1
+tasklist /m msctf.dll >> "%SEGMENTS%" 2>&1
+wevtutil el | find /C /V "" >> "%SEGMENTS%" 2>&1
+dir "%WinDir%\System32\winevt\Logs" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\MICPE-startnet.log" find /I "OSPP" "%WinDir%\Temp\MICPE-startnet.log" >> "%SEGMENTS%" 2>&1
+if exist "%WinDir%\Temp\MICPE-startnet.log" find /I "LICENSE STATUS" "%WinDir%\Temp\MICPE-startnet.log" >> "%SEGMENTS%" 2>&1
 find "SLOpen" "%LOG%" >> "%SEGMENTS%" 2>&1
 if exist "%TEMP%\micpe-open.log" type "%TEMP%\micpe-open.log" >> "%SEGMENTS%" 2>&1
 if not exist "%TEMP%\micpe-open.log" echo MICPE-OPEN-LOG MISSING >> "%SEGMENTS%"

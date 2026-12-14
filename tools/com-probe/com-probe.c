@@ -1011,12 +1011,28 @@ static void ReportTfThreadMgr(FILE *f)
             ((IUnknown *)docMgr)->lpVtbl->Release((IUnknown *)docMgr);
         }
     }
-    hr = CoCreateInstance(&kClsidProfiles, NULL,
-                          CLSCTX_INPROC_SERVER, &kIidProfiles,
-                          &profiles);
-    EmitLang(f, "COM-PROBE-TF-PROFILES %s hr=0x%08X %s obj=%s",
-             SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
-             HrName(hr), profiles != NULL ? "nonnull" : "null");
+    /* Repair-73: run 207 CoCreateInstance(CLSID_TF_
+     * InputProcessorProfiles) returned E_NOINTERFACE -- the
+     * profiles object is created through msctf's
+     * TF_CreateInputProcessorProfiles export, not COM
+     * activation. Use the export (same shape as
+     * TF_CreateThreadMgr above). */
+    {
+        typedef HRESULT (WINAPI *PFN_TF_CreateProfiles)(void **ppProfiles);
+        PFN_TF_CreateProfiles pfnProfiles =
+            (PFN_TF_CreateProfiles)GetProcAddress(
+                hMsctf, "TF_CreateInputProcessorProfiles");
+        if (pfnProfiles == NULL) {
+            hr = HRESULT_FROM_WIN32(GetLastError());
+            EmitLang(f, "COM-PROBE-TF-PROFILES ERR proc-missing hr=0x%08X %s",
+                     (unsigned int)hr, HrName(hr));
+        } else {
+            hr = pfnProfiles(&profiles);
+            EmitLang(f, "COM-PROBE-TF-PROFILES %s hr=0x%08X %s obj=%s",
+                     SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                     HrName(hr), profiles != NULL ? "nonnull" : "null");
+        }
+    }
     if (profiles != NULL) {
         void **pvtbl = *(void ***)profiles;
         memset(profile, 0, sizeof(profile));

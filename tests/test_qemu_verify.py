@@ -10984,8 +10984,8 @@ class TestRepair68Run201(unittest.TestCase):
         # The stage console now starts sndvol and exits.
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
         i = src.index("# Repair-72: run 206's Run-dialog typing")
-        self.assertIn('type_text(qmp, "start sndvol")', src[i:i + 900])
-        self.assertIn('type_text(qmp, "exit")', src[i:i + 900])
+        self.assertIn('type_text(qmp, "start sndvol")', src[i:i + 2400])
+        self.assertIn('type_text(qmp, "exit")', src[i:i + 2400])
 
     def test_settings_frame_captured(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
@@ -11110,3 +11110,39 @@ class TestRepair72Run206(unittest.TestCase):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
         i = src.index("Repair-72: run 206's ime-committed frame")
         self.assertIn("name='EXCEL.EXE' call terminate", src[i:i + 700])
+
+
+class TestRepair73Run207(unittest.TestCase):
+    def test_xllex_root_copy(self):
+        build = Path("Build-MICPE.ps1").read_text(encoding="utf-8")
+        self.assertIn("Office2016\\Office16\\XLLEX.DLL", build)
+        self.assertIn("repair-73", build)
+
+    def test_osppsvc_head_start(self):
+        prep = Path("config/prep.cmd").read_text(encoding="utf-8")
+        self.assertIn("sc query osppsvc", prep)
+        self.assertIn("osppdone", prep)
+
+    def test_probe_osppsvc_and_ctf_services(self):
+        probe = Path("config/input-probe.cmd").read_text(encoding="utf-8")
+        self.assertIn("sc queryex osppsvc", probe)
+        self.assertIn("sc queryex TextInputManagementService", probe)
+        self.assertIn("tasklist /m msctf.dll", probe)
+
+    def test_tf_profiles_export_route(self):
+        src = Path("tools/com-probe/com-probe.c").read_text(encoding="utf-8")
+        self.assertIn("TF_CreateInputProcessorProfiles", src)
+
+    def test_new_folder_crop_gate(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("done_crop_text", src)
+        self.assertIn("Repair-73: run 207's done frame", src)
+
+    def test_sndvol_taskmgr_preclose(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("sndvol-preclose.png", src)
+        self.assertIn("X-button close (repair-73)", src)
+
+    def test_settings_retry(self):
+        src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
+        self.assertIn("shell-settings-menu2.png", src)
