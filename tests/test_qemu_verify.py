@@ -11302,3 +11302,21 @@ class TestRepair79Run213(unittest.TestCase):
 
     def test_probe_osppsvc_start(self):
         self.assertIn("sc start osppsvc", self.probe_src)
+
+
+class TestRepair80Run214(unittest.TestCase):
+    """Run 214: folder_xy-None keyboard fallback, ctfmon
+    module census, probe-time /dstatus."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_folder_none_keyboard_fallback(self):
+        self.assertIn("Repair-80: run 214", self.verify_src)
+
+    def test_ctfmon_census_and_dstatus(self):
+        self.assertIn('imagename eq ctfmon.exe', self.probe_src)
+        self.assertIn("/dstatus", self.probe_src)
+        self.assertIn("MsCtfMonitor InputService", self.verify_src)

@@ -1368,6 +1368,9 @@ sc queryex osppsvc >> "%VERDICTS%" 2>&1
 find "SLOpen" "%LOG%" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\Temp\prep-verdict.txt" find "SPP-TOKENS" "%WinDir%\Temp\prep-verdict.txt" >> "%VERDICTS%" 2>&1
 tasklist /m /fi "imagename eq osppsvc.exe" >> "%VERDICTS%" 2>&1
+tasklist /m /fi "imagename eq ctfmon.exe" >> "%VERDICTS%" 2>&1
+sc queryex TextInputManagementService >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-excel.txt" find "XLLEX" "%WinDir%\Temp\ldr-snaps-excel.txt" >> "%VERDICTS%" 2>&1
 tasklist | find "wmic" >> "%LOG%" 2>&1
 reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform\Plugins" /s >> "%LOG%" 2>&1

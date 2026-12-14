@@ -4757,6 +4757,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             log(f"shell submenu geometry fallback at {folder_xy}")
                     shell_actions["submenu_seen"] = folder_xy is not None
                     log(f"shell submenu Folder label at {folder_xy}")
+                    if folder_xy is None:
+                        # Repair-80: run 214's submenu frame
+                        # was missing/OCR-blind and no creation
+                        # was attempted (keyboard fallback only
+                        # hung off the new_xy-None path). The
+                        # menu is open and 新建 is hovered --
+                        # drive W/F/Enter directly.
+                        qmp.key_combo(["w"])
+                        time.sleep(2)
+                        qmp.key_combo(["f"])
+                        time.sleep(3)
+                        qmp.key_combo(["ret"])
+                        time.sleep(2)
+                        _kb_done = qmp.screendump(attempt_dir / "shell-newfolder-done.png")
+                        if _kb_done:
+                            _save_frame(_kb_done, "shell-newfolder-done.png", name, summary)
+                            shell_actions["folder_clicked"] = True
                     if folder_xy is not None:
                         _check_shell_deadline(shell_deadline)
                         # Repair-70: two click attempts (run 203:
@@ -5209,7 +5226,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # the SPP/XLLEX lines (run 211: WindowMetrics
             # tail only). One findstr frame for the key
             # discriminator lines.
-            type_text(qmp, "findstr /I \"SPPRUN SLOpen XLLEX SPP-TOKENS DEFECT-COUNT\" %WinDir%\\Temp\\input-probe-verdicts.log")
+            type_text(qmp, "findstr /I \"SPPRUN SLOpen XLLEX SPP-TOKENS DEFECT-COUNT LICENSE osppobjs MsCtfMonitor InputService\" %WinDir%\\Temp\\input-probe-verdicts.log")
             qmp.key_combo(["ret"])
             time.sleep(3)
             vkey_shot = qmp.screendump(attempt_dir / "verdicts-key.png")
