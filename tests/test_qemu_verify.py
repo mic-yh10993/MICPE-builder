@@ -756,7 +756,7 @@ class TestRepair9ImeWmicPath(unittest.TestCase):
         fallbacks); no bare `wmic process where` line survives."""
         src = self.verifier_src
         full = src.count("%windir%\\\\System32\\\\wbem\\\\wmic.exe process where name=")
-        self.assertEqual(full, 4, "expected 2 watchdogs + 2 fallbacks (the repair-21 D charmap close retired with the charmap control in repair-43)")
+        self.assertEqual(full, 6, "expected 2 watchdogs + 2 fallbacks + repair-64 EXCEL/WINWORD terminate before sndvol burst")
         self.assertNotIn("wmic process where name=", src)
         self.assertNotIn('"wmic process where', src)
 
