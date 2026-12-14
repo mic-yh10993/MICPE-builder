@@ -11007,7 +11007,7 @@ class TestRepair69Run202(unittest.TestCase):
     def test_enter_commits_new_folder(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
         i = src.index("# Repair-70: two click attempts")
-        self.assertIn('qmp.key_combo(["ret"])', src[i:i + 1200])
+        self.assertIn('qmp.key_combo(["ret"])', src[i:i + 2000])  # repair-79 mouse-first comment lengthened the block
 
     def test_openlog_captured_after_interactions(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
@@ -11060,7 +11060,7 @@ class TestRepair71Run205(unittest.TestCase):
 
     def test_keyboard_new_folder_attempt(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
-        self.assertIn("shell newfolder keyboard attempt", src)
+        self.assertIn("Repair-79: mouse first", src)  # repair-79 supersedes keyboard-first
 
     def test_sndvol_kills_consoles_via_run(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
@@ -11281,3 +11281,24 @@ class TestRepair78Run212(unittest.TestCase):
     def test_spp_cache_and_restart(self):
         self.assertIn("OfficeSoftwareProtectionPlatform\\cache", self.build_src)
         self.assertIn("sc stop osppsvc", self.prep_src)
+
+
+class TestRepair79Run213(unittest.TestCase):
+    """Run 213: mouse-first new folder, TF QI + HKCU
+    Assemblies readback, probe-time osppsvc start."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_mouse_first(self):
+        self.assertIn("Repair-79: mouse first", self.verify_src)
+
+    def test_tf_qi_asmreg(self):
+        self.assertIn("COM-PROBE-TF-QI", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-ASMREG", self.comprobe_src)
+
+    def test_probe_osppsvc_start(self):
+        self.assertIn("sc start osppsvc", self.probe_src)

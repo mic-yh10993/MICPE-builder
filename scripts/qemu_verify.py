@@ -4765,25 +4765,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         # uncertain). Attempt 2 shifts down one
                         # menu row. Creation is confirmed by the
                         # desktop frame changing (new icon/edit).
-                        # Repair-71: keyboard accelerators first
-                        # (menu: W = New, F = Folder; deterministic,
-                        # run 205 mouse attempts left no folder).
-                        qmp.key_combo(["w"])
-                        time.sleep(2)
-                        qmp.key_combo(["f"])
-                        time.sleep(3)
-                        created = qmp.screendump(attempt_dir / "shell-newfolder.png")
-                        if created:
-                            _save_frame(created, "shell-newfolder.png", name, summary)
-                        time.sleep(2)
-                        qmp.key_combo(["ret"])
-                        time.sleep(2)
-                        done = qmp.screendump(attempt_dir / "shell-newfolder-done.png")
-                        if done:
-                            _save_frame(done, "shell-newfolder-done.png", name, summary)
-                            _cmp = image_tools.compare(str(desktop_png), str(done))
-                            _d = (_cmp or {}).get("diff_pct")
-                            log(f"shell newfolder keyboard attempt desktop diff {_d}")
+                        # Repair-79: mouse first. Run 213's
+                        # keyboard-first sequence closed the
+                        # menu without creating, and the mouse
+                        # attempts then clicked stale
+                        # coordinates. The submenu is open and
+                        # folder_xy is placed -- click it now;
+                        # keyboard W/F stays as the attempt-2
+                        # fallback below.
                         for _attempt, _dy in ((1, 0.0), (2, 0.035)):
                             qmp.mouse_click(folder_xy[0], folder_xy[1] + _dy)
                             shell_actions["folder_clicked"] = True

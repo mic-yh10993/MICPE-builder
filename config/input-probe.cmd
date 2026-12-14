@@ -1363,6 +1363,8 @@ ping -n 11 127.0.0.1 >nul
 type "%WinDir%\Temp\wmic-uuid.txt" >> "%LOG%" 2>&1
 type "%WinDir%\Temp\wmic-uuid.txt" >> "%VERDICTS%" 2>&1
 find "SPPRUN-RESULT" "%LOG%" >> "%VERDICTS%" 2>&1
+sc start osppsvc >> "%LOG%" 2>&1
+sc queryex osppsvc >> "%VERDICTS%" 2>&1
 find "SLOpen" "%LOG%" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\Temp\prep-verdict.txt" find "SPP-TOKENS" "%WinDir%\Temp\prep-verdict.txt" >> "%VERDICTS%" 2>&1
 tasklist /m /fi "imagename eq osppsvc.exe" >> "%VERDICTS%" 2>&1

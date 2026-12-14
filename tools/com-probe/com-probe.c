@@ -1037,7 +1037,42 @@ static void ReportTfThreadMgr(FILE *f)
                      HrName(hr), profiles != NULL ? "nonnull" : "null");
         }
     }
+    /* Repair-79: HKCU Assemblies visibility in this process
+     * context (SYSTEM session HKCU = .DEFAULT hive) -- the
+     * enum reads these keys; read them back directly. */
+    {
+        HKEY hk = NULL;
+        char defBuf[80];
+        DWORD defLen = sizeof(defBuf);
+        LONG rc = RegOpenKeyExA(HKEY_CURRENT_USER,
+            "Software\\Microsoft\\CTF\\Assemblies\\0x00000804\\{34745C63-B2F0-4784-8B67-5E12C8701A31}",
+            0, KEY_READ, &hk);
+        if (rc == ERROR_SUCCESS) {
+            defBuf[0] = '\0';
+            rc = RegQueryValueExA(hk, "Default", NULL, NULL,
+                                  (LPBYTE)defBuf, &defLen);
+            EmitLang(f, "COM-PROBE-TF-ASMREG OK rc=%ld default=%s",
+                     (long)rc, defBuf);
+            RegCloseKey(hk);
+        } else {
+            EmitLang(f, "COM-PROBE-TF-ASMREG ERR rc=%ld", (long)rc);
+        }
+    }
     if (profiles != NULL) {
+        /* Repair-79: QI for the documented interface before
+         * calling through the vtable (run 213: slot 3
+         * returned S_OK with a null enum -- the raw object
+         * may not be ITfInputProcessorProfiles). */
+        void *qiProfiles = NULL;
+        HRESULT hrQi = ((IUnknown *)profiles)->lpVtbl->QueryInterface(
+            (IUnknown *)profiles, &kIidProfiles, &qiProfiles);
+        EmitLang(f, "COM-PROBE-TF-QI %s hr=0x%08X %s obj=%s",
+                 SUCCEEDED(hrQi) ? "OK" : "ERR", (unsigned int)hrQi,
+                 HrName(hrQi), qiProfiles != NULL ? "nonnull" : "null");
+        if (qiProfiles != NULL) {
+            ((IUnknown *)profiles)->lpVtbl->Release((IUnknown *)profiles);
+            profiles = qiProfiles;
+        }
         void **pvtbl = *(void ***)profiles;
         /* Repair-76: run 210's SEH guard caught 0xC0000005 at
          * the slot-11 call -- slot 11 of
