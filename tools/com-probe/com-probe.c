@@ -183,6 +183,7 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "advapi32.lib") /* repair-43 C: Reg* read-back */
 #pragma comment(lib, "crypt32.lib") /* repair-89: DPAPI machine-scope probe */
+#pragma comment(lib, "ncrypt.lib") /* repair-92: CNG machine-key probe */
 
 /* IUnknown IID, hand-written literal (so no uuid.lib is needed):
  * {00000000-0000-0000-C000-000000000046}. */
@@ -1355,6 +1356,49 @@ static void RunLangBarForensics(FILE *f)
     ReportClsidReg(f, "MsCtfMonitor",
                    "{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}");
     ReportTfLangBarMgr(f);
+    /* Repair-92: CNG machine persisted-key discriminator --
+     * sppsvc token-store init creates its store key via
+     * NCrypt (KeyIso writes MachineKeys); count stayed 0
+     * while DPAPI machine scope works. Create+finalize+
+     * delete a machine key named MicpeProbeKey. */
+    {
+        typedef void *NCRYPT_HANDLE;
+        typedef LONG (WINAPI *PFN_NCryptOpenStorageProvider)(NCRYPT_HANDLE *, const WCHAR *, DWORD);
+        typedef LONG (WINAPI *PFN_NCryptCreatePersistedKey)(NCRYPT_HANDLE, NCRYPT_HANDLE *, const WCHAR *, const WCHAR *, DWORD, DWORD);
+        typedef LONG (WINAPI *PFN_NCryptFinalizeKey)(NCRYPT_HANDLE, DWORD);
+        typedef LONG (WINAPI *PFN_NCryptDeleteKey)(NCRYPT_HANDLE, DWORD);
+        typedef LONG (WINAPI *PFN_NCryptFreeObject)(NCRYPT_HANDLE);
+        HMODULE nc = LoadLibraryW(L"ncrypt.dll");
+        PFN_NCryptOpenStorageProvider pOpen = nc != NULL
+            ? (PFN_NCryptOpenStorageProvider)(void *)GetProcAddress(nc, "NCryptOpenStorageProvider") : NULL;
+        PFN_NCryptCreatePersistedKey pCreate = nc != NULL
+            ? (PFN_NCryptCreatePersistedKey)(void *)GetProcAddress(nc, "NCryptCreatePersistedKey") : NULL;
+        PFN_NCryptFinalizeKey pFin = nc != NULL
+            ? (PFN_NCryptFinalizeKey)(void *)GetProcAddress(nc, "NCryptFinalizeKey") : NULL;
+        PFN_NCryptDeleteKey pDel = nc != NULL
+            ? (PFN_NCryptDeleteKey)(void *)GetProcAddress(nc, "NCryptDeleteKey") : NULL;
+        PFN_NCryptFreeObject pFree = nc != NULL
+            ? (PFN_NCryptFreeObject)(void *)GetProcAddress(nc, "NCryptFreeObject") : NULL;
+        if (pOpen == NULL || pCreate == NULL || pFin == NULL || pDel == NULL || pFree == NULL) {
+            EmitLang(f, "COM-PROBE-CNG ERR ncrypt=%s", nc != NULL ? "ok" : "missing");
+        } else {
+            NCRYPT_HANDLE prov = NULL, key = NULL;
+            LONG stOpen = pOpen(&prov, L"Microsoft Software Key Storage Provider", 0);
+            LONG stCreate = -1, stFin = -1, stDel = -1;
+            if (stOpen == 0) {
+                /* NCRYPT_MACHINE_KEY_FLAG = 0x20 */
+                stCreate = pCreate(prov, &key, L"RSA", L"MicpeProbeKey", 0, 0x20);
+                if (stCreate == 0) {
+                    stFin = pFin(key, 0);
+                    stDel = pDel(key, 0);
+                }
+            }
+            EmitLang(f, "COM-PROBE-CNG open=0x%08X create=0x%08X finalize=0x%08X delete=0x%08X",
+                     (unsigned int)stOpen, (unsigned int)stCreate,
+                     (unsigned int)stFin, (unsigned int)stDel);
+            if (prov != NULL) pFree(prov);
+        }
+    }
     /* Repair-89: DPAPI machine-scope discriminator -- run
      * 223 MACHINEKEYS-COUNT=0: sppsvc token-store init
      * needs a DPAPI machine key that never materializes.

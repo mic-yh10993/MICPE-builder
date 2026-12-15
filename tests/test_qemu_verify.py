@@ -11472,3 +11472,17 @@ class TestRepair91Run225(unittest.TestCase):
     def test_spp_discrim(self):
         self.assertIn("CRYPTXML XmlLite", self.verify_src)
         self.assertIn("spp\\tokens\\issuance", self.probe_src)
+
+
+class TestRepair92Run226(unittest.TestCase):
+    """Run 226: CNG machine-key discriminator."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_cng_probe(self):
+        self.assertIn("COM-PROBE-CNG", self.comprobe_src)
+        self.assertIn("ncrypt.lib", self.comprobe_src)
+        self.assertIn("COM-PROBE-CNG", self.verify_src)
