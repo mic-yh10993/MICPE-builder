@@ -5251,6 +5251,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Repair-90: run 224's verdicts-key/ctfdbg frames
             # show the Explorer window covering the console --
             # terminate it before the discriminator type-backs.
+            # Repair-99: run 233 -- Explorer still covered
+            # the evidence frames (Win+R typing lost the
+            # race). Click the maximized window's X first.
+            for _x_round in range(2):
+                qmp.mouse_click(0.989, 0.017)
+                time.sleep(2)
             # Repair-96: run 230 -- multiple Explorer windows
             # covered the evidence frames; the Run-dialog
             # typing lost focus. Click the desktop first,

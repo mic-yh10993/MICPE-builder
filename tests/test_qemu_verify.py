@@ -11564,3 +11564,15 @@ class TestRepair98Run232(unittest.TestCase):
     def test_tasklist_modules(self):
         self.assertIn("tasklist.exe\" /m CRYPTXML.dll", self.probe_src)
         self.assertIn("sppsvc.exe", self.verify_src)
+
+
+class TestRepair99Run233(unittest.TestCase):
+    """Run 233: X-click before evidence frames."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_x_click(self):
+        self.assertIn("Repair-99", self.verify_src)
+        self.assertIn("_x_round", self.verify_src)
