@@ -5270,7 +5270,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # the SPP/XLLEX lines (run 211: WindowMetrics
             # tail only). One findstr frame for the key
             # discriminator lines.
-            type_text(qmp, "findstr /I \"SPPRUN SLOpen XLLEX SPP-TOKENS DEFECT-COUNT LICENSE osppobjs ERROR MsCtfMonitor InputService MachineKeys VaultSvc CryptSvc tokens\" %WinDir%\\Temp\\input-probe-verdicts.log")
+            type_text(qmp, "findstr /I \"SPPRUN SLOpen XLLEX SPP-TOKENS DEFECT-COUNT LICENSE osppobjs MsCtfMonitor InputService MachineKeys VaultSvc CryptSvc tokens\" %WinDir%\\Temp\\input-probe-verdicts.log")
             qmp.key_combo(["ret"])
             time.sleep(3)
             vkey_shot = qmp.screendump(attempt_dir / "verdicts-key.png")

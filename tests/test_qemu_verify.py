@@ -11338,7 +11338,7 @@ class TestRepair81Run215(unittest.TestCase):
     def test_tasklist_no_fi(self):
         self.assertNotIn('/fi "imagename eq ctfmon.exe" >> "%VERDICTS%"', self.probe_src)
         self.assertIn("tasklist /m >> \"%VERDICTS%\"", self.probe_src)
-        self.assertIn("osppobjs ERROR", self.verify_src)
+        self.assertIn("osppobjs MsCtfMonitor", self.verify_src)  # repair-84 dropped ERROR flood token
 
 
 class TestRepair82Run216(unittest.TestCase):
@@ -11370,3 +11370,17 @@ class TestRepair83Run217(unittest.TestCase):
     def test_geometry_and_tokens(self):
         self.assertIn("Repair-83: run 217", self.verify_src)
         self.assertIn("MachineKeys VaultSvc CryptSvc tokens", self.verify_src)
+
+
+class TestRepair84Run218(unittest.TestCase):
+    """Run 218: dstatus single-line ERROR CODE capture,
+    verdicts-key without the ERROR flood token."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_dstatus_single_line(self):
+        self.assertIn('ERROR CODE', self.probe_src)
+        self.assertNotIn("osppobjs ERROR", self.verify_src)
