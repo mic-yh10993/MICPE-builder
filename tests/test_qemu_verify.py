@@ -11486,3 +11486,18 @@ class TestRepair92Run226(unittest.TestCase):
         self.assertIn("COM-PROBE-CNG", self.comprobe_src)
         self.assertIn("ncrypt.lib", self.comprobe_src)
         self.assertIn("COM-PROBE-CNG", self.verify_src)
+
+
+class TestRepair93Run227(unittest.TestCase):
+    """Run 227: sppsvc module census + WMI UUID evidence."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_sppmod(self):
+        self.assertIn("COM-PROBE-SPPMOD", self.comprobe_src)
+        self.assertIn("csproduct get uuid", self.probe_src)
+        self.assertIn("UUID SPPMOD", self.verify_src)

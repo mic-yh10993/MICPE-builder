@@ -1356,6 +1356,84 @@ static void RunLangBarForensics(FILE *f)
     ReportClsidReg(f, "MsCtfMonitor",
                    "{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}");
     ReportTfLangBarMgr(f);
+    /* Repair-93: sppsvc module census -- is CRYPTXML
+     * (license signature verification) loaded in the
+     * service process, or does init stall before it? */
+    {
+        typedef struct {
+            DWORD dwSize;
+            DWORD cntUsage;
+            DWORD th32ProcessID;
+            ULONG_PTR th32DefaultHeapID;
+            DWORD th32ModuleID;
+            DWORD cntThreads;
+            DWORD th32ParentProcessID;
+            LONG pcPriClassBase;
+            DWORD dwFlags;
+            char szExeFile[260];
+        } CP_PROCESSENTRY32A;
+        typedef struct {
+            DWORD dwSize;
+            DWORD th32ModuleID;
+            DWORD th32ProcessID;
+            DWORD GlblcntUsage;
+            DWORD ProccntUsage;
+            BYTE *modBaseAddr;
+            DWORD modBaseSize;
+            HMODULE hModule;
+            char szModule[256];
+            char szExePath[260];
+        } CP_MODULEENTRY32A;
+        typedef HANDLE (WINAPI *PFN_CreateToolhelp32Snapshot)(DWORD, DWORD);
+        typedef BOOL (WINAPI *PFN_Process32FirstA)(HANDLE, CP_PROCESSENTRY32A *);
+        typedef BOOL (WINAPI *PFN_Process32NextA)(HANDLE, CP_PROCESSENTRY32A *);
+        typedef BOOL (WINAPI *PFN_Module32FirstA)(HANDLE, CP_MODULEENTRY32A *);
+        typedef BOOL (WINAPI *PFN_Module32NextA)(HANDLE, CP_MODULEENTRY32A *);
+        HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+        PFN_CreateToolhelp32Snapshot pSnap = k32 != NULL
+            ? (PFN_CreateToolhelp32Snapshot)(void *)GetProcAddress(k32, "CreateToolhelp32Snapshot") : NULL;
+        PFN_Process32FirstA pPFirst = k32 != NULL
+            ? (PFN_Process32FirstA)(void *)GetProcAddress(k32, "Process32First") : NULL;
+        PFN_Process32NextA pPNext = k32 != NULL
+            ? (PFN_Process32NextA)(void *)GetProcAddress(k32, "Process32Next") : NULL;
+        PFN_Module32FirstA pMFirst = k32 != NULL
+            ? (PFN_Module32FirstA)(void *)GetProcAddress(k32, "Module32First") : NULL;
+        PFN_Module32NextA pMNext = k32 != NULL
+            ? (PFN_Module32NextA)(void *)GetProcAddress(k32, "Module32Next") : NULL;
+        DWORD sppPid = 0;
+        int hasCryptXml = 0, hasXmlLite = 0, hasBcrypt = 0, modCount = 0;
+        if (pSnap != NULL && pPFirst != NULL && pPNext != NULL) {
+            HANDLE snap = pSnap(0x2 /*TH32CS_SNAPPROCESS*/, 0);
+            if (snap != INVALID_HANDLE_VALUE) {
+                CP_PROCESSENTRY32A pe;
+                pe.dwSize = (DWORD)sizeof(pe);
+                if (pPFirst(snap, &pe)) {
+                    do {
+                        if (_stricmp(pe.szExeFile, "sppsvc.exe") == 0) { sppPid = pe.th32ProcessID; break; }
+                    } while (pPNext(snap, &pe));
+                }
+                CloseHandle(snap);
+            }
+        }
+        if (sppPid != 0 && pSnap != NULL && pMFirst != NULL && pMNext != NULL) {
+            HANDLE msnap = pSnap(0x8 /*TH32CS_SNAPMODULE*/, sppPid);
+            if (msnap != INVALID_HANDLE_VALUE) {
+                CP_MODULEENTRY32A me;
+                me.dwSize = (DWORD)sizeof(me);
+                if (pMFirst(msnap, &me)) {
+                    do {
+                        modCount++;
+                        if (_stricmp(me.szModule, "CRYPTXML.dll") == 0) hasCryptXml = 1;
+                        if (_stricmp(me.szModule, "XmlLite.dll") == 0) hasXmlLite = 1;
+                        if (_stricmp(me.szModule, "bcrypt.dll") == 0) hasBcrypt = 1;
+                    } while (pMNext(msnap, &me));
+                }
+                CloseHandle(msnap);
+            }
+        }
+        EmitLang(f, "COM-PROBE-SPPMOD pid=%lu mods=%d cryptxml=%d xmllite=%d bcrypt=%d",
+                 (unsigned long)sppPid, modCount, hasCryptXml, hasXmlLite, hasBcrypt);
+    }
     /* Repair-92: CNG machine persisted-key discriminator --
      * sppsvc token-store init creates its store key via
      * NCrypt (KeyIso writes MachineKeys); count stayed 0
