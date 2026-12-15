@@ -11528,3 +11528,15 @@ class TestRepair95Run229(unittest.TestCase):
     def test_sppmod_diag(self):
         self.assertIn("snapgle=", self.comprobe_src)
         self.assertIn("Win32_ComputerSystemProduct get UUID", self.probe_src)
+
+
+class TestRepair96Run230(unittest.TestCase):
+    """Run 230: double Explorer terminate before evidence frames."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_double_terminate(self):
+        self.assertIn("Repair-96", self.verify_src)
+        self.assertIn("_term_round", self.verify_src)

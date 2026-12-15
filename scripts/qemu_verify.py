@@ -5251,11 +5251,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Repair-90: run 224's verdicts-key/ctfdbg frames
             # show the Explorer window covering the console --
             # terminate it before the discriminator type-backs.
-            qmp.key_combo(["win", "r"])
-            time.sleep(2)
-            type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-Explorer.exe' call terminate")
-            qmp.key_combo(["ret"])
-            time.sleep(4)
+            # Repair-96: run 230 -- multiple Explorer windows
+            # covered the evidence frames; the Run-dialog
+            # typing lost focus. Click the desktop first,
+            # then terminate twice.
+            qmp.mouse_move(0.5, 0.5)
+            qmp.mouse_click()
+            time.sleep(1)
+            for _term_round in range(2):
+                qmp.key_combo(["win", "r"])
+                time.sleep(2)
+                type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-Explorer.exe' call terminate")
+                qmp.key_combo(["ret"])
+                time.sleep(4)
             qmp.key_combo(["win", "r"])
             time.sleep(2)
             type_text(qmp, "cmd")
