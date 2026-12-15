@@ -11598,3 +11598,16 @@ class TestRepair101Run235(unittest.TestCase):
 
     def test_ime_x(self):
         self.assertIn("Repair-101", self.verify_src)
+
+
+class TestRepair102Run236(unittest.TestCase):
+    """Run 236: tasklist section labels."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_labels(self):
+        self.assertIn("TASKLIST-CRYPTXML-BEGIN", self.probe_src)
+        self.assertIn("TASKLIST", self.verify_src)

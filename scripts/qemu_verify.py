@@ -5834,7 +5834,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Repair-100: run 234 lost the verdicts-key frame
             # (office-stage reserve timing); type it here too
             # -- the IME stage always runs.
-            type_text(qmp, "findstr /I \"SPPRUN SLOpen SPP-TOKENS LICENSE MachineKeys tokens CRYPTXML XmlLite UUID sppsvc.exe\" %WinDir%\\Temp\\input-probe-verdicts.log")
+            type_text(qmp, "findstr /I \"SPPRUN SLOpen SPP-TOKENS LICENSE MachineKeys tokens CRYPTXML XmlLite UUID sppsvc.exe TASKLIST\" %WinDir%\\Temp\\input-probe-verdicts.log")
             qmp.key_combo(["ret"])
             time.sleep(3)
             vkey2_shot = qmp.screendump(attempt_dir / "verdicts-key2.png")
