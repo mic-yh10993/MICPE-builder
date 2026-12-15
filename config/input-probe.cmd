@@ -1385,6 +1385,8 @@ echo TASKLIST-CRYPTXML-BEGIN >> "%VERDICTS%"
 "%WinDir%\System32\tasklist.exe" /m CRYPTXML.dll >> "%VERDICTS%" 2>&1
 echo TASKLIST-XMLLITE-BEGIN >> "%VERDICTS%"
 "%WinDir%\System32\tasklist.exe" /m XmlLite.dll >> "%VERDICTS%" 2>&1
+echo SLMGR-DLV-BEGIN >> "%VERDICTS%"
+"%WinDir%\System32\cscript.exe" //nologo "%WinDir%\System32\slmgr.vbs" /dlv >> "%VERDICTS%" 2>&1
 echo TASKLIST-BCRYPT-BEGIN >> "%VERDICTS%"
 "%WinDir%\System32\tasklist.exe" /m bcrypt.dll >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus > "%WinDir%\Temp\ospp-dstatus.txt" 2>&1

@@ -11625,3 +11625,16 @@ class TestRepair103Run237(unittest.TestCase):
         self.assertIn("COM-PROBE-SPPMOD2", self.comprobe_src)
         self.assertIn("K32EnumProcesses", self.comprobe_src)
         self.assertIn("COM-PROBE-SPPMOD2", self.verify_src)
+
+
+class TestRepair104Run238(unittest.TestCase):
+    """Run 238: slmgr discriminator."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_slmgr(self):
+        self.assertIn("slmgr.vbs", self.probe_src)
+        self.assertIn("SLMGR", self.verify_src)
