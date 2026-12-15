@@ -11551,3 +11551,16 @@ class TestRepair97Run231(unittest.TestCase):
 
     def test_fn_flags(self):
         self.assertIn("fn=%d%d%d%d%d", self.comprobe_src)
+
+
+class TestRepair98Run232(unittest.TestCase):
+    """Run 232: tasklist module census."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_tasklist_modules(self):
+        self.assertIn("tasklist.exe\" /m CRYPTXML.dll", self.probe_src)
+        self.assertIn("sppsvc.exe", self.verify_src)
