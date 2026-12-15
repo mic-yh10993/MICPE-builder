@@ -11576,3 +11576,14 @@ class TestRepair99Run233(unittest.TestCase):
     def test_x_click(self):
         self.assertIn("Repair-99", self.verify_src)
         self.assertIn("_x_round", self.verify_src)
+
+
+class TestRepair100Run234(unittest.TestCase):
+    """Run 234: verdicts-key in IME stage."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_verdicts_key2(self):
+        self.assertIn("verdicts-key2.png", self.verify_src)
