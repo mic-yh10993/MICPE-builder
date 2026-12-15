@@ -1375,6 +1375,8 @@ dir "%ProgramData%\Microsoft\Crypto\RSA\MachineKeys" >> "%VERDICTS%" 2>&1
 dir "%WinDir%\System32\Microsoft\Protect" >> "%VERDICTS%" 2>&1
 sc queryex CryptSvc >> "%VERDICTS%" 2>&1
 sc queryex VaultSvc >> "%VERDICTS%" 2>&1
+dir "%ProgramData%\Microsoft\Crypto\RSA\MachineKeys" /b 2>nul | find /c /v "" >> "%VERDICTS%" 2>&1
+dir "%WinDir%\Temp\ospp-dstatus.txt" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus > "%WinDir%\Temp\ospp-dstatus.txt" 2>&1
 findstr /C:"ERROR CODE" "%WinDir%\Temp\ospp-dstatus.txt" >> "%VERDICTS%" 2>&1
 findstr /C:"LICENSE NAME" "%WinDir%\Temp\ospp-dstatus.txt" >> "%VERDICTS%" 2>&1

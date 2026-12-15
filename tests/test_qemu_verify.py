@@ -11384,3 +11384,16 @@ class TestRepair84Run218(unittest.TestCase):
     def test_dstatus_single_line(self):
         self.assertIn('ERROR CODE', self.probe_src)
         self.assertNotIn("osppobjs ERROR", self.verify_src)
+
+
+class TestRepair85Run219(unittest.TestCase):
+    """Run 219: msctf token, MachineKeys count, dstatus dir."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_tokens(self):
+        self.assertIn("InputService msctf MachineKeys", self.verify_src)
+        self.assertIn("ospp-dstatus.txt", self.probe_src)
