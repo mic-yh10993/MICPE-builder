@@ -1380,7 +1380,7 @@ dir "%WinDir%\Temp\ospp-dstatus.txt" >> "%VERDICTS%" 2>&1
 dir "%WinDir%\System32\spp\tokens\issuance" /b >> "%VERDICTS%" 2>&1
 dir "%WinDir%\System32\spp\tokens\pkeyconfig" /b >> "%VERDICTS%" 2>&1
 dir "%WinDir%\System32\spp\store\2.0\cache" /b >> "%VERDICTS%" 2>&1
-"%WinDir%\System32\wbem\wmic.exe" csproduct get uuid /value >> "%VERDICTS%" 2>&1
+"%WinDir%\System32\wbem\wmic.exe" path Win32_ComputerSystemProduct get UUID /value >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus > "%WinDir%\Temp\ospp-dstatus.txt" 2>&1
 findstr /C:"ERROR CODE" "%WinDir%\Temp\ospp-dstatus.txt" >> "%VERDICTS%" 2>&1
 findstr /C:"LICENSE NAME" "%WinDir%\Temp\ospp-dstatus.txt" >> "%VERDICTS%" 2>&1

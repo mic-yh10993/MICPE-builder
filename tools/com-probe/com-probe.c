@@ -1402,15 +1402,22 @@ static void RunLangBarForensics(FILE *f)
             ? (PFN_Module32NextA)(void *)GetProcAddress(k32, "Module32NextA") : NULL;
         DWORD sppPid = 0;
         int hasCryptXml = 0, hasXmlLite = 0, hasBcrypt = 0, modCount = 0;
+        DWORD snapGle = 0, firstGle = 0;
+        int procCount = 0;
         if (pSnap != NULL && pPFirst != NULL && pPNext != NULL) {
             HANDLE snap = pSnap(0x2 /*TH32CS_SNAPPROCESS*/, 0);
-            if (snap != INVALID_HANDLE_VALUE) {
+            if (snap == INVALID_HANDLE_VALUE) {
+                snapGle = GetLastError();
+            } else {
                 CP_PROCESSENTRY32A pe;
                 pe.dwSize = (DWORD)sizeof(pe);
                 if (pPFirst(snap, &pe)) {
                     do {
+                        procCount++;
                         if (_stricmp(pe.szExeFile, "sppsvc.exe") == 0) { sppPid = pe.th32ProcessID; break; }
                     } while (pPNext(snap, &pe));
+                } else {
+                    firstGle = GetLastError();
                 }
                 CloseHandle(snap);
             }
@@ -1431,8 +1438,9 @@ static void RunLangBarForensics(FILE *f)
                 CloseHandle(msnap);
             }
         }
-        EmitLang(f, "COM-PROBE-SPPMOD pid=%lu mods=%d cryptxml=%d xmllite=%d bcrypt=%d",
-                 (unsigned long)sppPid, modCount, hasCryptXml, hasXmlLite, hasBcrypt);
+        EmitLang(f, "COM-PROBE-SPPMOD pid=%lu mods=%d cryptxml=%d xmllite=%d bcrypt=%d procs=%d snapgle=%lu firstgle=%lu",
+                 (unsigned long)sppPid, modCount, hasCryptXml, hasXmlLite, hasBcrypt,
+                 procCount, (unsigned long)snapGle, (unsigned long)firstGle);
     }
     /* Repair-92: CNG machine persisted-key discriminator --
      * sppsvc token-store init creates its store key via

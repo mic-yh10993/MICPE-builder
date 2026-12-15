@@ -11514,4 +11514,17 @@ class TestRepair94Run228(unittest.TestCase):
     def test_toolhelp_names(self):
         self.assertIn('"Process32FirstA"', self.comprobe_src)
         self.assertIn('"Module32NextA"', self.comprobe_src)
-        self.assertIn("uuid /value", self.probe_src)
+        self.assertIn("UUID /value", self.probe_src)
+
+
+class TestRepair95Run229(unittest.TestCase):
+    """Run 229: SPPMOD diagnostics."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_sppmod_diag(self):
+        self.assertIn("snapgle=", self.comprobe_src)
+        self.assertIn("Win32_ComputerSystemProduct get UUID", self.probe_src)
