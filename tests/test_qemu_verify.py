@@ -11459,3 +11459,16 @@ class TestRepair90Run224(unittest.TestCase):
 
     def test_probe_tail_terminate(self):
         self.assertIn("Repair-90: run 224", self.verify_src)
+
+
+class TestRepair91Run225(unittest.TestCase):
+    """Run 225: SPP license/cache discriminators."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_spp_discrim(self):
+        self.assertIn("CRYPTXML XmlLite", self.verify_src)
+        self.assertIn("spp\\tokens\\issuance", self.probe_src)

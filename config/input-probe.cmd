@@ -1377,6 +1377,9 @@ sc queryex CryptSvc >> "%VERDICTS%" 2>&1
 sc queryex VaultSvc >> "%VERDICTS%" 2>&1
 for /f %%N in ('dir "%ProgramData%\Microsoft\Crypto\RSA\MachineKeys" /b 2^>nul ^| find /c /v ""') do echo MACHINEKEYS-COUNT=%%N >> "%VERDICTS%"
 dir "%WinDir%\Temp\ospp-dstatus.txt" >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\spp\tokens\issuance" /b >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\spp\tokens\pkeyconfig" /b >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\spp\store\2.0\cache" /b >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus > "%WinDir%\Temp\ospp-dstatus.txt" 2>&1
 findstr /C:"ERROR CODE" "%WinDir%\Temp\ospp-dstatus.txt" >> "%VERDICTS%" 2>&1
 findstr /C:"LICENSE NAME" "%WinDir%\Temp\ospp-dstatus.txt" >> "%VERDICTS%" 2>&1
