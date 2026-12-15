@@ -5390,6 +5390,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # Terminate it before the IME stage, same as the shell
         # stage does.
         try:
+            # Repair-101: run 235 -- the maximized Explorer
+            # window wins the Win+R race; click its X first.
+            for _ime_x in range(2):
+                qmp.mouse_click(0.989, 0.017)
+                time.sleep(2)
             qmp.key_combo(["win", "r"])
             time.sleep(2)
             type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-Explorer.exe' call terminate")
