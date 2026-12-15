@@ -1356,6 +1356,86 @@ static void RunLangBarForensics(FILE *f)
     ReportClsidReg(f, "MsCtfMonitor",
                    "{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}");
     ReportTfLangBarMgr(f);
+    /* Repair-103: sppsvc module census via K32 APIs --
+     * Toolhelp Process32 names do not resolve on this
+     * kernel32 and PE tasklist ignores /m <module>.
+     * K32EnumProcesses + K32EnumProcessModules from
+     * KernelBase (fallback kernel32). */
+    {
+        typedef BOOL (WINAPI *PFN_K32EnumProcesses)(DWORD *, DWORD, DWORD *);
+        typedef BOOL (WINAPI *PFN_K32EnumProcessModules)(HANDLE, HMODULE *, DWORD, DWORD *);
+        typedef DWORD (WINAPI *PFN_K32GetModuleBaseNameA)(HANDLE, HMODULE, char *, DWORD);
+        typedef BOOL (WINAPI *PFN_QueryFullProcessImageNameA)(HANDLE, DWORD, char *, DWORD *);
+        HMODULE kb = LoadLibraryW(L"kernelbase.dll");
+        HMODULE k32b = GetModuleHandleW(L"kernel32.dll");
+        PFN_K32EnumProcesses pEnumP = NULL;
+        PFN_K32EnumProcessModules pEnumM = NULL;
+        PFN_K32GetModuleBaseNameA pBase = NULL;
+        PFN_QueryFullProcessImageNameA pImg = NULL;
+        if (kb != NULL) {
+            pEnumP = (PFN_K32EnumProcesses)(void *)GetProcAddress(kb, "K32EnumProcesses");
+            pEnumM = (PFN_K32EnumProcessModules)(void *)GetProcAddress(kb, "K32EnumProcessModules");
+            pBase = (PFN_K32GetModuleBaseNameA)(void *)GetProcAddress(kb, "K32GetModuleBaseNameA");
+            pImg = (PFN_QueryFullProcessImageNameA)(void *)GetProcAddress(kb, "QueryFullProcessImageNameA");
+        }
+        if (pEnumP == NULL && k32b != NULL) pEnumP = (PFN_K32EnumProcesses)(void *)GetProcAddress(k32b, "K32EnumProcesses");
+        if (pEnumM == NULL && k32b != NULL) pEnumM = (PFN_K32EnumProcessModules)(void *)GetProcAddress(k32b, "K32EnumProcessModules");
+        if (pBase == NULL && k32b != NULL) pBase = (PFN_K32GetModuleBaseNameA)(void *)GetProcAddress(k32b, "K32GetModuleBaseNameA");
+        if (pImg == NULL && k32b != NULL) pImg = (PFN_QueryFullProcessImageNameA)(void *)GetProcAddress(k32b, "QueryFullProcessImageNameA");
+        DWORD sppPid2 = 0;
+        int hasCx = 0, hasXl = 0, hasBc = 0, modCount2 = 0, procCount2 = 0;
+        DWORD enumGle = 0;
+        if (pEnumP != NULL && pImg != NULL) {
+            DWORD pids[512];
+            DWORD needed = 0;
+            if (pEnumP(pids, (DWORD)sizeof(pids), &needed)) {
+                DWORD n = needed / (DWORD)sizeof(DWORD);
+                if (n > 512) n = 512;
+                procCount2 = (int)n;
+                for (DWORD i = 0; i < n; i++) {
+                    if (pids[i] == 0) continue;
+                    HANDLE hp = OpenProcess(0x1000 /*PROCESS_QUERY_LIMITED_INFORMATION*/, FALSE, pids[i]);
+                    if (hp == NULL) continue;
+                    char img[260];
+                    DWORD imgLen = (DWORD)sizeof(img);
+                    if (pImg(hp, 0, img, &imgLen)) {
+                        const char *base = img;
+                        for (const char *c = img; *c != '\0'; c++) if (*c == '\\') base = c + 1;
+                        if (_stricmp(base, "sppsvc.exe") == 0) sppPid2 = pids[i];
+                    }
+                    CloseHandle(hp);
+                    if (sppPid2 != 0) break;
+                }
+            } else {
+                enumGle = GetLastError();
+            }
+        }
+        if (sppPid2 != 0 && pEnumM != NULL && pBase != NULL) {
+            HANDLE hp = OpenProcess(0x0410 /*QUERY_INFORMATION|VM_READ*/, FALSE, sppPid2);
+            if (hp != NULL) {
+                HMODULE mods[256];
+                DWORD mneeded = 0;
+                if (pEnumM(hp, mods, (DWORD)sizeof(mods), &mneeded)) {
+                    DWORD mn = mneeded / (DWORD)sizeof(HMODULE);
+                    if (mn > 256) mn = 256;
+                    modCount2 = (int)mn;
+                    for (DWORD i = 0; i < mn; i++) {
+                        char mn2[260];
+                        if (pBase(hp, mods[i], mn2, (DWORD)sizeof(mn2)) != 0) {
+                            if (_stricmp(mn2, "CRYPTXML.dll") == 0) hasCx = 1;
+                            if (_stricmp(mn2, "XmlLite.dll") == 0) hasXl = 1;
+                            if (_stricmp(mn2, "bcrypt.dll") == 0) hasBc = 1;
+                        }
+                    }
+                }
+                CloseHandle(hp);
+            }
+        }
+        EmitLang(f, "COM-PROBE-SPPMOD2 pid=%lu mods=%d cryptxml=%d xmllite=%d bcrypt=%d procs=%d enumgle=%lu fn=%d%d%d%d",
+                 (unsigned long)sppPid2, modCount2, hasCx, hasXl, hasBc,
+                 procCount2, (unsigned long)enumGle,
+                 pEnumP != NULL, pEnumM != NULL, pBase != NULL, pImg != NULL);
+    }
     /* Repair-93: sppsvc module census -- is CRYPTXML
      * (license signature verification) loaded in the
      * service process, or does init stall before it? */

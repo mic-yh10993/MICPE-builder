@@ -11611,3 +11611,17 @@ class TestRepair102Run236(unittest.TestCase):
     def test_labels(self):
         self.assertIn("TASKLIST-CRYPTXML-BEGIN", self.probe_src)
         self.assertIn("TASKLIST", self.verify_src)
+
+
+class TestRepair103Run237(unittest.TestCase):
+    """Run 237: K32 module census."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_sppmod2(self):
+        self.assertIn("COM-PROBE-SPPMOD2", self.comprobe_src)
+        self.assertIn("K32EnumProcesses", self.comprobe_src)
+        self.assertIn("COM-PROBE-SPPMOD2", self.verify_src)
