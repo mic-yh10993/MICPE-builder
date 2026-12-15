@@ -1037,6 +1037,24 @@ static void ReportTfThreadMgr(FILE *f)
                      HrName(hr), profiles != NULL ? "nonnull" : "null");
         }
     }
+    /* Repair-86: session discriminator -- MsCtfMonitor
+     * delay-loads WINSTA/WTSAPI32; if the PE console-session
+     * query disagrees with our session id the monitor may
+     * skip TIP activation for the session. */
+    {
+        DWORD sid = 0xFFFFFFFF;
+        DWORD consoleSid = 0xFFFFFFFF;
+        typedef DWORD (WINAPI *PFN_WTSGetActiveConsoleSessionId)(void);
+        HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+        PFN_WTSGetActiveConsoleSessionId pWts = k32 != NULL
+            ? (PFN_WTSGetActiveConsoleSessionId)(void *)GetProcAddress(k32, "WTSGetActiveConsoleSessionId")
+            : NULL;
+        ProcessIdToSessionId(GetCurrentProcessId(), &sid);
+        if (pWts != NULL) consoleSid = pWts();
+        EmitLang(f, "COM-PROBE-TF-SESSION sid=%lu console=%lu wts=%s",
+                 (unsigned long)sid, (unsigned long)consoleSid,
+                 pWts != NULL ? "ok" : "missing");
+    }
     /* Repair-79: HKCU Assemblies visibility in this process
      * context (SYSTEM session HKCU = .DEFAULT hive) -- the
      * enum reads these keys; read them back directly. */

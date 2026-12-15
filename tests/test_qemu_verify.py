@@ -11397,3 +11397,16 @@ class TestRepair85Run219(unittest.TestCase):
     def test_tokens(self):
         self.assertIn("InputService msctf MachineKeys", self.verify_src)
         self.assertIn("ospp-dstatus.txt", self.probe_src)
+
+
+class TestRepair86Run220(unittest.TestCase):
+    """Run 220: session discriminator, MachineKeys label."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_session_and_label(self):
+        self.assertIn("COM-PROBE-TF-SESSION", self.comprobe_src)
+        self.assertIn("MACHINEKEYS-COUNT", self.probe_src)
