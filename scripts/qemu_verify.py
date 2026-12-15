@@ -5248,6 +5248,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # the boot probe's §23 census itself (no preserved
             # copy needed). Additive, ~7s against the stage
             # reserve above.
+            # Repair-90: run 224's verdicts-key/ctfdbg frames
+            # show the Explorer window covering the console --
+            # terminate it before the discriminator type-backs.
+            qmp.key_combo(["win", "r"])
+            time.sleep(2)
+            type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-Explorer.exe' call terminate")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            qmp.key_combo(["win", "r"])
+            time.sleep(2)
+            type_text(qmp, "cmd")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
             type_text(qmp, "type %WinDir%\\Temp\\dlg-watch.txt")
             qmp.key_combo(["ret"])
             time.sleep(3)
