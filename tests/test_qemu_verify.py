@@ -9311,7 +9311,7 @@ class TestRepair43EvidenceChannelAndBudget(unittest.TestCase):
         src = self.probe_src
         # Repair-45: +r45sample/ENTER counters; tails are 40 lines.
         # Repair-67: +1 for the probe-defect counter.
-        self.assertEqual(src.count('^| find /c /v ""'), 5)
+        self.assertEqual(src.count('^| find /c /v ""'), 6)  # repair-87 MachineKeys inline count
         self.assertIn("set /a FSKIP=FUL-40", src)
         self.assertIn("set /a ESKIP=EFUL-40", src)
         self.assertIn('for /f "skip=%FSKIP% delims="', src)
@@ -11410,3 +11410,16 @@ class TestRepair86Run220(unittest.TestCase):
     def test_session_and_label(self):
         self.assertIn("COM-PROBE-TF-SESSION", self.comprobe_src)
         self.assertIn("MACHINEKEYS-COUNT", self.probe_src)
+
+
+class TestRepair87Run221(unittest.TestCase):
+    """Run 221: HiddenDummyLayouts seed, inline MK count."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hives_src = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_hdl_and_count(self):
+        self.assertIn("HiddenDummyLayouts", self.hives_src)
+        self.assertIn("MACHINEKEYS-COUNT=%%N", self.probe_src)

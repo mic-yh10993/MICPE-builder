@@ -1767,6 +1767,12 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     $lang = "Registry::$m\Software\Microsoft\CTF\SortOrder\Language"
     New-Item -Path $lang -Force | Out-Null
     New-ItemProperty -Path $lang -Name '00000000' -Value '00000804' -PropertyType String -Force | Out-Null
+    # Repair-87: install DEFAULT carries HiddenDummyLayouts
+    # 00000804=00000804 (the zh-CN layout is a dummy layout
+    # replaced by the TIP); our seed lacked it.
+    $hdl = "Registry::$m\Software\Microsoft\CTF\HiddenDummyLayouts"
+    New-Item -Path $hdl -Force | Out-Null
+    New-ItemProperty -Path $hdl -Name '00000804' -Value '00000804' -PropertyType String -Force | Out-Null
     $tip = "Registry::$m\Software\Microsoft\CTF\TIP\$pinyinClsid\LanguageProfile\0x00000804\$pinyinProfile"
     New-Item -Path $tip -Force | Out-Null
     New-ItemProperty -Path $tip -Name 'Enable' -Value 1 -PropertyType DWord -Force | Out-Null
