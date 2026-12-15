@@ -1393,13 +1393,13 @@ static void RunLangBarForensics(FILE *f)
         PFN_CreateToolhelp32Snapshot pSnap = k32 != NULL
             ? (PFN_CreateToolhelp32Snapshot)(void *)GetProcAddress(k32, "CreateToolhelp32Snapshot") : NULL;
         PFN_Process32FirstA pPFirst = k32 != NULL
-            ? (PFN_Process32FirstA)(void *)GetProcAddress(k32, "Process32First") : NULL;
+            ? (PFN_Process32FirstA)(void *)GetProcAddress(k32, "Process32FirstA") : NULL;
         PFN_Process32NextA pPNext = k32 != NULL
-            ? (PFN_Process32NextA)(void *)GetProcAddress(k32, "Process32Next") : NULL;
+            ? (PFN_Process32NextA)(void *)GetProcAddress(k32, "Process32NextA") : NULL;
         PFN_Module32FirstA pMFirst = k32 != NULL
-            ? (PFN_Module32FirstA)(void *)GetProcAddress(k32, "Module32First") : NULL;
+            ? (PFN_Module32FirstA)(void *)GetProcAddress(k32, "Module32FirstA") : NULL;
         PFN_Module32NextA pMNext = k32 != NULL
-            ? (PFN_Module32NextA)(void *)GetProcAddress(k32, "Module32Next") : NULL;
+            ? (PFN_Module32NextA)(void *)GetProcAddress(k32, "Module32NextA") : NULL;
         DWORD sppPid = 0;
         int hasCryptXml = 0, hasXmlLite = 0, hasBcrypt = 0, modCount = 0;
         if (pSnap != NULL && pPFirst != NULL && pPNext != NULL) {

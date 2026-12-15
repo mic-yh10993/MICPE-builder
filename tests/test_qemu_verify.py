@@ -11501,3 +11501,17 @@ class TestRepair93Run227(unittest.TestCase):
         self.assertIn("COM-PROBE-SPPMOD", self.comprobe_src)
         self.assertIn("csproduct get uuid", self.probe_src)
         self.assertIn("UUID SPPMOD", self.verify_src)
+
+
+class TestRepair94Run228(unittest.TestCase):
+    """Run 228: Toolhelp A-suffix exports."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_toolhelp_names(self):
+        self.assertIn('"Process32FirstA"', self.comprobe_src)
+        self.assertIn('"Module32NextA"', self.comprobe_src)
+        self.assertIn("uuid /value", self.probe_src)
