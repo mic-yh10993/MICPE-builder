@@ -5270,7 +5270,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # the SPP/XLLEX lines (run 211: WindowMetrics
             # tail only). One findstr frame for the key
             # discriminator lines.
-            type_text(qmp, "findstr /I \"SPPRUN SLOpen XLLEX SPP-TOKENS DEFECT-COUNT LICENSE osppobjs MsCtfMonitor InputService msctf MachineKeys VaultSvc CryptSvc tokens\" %WinDir%\\Temp\\input-probe-verdicts.log")
+            type_text(qmp, "findstr /I \"SPPRUN SLOpen XLLEX SPP-TOKENS DEFECT-COUNT LICENSE osppobjs MsCtfMonitor InputService msctf MachineKeys VaultSvc CryptSvc tokens DPAPI\" %WinDir%\\Temp\\input-probe-verdicts.log")
             qmp.key_combo(["ret"])
             time.sleep(3)
             vkey_shot = qmp.screendump(attempt_dir / "verdicts-key.png")
@@ -5782,7 +5782,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='EXCEL.EXE' call terminate")
             qmp.key_combo(["ret"])
             time.sleep(2)
-            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF\" %WinDir%\\Temp\\com-probe.txt")
+            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF COM-PROBE-DPAPI\" %WinDir%\\Temp\\com-probe.txt")
             qmp.key_combo(["ret"])
             time.sleep(2)
             # Repair-77: Excel's XLLEX dialog (relaunched by

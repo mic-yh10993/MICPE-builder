@@ -182,6 +182,7 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "advapi32.lib") /* repair-43 C: Reg* read-back */
+#pragma comment(lib, "crypt32.lib") /* repair-89: DPAPI machine-scope probe */
 
 /* IUnknown IID, hand-written literal (so no uuid.lib is needed):
  * {00000000-0000-0000-C000-000000000046}. */
@@ -1354,6 +1355,51 @@ static void RunLangBarForensics(FILE *f)
     ReportClsidReg(f, "MsCtfMonitor",
                    "{01575CFE-9A55-4003-A5E1-F38D1EBDCBE1}");
     ReportTfLangBarMgr(f);
+    /* Repair-89: DPAPI machine-scope discriminator -- run
+     * 223 MACHINEKEYS-COUNT=0: sppsvc token-store init
+     * needs a DPAPI machine key that never materializes.
+     * Round-trip CryptProtectData(LOCAL_MACHINE). */
+    {
+        typedef struct { DWORD cbData; BYTE *pbData; } CPBLOB;
+        typedef BOOL (WINAPI *PFN_CryptProtectData)(CPBLOB *, const WCHAR *,
+            CPBLOB *, void *, void *, DWORD, CPBLOB *);
+        typedef BOOL (WINAPI *PFN_CryptUnprotectData)(CPBLOB *, WCHAR **,
+            CPBLOB *, void *, void *, DWORD, CPBLOB *);
+        HMODULE c32 = LoadLibraryW(L"crypt32.dll");
+        PFN_CryptProtectData pProt = c32 != NULL
+            ? (PFN_CryptProtectData)(void *)GetProcAddress(c32, "CryptProtectData") : NULL;
+        PFN_CryptUnprotectData pUnprot = c32 != NULL
+            ? (PFN_CryptUnprotectData)(void *)GetProcAddress(c32, "CryptUnprotectData") : NULL;
+        if (pProt == NULL || pUnprot == NULL) {
+            EmitLang(f, "COM-PROBE-DPAPI ERR crypt32=%s prot=%s unprot=%s",
+                     c32 != NULL ? "ok" : "missing",
+                     pProt != NULL ? "ok" : "missing",
+                     pUnprot != NULL ? "ok" : "missing");
+        } else {
+            static const char kPlain[] = "micpe-dpapi-probe";
+            CPBLOB in, out, back;
+            BOOL okP, okU = FALSE;
+            DWORD gleP = 0, gleU = 0;
+            in.cbData = (DWORD)sizeof(kPlain);
+            in.pbData = (BYTE *)kPlain;
+            out.cbData = 0; out.pbData = NULL;
+            back.cbData = 0; back.pbData = NULL;
+            okP = pProt(&in, L"micpe", NULL, NULL, NULL, 0x4 /*CRYPTPROTECT_LOCAL_MACHINE*/, &out);
+            if (!okP) gleP = GetLastError();
+            if (okP) {
+                okU = pUnprot(&out, NULL, NULL, NULL, NULL, 0, &back);
+                if (!okU) gleU = GetLastError();
+            }
+            EmitLang(f, "COM-PROBE-DPAPI protect=%s gle=%lu out=%lu unprotect=%s gle=%lu roundtrip=%s",
+                     okP ? "OK" : "ERR", (unsigned long)gleP,
+                     (unsigned long)out.cbData,
+                     okU ? "OK" : "ERR", (unsigned long)gleU,
+                     (okU && back.cbData == in.cbData &&
+                      memcmp(back.pbData, kPlain, sizeof(kPlain)) == 0) ? "OK" : "NO");
+            if (out.pbData != NULL) LocalFree(out.pbData);
+            if (back.pbData != NULL) LocalFree(back.pbData);
+        }
+    }
     ReportTfThreadMgr(f);
     ReportMods(f, "BEFORE-DIRECT", "ClassicLangBar");
     ReportDirect(f, &kEntries[2]);

@@ -11434,3 +11434,17 @@ class TestRepair88Run222(unittest.TestCase):
 
     def test_ime_explorer_terminate(self):
         self.assertIn("Repair-88: run 222", self.verify_src)
+
+
+class TestRepair89Run223(unittest.TestCase):
+    """Run 223: DPAPI machine-scope discriminator."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_dpapi_probe(self):
+        self.assertIn("COM-PROBE-DPAPI", self.comprobe_src)
+        self.assertIn("crypt32.lib", self.comprobe_src)
+        self.assertIn("COM-PROBE-DPAPI", self.verify_src)
