@@ -1438,9 +1438,10 @@ static void RunLangBarForensics(FILE *f)
                 CloseHandle(msnap);
             }
         }
-        EmitLang(f, "COM-PROBE-SPPMOD pid=%lu mods=%d cryptxml=%d xmllite=%d bcrypt=%d procs=%d snapgle=%lu firstgle=%lu",
+        EmitLang(f, "COM-PROBE-SPPMOD pid=%lu mods=%d cryptxml=%d xmllite=%d bcrypt=%d procs=%d snapgle=%lu firstgle=%lu fn=%d%d%d%d%d",
                  (unsigned long)sppPid, modCount, hasCryptXml, hasXmlLite, hasBcrypt,
-                 procCount, (unsigned long)snapGle, (unsigned long)firstGle);
+                 procCount, (unsigned long)snapGle, (unsigned long)firstGle,
+                 pSnap != NULL, pPFirst != NULL, pPNext != NULL, pMFirst != NULL, pMNext != NULL);
     }
     /* Repair-92: CNG machine persisted-key discriminator --
      * sppsvc token-store init creates its store key via

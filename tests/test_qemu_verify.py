@@ -11540,3 +11540,14 @@ class TestRepair96Run230(unittest.TestCase):
     def test_double_terminate(self):
         self.assertIn("Repair-96", self.verify_src)
         self.assertIn("_term_round", self.verify_src)
+
+
+class TestRepair97Run231(unittest.TestCase):
+    """Run 231: SPPMOD fn-pointer flags."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_fn_flags(self):
+        self.assertIn("fn=%d%d%d%d%d", self.comprobe_src)
