@@ -756,7 +756,7 @@ class TestRepair9ImeWmicPath(unittest.TestCase):
         fallbacks); no bare `wmic process where` line survives."""
         src = self.verifier_src
         full = src.count("%windir%\\\\System32\\\\wbem\\\\wmic.exe process where name=")
-        self.assertEqual(full, 15, "expected 2 watchdogs + 2 fallbacks + repair-64 EXCEL/WINWORD + repair-69 notepad + repair-72 MICPE-TaskMgr before sndvol burst + repair-72 IME-stage EXCEL/WINWORD/cmd + repair-76 pager cmd.exe kill")
+        self.assertEqual(full, 16, "expected 2 watchdogs + 2 fallbacks + repair-64 EXCEL/WINWORD + repair-69 notepad + repair-72 MICPE-TaskMgr before sndvol burst + repair-72 IME-stage EXCEL/WINWORD/cmd + repair-76 pager cmd.exe kill")
         self.assertNotIn("wmic process where name=", src)
         self.assertNotIn('"wmic process where', src)
 
@@ -11276,7 +11276,7 @@ class TestRepair78Run212(unittest.TestCase):
         self.assertIn('all(w in (office_text or "")', self.verify_src)
 
     def test_explorer_kill(self):
-        self.assertEqual(self.verify_src.count("name='MICPE-Explorer.exe' call terminate"), 2)
+        self.assertEqual(self.verify_src.count("name='MICPE-Explorer.exe' call terminate"), 3)  # repair-88 IME stage
 
     def test_spp_cache_and_restart(self):
         self.assertIn("OfficeSoftwareProtectionPlatform\\cache", self.build_src)
@@ -11423,3 +11423,14 @@ class TestRepair87Run221(unittest.TestCase):
     def test_hdl_and_count(self):
         self.assertIn("HiddenDummyLayouts", self.hives_src)
         self.assertIn("MACHINEKEYS-COUNT=%%N", self.probe_src)
+
+
+class TestRepair88Run222(unittest.TestCase):
+    """Run 222: Explorer terminated before the IME stage."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_ime_explorer_terminate(self):
+        self.assertIn("Repair-88: run 222", self.verify_src)

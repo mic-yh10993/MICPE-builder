@@ -5358,6 +5358,18 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             log(f"office gate evaluated incrementally: office_word={partial_gates.get('office_word')}")
         except Exception as exc:  # noqa: BLE001
             log(f"incremental office gate failed: {exc!r}")
+        # Repair-88: run 222's IME frames show the Rust Explorer
+        # window covering the desktop (Notepad never got focus).
+        # Terminate it before the IME stage, same as the shell
+        # stage does.
+        try:
+            qmp.key_combo(["win", "r"])
+            time.sleep(2)
+            type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-Explorer.exe' call terminate")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+        except Exception as exc:  # noqa: BLE001
+            log(f"IME-stage Explorer terminate failed: {exc!r}")
         # IME shell evidence: open Notepad, type pinyin, capture the
         # candidate window, commit with Space, capture the committed text.
         # The IME only counts as working when Chinese text lands on screen.
