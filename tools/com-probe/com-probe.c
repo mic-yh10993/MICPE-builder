@@ -1409,6 +1409,57 @@ static void ReportTfThreadMgr(FILE *f)
                                          (unsigned int)hr, HrName(hr));
                                 ((IUnknown *)tip2)->lpVtbl->Release((IUnknown *)tip2);
                             }
+                            /* Repair-121: run 255 QI for
+                             * ITfTextInputProcessor still returned
+                             * E_NOINTERFACE with the correct IID.
+                             * Sweep the IIDs msctf.dll itself
+                             * references around its TIP activation
+                             * code (FEE47777 display-attribute
+                             * provider, 101D6610 function provider,
+                             * plus 91B84726/8613E14C/F25E9F57/
+                             * A3BC2035 from the same GUID cluster)
+                             * to learn which interface the ChsIME
+                             * object actually exposes. */
+                            {
+                                static const GUID kSweep121[6] = {
+                                    {0x91B84726, 0xE24F, 0x4DB5,
+                                     {0x9A, 0x66, 0x13, 0xEB, 0x7B, 0xCA, 0x91, 0x1C}},
+                                    {0x8613E14C, 0xD0C0, 0x4161,
+                                     {0xAC, 0x0F, 0x1D, 0xD2, 0x56, 0x32, 0x86, 0xBC}},
+                                    {0xF25E9F57, 0x2FC8, 0x4EB3,
+                                     {0xA4, 0x1A, 0xCC, 0xE5, 0xF0, 0x85, 0x41, 0xE6}},
+                                    {0xA3BC2035, 0x0539, 0x0F84,
+                                     {0x35, 0x18, 0xBC, 0xA3, 0x39, 0x05, 0x84, 0x0F}},
+                                    {0xFEE47777, 0x163C, 0x4769,
+                                     {0x99, 0x6A, 0x6E, 0x9C, 0x50, 0xAD, 0x8F, 0x54}},
+                                    {0x101D6610, 0x0990, 0x11D3,
+                                     {0x8D, 0xF0, 0x00, 0x10, 0x5A, 0x27, 0x99, 0xB5}}};
+                                int si;
+                                for (si = 0; si < 6; si++) {
+                                    void *sobj = NULL;
+                                    hr = ((IUnknown *)unk)->lpVtbl->QueryInterface(
+                                        (IUnknown *)unk, &kSweep121[si], &sobj);
+                                    EmitLang(f, "COM-PROBE-TF-TIPQI2 idx=%d %s hr=0x%08X %s obj=%s",
+                                             si, SUCCEEDED(hr) ? "OK" : "ERR",
+                                             (unsigned int)hr, HrName(hr),
+                                             sobj != NULL ? "nonnull" : "null");
+                                    if (sobj != NULL) {
+                                        if (si == 0) {
+                                            /* Candidate Ex interface:
+                                             * slot 3 is Activate in
+                                             * both TIP interfaces. */
+                                            typedef HRESULT (WINAPI *PFN_TipActivate121)(void *self,
+                                                void *ptim, DWORD tid);
+                                            void **svtbl = *(void ***)sobj;
+                                            hr = ((PFN_TipActivate121)svtbl[3])(sobj, tm, clientId);
+                                            EmitLang(f, "COM-PROBE-TF-TIPACTIVATE2 %s hr=0x%08X %s",
+                                                     SUCCEEDED(hr) ? "OK" : "ERR",
+                                                     (unsigned int)hr, HrName(hr));
+                                        }
+                                        ((IUnknown *)sobj)->lpVtbl->Release((IUnknown *)sobj);
+                                    }
+                                }
+                            }
                             ((IUnknown *)unk)->lpVtbl->Release((IUnknown *)unk);
                         }
                     }

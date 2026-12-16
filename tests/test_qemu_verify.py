@@ -11900,3 +11900,23 @@ class TestRepair120Run255(unittest.TestCase):
 
     def test_v071_show_labels_assertion(self):
         self.assertIn("show_labels", self.build_src)
+
+
+class TestRepair121Run256(unittest.TestCase):
+    """Run 256: TIP QI sweep + SPP rules tokens + ipk capture."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.spp_src = (REPO / "config" / "spp-files.txt").read_text()
+
+    def test_tip_qi_sweep(self):
+        self.assertIn("COM-PROBE-TF-TIPQI2", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-TIPACTIVATE2", self.comprobe_src)
+        self.assertIn("0x91B84726", self.comprobe_src)
+
+    def test_spp_rules_and_ipk_capture(self):
+        self.assertIn("spp/tokens/rules/*.xrm-ms", self.spp_src)
+        self.assertIn("slmgr-ipk.txt", self.verify_src)
+        self.assertIn("SPP-STORE-AFTER-IPK", self.verify_src)
