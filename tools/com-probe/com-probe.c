@@ -1013,8 +1013,37 @@ static void ReportTfThreadMgr(FILE *f)
         EmitLang(f, "COM-PROBE-TF-DOCMGR %s hr=0x%08X %s docmgr=%s",
                  SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
                  HrName(hr), docMgr != NULL ? "nonnull" : "null");
+        /* Repair-117: run 251 ActivateProfile E_FAIL in every
+         * flag variant while DEFAULTPROFILE resolves the
+         * ChsTip profile. A real app activates a profile on a
+         * focused document context; this probe never built
+         * one. Build the focus chain now (CreateContext ->
+         * Push -> SetFocus) and keep docMgr alive through the
+         * profile calls below. ITfDocumentMgr slots:
+         * CreateContext 3, Push 4. ITfThreadMgr SetFocus 8. */
         if (docMgr != NULL) {
-            ((IUnknown *)docMgr)->lpVtbl->Release((IUnknown *)docMgr);
+            typedef HRESULT (WINAPI *PFN_CreateContext117)(void *self,
+                DWORD tid, DWORD dwFlags, void *punk, void **ppic, DWORD *pec);
+            typedef HRESULT (WINAPI *PFN_Push117)(void *self, void *pic);
+            typedef HRESULT (WINAPI *PFN_SetFocus117)(void *self, void *pdimFocus);
+            void **dvtbl = *(void ***)docMgr;
+            void *ctx = NULL;
+            DWORD cookie = 0;
+            hr = ((PFN_CreateContext117)dvtbl[3])(docMgr, clientId, 0, NULL, &ctx, &cookie);
+            EmitLang(f, "COM-PROBE-TF-CREATECTX %s hr=0x%08X %s ctx=%s",
+                     SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                     HrName(hr), ctx != NULL ? "nonnull" : "null");
+            if (ctx != NULL) {
+                hr = ((PFN_Push117)dvtbl[4])(docMgr, ctx);
+                EmitLang(f, "COM-PROBE-TF-PUSHCTX %s hr=0x%08X %s",
+                         SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                         HrName(hr));
+                ((IUnknown *)ctx)->lpVtbl->Release((IUnknown *)ctx);
+            }
+            hr = ((PFN_SetFocus117)vtbl[8])(tm, docMgr);
+            EmitLang(f, "COM-PROBE-TF-SETFOCUS %s hr=0x%08X %s",
+                     SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                     HrName(hr));
         }
     }
     /* Repair-73: run 207 CoCreateInstance(CLSID_TF_
@@ -1342,6 +1371,33 @@ static void ReportTfThreadMgr(FILE *f)
                     if (tip != NULL) {
                         ((IUnknown *)tip)->lpVtbl->Release((IUnknown *)tip);
                     }
+                    /* Repair-117: separate object creation from
+                     * the interface QI (run 251 TIPCREATE
+                     * E_NOINTERFACE). Create via IID_IUnknown,
+                     * then QI ITfTextInputProcessor. */
+                    {
+                        static const GUID kIidUnknown117 = {
+                            0x00000000, 0x0000, 0x0000,
+                            {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+                        void *unk = NULL;
+                        void *tip2 = NULL;
+                        hr = CoCreateInstance(&kClsidChsTip, NULL,
+                            CLSCTX_LOCAL_SERVER, &kIidUnknown117, &unk);
+                        EmitLang(f, "COM-PROBE-TF-TIPCREATEUNK %s hr=0x%08X %s unk=%s",
+                                 SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                                 HrName(hr), unk != NULL ? "nonnull" : "null");
+                        if (unk != NULL) {
+                            hr = ((IUnknown *)unk)->lpVtbl->QueryInterface(
+                                (IUnknown *)unk, &kIidTip116, &tip2);
+                            EmitLang(f, "COM-PROBE-TF-TIPQI %s hr=0x%08X %s tip=%s",
+                                     SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                                     HrName(hr), tip2 != NULL ? "nonnull" : "null");
+                            if (tip2 != NULL) {
+                                ((IUnknown *)tip2)->lpVtbl->Release((IUnknown *)tip2);
+                            }
+                            ((IUnknown *)unk)->lpVtbl->Release((IUnknown *)unk);
+                        }
+                    }
                     flagVariants[0] = 0;
                     flagVariants[1] = 0x10000000;
                     for (vi = 0; vi < 2; vi++) {
@@ -1369,6 +1425,9 @@ static void ReportTfThreadMgr(FILE *f)
             }
         }
         ((IUnknown *)profiles)->lpVtbl->Release((IUnknown *)profiles);
+    }
+    if (docMgr != NULL) {
+        ((IUnknown *)docMgr)->lpVtbl->Release((IUnknown *)docMgr);
     }
     if (tm != NULL) {
         ((IUnknown *)tm)->lpVtbl->Release((IUnknown *)tm);

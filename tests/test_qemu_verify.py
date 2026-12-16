@@ -11859,3 +11859,21 @@ class TestRepair116Run250(unittest.TestCase):
     def test_certstore(self):
         self.assertIn("COM-PROBE-CERTSTORE", self.comprobe_src)
         self.assertIn("Microsoft Root Certificate Authority", self.comprobe_src)
+
+
+class TestRepair117Run251(unittest.TestCase):
+    """Run 251: TF focus chain + certstore frame + disk serial."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_tf_focus_chain(self):
+        self.assertIn("COM-PROBE-TF-CREATECTX", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-SETFOCUS", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-TIPQI", self.comprobe_src)
+
+    def test_certstore_frame_and_disk_serial(self):
+        self.assertIn("COM-PROBE-CERTSTORE", self.verify_src)
+        self.assertIn("serial=MICPE-DISK-0001", self.verify_src)

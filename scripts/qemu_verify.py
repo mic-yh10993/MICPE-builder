@@ -3612,10 +3612,17 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
     partial_gates = {}
     qemu = shutil.which("qemu-system-x86_64") or "qemu-system-x86_64"
     use_kvm = os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.R_OK | os.W_OK)
+    # repair-117: SPP/Office HWID binding also consumes a disk
+    # serial; a CD-only VM gives it none. Attach a small raw
+    # disk with a fixed serial, like real hardware.
+    hdd_path = attempt_dir / "micpe-hdd.raw"
+    with open(hdd_path, "wb") as fh:
+        fh.truncate(64 * 1024 * 1024)
     args = [
         qemu, "-m", "4096", "-smp", "2",
         "-boot", "order=d",
         "-drive", f"file={iso},format=raw,media=cdrom,readonly=on",
+        "-drive", f"file={hdd_path},format=raw,if=ide,index=0,serial=MICPE-DISK-0001",
         "-vga", "std",
         "-display", "vnc=127.0.0.1:1",
         "-qmp", "tcp:127.0.0.1:4444,server,nowait",
@@ -5872,7 +5879,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='EXCEL.EXE' call terminate")
             qmp.key_combo(["ret"])
             time.sleep(2)
-            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF COM-PROBE-DPAPI COM-PROBE-CNG COM-PROBE-SPPMOD COM-PROBE-SPPMOD2 COM-PROBE-OSPPMOD COM-PROBE-CHSIME\" %WinDir%\\Temp\\com-probe.txt")
+            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF COM-PROBE-DPAPI COM-PROBE-CNG COM-PROBE-SPPMOD COM-PROBE-SPPMOD2 COM-PROBE-OSPPMOD COM-PROBE-CHSIME COM-PROBE-CERTSTORE\" %WinDir%\\Temp\\com-probe.txt")
             qmp.key_combo(["ret"])
             time.sleep(2)
             # Repair-77: Excel's XLLEX dialog (relaunched by
