@@ -1031,6 +1031,25 @@ static void ReportTfThreadMgr(FILE *f)
                      hp != NULL ? 0UL : (unsigned long)GetLastError());
             if (hp != NULL) FreeLibrary(hp);
         }
+        /* Repair-126: the ChsIME DS engine DLLs carry the
+         * TIP implementation ChsIME.exe hosts. If they fail
+         * to load (profapi/msvcp110_win/winhttp chain), the
+         * factory vends a bare IUnknown and every TIP QI
+         * returns E_NOINTERFACE (run 260). */
+        {
+            static const WCHAR *kDs126[3] = {
+                L"X:\\Windows\\System32\\InputMethod\\CHS\\ChsPinyinDS.dll",
+                L"X:\\Windows\\System32\\InputMethod\\CHS\\ChsProxyDS.dll",
+                L"X:\\Windows\\System32\\InputMethod\\CHS\\ServiceDS.dll"};
+            int di;
+            for (di = 0; di < 3; di++) {
+                HMODULE hd = LoadLibraryW(kDs126[di]);
+                EmitLang(f, "COM-PROBE-TF-CHSDS idx=%d %s gle=%lu",
+                         di, hd != NULL ? "LOADED" : "MISSING",
+                         hd != NULL ? 0UL : (unsigned long)GetLastError());
+                if (hd != NULL) FreeLibrary(hd);
+            }
+        }
     }
     if (tm != NULL) {
         void **vtbl = *(void ***)tm;

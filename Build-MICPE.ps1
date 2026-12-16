@@ -1313,6 +1313,14 @@ $required = @(
     # ProxyStubClsid32 {B5F8FB3B}; run 257 proved every
     # cross-process TF QI fails E_NOINTERFACE without it.
     '\Windows\System32\msctfp.dll',
+    # repair-126: ChsIME DS engine DLLs (ChsPinyinDS/
+    # ChsProxyDS/ServiceDS) import profapi.dll,
+    # msvcp110_win.dll and winhttp.dll; only SysWOW64
+    # copies were shipped, so the x64 TIP object
+    # degraded to a bare IUnknown (run 260).
+    '\Windows\System32\profapi.dll',
+    '\Windows\System32\msvcp110_win.dll',
+    '\Windows\System32\winhttp.dll',
     # content-gates-repair-4 FIX-IME-4: msutb.dll + MsCtfMonitor.dll are
     # ctfmon's direct chain (MsCtfMonitor statically imports msutb; both
     # are in config/ime-files.txt) but were never asserted.

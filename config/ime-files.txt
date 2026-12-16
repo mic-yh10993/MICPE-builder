@@ -54,6 +54,9 @@
 /Windows/System32/inputSwitch.dll
 /Windows/System32/msctf.dll
 /Windows/System32/msctfp.dll
+/Windows/System32/profapi.dll
+/Windows/System32/msvcp110_win.dll
+/Windows/System32/winhttp.dll
 /Windows/System32/msutb.dll
 /Windows/System32/MsCtfMonitor.dll
 /Windows/System32/MsctfuiManager.dll

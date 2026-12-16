@@ -12000,3 +12000,24 @@ class TestRepair125Run260(unittest.TestCase):
         i = self.verify_src.index("Repair-125: run 259 BIOS frames")
         j = self.verify_src.index("shell-spp-rilc.png")
         self.assertLess(i, j)
+
+
+class TestRepair126Run261(unittest.TestCase):
+    """Run 261: ChsIME DS engine DLL dependencies."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ime_src = (REPO / "config" / "ime-files.txt").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_ds_dependencies_shipped(self):
+        for dll in ("profapi.dll", "msvcp110_win.dll", "winhttp.dll"):
+            self.assertIn(f"/Windows/System32/{dll}", self.ime_src)
+        self.assertIn("repair-126: ChsIME DS engine DLLs", self.build_src)
+        self.assertIn("COM-PROBE-TF-CHSDS", self.comprobe_src)
+
+    def test_rilc_frame_clears_and_waits(self):
+        self.assertIn("cls & type", self.verify_src)
+        self.assertIn("sc queryex winmgmt", self.verify_src)

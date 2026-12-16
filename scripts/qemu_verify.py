@@ -4958,9 +4958,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # the console before typing.
                 qmp.key_combo(["alt", "tab"])
                 time.sleep(1)
-                type_text(qmp, 'type "%WinDir%\\Temp\\slmgr-rilc.txt" & find "SPP-STORE-AFTER-RILC" "%TEMP%\\input-probe-verdicts.log" & find "MSOPROBE-SLC" "%TEMP%\\input-probe.log" & find "COM-PROBE-WMI" "%TEMP%\\com-probe.txt"')
+                # Repair-126: clear first and wait longer; run
+                # 260 captured the typed command but not its
+                # output.
+                type_text(qmp, 'cls & type "%WinDir%\\Temp\\slmgr-rilc.txt" & find "SPP-STORE-AFTER-RILC" "%TEMP%\\input-probe-verdicts.log" & find "MSOPROBE-SLC" "%TEMP%\\input-probe.log" & find "COM-PROBE-WMI" "%TEMP%\\com-probe.txt" & sc queryex winmgmt')
                 qmp.key_combo(["ret"])
-                time.sleep(3)
+                time.sleep(6)
                 rilc_shot = qmp.screendump(attempt_dir / "shell-spp-rilc.png")
                 if rilc_shot:
                     _save_frame(rilc_shot, "shell-spp-rilc.png", name, summary)
