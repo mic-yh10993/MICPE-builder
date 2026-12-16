@@ -1003,6 +1003,24 @@ static void ReportTfThreadMgr(FILE *f)
     EmitLang(f, "COM-PROBE-TF-THREADMGR %s hr=0x%08X %s mgr=%s",
              SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
              HrName(hr), tm != NULL ? "nonnull" : "null");
+    /* Repair-122: marshaling registration readback. Run 256
+     * showed every cross-process QI on the ChsIME TIP object
+     * failing E_NOINTERFACE; report whether the TF interface
+     * ProxyStubClsid32 registrations exist in this image. */
+    {
+        static const wchar_t *kIfaceKeys122[2] = {
+            L"Interface\\{FEE47777-163C-4769-996A-6E9C50AD8F54}\\ProxyStubClsid32",
+            L"Interface\\{AA80E801-2021-11D2-93E0-0060B067B86E}\\ProxyStubClsid32"};
+        int ii;
+        for (ii = 0; ii < 2; ii++) {
+            HKEY hk = NULL;
+            LONG rc = RegOpenKeyExW(HKEY_CLASSES_ROOT, kIfaceKeys122[ii],
+                                    0, KEY_READ, &hk);
+            EmitLang(f, "COM-PROBE-TF-IFACEREG idx=%d %s rc=%ld",
+                     ii, rc == ERROR_SUCCESS ? "PRESENT" : "ABSENT", rc);
+            if (hk != NULL) RegCloseKey(hk);
+        }
+    }
     if (tm != NULL) {
         void **vtbl = *(void ***)tm;
         hr = ((PFN_TmActivate)vtbl[3])(tm, &clientId);

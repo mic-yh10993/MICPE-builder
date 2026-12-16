@@ -1429,6 +1429,21 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     $clsidCount = @(Get-ChildItem -Path "Registry::$m\Classes\CLSID" -ErrorAction SilentlyContinue).Count
     if ($clsidCount -lt 6000) { throw "repair-49 Classes\CLSID tree readback failed: only $clsidCount CLSID keys landed (install.wim carries ~6857)" }
     Write-Host "Classes\CLSID tree copied + read back: $clsidCount classes (repair-49)"
+    # repair-122: cross-process COM marshaling registrations.
+    # Run 256: every QI on the out-of-proc ChsIME TIP object
+    # returned E_NOINTERFACE (IUnknown OK, six TF interfaces
+    # all failed) while in-process TF works -- the PE Classes
+    # tree never received the Interface (ProxyStubClsid32)
+    # or TypeLib trees, so no TF interface can marshal
+    # across processes. Copy both trees whole like CLSID.
+    Copy-InstallKey 'SOFTWARE' 'Classes\Interface' $m 'Classes\Interface' -Critical -VerifySubkeys @('{FEE47777-163C-4769-996A-6E9C50AD8F54}', '{AA80E801-2021-11D2-93E0-0060B067B86E}')
+    $ifaceCount = @(Get-ChildItem -Path "Registry::$m\Classes\Interface" -ErrorAction SilentlyContinue).Count
+    if ($ifaceCount -lt 20000) { throw "repair-122 Classes\Interface tree readback failed: only $ifaceCount interface keys landed (install.wim carries ~24875)" }
+    Write-Host "Classes\Interface tree copied + read back: $ifaceCount interfaces (repair-122)"
+    Copy-InstallKey 'SOFTWARE' 'Classes\TypeLib' $m 'Classes\TypeLib' -Critical
+    $tlbCount = @(Get-ChildItem -Path "Registry::$m\Classes\TypeLib" -ErrorAction SilentlyContinue).Count
+    if ($tlbCount -lt 200) { throw "repair-122 Classes\TypeLib tree readback failed: only $tlbCount typelib keys landed (install.wim carries ~251)" }
+    Write-Host "Classes\TypeLib tree copied + read back: $tlbCount typelibs (repair-122)"
     foreach ($assoc in @('Folder', 'Directory', 'Drive', 'lnkfile', 'DesktopBackground')) {
         Copy-InstallKey 'SOFTWARE' "Classes\$assoc" $m "Classes\$assoc"
     }

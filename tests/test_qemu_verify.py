@@ -11920,3 +11920,24 @@ class TestRepair121Run256(unittest.TestCase):
         self.assertIn("spp/tokens/rules/*.xrm-ms", self.spp_src)
         self.assertIn("slmgr-ipk.txt", self.verify_src)
         self.assertIn("SPP-STORE-AFTER-IPK", self.verify_src)
+
+
+class TestRepair122Run257(unittest.TestCase):
+    """Run 257: Interface/TypeLib trees + SPP rilc discrimination."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hives_src = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_interface_typelib_trees(self):
+        self.assertIn("repair-122 Classes\\Interface tree readback", self.hives_src)
+        self.assertIn("repair-122 Classes\\TypeLib tree readback", self.hives_src)
+        self.assertIn("COM-PROBE-TF-IFACEREG", self.comprobe_src)
+
+    def test_spp_rilc(self):
+        self.assertIn("SPP-RILC-BEGIN", self.probe_src)
+        self.assertIn("SPP-STORE-AFTER-RILC", self.probe_src)
+        self.assertIn("slmgr-rilc.txt", self.verify_src)

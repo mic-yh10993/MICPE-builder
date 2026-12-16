@@ -1415,6 +1415,17 @@ ping -n 11 127.0.0.1 >nul 2>&1
 if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-STORE-AFTER-IPK tokens.dat PRESENT) else (echo SPP-STORE-AFTER-IPK tokens.dat ABSENT) >> "%VERDICTS%" 2>&1
 dir "%WinDir%\System32\spp\store" /s /b >> "%VERDICTS%" 2>&1
 echo SPP-IPK-END >> "%VERDICTS%"
+rem repair-122: force license reinstallation from the
+rem tokens tree and re-read the store; dump store ACLs.
+echo SPP-RILC-BEGIN >> "%VERDICTS%"
+"%WinDir%\System32\cscript.exe" //nologo "%WinDir%\System32\slmgr.vbs" /rilc > "%WinDir%\Temp\slmgr-rilc.txt" 2>&1
+type "%WinDir%\Temp\slmgr-rilc.txt" >> "%VERDICTS%" 2>&1
+ping -n 11 127.0.0.1 >nul 2>&1
+if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-STORE-AFTER-RILC tokens.dat PRESENT) else (echo SPP-STORE-AFTER-RILC tokens.dat ABSENT) >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\spp\store" /s /b >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
+sc qc sppsvc >> "%VERDICTS%" 2>&1
+echo SPP-RILC-END >> "%VERDICTS%"
 echo TASKLIST-BCRYPT-BEGIN >> "%VERDICTS%"
 "%WinDir%\System32\tasklist.exe" /m bcrypt.dll >> "%VERDICTS%" 2>&1
 rem repair-111: SPP retry discrimination. Run 245 proved the QEMU
