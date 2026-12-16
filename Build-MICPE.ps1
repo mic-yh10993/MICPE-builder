@@ -154,7 +154,11 @@ $themesText = Get-Content -LiteralPath (Join-Path $components 'MICPEShellthemes.
 foreach ($section in @('JS_TASKBAR', 'JS_STARTMENU')) {
     if ($themesText -notmatch $section) { throw "MICPEShellthemes.mic is missing $section (v0.7.0 unified theme expected)" }
 }
-Log "MICPEShellthemes.mic carries JS_TASKBAR + JS_STARTMENU (v0.7.0 theme surface)"
+# v0.7.1: taskbar defaults to combined buttons without labels
+# (JS_TASKBAR.show_labels=false); assert the key ships so the
+# PE taskbar merge mode is the packaged default, not drift.
+if ($themesText -notmatch 'show_labels') { throw "MICPEShellthemes.mic is missing JS_TASKBAR.show_labels (v0.7.1 taskbar merge default expected)" }
+Log "MICPEShellthemes.mic carries JS_TASKBAR + JS_STARTMENU + show_labels (v0.7.1 theme surface)"
 foreach ($f in @('LICENSE', 'LICENSE-APACHE', 'LICENSE-MIT', 'README.md', 'startnet.cmd', 'PECMD.ini', '说明文档.md')) {
     $p = Join-Path $release $f
     if (Test-Path $p) { Copy-Item -LiteralPath $p -Destination $components }

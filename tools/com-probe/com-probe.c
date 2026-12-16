@@ -1352,13 +1352,15 @@ static void ReportTfThreadMgr(FILE *f)
                  * creation directly (CoCreateInstance of the
                  * ChsIME CLSID asking for
                  * ITfTextInputProcessor,
-                 * {AA80E801-2021-11D2-93E0-0060B067B86E}) and
+                 * {AA80E7F7-2021-11D2-93E0-0060B067B86E}; run 254
+                 * used AA80E801 = ITfThreadMgr, hence the
+                 * E_NOINTERFACE) and
                  * ActivateProfile flag variants (0, and
                  * FORPROCESS only) to separate COM activation
                  * failure from flag rejection. */
                 {
                     static const GUID kIidTip116 = {
-                        0xAA80E801, 0x2021, 0x11D2,
+                        0xAA80E7F7, 0x2021, 0x11D2,
                         {0x93, 0xE0, 0x00, 0x60, 0xB0, 0x67, 0xB8, 0x6E}};
                     void *tip = NULL;
                     DWORD flagVariants[2];
@@ -1393,6 +1395,18 @@ static void ReportTfThreadMgr(FILE *f)
                                      SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
                                      HrName(hr), tip2 != NULL ? "nonnull" : "null");
                             if (tip2 != NULL) {
+                                /* Repair-120: drive the TIP
+                                 * directly (ITfTextInputProcessor
+                                 * slot 3 Activate(ptim, tid)) to
+                                 * separate TIP-body failure from
+                                 * the msctf profile layer. */
+                                typedef HRESULT (WINAPI *PFN_TipActivate120)(void *self,
+                                    void *ptim, DWORD tid);
+                                void **tvtbl = *(void ***)tip2;
+                                hr = ((PFN_TipActivate120)tvtbl[3])(tip2, tm, clientId);
+                                EmitLang(f, "COM-PROBE-TF-TIPACTIVATE %s hr=0x%08X %s",
+                                         SUCCEEDED(hr) ? "OK" : "ERR",
+                                         (unsigned int)hr, HrName(hr));
                                 ((IUnknown *)tip2)->lpVtbl->Release((IUnknown *)tip2);
                             }
                             ((IUnknown *)unk)->lpVtbl->Release((IUnknown *)unk);

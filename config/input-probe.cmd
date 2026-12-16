@@ -1397,6 +1397,24 @@ echo TASKLIST-XMLLITE-BEGIN >> "%VERDICTS%"
 echo SLMGR-DLV-BEGIN >> "%VERDICTS%"
 "%WinDir%\System32\cscript.exe" //nologo "%WinDir%\System32\slmgr.vbs" /dlv > "%WinDir%\Temp\slmgr-dlv.txt" 2>&1
 type "%WinDir%\Temp\slmgr-dlv.txt" >> "%VERDICTS%" 2>&1
+rem repair-120: SPP event discrimination. slmgr still
+rem 0xC0020036 and tokens.dat ABSENT through run 254 with
+rem DPAPI/CNG/policy/certstore/HWID layers cleared; read
+rem the Security-SPP provider events for sppsvc's own
+rem failure reason, then force a product-key binding with
+rem the generic Pro KMS client key and re-read the store.
+echo SPP-EVENTS-BEGIN >> "%VERDICTS%"
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil qe Application /c:30 /f:text /q:"*[System[Provider[@Name='Microsoft-Windows-Security-SPP']]]" > "%WinDir%\Temp\spp-events.txt" 2>&1
+if not exist "%WinDir%\System32\wevtutil.exe" echo wevtutil.exe: ABSENT -- SPP event export skipped > "%WinDir%\Temp\spp-events.txt"
+type "%WinDir%\Temp\spp-events.txt" >> "%VERDICTS%" 2>&1
+echo SPP-EVENTS-END >> "%VERDICTS%"
+echo SPP-IPK-BEGIN >> "%VERDICTS%"
+"%WinDir%\System32\cscript.exe" //nologo "%WinDir%\System32\slmgr.vbs" /ipk W269N-WFGWX-YVC9B-4J6C9-T83GX > "%WinDir%\Temp\slmgr-ipk.txt" 2>&1
+type "%WinDir%\Temp\slmgr-ipk.txt" >> "%VERDICTS%" 2>&1
+ping -n 11 127.0.0.1 >nul 2>&1
+if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-STORE-AFTER-IPK tokens.dat PRESENT) else (echo SPP-STORE-AFTER-IPK tokens.dat ABSENT) >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\spp\store" /s /b >> "%VERDICTS%" 2>&1
+echo SPP-IPK-END >> "%VERDICTS%"
 echo TASKLIST-BCRYPT-BEGIN >> "%VERDICTS%"
 "%WinDir%\System32\tasklist.exe" /m bcrypt.dll >> "%VERDICTS%" 2>&1
 rem repair-111: SPP retry discrimination. Run 245 proved the QEMU

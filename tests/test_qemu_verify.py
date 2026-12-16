@@ -11877,3 +11877,26 @@ class TestRepair117Run251(unittest.TestCase):
     def test_certstore_frame_and_disk_serial(self):
         self.assertIn("COM-PROBE-CERTSTORE", self.verify_src)
         self.assertIn("serial=MICPE-DISK-0001", self.verify_src)
+
+
+class TestRepair120Run255(unittest.TestCase):
+    """Run 255: TIP IID correction + SPP events/ipk + v0.7.1 keys."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_tip_iid_and_direct_activate(self):
+        self.assertIn("0xAA80E7F7", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-TIPACTIVATE", self.comprobe_src)
+
+    def test_spp_events_and_ipk(self):
+        self.assertIn("Microsoft-Windows-Security-SPP", self.probe_src)
+        self.assertIn("SPP-EVENTS-BEGIN", self.probe_src)
+        self.assertIn("/ipk W269N-WFGWX-YVC9B-4J6C9-T83GX", self.probe_src)
+        self.assertIn("SPP-STORE-AFTER-IPK", self.probe_src)
+
+    def test_v071_show_labels_assertion(self):
+        self.assertIn("show_labels", self.build_src)
