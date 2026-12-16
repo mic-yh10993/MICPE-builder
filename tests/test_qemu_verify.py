@@ -11663,3 +11663,16 @@ class TestRepair106Run240(unittest.TestCase):
     def test_slmgr_frame(self):
         self.assertIn("slmgr-dlv.txt", self.probe_src)
         self.assertIn("slmgr.png", self.verify_src)
+
+
+class TestRepair107Run241(unittest.TestCase):
+    """Run 241: sppwmi MOF registration."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.spp_src = (REPO / "config" / "spp-files.txt").read_text()
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+
+    def test_sppwmi_mof(self):
+        self.assertIn("sppwmi.mof", self.spp_src)
+        self.assertIn("mofcomp.exe", self.prep_src)

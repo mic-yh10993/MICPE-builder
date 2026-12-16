@@ -139,7 +139,8 @@ rem MachineKeys (CAPI), not only CNG Crypto\Keys.
 if exist "%WinDir%\System32\icacls.exe" icacls "%ProgramData%\Microsoft\Crypto\RSA\MachineKeys" /grant "NT AUTHORITY\NETWORK SERVICE:(OI)(CI)F" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start Winmgmt >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start KeyIso >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-if exist "%WinDir%\System32\sc.exe" sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\sc.exe" if exist "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\sppwmi.mof" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 rem repair-58: osppsvc stuck START_PENDING in run 187 and the
 rem probe-time license install raced it. Start CryptSvc
