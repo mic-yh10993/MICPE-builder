@@ -1326,6 +1326,20 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # base SOFTWARE hive may not carry it. Copy from install.
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform' $m 'Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform' -Critical
     Write-Host 'Windows SPP registry key copied (repair-61)'
+    # Repair-115: sppsvc binds licenses by EditionId
+    # (SppPkeyBindingEditionId in sppsvc strings). The WinPE
+    # base carries EditionID=WindowsPE, which has no SKU
+    # licenses under spp\tokens\skus -- token-store init has
+    # no edition to bind. Seed the install edition
+    # (Professional; its skus licenses join spp-files.txt).
+    # MiniNT / InstallationType stay untouched, so WinPE
+    # detection paths are unaffected.
+    $cvKey = Open-TargetKey "$($m -replace '^HKLM\\', '')\Microsoft\Windows NT\CurrentVersion"
+    try { $cvKey.SetValue('EditionID', 'Professional', [Microsoft.Win32.RegistryValueKind]::String) } finally { $cvKey.Dispose() }
+    $cvRead = Open-TargetKeyRead "$($m -replace '^HKLM\\', '')\Microsoft\Windows NT\CurrentVersion"
+    try { $edId = $cvRead.GetValue('EditionID', $null) } finally { $cvRead.Dispose() }
+    if ($edId -ne 'Professional') { throw "repair-115 EditionID readback failed: '$edId'" }
+    Write-Host 'EditionID=Professional seeded + read back (repair-115)'
     # Repair-77: osppsvc still exits 2 with the plugin
     # manifest staged and ACLs granted (run 211). The
     # osppobjs plugin manifest is a SIGNED .xrm-ms; plugin

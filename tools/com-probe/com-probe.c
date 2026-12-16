@@ -1195,25 +1195,127 @@ static void ReportTfThreadMgr(FILE *f)
                          HrName(hr));
             }
             {
-                unsigned char prof[64];
+                /* Repair-115: run 249 ActivateProfile still
+                 * E_FAIL with the right profile GUID and slot 11
+                 * AV'd. Read TF's own view instead: slot 8
+                 * GetDefaultLanguageProfile, slot 13
+                 * EnumLanguageProfiles (list what TF thinks is
+                 * registered for 0x0804), slot 14
+                 * EnableLanguageProfile, then ActivateProfile
+                 * again. All SEH-guarded. */
+                typedef HRESULT (WINAPI *PFN_GetDefaultProfile115)(void *self,
+                    WORD langid, const GUID *catid, GUID *pclsid, GUID *pguidProfile);
+                typedef HRESULT (WINAPI *PFN_EnumLangProfiles115)(void *self,
+                    WORD langid, void **ppEnum);
+                typedef HRESULT (WINAPI *PFN_EnumLangNext115)(void *self, ULONG celt,
+                    unsigned char *rgelt, ULONG *pceltFetched);
+                typedef HRESULT (WINAPI *PFN_EnableProfile115)(void *self,
+                    const GUID *clsid, WORD langid, const GUID *guidProfile, BOOL fEnable);
+                GUID defClsid, defProfile;
                 sehCode = 0;
-                memset(prof, 0, sizeof(prof));
+                memset(&defClsid, 0, sizeof(defClsid));
+                memset(&defProfile, 0, sizeof(defProfile));
                 __try {
-                    hr = ((PFN_GetActiveProfile)pvtbl[11])(profiles,
-                        &kCatTipKeyboard, 0x0804, prof);
+                    hr = ((PFN_GetDefaultProfile115)pvtbl[8])(profiles,
+                        0x0804, &kCatTipKeyboard, &defClsid, &defProfile);
                 } __except (sehCode = GetExceptionCode(),
                             EXCEPTION_EXECUTE_HANDLER) {
                     hr = (HRESULT)sehCode;
                 }
                 if (sehCode != 0) {
-                    EmitLang(f, "COM-PROBE-TF-GETACTIVEPROFILE EXCEPTION code=0x%08X",
+                    EmitLang(f, "COM-PROBE-TF-DEFAULTPROFILE EXCEPTION code=0x%08X",
                              (unsigned int)sehCode);
                 } else {
-                    EmitLang(f, "COM-PROBE-TF-GETACTIVEPROFILE %s hr=0x%08X %s clsidIsChsTip=%d fActive=%d",
+                    EmitLang(f, "COM-PROBE-TF-DEFAULTPROFILE %s hr=0x%08X %s clsidIsChsTip=%d profileIsChs=%d",
                              SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
                              HrName(hr),
-                             memcmp(prof, &kClsidChsTip, sizeof(GUID)) == 0,
-                             *(int *)(prof + 36) != 0);
+                             memcmp(&defClsid, &kClsidChsTip, sizeof(GUID)) == 0,
+                             memcmp(&defProfile, &kGuidChsProfile, sizeof(GUID)) == 0);
+                }
+                {
+                    void *en = NULL;
+                    sehCode = 0;
+                    __try {
+                        hr = ((PFN_EnumLangProfiles115)pvtbl[13])(profiles, 0x0804, &en);
+                    } __except (sehCode = GetExceptionCode(),
+                                EXCEPTION_EXECUTE_HANDLER) {
+                        hr = (HRESULT)sehCode;
+                    }
+                    if (sehCode != 0) {
+                        EmitLang(f, "COM-PROBE-TF-ENUMLANG EXCEPTION code=0x%08X",
+                                 (unsigned int)sehCode);
+                    } else {
+                        EmitLang(f, "COM-PROBE-TF-ENUMLANG %s hr=0x%08X %s enum=%s",
+                                 SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                                 HrName(hr), en != NULL ? "nonnull" : "null");
+                    }
+                    if (en != NULL) {
+                        void **evtbl = *(void ***)en;
+                        int i;
+                        for (i = 0; i < 4; i++) {
+                            unsigned char entry[64];
+                            ULONG fetched = 0;
+                            sehCode = 0;
+                            memset(entry, 0, sizeof(entry));
+                            __try {
+                                hr = ((PFN_EnumLangNext115)evtbl[3])(en, 1, entry, &fetched);
+                            } __except (sehCode = GetExceptionCode(),
+                                        EXCEPTION_EXECUTE_HANDLER) {
+                                hr = (HRESULT)sehCode;
+                            }
+                            if (sehCode != 0) {
+                                EmitLang(f, "COM-PROBE-TF-ENUMLANGNEXT EXCEPTION code=0x%08X",
+                                         (unsigned int)sehCode);
+                                break;
+                            }
+                            if (FAILED(hr) || fetched == 0) {
+                                EmitLang(f, "COM-PROBE-TF-ENUMLANGNEXT %s hr=0x%08X %s fetched=%lu",
+                                         SUCCEEDED(hr) ? "OK" : "ERR",
+                                         (unsigned int)hr, HrName(hr),
+                                         (unsigned long)fetched);
+                                break;
+                            }
+                            EmitLang(f, "COM-PROBE-TF-LANGPROFILE idx=%d clsidIsChsTip=%d langid=0x%04X fActive=%d",
+                                     i,
+                                     memcmp(entry, &kClsidChsTip, sizeof(GUID)) == 0,
+                                     (unsigned int)*(WORD *)(entry + 16),
+                                     *(int *)(entry + 36) != 0);
+                        }
+                        ((IUnknown *)en)->lpVtbl->Release((IUnknown *)en);
+                    }
+                }
+                sehCode = 0;
+                __try {
+                    hr = ((PFN_EnableProfile115)pvtbl[14])(profiles,
+                        &kClsidChsTip, 0x0804, &kGuidChsProfile, TRUE);
+                } __except (sehCode = GetExceptionCode(),
+                            EXCEPTION_EXECUTE_HANDLER) {
+                    hr = (HRESULT)sehCode;
+                }
+                if (sehCode != 0) {
+                    EmitLang(f, "COM-PROBE-TF-ENABLEPROFILE EXCEPTION code=0x%08X",
+                             (unsigned int)sehCode);
+                } else {
+                    EmitLang(f, "COM-PROBE-TF-ENABLEPROFILE %s hr=0x%08X %s",
+                             SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                             HrName(hr));
+                }
+                sehCode = 0;
+                __try {
+                    hr = ((PFN_ActivateProfile)pvtbl[10])(profiles,
+                        &kCatTipKeyboard, 0x0804, &kClsidChsTip,
+                        &kGuidChsProfile, 0x10000000 | 0x20000000);
+                } __except (sehCode = GetExceptionCode(),
+                            EXCEPTION_EXECUTE_HANDLER) {
+                    hr = (HRESULT)sehCode;
+                }
+                if (sehCode != 0) {
+                    EmitLang(f, "COM-PROBE-TF-ACTIVATEPROFILE2 EXCEPTION code=0x%08X",
+                             (unsigned int)sehCode);
+                } else {
+                    EmitLang(f, "COM-PROBE-TF-ACTIVATEPROFILE2 %s hr=0x%08X %s",
+                             SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                             HrName(hr));
                 }
             }
         }

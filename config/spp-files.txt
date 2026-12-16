@@ -21,3 +21,4 @@
 /Windows/System32/wbem/sppwmi.mof
 /Windows/System32/wbem/zh-CN/sppwmi.mfl
 /Windows/System32/sppcext.dll
+/Windows/System32/spp/tokens/skus/Professional/*.xrm-ms
