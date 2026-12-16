@@ -11166,7 +11166,10 @@ class TestRepair74Run208(unittest.TestCase):
     def test_emitlang_fflush_and_no_activateprofile(self):
         src = Path("tools/com-probe/com-probe.c").read_text(encoding="utf-8")
         self.assertIn("fflush(f);", src)
-        self.assertNotIn("COM-PROBE-TF-ACTIVATEPROFILE %s", src)
+        # repair-113 reintroduced ActivateProfile (slot 10,
+        # SEH-guarded) after run 247 proved the ChsIME server
+        # process runs while the profile never activates.
+        self.assertIn("COM-PROBE-TF-ACTIVATEPROFILE %s", src)
 
     def test_taskmgr_terminate_launched_name(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
@@ -11767,3 +11770,24 @@ class TestRepair112Run246(unittest.TestCase):
     def test_chsime_census(self):
         self.assertIn("COM-PROBE-CHSIME", self.comprobe_src)
         self.assertIn("COM-PROBE-CHSIME", self.verify_src)
+
+
+class TestRepair113Run247(unittest.TestCase):
+    """Run 247: ilc frame + ospp deps + ActivateProfile."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_ilc_frame(self):
+        self.assertIn("slmgr-ilc.txt", self.probe_src)
+        self.assertIn("ilc.png", self.verify_src)
+
+    def test_ospp_deps(self):
+        self.assertIn("OSPP-DEPS-BEGIN", self.probe_src)
+        self.assertIn("OSPPSVC-FG-EXIT", self.probe_src)
+
+    def test_activate_profile(self):
+        self.assertIn("COM-PROBE-TF-ACTIVATEPROFILE", self.comprobe_src)

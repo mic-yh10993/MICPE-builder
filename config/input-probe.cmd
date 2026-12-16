@@ -1437,12 +1437,28 @@ if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" echo SPP-TOKENS-DAT PRESEN
 if not exist "%WinDir%\System32\spp\store\2.0\tokens.dat" echo SPP-TOKENS-DAT ABSENT >> "%VERDICTS%"
 for %%F in ("%WinDir%\System32\spp\tokens\issuance\*.xrm-ms") do (
     echo SPP-ILC-FILE %%~nxF >> "%VERDICTS%"
-    "%WinDir%\System32\cscript.exe" //nologo "%WinDir%\System32\slmgr.vbs" /ilc "%%F" >> "%VERDICTS%" 2>&1
+    "%WinDir%\System32\cscript.exe" //nologo "%WinDir%\System32\slmgr.vbs" /ilc "%%F" > "%WinDir%\Temp\slmgr-ilc.txt" 2>&1
+    type "%WinDir%\Temp\slmgr-ilc.txt" >> "%VERDICTS%" 2>&1
     goto spp_ilc_done
 )
 :spp_ilc_done
 dir "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
 echo SPP-DEPS-END >> "%VERDICTS%"
+rem repair-113: osppsvc exit-2 discrimination. The service exits
+rem before any module census can catch it (run 247 OSPP-CATCH), so
+rem read its plugin dependency files, its token-store tree, and
+rem its foreground exit behaviour directly.
+echo OSPP-DEPS-BEGIN >> "%VERDICTS%"
+dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" /s /b >> "%VERDICTS%" 2>&1
+for %%D in (DNSAPI.dll WS2_32.dll IPHLPAPI.dll OLEAUT32.dll) do (
+    if exist "%WinDir%\System32\%%D" echo OSPPDEP %%D PRESENT >> "%VERDICTS%"
+    if not exist "%WinDir%\System32\%%D" echo OSPPDEP %%D ABSENT >> "%VERDICTS%"
+)
+if exist "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPOBJS.DLL" echo OSPPDEP OSPPOBJS.DLL PRESENT >> "%VERDICTS%"
+if not exist "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPOBJS.DLL" echo OSPPDEP OSPPOBJS.DLL ABSENT >> "%VERDICTS%"
+"%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPSVC.EXE" >> "%VERDICTS%" 2>&1
+echo OSPPSVC-FG-EXIT %errorlevel% >> "%VERDICTS%"
+echo OSPP-DEPS-END >> "%VERDICTS%"
 echo THEMEKEYS-BEGIN >> "%VERDICTS%"
 findstr /I "JS_TASKBAR JS_STARTMENU JS_THEME" "%WinDir%\System32\MICPE\MICPE-Shell\MICPEShellthemes.mic" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus > "%WinDir%\Temp\ospp-dstatus.txt" 2>&1

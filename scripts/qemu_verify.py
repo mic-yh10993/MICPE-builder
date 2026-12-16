@@ -5912,6 +5912,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             hwid_shot = qmp.screendump(attempt_dir / "hwid.png")
             if hwid_shot:
                 _save_frame(hwid_shot, "hwid.png", name, summary, result, "hwid_frame")
+            # Repair-113: slmgr /ilc raw output frame (run 247's
+            # findstr words missed the ilc result text).
+            type_text(qmp, "type %WinDir%\\Temp\\slmgr-ilc.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            ilc_shot = qmp.screendump(attempt_dir / "ilc.png")
+            if ilc_shot:
+                _save_frame(ilc_shot, "ilc.png", name, summary, result, "ilc_frame")
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)

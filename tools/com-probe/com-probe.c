@@ -1161,6 +1161,31 @@ static void ReportTfThreadMgr(FILE *f)
                 ((IUnknown *)en)->lpVtbl->Release((IUnknown *)en);
             }
         }
+        /* Repair-112: ActivateProfile (slot 10) for the ChsIME
+         * TIP, FORPROCESS|FORSESSION. Run 247 proved the ChsIME
+         * server process runs (pid/ppid census) while notepad
+         * still commits Latin -- split "profile never activated"
+         * from "activated but server does not serve". SEH-guarded
+         * like the enum calls above (slot 11 AV'd in run 210). */
+        {
+            DWORD sehCode = 0;
+            __try {
+                hr = ((PFN_ActivateProfile)pvtbl[10])(profiles,
+                    &kCatTipKeyboard, 0x0804, &kClsidChsTip,
+                    &kClsidChsTip, 0x10000000 | 0x20000000);
+            } __except (sehCode = GetExceptionCode(),
+                        EXCEPTION_EXECUTE_HANDLER) {
+                hr = (HRESULT)sehCode;
+            }
+            if (sehCode != 0) {
+                EmitLang(f, "COM-PROBE-TF-ACTIVATEPROFILE EXCEPTION code=0x%08X",
+                         (unsigned int)sehCode);
+            } else {
+                EmitLang(f, "COM-PROBE-TF-ACTIVATEPROFILE %s hr=0x%08X %s",
+                         SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                         HrName(hr));
+            }
+        }
         ((IUnknown *)profiles)->lpVtbl->Release((IUnknown *)profiles);
     }
     if (tm != NULL) {
