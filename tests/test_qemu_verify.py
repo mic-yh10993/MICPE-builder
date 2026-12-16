@@ -11676,3 +11676,14 @@ class TestRepair107Run241(unittest.TestCase):
     def test_sppwmi_mof(self):
         self.assertIn("sppwmi.mof", self.spp_src)
         self.assertIn("mofcomp.exe", self.prep_src)
+
+
+class TestRepair108Run242(unittest.TestCase):
+    """Run 242: sppcext dependency."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.spp_src = (REPO / "config" / "spp-files.txt").read_text()
+
+    def test_sppcext(self):
+        self.assertIn("sppcext.dll", self.spp_src)
