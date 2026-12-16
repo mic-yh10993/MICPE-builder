@@ -11687,3 +11687,16 @@ class TestRepair108Run242(unittest.TestCase):
 
     def test_sppcext(self):
         self.assertIn("sppcext.dll", self.spp_src)
+
+
+class TestRepair109Run243(unittest.TestCase):
+    """Run 243: HWID discriminators."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_hwid(self):
+        self.assertIn("HWID-CSPRODUCT-BEGIN", self.probe_src)
+        self.assertIn("HWID", self.verify_src)
