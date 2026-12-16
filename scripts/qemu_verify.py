@@ -5840,6 +5840,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             vkey2_shot = qmp.screendump(attempt_dir / "verdicts-key2.png")
             if vkey2_shot:
                 _save_frame(vkey2_shot, "verdicts-key2.png", name, summary, result, "verdicts_key2_frame")
+            # Repair-106: slmgr /dlv full output frame.
+            type_text(qmp, "type %WinDir%\\Temp\\slmgr-dlv.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            slmgr_shot = qmp.screendump(attempt_dir / "slmgr.png")
+            if slmgr_shot:
+                _save_frame(slmgr_shot, "slmgr.png", name, summary, result, "slmgr_frame")
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)

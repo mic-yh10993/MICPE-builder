@@ -11650,3 +11650,16 @@ class TestRepair105Run239(unittest.TestCase):
     def test_slmgr_files(self):
         self.assertIn("slmgr.vbs", self.spp_src)
         self.assertIn("sppwmi.dll", self.spp_src)
+
+
+class TestRepair106Run240(unittest.TestCase):
+    """Run 240: slmgr frame."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_slmgr_frame(self):
+        self.assertIn("slmgr-dlv.txt", self.probe_src)
+        self.assertIn("slmgr.png", self.verify_src)
