@@ -11638,3 +11638,15 @@ class TestRepair104Run238(unittest.TestCase):
     def test_slmgr(self):
         self.assertIn("slmgr.vbs", self.probe_src)
         self.assertIn("SLMGR", self.verify_src)
+
+
+class TestRepair105Run239(unittest.TestCase):
+    """Run 239: slmgr.vbs + sppwmi in image."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.spp_src = (REPO / "config" / "spp-files.txt").read_text()
+
+    def test_slmgr_files(self):
+        self.assertIn("slmgr.vbs", self.spp_src)
+        self.assertIn("sppwmi.dll", self.spp_src)

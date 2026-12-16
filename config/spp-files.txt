@@ -16,3 +16,5 @@
 /Windows/System32/spp/tokens/pkeyconfig/*.xrm-ms
 /Windows/System32/CRYPTXML.dll
 /Windows/System32/XmlLite.dll
+/Windows/System32/slmgr.vbs
+/Windows/System32/sppwmi.dll
