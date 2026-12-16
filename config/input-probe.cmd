@@ -1411,6 +1411,9 @@ sc start sppsvc >> "%VERDICTS%" 2>&1
 ping -n 11 127.0.0.1 >nul 2>&1
 sc queryex sppsvc >> "%VERDICTS%" 2>&1
 sc start osppsvc >> "%VERDICTS%" 2>&1
+echo OSPP-CATCH-BEGIN >> "%VERDICTS%"
+"%WinDir%\System32\tasklist.exe" /m >> "%WinDir%\Temp\ospp-catch.txt" 2>&1
+findstr /I "OSPPSVC OSPPOBJS" "%WinDir%\Temp\ospp-catch.txt" >> "%VERDICTS%" 2>&1
 ping -n 11 127.0.0.1 >nul 2>&1
 sc queryex osppsvc >> "%VERDICTS%" 2>&1
 sc queryex CryptSvc >> "%VERDICTS%" 2>&1
@@ -1420,6 +1423,26 @@ dir "%WinDir%\System32\spp\store\2.0\cache" /b >> "%VERDICTS%" 2>&1
 echo OSPP-TOKENS-BEGIN >> "%VERDICTS%"
 dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
 echo SPP-RETRY-END >> "%VERDICTS%"
+rem repair-112: SPP dependency + RPC endpoint discrimination.
+rem Run 246 filled the SMBIOS HWID raw material and sppsvc still
+rem never created tokens.dat, so read the service config and the
+rem RPC/DCOM services the SLOpen path rides on, then force one
+rem license install to see whether the RPC endpoint answers.
+echo SPP-DEPS-BEGIN >> "%VERDICTS%"
+sc qc sppsvc >> "%VERDICTS%" 2>&1
+sc qc osppsvc >> "%VERDICTS%" 2>&1
+sc queryex RpcSs >> "%VERDICTS%" 2>&1
+sc queryex DcomLaunch >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" echo SPP-TOKENS-DAT PRESENT >> "%VERDICTS%"
+if not exist "%WinDir%\System32\spp\store\2.0\tokens.dat" echo SPP-TOKENS-DAT ABSENT >> "%VERDICTS%"
+for %%F in ("%WinDir%\System32\spp\tokens\issuance\*.xrm-ms") do (
+    echo SPP-ILC-FILE %%~nxF >> "%VERDICTS%"
+    "%WinDir%\System32\cscript.exe" //nologo "%WinDir%\System32\slmgr.vbs" /ilc "%%F" >> "%VERDICTS%" 2>&1
+    goto spp_ilc_done
+)
+:spp_ilc_done
+dir "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
+echo SPP-DEPS-END >> "%VERDICTS%"
 echo THEMEKEYS-BEGIN >> "%VERDICTS%"
 findstr /I "JS_TASKBAR JS_STARTMENU JS_THEME" "%WinDir%\System32\MICPE\MICPE-Shell\MICPEShellthemes.mic" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus > "%WinDir%\Temp\ospp-dstatus.txt" 2>&1

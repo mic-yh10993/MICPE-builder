@@ -11745,3 +11745,25 @@ class TestRepair111Run245(unittest.TestCase):
         self.assertIn("shell-clock.png", self.verify_src)
         self.assertIn("shell-start-search.png", self.verify_src)
         self.assertIn("shell-openlog-key.png", self.verify_src)
+
+
+class TestRepair112Run246(unittest.TestCase):
+    """Run 246: SPP deps/RPC + osppsvc catch + ChsIME census."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_spp_deps_block(self):
+        self.assertIn("SPP-DEPS-BEGIN", self.probe_src)
+        self.assertIn("RpcSs", self.probe_src)
+        self.assertIn("/ilc", self.probe_src)
+
+    def test_ospp_catch(self):
+        self.assertIn("OSPP-CATCH-BEGIN", self.probe_src)
+
+    def test_chsime_census(self):
+        self.assertIn("COM-PROBE-CHSIME", self.comprobe_src)
+        self.assertIn("COM-PROBE-CHSIME", self.verify_src)

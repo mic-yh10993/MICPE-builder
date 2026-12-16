@@ -1517,6 +1517,77 @@ static void RunLangBarForensics(FILE *f)
                  procCount1, (unsigned long)enumGle1, (unsigned long)openGle1,
                  pEnumP1 != NULL, pEnumM1 != NULL, pBase1 != NULL, pImg1 != NULL);
     }
+    /* Repair-112: ChsIME process census. The monitor + InputService
+     * + msctf all load in ctfmon (run 219-246) yet the TIP never
+     * activates in notepad; name whether the ChsIME server process
+     * is running at all, and who its parent is (ctfmon-spawned
+     * server vs never launched). */
+    {
+        typedef BOOL (WINAPI *PFN_K32EnumProcesses112)(DWORD *, DWORD, DWORD *);
+        typedef BOOL (WINAPI *PFN_QueryFullProcessImageNameA112)(HANDLE, DWORD, char *, DWORD *);
+        typedef LONG (WINAPI *PFN_NtQueryInformationProcess112)(HANDLE, DWORD, void *, DWORD, DWORD *);
+        HMODULE k32e = GetModuleHandleA("kernel32.dll");
+        HMODULE k32f = GetModuleHandleA("KernelBase.dll");
+        HMODULE ntd = GetModuleHandleA("ntdll.dll");
+        PFN_K32EnumProcesses112 pEnumP2 = NULL;
+        PFN_QueryFullProcessImageNameA112 pImg2 = NULL;
+        PFN_NtQueryInformationProcess112 pNtQ = NULL;
+        if (k32e != NULL) {
+            pEnumP2 = (PFN_K32EnumProcesses112)(void *)GetProcAddress(k32e, "K32EnumProcesses");
+            pImg2 = (PFN_QueryFullProcessImageNameA112)(void *)GetProcAddress(k32e, "QueryFullProcessImageNameA");
+        }
+        if (pEnumP2 == NULL && k32f != NULL) pEnumP2 = (PFN_K32EnumProcesses112)(void *)GetProcAddress(k32f, "K32EnumProcesses");
+        if (pImg2 == NULL && k32f != NULL) pImg2 = (PFN_QueryFullProcessImageNameA112)(void *)GetProcAddress(k32f, "QueryFullProcessImageNameA");
+        if (ntd != NULL) pNtQ = (PFN_NtQueryInformationProcess112)(void *)GetProcAddress(ntd, "NtQueryInformationProcess");
+        DWORD chsPid = 0, chsPpid = 0, ctfPid = 0;
+        int procCount2 = 0;
+        DWORD enumGle2 = 0;
+        if (pEnumP2 != NULL && pImg2 != NULL) {
+            DWORD pids[512];
+            DWORD needed = 0;
+            if (pEnumP2(pids, (DWORD)sizeof(pids), &needed)) {
+                DWORD n = needed / (DWORD)sizeof(DWORD);
+                if (n > 512) n = 512;
+                procCount2 = (int)n;
+                for (DWORD i = 0; i < n; i++) {
+                    if (pids[i] == 0) continue;
+                    HANDLE hp = OpenProcess(0x1000 /*PROCESS_QUERY_LIMITED_INFORMATION*/, FALSE, pids[i]);
+                    if (hp == NULL) continue;
+                    char img[260];
+                    DWORD imgLen = (DWORD)sizeof(img);
+                    if (pImg2(hp, 0, img, &imgLen)) {
+                        const char *base = img;
+                        for (const char *c = img; *c != '\0'; c++) if (*c == '\\') base = c + 1;
+                        if (_stricmp(base, "ChsIME.exe") == 0) {
+                            chsPid = pids[i];
+                            if (pNtQ != NULL) {
+                                /* PROCESS_BASIC_INFORMATION (x64):
+                                 * ExitStatus, PebBaseAddress,
+                                 * AffinityMask, BasePriority,
+                                 * UniqueProcessId,
+                                 * InheritedFromUniqueProcessId --
+                                 * ppid at offset 40 on x64. */
+                                unsigned char pbi[48];
+                                DWORD retLen = 0;
+                                if (pNtQ(hp, 0 /*ProcessBasicInformation*/, pbi, (DWORD)sizeof(pbi), &retLen) >= 0 && retLen >= 48) {
+                                    chsPpid = *(DWORD *)(pbi + 40);
+                                }
+                            }
+                        }
+                        if (_stricmp(base, "ctfmon.exe") == 0) ctfPid = pids[i];
+                    }
+                    CloseHandle(hp);
+                }
+            } else {
+                enumGle2 = GetLastError();
+            }
+        }
+        EmitLang(f, "COM-PROBE-CHSIME pid=%lu ppid=%lu ctfpid=%lu procs=%d enumgle=%lu fn=%d%d%d",
+                 (unsigned long)chsPid, (unsigned long)chsPpid,
+                 (unsigned long)ctfPid, procCount2,
+                 (unsigned long)enumGle2,
+                 pEnumP2 != NULL, pImg2 != NULL, pNtQ != NULL);
+    }
     /* Repair-93: sppsvc module census -- is CRYPTXML
      * (license signature verification) loaded in the
      * service process, or does init stall before it? */

@@ -5872,7 +5872,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='EXCEL.EXE' call terminate")
             qmp.key_combo(["ret"])
             time.sleep(2)
-            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF COM-PROBE-DPAPI COM-PROBE-CNG COM-PROBE-SPPMOD COM-PROBE-SPPMOD2 COM-PROBE-OSPPMOD\" %WinDir%\\Temp\\com-probe.txt")
+            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF COM-PROBE-DPAPI COM-PROBE-CNG COM-PROBE-SPPMOD COM-PROBE-SPPMOD2 COM-PROBE-OSPPMOD COM-PROBE-CHSIME\" %WinDir%\\Temp\\com-probe.txt")
             qmp.key_combo(["ret"])
             time.sleep(2)
             # Repair-77: Excel's XLLEX dialog (relaunched by
@@ -5892,7 +5892,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Repair-100: run 234 lost the verdicts-key frame
             # (office-stage reserve timing); type it here too
             # -- the IME stage always runs.
-            type_text(qmp, "findstr /I \"SPPRUN SLOpen SPP-TOKENS LICENSE MachineKeys tokens CRYPTXML XmlLite UUID sppsvc.exe TASKLIST SLMGR License 0xC002 HWID SerialNumber SPP-RETRY OSPP TASKBAR STARTMENU\" %WinDir%\\Temp\\input-probe-verdicts.log")
+            type_text(qmp, "findstr /I \"SPPRUN SLOpen SPP-TOKENS LICENSE MachineKeys tokens CRYPTXML XmlLite UUID sppsvc.exe TASKLIST SLMGR License 0xC002 HWID SerialNumber SPP-RETRY OSPP TASKBAR STARTMENU SPP-DEPS RpcSs ILC tokens.dat STATE\" %WinDir%\\Temp\\input-probe-verdicts.log")
             qmp.key_combo(["ret"])
             time.sleep(3)
             vkey2_shot = qmp.screendump(attempt_dir / "verdicts-key2.png")
