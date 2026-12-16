@@ -1489,6 +1489,65 @@ static void ReportTfThreadMgr(FILE *f)
                                     }
                                 }
                             }
+                            /* Repair-124: marshaling layer
+                             * discrimination. Run 258 still
+                             * returned E_NOINTERFACE for every
+                             * QI with msctfp.dll shipped and the
+                             * Interface tree copied. Separate
+                             * custom marshaling (IMarshal), the
+                             * proxy class itself, and the class
+                             * factory path. */
+                            {
+                                static const GUID kIidMarshal124 = {
+                                    0x00000003, 0x0000, 0x0000,
+                                    {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+                                static const GUID kClsidProxy124 = {
+                                    0xB5F8FB3B, 0x393F, 0x4F7C,
+                                    {0x84, 0xCB, 0x50, 0x49, 0x24, 0xC2, 0x70, 0x5A}};
+                                static const GUID kIidFactory124 = {
+                                    0x00000001, 0x0000, 0x0000,
+                                    {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+                                void *mobj = NULL;
+                                void *pobj = NULL;
+                                void *fact = NULL;
+                                hr = ((IUnknown *)unk)->lpVtbl->QueryInterface(
+                                    (IUnknown *)unk, &kIidMarshal124, &mobj);
+                                EmitLang(f, "COM-PROBE-TF-TIPMARSHAL %s hr=0x%08X %s obj=%s",
+                                         SUCCEEDED(hr) ? "OK" : "ERR",
+                                         (unsigned int)hr, HrName(hr),
+                                         mobj != NULL ? "nonnull" : "null");
+                                if (mobj != NULL)
+                                    ((IUnknown *)mobj)->lpVtbl->Release((IUnknown *)mobj);
+                                hr = CoCreateInstance(&kClsidProxy124, NULL,
+                                    CLSCTX_INPROC_SERVER, &kIidUnknown117, &pobj);
+                                EmitLang(f, "COM-PROBE-TF-TIPPROXY %s hr=0x%08X %s obj=%s",
+                                         SUCCEEDED(hr) ? "OK" : "ERR",
+                                         (unsigned int)hr, HrName(hr),
+                                         pobj != NULL ? "nonnull" : "null");
+                                if (pobj != NULL)
+                                    ((IUnknown *)pobj)->lpVtbl->Release((IUnknown *)pobj);
+                                hr = CoGetClassObject(&kClsidChsTip,
+                                    CLSCTX_LOCAL_SERVER, NULL, &kIidFactory124, &fact);
+                                EmitLang(f, "COM-PROBE-TF-TIPFACTORY %s hr=0x%08X %s fact=%s",
+                                         SUCCEEDED(hr) ? "OK" : "ERR",
+                                         (unsigned int)hr, HrName(hr),
+                                         fact != NULL ? "nonnull" : "null");
+                                if (fact != NULL) {
+                                    typedef HRESULT (WINAPI *PFN_CreateInst124)(void *self,
+                                        void *pUnkOuter, const GUID *riid, void **ppv);
+                                    void **fvtbl = *(void ***)fact;
+                                    void *fobj = NULL;
+                                    hr = ((PFN_CreateInst124)fvtbl[3])(fact, NULL,
+                                        &kIidTip116, &fobj);
+                                    EmitLang(f, "COM-PROBE-TF-TIPFACTORYCREATE %s hr=0x%08X %s obj=%s",
+                                             SUCCEEDED(hr) ? "OK" : "ERR",
+                                             (unsigned int)hr, HrName(hr),
+                                             fobj != NULL ? "nonnull" : "null");
+                                    if (fobj != NULL)
+                                        ((IUnknown *)fobj)->lpVtbl->Release((IUnknown *)fobj);
+                                    ((IUnknown *)fact)->lpVtbl->Release((IUnknown *)fact);
+                                }
+                            }
                             ((IUnknown *)unk)->lpVtbl->Release((IUnknown *)unk);
                         }
                     }

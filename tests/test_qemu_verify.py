@@ -11962,3 +11962,22 @@ class TestRepair123Run258(unittest.TestCase):
         i = self.verify_src.index('type "%WinDir%\\\\Temp\\\\slmgr-rilc.txt"')
         j = self.verify_src.index('find "SPPRUN"')
         self.assertLess(i, j)
+
+
+class TestRepair124Run259(unittest.TestCase):
+    """Run 259: TIP marshal discrimination + native SLInstallLicense."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.msoprobe_src = (REPO / "tools" / "mso-probe" / "mso-probe.c").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_tip_marshal_discrimination(self):
+        self.assertIn("COM-PROBE-TF-TIPMARSHAL", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-TIPPROXY", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-TIPFACTORYCREATE", self.comprobe_src)
+
+    def test_native_license_install_and_rilc_frame(self):
+        self.assertIn("MSOPROBE-SLC SLInstallLicense", self.msoprobe_src)
+        self.assertIn("shell-spp-rilc.png", self.verify_src)

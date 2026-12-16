@@ -428,6 +428,38 @@ static int RunChild(void)
             if (hrOpen != 0 || hSLC == NULL) {
                 Emit("MSOPROBE-SLC SLOpen hr=0x%08lX", (unsigned long)hrOpen);
             } else {
+                /* Repair-124: native license-install
+                 * discrimination. slmgr /rilc runs through
+                 * the script engine; call SLInstallLicense
+                 * directly on the issuance license bytes so
+                 * the SPP license-install phase answers with
+                 * its own HRESULT. */
+                {
+                    typedef HRESULT (WINAPI *PFN_SLInstallLicense)(void *,
+                        UINT, const unsigned char *, void *);
+                    PFN_SLInstallLicense pInst =
+                        (PFN_SLInstallLicense)GetProcAddress(hSlc, "SLInstallLicense");
+                    if (pInst == NULL) {
+                        Emit("MSOPROBE-SLC install-proc ERR gle=%lu",
+                             (unsigned long)GetLastError());
+                    } else {
+                        FILE *lf = fopen("X:\\Windows\\System32\\spp\\tokens\\issuance\\client-issuance-stil.xrm-ms", "rb");
+                        if (lf == NULL) {
+                            Emit("MSOPROBE-SLC install-file ERR gle=%lu",
+                                 (unsigned long)GetLastError());
+                        } else {
+                            static unsigned char licBuf[262144];
+                            size_t nRead = fread(licBuf, 1, sizeof(licBuf), lf);
+                            fclose(lf);
+                            {
+                                unsigned char licId[16];
+                                HRESULT hrInst = pInst(hSLC, (UINT)nRead, licBuf, licId);
+                                Emit("MSOPROBE-SLC SLInstallLicense hr=0x%08lX bytes=%u",
+                                     (unsigned long)hrInst, (unsigned)nRead);
+                            }
+                        }
+                    }
+                }
                 UINT nStatus = 0;
                 void *pStatus = NULL;
                 HRESULT hrGet = pGet(hSLC, NULL, NULL, NULL,
