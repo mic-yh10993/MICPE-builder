@@ -11700,3 +11700,16 @@ class TestRepair109Run243(unittest.TestCase):
     def test_hwid(self):
         self.assertIn("HWID-CSPRODUCT-BEGIN", self.probe_src)
         self.assertIn("HWID", self.verify_src)
+
+
+class TestRepair110Run244(unittest.TestCase):
+    """Run 244: HWID raw frame."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_hwid_frame(self):
+        self.assertIn("hwid.txt", self.probe_src)
+        self.assertIn("hwid.png", self.verify_src)

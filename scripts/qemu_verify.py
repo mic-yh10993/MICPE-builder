@@ -5847,6 +5847,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             slmgr_shot = qmp.screendump(attempt_dir / "slmgr.png")
             if slmgr_shot:
                 _save_frame(slmgr_shot, "slmgr.png", name, summary, result, "slmgr_frame")
+            # Repair-110: HWID raw output frame.
+            type_text(qmp, "type %WinDir%\\Temp\\hwid.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            hwid_shot = qmp.screendump(attempt_dir / "hwid.png")
+            if hwid_shot:
+                _save_frame(hwid_shot, "hwid.png", name, summary, result, "hwid_frame")
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)

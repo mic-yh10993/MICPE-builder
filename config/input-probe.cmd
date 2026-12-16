@@ -1382,7 +1382,10 @@ dir "%WinDir%\System32\spp\tokens\pkeyconfig" /b >> "%VERDICTS%" 2>&1
 dir "%WinDir%\System32\spp\store\2.0\cache" /b >> "%VERDICTS%" 2>&1
 "%WinDir%\System32\wbem\wmic.exe" path Win32_ComputerSystemProduct get UUID /value >> "%VERDICTS%" 2>&1
 echo HWID-CSPRODUCT-BEGIN >> "%VERDICTS%"
-"%WinDir%\System32\wbem\wmic.exe" csproduct get uuid >> "%VERDICTS%" 2>&1
+"%WinDir%\System32\wbem\wmic.exe" csproduct get uuid > "%WinDir%\Temp\hwid.txt" 2>&1
+"%WinDir%\System32\wbem\wmic.exe" bios get serialnumber >> "%WinDir%\Temp\hwid.txt" 2>&1
+"%WinDir%\System32\wbem\wmic.exe" baseboard get serialnumber >> "%WinDir%\Temp\hwid.txt" 2>&1
+type "%WinDir%\Temp\hwid.txt" >> "%VERDICTS%" 2>&1
 echo HWID-BIOS-BEGIN >> "%VERDICTS%"
 "%WinDir%\System32\wbem\wmic.exe" bios get serialnumber >> "%VERDICTS%" 2>&1
 echo HWID-BASEBOARD-BEGIN >> "%VERDICTS%"
