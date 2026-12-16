@@ -1168,11 +1168,20 @@ static void ReportTfThreadMgr(FILE *f)
          * from "activated but server does not serve". SEH-guarded
          * like the enum calls above (slot 11 AV'd in run 210). */
         {
+            /* Repair-114: run 248 E_FAIL -- the guidProfile
+             * argument was the TIP CLSID; the seeded profile
+             * GUID is {FA550B04-5AD7-411F-A5AC-CA038EC515D7}
+             * (Edit-MICPEHives $pinyinProfile). Pass it, then
+             * read the active profile back (slot 11,
+             * TF_LANGUAGEPROFILE: CLSID @0, LANGID @16,
+             * catid @20, fActive @36 on x64). */
+            static const GUID kGuidChsProfile =
+                {0xFA550B04, 0x5AD7, 0x411F, {0xA5, 0xAC, 0xCA, 0x03, 0x8E, 0xC5, 0x15, 0xD7}};
             DWORD sehCode = 0;
             __try {
                 hr = ((PFN_ActivateProfile)pvtbl[10])(profiles,
                     &kCatTipKeyboard, 0x0804, &kClsidChsTip,
-                    &kClsidChsTip, 0x10000000 | 0x20000000);
+                    &kGuidChsProfile, 0x10000000 | 0x20000000);
             } __except (sehCode = GetExceptionCode(),
                         EXCEPTION_EXECUTE_HANDLER) {
                 hr = (HRESULT)sehCode;
@@ -1184,6 +1193,28 @@ static void ReportTfThreadMgr(FILE *f)
                 EmitLang(f, "COM-PROBE-TF-ACTIVATEPROFILE %s hr=0x%08X %s",
                          SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
                          HrName(hr));
+            }
+            {
+                unsigned char prof[64];
+                sehCode = 0;
+                memset(prof, 0, sizeof(prof));
+                __try {
+                    hr = ((PFN_GetActiveProfile)pvtbl[11])(profiles,
+                        &kCatTipKeyboard, 0x0804, prof);
+                } __except (sehCode = GetExceptionCode(),
+                            EXCEPTION_EXECUTE_HANDLER) {
+                    hr = (HRESULT)sehCode;
+                }
+                if (sehCode != 0) {
+                    EmitLang(f, "COM-PROBE-TF-GETACTIVEPROFILE EXCEPTION code=0x%08X",
+                             (unsigned int)sehCode);
+                } else {
+                    EmitLang(f, "COM-PROBE-TF-GETACTIVEPROFILE %s hr=0x%08X %s clsidIsChsTip=%d fActive=%d",
+                             SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                             HrName(hr),
+                             memcmp(prof, &kClsidChsTip, sizeof(GUID)) == 0,
+                             *(int *)(prof + 36) != 0);
+                }
             }
         }
         ((IUnknown *)profiles)->lpVtbl->Release((IUnknown *)profiles);

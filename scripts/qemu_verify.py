@@ -5920,6 +5920,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             ilc_shot = qmp.screendump(attempt_dir / "ilc.png")
             if ilc_shot:
                 _save_frame(ilc_shot, "ilc.png", name, summary, result, "ilc_frame")
+            # Repair-114: OSPP.VBS /dstatus raw output frame.
+            type_text(qmp, "type %WinDir%\\Temp\\ospp-dstatus-full.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            dst_shot = qmp.screendump(attempt_dir / "dstatus.png")
+            if dst_shot:
+                _save_frame(dst_shot, "dstatus.png", name, summary, result, "dstatus_frame")
             type_text(qmp, "exit")
             qmp.key_combo(["ret"])
             time.sleep(2)

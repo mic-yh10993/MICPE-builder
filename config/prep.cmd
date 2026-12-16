@@ -140,6 +140,9 @@ if exist "%WinDir%\System32\icacls.exe" icacls "%ProgramData%\Microsoft\Crypto\R
 if exist "%WinDir%\System32\sc.exe" sc start Winmgmt >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start KeyIso >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" if exist "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\sppwmi.mof" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem repair-114: register the Office SPP WMI provider too (OSPP.VBS
+rem /dstatus rides it; it was staged but never mofcomp'd).
+if exist "%WinDir%\System32\wbem\mofcomp.exe" if exist "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.MOF" "%WinDir%\System32\wbem\mofcomp.exe" "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.MOF" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 rem repair-58: osppsvc stuck START_PENDING in run 187 and the

@@ -11224,7 +11224,9 @@ class TestRepair76Run210(unittest.TestCase):
     def test_tf_slots(self):
         self.assertIn("COM-PROBE-TF-ENUM", self.comprobe_src)
         self.assertNotIn("COM-PROBE-TF-DEFAULTPROFILE", self.comprobe_src)  # repair-77: slot 4 AV, dropped
-        self.assertNotIn("pvtbl[11]", self.comprobe_src)
+        # repair-114: slot 11 (GetActiveProfile) reintroduced
+        # SEH-guarded with a real TF_LANGUAGEPROFILE buffer.
+        self.assertIn("pvtbl[11]", self.comprobe_src)
 
     def test_probe_verdicts_xllex_slopen(self):
         self.assertIn('find "XLLEX"', self.probe_src)
@@ -11791,3 +11793,25 @@ class TestRepair113Run247(unittest.TestCase):
 
     def test_activate_profile(self):
         self.assertIn("COM-PROBE-TF-ACTIVATEPROFILE", self.comprobe_src)
+
+
+class TestRepair114Run248(unittest.TestCase):
+    """Run 248: profile GUID fix + OSPPWMI registration."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_profile_guid(self):
+        self.assertIn("FA550B04", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-GETACTIVEPROFILE", self.comprobe_src)
+
+    def test_osppwmi_mofcomp(self):
+        self.assertIn("OSPPWMI.MOF", self.prep_src)
+
+    def test_dstatus_frame(self):
+        self.assertIn("ospp-dstatus-full.txt", self.probe_src)
+        self.assertIn("dstatus.png", self.verify_src)

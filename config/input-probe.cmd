@@ -1459,6 +1459,13 @@ if not exist "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwarePr
 "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPSVC.EXE" >> "%VERDICTS%" 2>&1
 echo OSPPSVC-FG-EXIT %errorlevel% >> "%VERDICTS%"
 echo OSPP-DEPS-END >> "%VERDICTS%"
+rem repair-114: Office SPP store + WMI provider discrimination.
+echo OSPP-STORE-BEGIN >> "%VERDICTS%"
+echo ALLUSERSPROFILE=%ALLUSERSPROFILE% >> "%VERDICTS%"
+dir "%ALLUSERSPROFILE%\Microsoft\OfficeSoftwareProtectionPlatform" /s /b >> "%VERDICTS%" 2>&1
+"%WinDir%\System32\cscript.exe" //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus > "%WinDir%\Temp\ospp-dstatus-full.txt" 2>&1
+type "%WinDir%\Temp\ospp-dstatus-full.txt" >> "%VERDICTS%" 2>&1
+echo OSPP-STORE-END >> "%VERDICTS%"
 echo THEMEKEYS-BEGIN >> "%VERDICTS%"
 findstr /I "JS_TASKBAR JS_STARTMENU JS_THEME" "%WinDir%\System32\MICPE\MICPE-Shell\MICPEShellthemes.mic" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus > "%WinDir%\Temp\ospp-dstatus.txt" 2>&1
