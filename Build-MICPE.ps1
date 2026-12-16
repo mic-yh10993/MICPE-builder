@@ -1309,6 +1309,10 @@ $required = @(
     '\Windows\System32\taskmgr.exe',
     '\Windows\System32\Ctfmon.exe',
     '\Windows\System32\msctf.dll',
+    # repair-123: msctfp.dll is the TF proxy/stub DLL behind
+    # ProxyStubClsid32 {B5F8FB3B}; run 257 proved every
+    # cross-process TF QI fails E_NOINTERFACE without it.
+    '\Windows\System32\msctfp.dll',
     # content-gates-repair-4 FIX-IME-4: msutb.dll + MsCtfMonitor.dll are
     # ctfmon's direct chain (MsCtfMonitor statically imports msutb; both
     # are in config/ime-files.txt) but were never asserted.

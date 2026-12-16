@@ -1020,6 +1020,17 @@ static void ReportTfThreadMgr(FILE *f)
                      ii, rc == ERROR_SUCCESS ? "PRESENT" : "ABSENT", rc);
             if (hk != NULL) RegCloseKey(hk);
         }
+        /* Repair-123: the proxy/stub DLL itself. Run 257 had
+         * the registrations (Interface tree copied) but every
+         * cross-process QI still failed: msctfp.dll was never
+         * in the image. Report its loadability directly. */
+        {
+            HMODULE hp = LoadLibraryW(L"msctfp.dll");
+            EmitLang(f, "COM-PROBE-TF-MSCTFP %s gle=%lu",
+                     hp != NULL ? "LOADED" : "MISSING",
+                     hp != NULL ? 0UL : (unsigned long)GetLastError());
+            if (hp != NULL) FreeLibrary(hp);
+        }
     }
     if (tm != NULL) {
         void **vtbl = *(void ***)tm;

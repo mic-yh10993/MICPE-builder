@@ -11941,3 +11941,24 @@ class TestRepair122Run257(unittest.TestCase):
         self.assertIn("SPP-RILC-BEGIN", self.probe_src)
         self.assertIn("SPP-STORE-AFTER-RILC", self.probe_src)
         self.assertIn("slmgr-rilc.txt", self.verify_src)
+
+
+class TestRepair123Run258(unittest.TestCase):
+    """Run 258: msctfp.dll proxy/stub + rilc frame ordering."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ime_src = (REPO / "config" / "ime-files.txt").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_msctfp_shipped_and_asserted(self):
+        self.assertIn("/Windows/System32/msctfp.dll", self.ime_src)
+        self.assertIn("repair-123: msctfp.dll", self.build_src)
+        self.assertIn("COM-PROBE-TF-MSCTFP", self.comprobe_src)
+
+    def test_rilc_typed_first(self):
+        i = self.verify_src.index('type "%WinDir%\\\\Temp\\\\slmgr-rilc.txt"')
+        j = self.verify_src.index('find "SPPRUN"')
+        self.assertLess(i, j)

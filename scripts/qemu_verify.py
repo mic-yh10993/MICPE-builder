@@ -4950,7 +4950,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-70: SPP/DefView/defect evidence from
                 # the console (run 203: pager segments race
                 # lost SPPRUN; the log files are on disk).
-                type_text(qmp, 'find "SPPRUN" "%TEMP%\\input-probe.log" & find "SLOpen" "%TEMP%\\input-probe.log" & find "DEFVIEW" "%TEMP%\\com-probe.txt" & find "DEFECT-COUNT" "%TEMP%\\input-probe.log" & sc queryex sppsvc & sc queryex osppsvc & dir "%WinDir%\\System32\\spp\\store\\2.0" & type "%WinDir%\\Temp\\spp-events.txt" & type "%WinDir%\\Temp\\slmgr-ipk.txt" & find "SPP-STORE-AFTER-IPK" "%TEMP%\\input-probe-verdicts.log" & dir "%WinDir%\\System32\\spp\\tokens\\rules" & type "%WinDir%\\Temp\\slmgr-rilc.txt" & find "SPP-STORE-AFTER-RILC" "%TEMP%\\input-probe-verdicts.log"')
+                type_text(qmp, 'type "%WinDir%\\Temp\\slmgr-rilc.txt" & find "SPP-STORE-AFTER-RILC" "%TEMP%\\input-probe-verdicts.log" & find "SPPRUN" "%TEMP%\\input-probe.log" & find "SLOpen" "%TEMP%\\input-probe.log" & find "DEFVIEW" "%TEMP%\\com-probe.txt" & find "DEFECT-COUNT" "%TEMP%\\input-probe.log" & sc queryex sppsvc & sc queryex osppsvc & dir "%WinDir%\\System32\\spp\\store\\2.0" & type "%WinDir%\\Temp\\spp-events.txt" & type "%WinDir%\\Temp\\slmgr-ipk.txt" & find "SPP-STORE-AFTER-IPK" "%TEMP%\\input-probe-verdicts.log" & dir "%WinDir%\\System32\\spp\\tokens\\rules"')
                 qmp.key_combo(["ret"])
                 time.sleep(3)
                 spp_shot = qmp.screendump(attempt_dir / "shell-spp-evidence.png")
