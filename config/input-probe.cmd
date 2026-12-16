@@ -1399,6 +1399,29 @@ echo SLMGR-DLV-BEGIN >> "%VERDICTS%"
 type "%WinDir%\Temp\slmgr-dlv.txt" >> "%VERDICTS%" 2>&1
 echo TASKLIST-BCRYPT-BEGIN >> "%VERDICTS%"
 "%WinDir%\System32\tasklist.exe" /m bcrypt.dll >> "%VERDICTS%" 2>&1
+rem repair-111: SPP retry discrimination. Run 245 proved the QEMU
+rem SMBIOS carried an all-zero UUID and empty serials; the guest now
+rem gets real SMBIOS values, so restart sppsvc/osppsvc once and
+rem re-read the store + service states to see whether HWID raw
+rem material was the missing init input.
+echo SPP-RETRY-BEGIN >> "%VERDICTS%"
+sc stop sppsvc >> "%VERDICTS%" 2>&1
+ping -n 6 127.0.0.1 >nul 2>&1
+sc start sppsvc >> "%VERDICTS%" 2>&1
+ping -n 11 127.0.0.1 >nul 2>&1
+sc queryex sppsvc >> "%VERDICTS%" 2>&1
+sc start osppsvc >> "%VERDICTS%" 2>&1
+ping -n 11 127.0.0.1 >nul 2>&1
+sc queryex osppsvc >> "%VERDICTS%" 2>&1
+sc queryex CryptSvc >> "%VERDICTS%" 2>&1
+sc queryex KeyIso >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\spp\store\2.0\cache" /b >> "%VERDICTS%" 2>&1
+echo OSPP-TOKENS-BEGIN >> "%VERDICTS%"
+dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
+echo SPP-RETRY-END >> "%VERDICTS%"
+echo THEMEKEYS-BEGIN >> "%VERDICTS%"
+findstr /I "JS_TASKBAR JS_STARTMENU JS_THEME" "%WinDir%\System32\MICPE\MICPE-Shell\MICPEShellthemes.mic" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus > "%WinDir%\Temp\ospp-dstatus.txt" 2>&1
 findstr /C:"ERROR CODE" "%WinDir%\Temp\ospp-dstatus.txt" >> "%VERDICTS%" 2>&1
 findstr /C:"LICENSE NAME" "%WinDir%\Temp\ospp-dstatus.txt" >> "%VERDICTS%" 2>&1

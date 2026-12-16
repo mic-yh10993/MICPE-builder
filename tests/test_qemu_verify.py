@@ -11713,3 +11713,35 @@ class TestRepair110Run244(unittest.TestCase):
     def test_hwid_frame(self):
         self.assertIn("hwid.txt", self.probe_src)
         self.assertIn("hwid.png", self.verify_src)
+
+
+class TestRepair111Run245(unittest.TestCase):
+    """Run 245: SMBIOS HWID raw material + SPP retry + v0.7.0 theme."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_qemu_smbios_uuid(self):
+        self.assertIn('"-uuid"', self.verify_src)
+        self.assertIn('"-smbios"', self.verify_src)
+
+    def test_spp_retry_block(self):
+        self.assertIn("SPP-RETRY-BEGIN", self.probe_src)
+        self.assertIn("OSPP-TOKENS-BEGIN", self.probe_src)
+
+    def test_osppsvc_mod_probe(self):
+        self.assertIn("COM-PROBE-OSPPMOD", self.comprobe_src)
+
+    def test_theme_v070_sections(self):
+        self.assertIn("JS_TASKBAR", self.build_src)
+        self.assertIn("JS_STARTMENU", self.build_src)
+
+    def test_pager_cap_and_shell_frames(self):
+        self.assertIn("60-page cap", self.verify_src)
+        self.assertIn("shell-clock.png", self.verify_src)
+        self.assertIn("shell-start-search.png", self.verify_src)
+        self.assertIn("shell-openlog-key.png", self.verify_src)

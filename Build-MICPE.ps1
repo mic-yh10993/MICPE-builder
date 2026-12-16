@@ -145,6 +145,16 @@ foreach ($f in $shellFiles) {
     Copy-Item -LiteralPath (Join-Path $release $f) -Destination $components
 }
 Log "MICPE-Shell v0.6.0 layout staged: $($shellFiles -join ', ')"
+# Repair-111 (MICPE-Shell v0.7.0): the unified theme file gained
+# JS_TASKBAR / JS_STARTMENU sections (Win11 taskbar/start config).
+# Assert both sections exist in the staged file so a shell package
+# without them fails here instead of silently shipping the old
+# taskbar configuration surface.
+$themesText = Get-Content -LiteralPath (Join-Path $components 'MICPEShellthemes.mic') -Raw
+foreach ($section in @('JS_TASKBAR', 'JS_STARTMENU')) {
+    if ($themesText -notmatch $section) { throw "MICPEShellthemes.mic is missing $section (v0.7.0 unified theme expected)" }
+}
+Log "MICPEShellthemes.mic carries JS_TASKBAR + JS_STARTMENU (v0.7.0 theme surface)"
 foreach ($f in @('LICENSE', 'LICENSE-APACHE', 'LICENSE-MIT', 'README.md', 'startnet.cmd', 'PECMD.ini', '说明文档.md')) {
     $p = Join-Path $release $f
     if (Test-Path $p) { Copy-Item -LiteralPath $p -Destination $components }

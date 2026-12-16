@@ -3621,6 +3621,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         "-qmp", "tcp:127.0.0.1:4444,server,nowait",
         "-serial", f"file:{attempt_dir / 'serial.log'}",
         "-no-reboot", "-rtc", "base=localtime",
+        # repair-111: run 245 hwid.png proved the default QEMU SMBIOS
+        # returns an all-zero UUID and empty/garbled serials, starving
+        # SPP/Office HWID generation of its raw material. Real
+        # hardware always carries a UUID + serials; give the guest
+        # the same so the SPP store-init verdict reflects the PE,
+        # not the emulator's empty firmware tables.
+        "-uuid", "6d696370-652d-3435-3131-310000000001",
+        "-smbios", "type=1,manufacturer=MICPE,product=MICPE-PE,serial=MICPE-SN-0001",
+        "-smbios", "type=2,manufacturer=MICPE,product=MICPE-BOARD,serial=MICPE-BOARD-0001",
+        "-smbios", "type=3,manufacturer=MICPE,serial=MICPE-CHASSIS-0001",
         "-usb", "-device", "usb-tablet",
         "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
         "-audiodev", "none,id=snd0", "-device", "ich9-intel-hda", "-device", "hda-duplex,audiodev=snd0",
@@ -4099,6 +4109,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             if "PROBE-END" in text:
                                 probe_end_seen = True
                                 break
+                    # repair-111: cap distinct pager pages captured
+                    # in this loop. Run 245 UEFI paged 134 pages and
+                    # the IME/Office/sndvol stages never ran (their
+                    # gates read False by absence). The deciding
+                    # evidence now rides the dedicated verdict
+                    # frames, so 60 pages of pager tail are enough.
+                    if len(probe_pages) - pages_at_loop_start >= 60:
+                        log("probe loop: 60-page cap reached (repair-111); "
+                            "ending pager capture to protect later stages")
+                        break
                     if probe_loop_stalled(last_new_page_at, time.time()):
                         log(f"probe loop: no new probe page for "
                             f"{PROBE_LOOP_NO_NEW_PAGE_STALL_SECONDS // 60} min "
@@ -4929,6 +4949,44 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if spp_shot:
                     _save_frame(spp_shot, "shell-spp-evidence.png", name, summary)
                     shell_actions["spp_shot"] = True
+                # repair-111: the raw open log tail is flooded with
+                # rust-explorer IncludeObject lines (run 245 frame);
+                # capture the deciding lines filtered instead.
+                type_text(qmp, 'findstr /I "READY NAVIGATE FALLBACK CreateViewWindow" "%TEMP%\\micpe-open.log" & findstr /I "TASKBAR STARTMENU" "%WinDir%\\System32\\MICPE\\MICPE-Shell\\MICPEShellthemes.mic"')
+                qmp.key_combo(["ret"])
+                time.sleep(3)
+                ok_shot = qmp.screendump(attempt_dir / "shell-openlog-key.png")
+                if ok_shot:
+                    _save_frame(ok_shot, "shell-openlog-key.png", name, summary)
+                    shell_actions["openlog_key_shot"] = True
+                # repair-111: v0.7.0 Win11 taskbar/start acceptance
+                # faces -- clock click opens quick settings, start
+                # search filters to notepad. Frames only; the gates
+                # stay the existing shell gates.
+                _check_shell_deadline(shell_deadline)
+                qmp.mouse_click(0.965, 0.965)
+                time.sleep(3)
+                ck_shot = qmp.screendump(attempt_dir / "shell-clock.png")
+                if ck_shot:
+                    _save_frame(ck_shot, "shell-clock.png", name, summary)
+                    shell_actions["clock_shot"] = True
+                qmp.key_combo(["esc"])
+                time.sleep(1)
+                qmp.key_combo(["meta_l"])
+                time.sleep(3)
+                type_text(qmp, "notepad")
+                time.sleep(3)
+                ss_shot = qmp.screendump(attempt_dir / "shell-start-search.png")
+                if ss_shot:
+                    _save_frame(ss_shot, "shell-start-search.png", name, summary)
+                    shell_actions["start_search_shot"] = True
+                qmp.key_combo(["esc"])
+                time.sleep(1)
+                qmp.key_combo(["esc"])
+                time.sleep(1)
+                # Return focus to the console for the taskmgr step.
+                qmp.mouse_click(0.5, 0.5)
+                time.sleep(1)
                 type_text(qmp, 'for /d %d in ("X:\\Users\\Default\\Desktop\\*") do rmdir /s /q "%d"')
                 qmp.key_combo(["ret"])
                 time.sleep(2)
@@ -5814,7 +5872,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='EXCEL.EXE' call terminate")
             qmp.key_combo(["ret"])
             time.sleep(2)
-            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF COM-PROBE-DPAPI COM-PROBE-CNG COM-PROBE-SPPMOD COM-PROBE-SPPMOD2\" %WinDir%\\Temp\\com-probe.txt")
+            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF COM-PROBE-DPAPI COM-PROBE-CNG COM-PROBE-SPPMOD COM-PROBE-SPPMOD2 COM-PROBE-OSPPMOD\" %WinDir%\\Temp\\com-probe.txt")
             qmp.key_combo(["ret"])
             time.sleep(2)
             # Repair-77: Excel's XLLEX dialog (relaunched by
@@ -5834,7 +5892,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Repair-100: run 234 lost the verdicts-key frame
             # (office-stage reserve timing); type it here too
             # -- the IME stage always runs.
-            type_text(qmp, "findstr /I \"SPPRUN SLOpen SPP-TOKENS LICENSE MachineKeys tokens CRYPTXML XmlLite UUID sppsvc.exe TASKLIST SLMGR License 0xC002 HWID SerialNumber\" %WinDir%\\Temp\\input-probe-verdicts.log")
+            type_text(qmp, "findstr /I \"SPPRUN SLOpen SPP-TOKENS LICENSE MachineKeys tokens CRYPTXML XmlLite UUID sppsvc.exe TASKLIST SLMGR License 0xC002 HWID SerialNumber SPP-RETRY OSPP TASKBAR STARTMENU\" %WinDir%\\Temp\\input-probe-verdicts.log")
             qmp.key_combo(["ret"])
             time.sleep(3)
             vkey2_shot = qmp.screendump(attempt_dir / "verdicts-key2.png")
