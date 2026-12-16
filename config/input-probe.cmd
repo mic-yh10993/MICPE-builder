@@ -1430,6 +1430,7 @@ rem RPC/DCOM services the SLOpen path rides on, then force one
 rem license install to see whether the RPC endpoint answers.
 echo SPP-DEPS-BEGIN >> "%VERDICTS%"
 reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion" /v EditionID >> "%VERDICTS%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\ProductOptions" /v ProductPolicy >> "%VERDICTS%" 2>&1
 dir "%WinDir%\System32\spp\tokens\skus\Professional" /b >> "%VERDICTS%" 2>&1
 sc qc sppsvc >> "%VERDICTS%" 2>&1
 sc qc osppsvc >> "%VERDICTS%" 2>&1

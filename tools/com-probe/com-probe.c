@@ -1317,6 +1317,55 @@ static void ReportTfThreadMgr(FILE *f)
                              SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
                              HrName(hr));
                 }
+                /* Repair-116: run 250 DEFAULTPROFILE resolved
+                 * the ChsTip profile correctly, yet Enable and
+                 * ActivateProfile E_FAIL. Test the TIP object
+                 * creation directly (CoCreateInstance of the
+                 * ChsIME CLSID asking for
+                 * ITfTextInputProcessor,
+                 * {AA80E801-2021-11D2-93E0-0060B067B86E}) and
+                 * ActivateProfile flag variants (0, and
+                 * FORPROCESS only) to separate COM activation
+                 * failure from flag rejection. */
+                {
+                    static const GUID kIidTip116 = {
+                        0xAA80E801, 0x2021, 0x11D2,
+                        {0x93, 0xE0, 0x00, 0x60, 0xB0, 0x67, 0xB8, 0x6E}};
+                    void *tip = NULL;
+                    DWORD flagVariants[2];
+                    int vi;
+                    hr = CoCreateInstance(&kClsidChsTip, NULL,
+                        CLSCTX_LOCAL_SERVER, &kIidTip116, &tip);
+                    EmitLang(f, "COM-PROBE-TF-TIPCREATE %s hr=0x%08X %s tip=%s",
+                             SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                             HrName(hr), tip != NULL ? "nonnull" : "null");
+                    if (tip != NULL) {
+                        ((IUnknown *)tip)->lpVtbl->Release((IUnknown *)tip);
+                    }
+                    flagVariants[0] = 0;
+                    flagVariants[1] = 0x10000000;
+                    for (vi = 0; vi < 2; vi++) {
+                        sehCode = 0;
+                        __try {
+                            hr = ((PFN_ActivateProfile)pvtbl[10])(profiles,
+                                &kCatTipKeyboard, 0x0804, &kClsidChsTip,
+                                &kGuidChsProfile, flagVariants[vi]);
+                        } __except (sehCode = GetExceptionCode(),
+                                    EXCEPTION_EXECUTE_HANDLER) {
+                            hr = (HRESULT)sehCode;
+                        }
+                        if (sehCode != 0) {
+                            EmitLang(f, "COM-PROBE-TF-ACTIVATEFLAGS flags=0x%08X EXCEPTION code=0x%08X",
+                                     (unsigned int)flagVariants[vi],
+                                     (unsigned int)sehCode);
+                        } else {
+                            EmitLang(f, "COM-PROBE-TF-ACTIVATEFLAGS flags=0x%08X %s hr=0x%08X %s",
+                                     (unsigned int)flagVariants[vi],
+                                     SUCCEEDED(hr) ? "OK" : "ERR",
+                                     (unsigned int)hr, HrName(hr));
+                        }
+                    }
+                }
             }
         }
         ((IUnknown *)profiles)->lpVtbl->Release((IUnknown *)profiles);
@@ -1919,6 +1968,62 @@ static void RunLangBarForensics(FILE *f)
                       memcmp(back.pbData, kPlain, sizeof(kPlain)) == 0) ? "OK" : "NO");
             if (out.pbData != NULL) LocalFree(out.pbData);
             if (back.pbData != NULL) LocalFree(back.pbData);
+        }
+    }
+    /* Repair-116: certificate-store discriminator --
+     * sppsvc/osppsvc token-store init verifies signed
+     * plugin manifests via CryptXML against the machine
+     * ROOT/CA stores; a missing Microsoft root would fail
+     * both services the same way. Count certs in the local
+     * machine ROOT and CA stores and look for a Microsoft
+     * Root Certificate Authority subject. crypt32 is
+     * resolved dynamically (no link dependency). */
+    {
+        typedef void *HCERTSTORE116;
+        typedef const void *PCCERT116;
+        typedef HCERTSTORE116 (WINAPI *PFN_CertOpenStore116)(const char *,
+            DWORD, void *, DWORD, const void *);
+        typedef PCCERT116 (WINAPI *PFN_CertEnum116)(HCERTSTORE116, PCCERT116);
+        typedef DWORD (WINAPI *PFN_CertGetName116)(PCCERT116, DWORD, DWORD,
+            void *, char *, DWORD);
+        typedef BOOL (WINAPI *PFN_CertClose116)(HCERTSTORE116, DWORD);
+        HMODULE c32 = LoadLibraryW(L"crypt32.dll");
+        PFN_CertOpenStore116 pOpen = c32 != NULL
+            ? (PFN_CertOpenStore116)(void *)GetProcAddress(c32, "CertOpenStore") : NULL;
+        PFN_CertEnum116 pEnum = c32 != NULL
+            ? (PFN_CertEnum116)(void *)GetProcAddress(c32, "CertEnumCertificatesInStore") : NULL;
+        PFN_CertGetName116 pName = c32 != NULL
+            ? (PFN_CertGetName116)(void *)GetProcAddress(c32, "CertGetNameStringA") : NULL;
+        PFN_CertClose116 pClose = c32 != NULL
+            ? (PFN_CertClose116)(void *)GetProcAddress(c32, "CertCloseStore") : NULL;
+        if (pOpen == NULL || pEnum == NULL || pName == NULL || pClose == NULL) {
+            EmitLang(f, "COM-PROBE-CERTSTORE ERR crypt32=%s",
+                     c32 != NULL ? "ok" : "missing");
+        } else {
+            static const char *kStores[2] = {"ROOT", "CA"};
+            int si;
+            for (si = 0; si < 2; si++) {
+                /* CERT_SYSTEM_STORE_LOCAL_MACHINE = 0x20000;
+                 * CERT_STORE_PROV_SYSTEM_A = 9; name type
+                 * CERT_NAME_SIMPLE_DISPLAY_TYPE = 4 */
+                HCERTSTORE116 store = pOpen((const char *)(uintptr_t)9, 0,
+                    NULL, 0x20000, kStores[si]);
+                int count = 0, msRoot = 0;
+                PCCERT116 ctx = NULL;
+                if (store != NULL) {
+                    while ((ctx = pEnum(store, ctx)) != NULL) {
+                        char name[256];
+                        DWORD n = pName(ctx, 4, 0, NULL, name, sizeof(name));
+                        count++;
+                        if (n > 1 && strstr(name, "Microsoft Root Certificate Authority") != NULL) {
+                            msRoot = 1;
+                        }
+                    }
+                    pClose(store, 0);
+                }
+                EmitLang(f, "COM-PROBE-CERTSTORE store=%s open=%s count=%d msRoot=%d",
+                         kStores[si], store != NULL ? "OK" : "ERR", count, msRoot);
+            }
         }
     }
     ReportTfThreadMgr(f);

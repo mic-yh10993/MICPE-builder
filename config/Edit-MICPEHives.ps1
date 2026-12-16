@@ -1137,6 +1137,18 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # (the builder-26 Word error). Copy the value verbatim from install.wim.
     Copy-InstallValue 'SYSTEM' 'ControlSet001\Control\Session Manager\SubSystems' 'Wow' $m "$cs\Control\Session Manager\SubSystems"
     Copy-InstallKey 'SYSTEM' 'ControlSet001\Control\WOW' $m "$cs\Control\WOW"
+    # Repair-116: sppsvc reads licensing policies
+    # (Security-SPP-Reserved-Store-Token-Required et al.) from
+    # ProductPolicy; the WinPE base's blob is minimal and the
+    # token store still never materializes after the
+    # EditionID/SKU fix (run 250). Copy the install
+    # ProductPolicy value verbatim (user-mode policy queries
+    # only; the kernel already consumed its own at boot).
+    Copy-InstallValue 'SYSTEM' 'ControlSet001\Control\ProductOptions' 'ProductPolicy' $m "$cs\Control\ProductOptions"
+    $ppRead = Open-TargetKeyRead "$($m -replace '^HKLM\\', '')\$cs\Control\ProductOptions"
+    try { $pp = $ppRead.GetValue('ProductPolicy', $null) } finally { $ppRead.Dispose() }
+    if ($null -eq $pp -or $pp.Length -lt 1000) { throw "repair-116 ProductPolicy readback failed (len=$($pp.Length))" }
+    Write-Host "ProductPolicy copied + read back, $($pp.Length) bytes (repair-116)"
     # content-gates-repair-4 FIX-IME-3: the SYSTEM-hive CTF/Preload writes
     # that used to live here are DELETED, not moved. HKLM\SYSTEM has no
     # Software or Keyboard Layout subtrees and nothing reads

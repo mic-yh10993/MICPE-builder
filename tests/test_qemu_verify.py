@@ -11836,3 +11836,26 @@ class TestRepair115Run249(unittest.TestCase):
         self.assertIn("COM-PROBE-TF-DEFAULTPROFILE", self.comprobe_src)
         self.assertIn("COM-PROBE-TF-ENABLEPROFILE", self.comprobe_src)
         self.assertIn("COM-PROBE-TF-ACTIVATEPROFILE2", self.comprobe_src)
+
+
+class TestRepair116Run250(unittest.TestCase):
+    """Run 250: ProductPolicy + TIP create/flags + cert store."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.hives_src = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_productpolicy(self):
+        self.assertIn("ProductPolicy", self.hives_src)
+        self.assertIn("repair-116 ProductPolicy readback", self.hives_src)
+        self.assertIn("/v ProductPolicy", self.probe_src)
+
+    def test_tip_create_and_flags(self):
+        self.assertIn("COM-PROBE-TF-TIPCREATE", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-ACTIVATEFLAGS", self.comprobe_src)
+
+    def test_certstore(self):
+        self.assertIn("COM-PROBE-CERTSTORE", self.comprobe_src)
+        self.assertIn("Microsoft Root Certificate Authority", self.comprobe_src)
