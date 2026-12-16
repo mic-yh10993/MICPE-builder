@@ -4953,7 +4953,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-124: dedicated rilc frame first; the
                 # combined typing scrolled the rilc result off
                 # the evidence frame in runs 257/258.
-                type_text(qmp, 'type "%WinDir%\\Temp\\slmgr-rilc.txt" & find "SPP-STORE-AFTER-RILC" "%TEMP%\\input-probe-verdicts.log" & find "MSOPROBE-SLC" "%TEMP%\\input-probe.log"')
+                # Repair-125: run 259 BIOS frames were lost to
+                # an explorer window holding focus; alt-tab to
+                # the console before typing.
+                qmp.key_combo(["alt", "tab"])
+                time.sleep(1)
+                type_text(qmp, 'type "%WinDir%\\Temp\\slmgr-rilc.txt" & find "SPP-STORE-AFTER-RILC" "%TEMP%\\input-probe-verdicts.log" & find "MSOPROBE-SLC" "%TEMP%\\input-probe.log" & find "COM-PROBE-WMI" "%TEMP%\\com-probe.txt"')
                 qmp.key_combo(["ret"])
                 time.sleep(3)
                 rilc_shot = qmp.screendump(attempt_dir / "shell-spp-rilc.png")

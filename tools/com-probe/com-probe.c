@@ -1516,8 +1516,28 @@ static void ReportTfThreadMgr(FILE *f)
                                          SUCCEEDED(hr) ? "OK" : "ERR",
                                          (unsigned int)hr, HrName(hr),
                                          mobj != NULL ? "nonnull" : "null");
-                                if (mobj != NULL)
+                                if (mobj != NULL) {
+                                    /* Repair-125: name the custom
+                                     * proxy class the object asks
+                                     * for. IMarshal vtbl: QI/AddRef/
+                                     * Release/GetUnmarshalClass(3)/
+                                     * GetMarshalSizeMax(4)/MarshalInterface(5)... */
+                                    typedef HRESULT (WINAPI *PFN_GetUnmarshalClass125)(void *self,
+                                        const GUID *riid, void *pv, unsigned long dwDestContext,
+                                        void *pvDestContext, unsigned long mshlflags, GUID *pCid);
+                                    void **mvtbl = *(void ***)mobj;
+                                    GUID proxyCid;
+                                    memset(&proxyCid, 0, sizeof(proxyCid));
+                                    hr = ((PFN_GetUnmarshalClass125)mvtbl[3])(mobj,
+                                        &kIidTip116, NULL, 0 /*MSHCTX_LOCAL*/, NULL, 0, &proxyCid);
+                                    EmitLang(f, "COM-PROBE-TF-TIPUNMARSHAL %s hr=0x%08X %s clsid={%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
+                                             SUCCEEDED(hr) ? "OK" : "ERR",
+                                             (unsigned int)hr, HrName(hr),
+                                             (unsigned long)proxyCid.Data1, proxyCid.Data2, proxyCid.Data3,
+                                             proxyCid.Data4[0], proxyCid.Data4[1], proxyCid.Data4[2], proxyCid.Data4[3],
+                                             proxyCid.Data4[4], proxyCid.Data4[5], proxyCid.Data4[6], proxyCid.Data4[7]);
                                     ((IUnknown *)mobj)->lpVtbl->Release((IUnknown *)mobj);
+                                }
                                 hr = CoCreateInstance(&kClsidProxy124, NULL,
                                     CLSCTX_INPROC_SERVER, &kIidUnknown117, &pobj);
                                 EmitLang(f, "COM-PROBE-TF-TIPPROXY %s hr=0x%08X %s obj=%s",
@@ -2180,6 +2200,43 @@ static void RunLangBarForensics(FILE *f)
                       memcmp(back.pbData, kPlain, sizeof(kPlain)) == 0) ? "OK" : "NO");
             if (out.pbData != NULL) LocalFree(out.pbData);
             if (back.pbData != NULL) LocalFree(back.pbData);
+        }
+    }
+    /* Repair-125: WMI discriminator -- slmgr /rilc died
+     * with script error 429 (ActiveX cannot create object)
+     * in run 259, which is the WMI GetObject path SPP
+     * license installation rides on. Create the Wbem
+     * locator and connect to root\cimv2 natively. */
+    {
+        static const GUID kClsidWbemLocator125 = {
+            0x4590F811, 0x1D3A, 0x11D0,
+            {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+        static const GUID kIidWbemLocator125 = {
+            0xDC12A687, 0x737F, 0x11CF,
+            {0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+        void *loc = NULL;
+        HRESULT hr = CoCreateInstance(&kClsidWbemLocator125, NULL,
+            CLSCTX_INPROC_SERVER, &kIidWbemLocator125, &loc);
+        EmitLang(f, "COM-PROBE-WMI locator %s hr=0x%08X %s obj=%s",
+                 SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                 HrName(hr), loc != NULL ? "nonnull" : "null");
+        if (loc != NULL) {
+            /* IWbemLocator vtbl: QI/AddRef/Release/ConnectServer(3) */
+            typedef HRESULT (WINAPI *PFN_ConnectServer125)(void *self,
+                const WCHAR *strNetworkResource, const WCHAR *strUser,
+                const WCHAR *strPassword, const WCHAR *strLocale,
+                long lSecurityFlags, const WCHAR *strAuthority,
+                void *pCtx, void **ppNamespace);
+            void **lvtbl = *(void ***)loc;
+            void *ns = NULL;
+            hr = ((PFN_ConnectServer125)lvtbl[3])(loc, L"ROOT\\CIMV2",
+                NULL, NULL, NULL, 0, NULL, NULL, &ns);
+            EmitLang(f, "COM-PROBE-WMI connect %s hr=0x%08X %s ns=%s",
+                     SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                     HrName(hr), ns != NULL ? "nonnull" : "null");
+            if (ns != NULL)
+                ((IUnknown *)ns)->lpVtbl->Release((IUnknown *)ns);
+            ((IUnknown *)loc)->lpVtbl->Release((IUnknown *)loc);
         }
     }
     /* Repair-116: certificate-store discriminator --

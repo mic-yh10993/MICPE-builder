@@ -11981,3 +11981,22 @@ class TestRepair124Run259(unittest.TestCase):
     def test_native_license_install_and_rilc_frame(self):
         self.assertIn("MSOPROBE-SLC SLInstallLicense", self.msoprobe_src)
         self.assertIn("shell-spp-rilc.png", self.verify_src)
+
+
+class TestRepair125Run260(unittest.TestCase):
+    """Run 260: TIP unmarshal class + WMI discrimination."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_unmarshal_and_wmi_lines(self):
+        self.assertIn("COM-PROBE-TF-TIPUNMARSHAL", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI locator", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI connect", self.comprobe_src)
+
+    def test_console_focus_before_spp_typing(self):
+        i = self.verify_src.index("Repair-125: run 259 BIOS frames")
+        j = self.verify_src.index("shell-spp-rilc.png")
+        self.assertLess(i, j)
