@@ -12154,3 +12154,26 @@ class TestRepair133Run268(unittest.TestCase):
     def test_wbem_surface_evidence(self):
         self.assertIn("WMI-SURFACE-BEGIN", self.probe_src)
         self.assertIn("WMI-MOFCOMP-CIMWIN32", self.probe_src)
+
+
+class TestRepair134Run269(unittest.TestCase):
+    """Run 269: WMI namespace security grant."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.vbs_src = (REPO / "config" / "wmi-sec.vbs").read_text()
+
+    def test_wmi_sec_staged_and_run(self):
+        self.assertIn("wmi-sec.vbs", self.build_src)
+        self.assertIn("wmi-sec exit=", self.prep_src)
+        i = self.prep_src.index("sc start Winmgmt")
+        j = self.prep_src.index("wmi-sec.vbs")
+        k = self.prep_src.index("sc start sppsvc")
+        self.assertLess(i, j)
+        self.assertLess(j, k)
+
+    def test_vbs_grants_full_rights(self):
+        self.assertIn("SetSecurityDescriptor", self.vbs_src)
+        self.assertIn("S-1-5-18", self.vbs_src)

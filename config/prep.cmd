@@ -138,6 +138,12 @@ rem token-store DPAPI machine keys live in Crypto\RSA\
 rem MachineKeys (CAPI), not only CNG Crypto\Keys.
 if exist "%WinDir%\System32\icacls.exe" icacls "%ProgramData%\Microsoft\Crypto\RSA\MachineKeys" /grant "NT AUTHORITY\NETWORK SERVICE:(OI)(CI)F" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" sc start Winmgmt >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem Repair-134: grant root\cimv2 namespace access before the
+rem SPP services start (run 268: provider-backed WMI classes
+rem return WBEM_E_ACCESS_DENIED, SPP HWID generation rides
+rem them; intrinsic __Namespace enumeration succeeds).
+if exist "%WinDir%\System32\wmi-sec.vbs" cscript //nologo "%WinDir%\System32\wmi-sec.vbs" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo wmi-sec exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" sc start KeyIso >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" if exist "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\sppwmi.mof" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 rem repair-114: register the Office SPP WMI provider too (OSPP.VBS

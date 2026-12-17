@@ -217,6 +217,9 @@ Log 'Office user directory tree pre-created in overlay (repair-44)'
 Copy-Item -LiteralPath (Join-Path $config 'winpeshl.ini') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'prep.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'input-probe.cmd') -Destination $system32
+# Repair-134: WMI namespace security grant script (run by
+# prep.cmd after Winmgmt starts, before the SPP services).
+Copy-Item -LiteralPath (Join-Path $config 'wmi-sec.vbs') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'input-probe-show.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'micpe-probe-run.cmd') -Destination $system32
 # content-gates-repair-46/47: shell-launch is the last LaunchApps
