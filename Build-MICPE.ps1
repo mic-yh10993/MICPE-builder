@@ -158,7 +158,11 @@ foreach ($section in @('JS_TASKBAR', 'JS_STARTMENU')) {
 # (JS_TASKBAR.show_labels=false); assert the key ships so the
 # PE taskbar merge mode is the packaged default, not drift.
 if ($themesText -notmatch 'show_labels') { throw "MICPEShellthemes.mic is missing JS_TASKBAR.show_labels (v0.7.1 taskbar merge default expected)" }
-Log "MICPEShellthemes.mic carries JS_TASKBAR + JS_STARTMENU + show_labels (v0.7.1 theme surface)"
+# v0.7.3: start menu sections model (JS_STARTMENU.sections is
+# authoritative, pinned is a compatibility mirror, the
+# recommended area is gone). Assert the sections key ships.
+if ($themesText -notmatch '"sections"') { throw "MICPEShellthemes.mic is missing JS_STARTMENU.sections (v0.7.3 sections model expected)" }
+Log "MICPEShellthemes.mic carries JS_TASKBAR + JS_STARTMENU + show_labels + sections (v0.7.3 theme surface)"
 foreach ($f in @('LICENSE', 'LICENSE-APACHE', 'LICENSE-MIT', 'README.md', 'startnet.cmd', 'PECMD.ini', '说明文档.md')) {
     $p = Join-Path $release $f
     if (Test-Path $p) { Copy-Item -LiteralPath $p -Destination $components }

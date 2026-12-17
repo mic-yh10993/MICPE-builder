@@ -12057,3 +12057,26 @@ class TestRepair128Run263(unittest.TestCase):
     def test_chsds_frame_and_focus(self):
         self.assertIn("ime-chsds.png", self.verify_src)
         self.assertIn("qmp.mouse_click(520, 765)", self.verify_src)
+
+
+class TestRepair129Run264(unittest.TestCase):
+    """Run 264: MICPE-Shell v0.7.3 sync (sections, icon-seed)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_sections_assertion(self):
+        self.assertIn("JS_STARTMENU.sections (v0.7.3 sections model", self.build_src)
+
+    def test_v073_pe_faces(self):
+        self.assertIn("shell-icon-seed.png", self.verify_src)
+        self.assertIn("shell-start-sections.png", self.verify_src)
+        self.assertIn("HideDesktopIcons", self.verify_src)
+
+    def test_wmi_sppclass_and_event_variants(self):
+        comprobe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        self.assertIn("COM-PROBE-WMI sppclass", comprobe)
+        self.assertIn("CtfActivatedVariant", comprobe)
+        self.assertIn("start notepad", self.verify_src)

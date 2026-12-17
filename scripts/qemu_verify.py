@@ -4986,10 +4986,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # early IME test still produced plain nihao:
                 # TIP activation may only succeed after the
                 # full probe sequence. Retest typing here.
-                qmp.mouse_click(610, 765)
-                time.sleep(2)
-                qmp.key_combo(["ctrl", "a"])
-                qmp.key_combo(["delete"])
+                # Repair-129: run 263's taskbar click missed
+                # notepad (frames showed the console); launch
+                # a fresh notepad from the console instead.
+                type_text(qmp, 'start notepad')
+                qmp.key_combo(["ret"])
+                time.sleep(3)
                 type_text(qmp, "nihao")
                 time.sleep(3)
                 late_cand = qmp.screendump(attempt_dir / "ime-late-candidate.png")
@@ -5014,6 +5016,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if ok_shot:
                     _save_frame(ok_shot, "shell-openlog-key.png", name, summary)
                     shell_actions["openlog_key_shot"] = True
+                # Repair-129 (MICPE-Shell v0.7.3): icon-seed
+                # distribution (system-kept|seeded-builtin),
+                # Shell Icons 29 seeding, HideDesktopIcons
+                # recycle-bin hiding readback.
+                type_text(qmp, 'findstr /I "icon-seed ShellIcons29" "%TEMP%\\micpe-open.log" & reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel" /v {645FF040-5081-101B-9F08-00AA002F954E}')
+                qmp.key_combo(["ret"])
+                time.sleep(3)
+                seed_shot = qmp.screendump(attempt_dir / "shell-icon-seed.png")
+                if seed_shot:
+                    _save_frame(seed_shot, "shell-icon-seed.png", name, summary)
+                    shell_actions["icon_seed_shot"] = True
+                # Repair-129: v0.7.3 start-menu sections face
+                # and power menu (settings gear removed).
+                # Frame evidence only; read by eye.
+                qmp.mouse_click(390, 765)
+                time.sleep(2)
+                start_shot = qmp.screendump(attempt_dir / "shell-start-sections.png")
+                if start_shot:
+                    _save_frame(start_shot, "shell-start-sections.png", name, summary)
+                    shell_actions["start_sections_shot"] = True
+                qmp.key_combo(["esc"])
+                time.sleep(1)
                 # repair-111: v0.7.0 Win11 taskbar/start acceptance
                 # faces -- clock click opens quick settings, start
                 # search filters to notepad. Frames only; the gates

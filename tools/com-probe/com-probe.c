@@ -1767,6 +1767,31 @@ static void RunTipbarDiscrim(FILE *f)
             EmitLang(f, "COM-PROBE-TIPBAR CtfActivated-OpenEvent handle=0x%p err=%lu suffix=unknown",
                      (void *)hEvent, (unsigned long)gle);
         }
+        /* Repair-129: the real event name may carry a
+         * session suffix; sweep the plausible names so a
+         * naming miss is not mistaken for ctfmon inactivity
+         * (run 263: err=2 on the bare name while
+         * GetPopupTipbar returns a window). */
+        {
+            static const WCHAR *kEvNames129[6] = {
+                L"Local\\MSCTF.CtfActivated1",
+                L"Local\\MSCTF.CtfActivated-1",
+                L"MSCTF.CtfActivated",
+                L"Local\\CtfActivated",
+                L"Global\\MSCTF.CtfActivated",
+                L"Local\\MSCTF.CtfActivated0"};
+            int ei;
+            for (ei = 0; ei < 6; ei++) {
+                HANDLE he = OpenEventW(SYNCHRONIZE, FALSE, kEvNames129[ei]);
+                DWORD eg = GetLastError();
+                DWORD ew = he != NULL ? WaitForSingleObject(he, 0) : 0xFFFFFFFFUL;
+                EmitLang(f, "COM-PROBE-TIPBAR CtfActivatedVariant idx=%d %s err=%lu wait=0x%08lX",
+                         ei, he != NULL ? "OPEN" : "ABSENT",
+                         he != NULL ? 0UL : (unsigned long)eg,
+                         (unsigned long)ew);
+                if (he != NULL) CloseHandle(he);
+            }
+        }
     }
 
     /* Step 3: hidden owner window -> GetPopupTipbar -> retry
@@ -2295,6 +2320,46 @@ static void RunLangBarForensics(FILE *f)
             if (ns != NULL)
                 ((IUnknown *)ns)->lpVtbl->Release((IUnknown *)ns);
             ((IUnknown *)loc)->lpVtbl->Release((IUnknown *)loc);
+        }
+        /* Repair-129: run 263 proved root\cimv2 connects.
+         * The slmgr 429 must be the SPP WMI class layer:
+         * query SoftwareLicensingService natively.
+         * IWbemServices vtbl: ExecQuery is slot 20. */
+        {
+            void *loc2 = NULL;
+            hr = CoCreateInstance(&kClsidWbemLocator125, NULL,
+                CLSCTX_INPROC_SERVER, &kIidWbemLocator125, &loc2);
+            if (SUCCEEDED(hr) && loc2 != NULL) {
+                typedef HRESULT (WINAPI *PFN_ConnectServer125b)(void *self,
+                    const WCHAR *strNetworkResource, const WCHAR *strUser,
+                    const WCHAR *strPassword, const WCHAR *strLocale,
+                    long lSecurityFlags, const WCHAR *strAuthority,
+                    void *pCtx, void **ppNamespace);
+                typedef HRESULT (WINAPI *PFN_ExecQuery129)(void *self,
+                    const WCHAR *strQueryLanguage, const WCHAR *strQuery,
+                    long lFlags, void *pCtx, void **ppEnum);
+                void **lvtbl2 = *(void ***)loc2;
+                void *ns2 = NULL;
+                hr = ((PFN_ConnectServer125b)lvtbl2[3])(loc2, L"ROOT\\CIMV2",
+                    NULL, NULL, NULL, 0, NULL, NULL, &ns2);
+                if (SUCCEEDED(hr) && ns2 != NULL) {
+                    void **svtbl = *(void ***)ns2;
+                    void *en = NULL;
+                    hr = ((PFN_ExecQuery129)svtbl[20])(ns2, L"WQL",
+                        L"SELECT * FROM SoftwareLicensingService",
+                        0x20 /*WBEM_FLAG_FORWARD_ONLY*/, NULL, &en);
+                    EmitLang(f, "COM-PROBE-WMI sppclass %s hr=0x%08X %s enum=%s",
+                             SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                             HrName(hr), en != NULL ? "nonnull" : "null");
+                    if (en != NULL)
+                        ((IUnknown *)en)->lpVtbl->Release((IUnknown *)en);
+                    ((IUnknown *)ns2)->lpVtbl->Release((IUnknown *)ns2);
+                } else {
+                    EmitLang(f, "COM-PROBE-WMI sppclass ERR hr=0x%08X %s ns=null",
+                             (unsigned int)hr, HrName(hr));
+                }
+                ((IUnknown *)loc2)->lpVtbl->Release((IUnknown *)loc2);
+            }
         }
     }
     /* Repair-116: certificate-store discriminator --
