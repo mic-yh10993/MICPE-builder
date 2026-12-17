@@ -1756,6 +1756,11 @@ if (-not (Test-InFinal '\Windows\SysWOW64\SLC.dll')) { throw 'boot.wim repair-38
 if (-not (Test-InFinal '\Windows\SysWOW64\sppc.dll')) { throw 'boot.wim repair-38 assertion failed, missing: \Windows\SysWOW64\sppc.dll (slc.dll exports forward to SPPC.*; run 159 named SPPC.DLL 0xc0000135)' }
 if (-not (Test-InFinal '\Windows\System32\sppsvc.exe')) { throw 'boot.wim repair-50 assertion failed, missing: \Windows\System32\sppsvc.exe (SLOpen 0xC0020036 in run 178: sppc RPCs to sppsvc, absent from the WinPE base)' }
 if (-not (Test-InFinal '\Windows\System32\pkeyhelper.dll')) { throw 'boot.wim repair-50 assertion failed, missing: \Windows\System32\pkeyhelper.dll (sppsvc.exe import, offline objdump)' }
+# Repair-131: CSppExtComObj LocalServer32 (SppExtComObj.Exe) is
+# the SPP COM server the license-install phase activates; it
+# was never in the image (run 265: store still uninitialized,
+# SPP WMI provider load failure downstream of it).
+if (-not (Test-InFinal '\Windows\System32\SppExtComObj.Exe')) { throw 'boot.wim repair-131 assertion failed, missing: \Windows\System32\SppExtComObj.Exe (CSppExtComObj LocalServer32)' }
 # (repair-39) SysWOW64\msi.dll must be in the final boot.wim. Run
 # 160 proved the repair-38 SPPC fix closed Word's static chain
 # (UEFI probe-page-204: MSO.dll and all four clients RETURN

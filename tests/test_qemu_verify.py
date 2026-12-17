@@ -12100,3 +12100,23 @@ class TestRepair130Run265(unittest.TestCase):
         self.assertIn("ldr-snaps-ctfmon", self.probe_src)
         self.assertIn("CtfSync130", self.comprobe_src)
         self.assertIn("qmp.mouse_click(512, 384)", self.verify_src)
+
+
+class TestRepair131Run266(unittest.TestCase):
+    """Run 266: MICPE-Shell v0.7.4 log faces."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_v074_log_faces(self):
+        self.assertIn("icon known power glyph section-menu", self.verify_src)
+        self.assertIn("Repair-131 (v0.7.4)", self.verify_src)
+
+    def test_spp_extcom_shipped(self):
+        spp = (REPO / "config" / "spp-files.txt").read_text()
+        build = (REPO / "Build-MICPE.ps1").read_text()
+        comprobe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        self.assertIn("/Windows/System32/SppExtComObj.Exe", spp)
+        self.assertIn("repair-131 assertion failed, missing: \\Windows\\System32\\SppExtComObj.Exe", build)
+        self.assertIn("COM-PROBE-SPP-EXTCOM", comprobe)

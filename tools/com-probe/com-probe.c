@@ -2386,6 +2386,25 @@ static void RunLangBarForensics(FILE *f)
                 ((IUnknown *)loc2)->lpVtbl->Release((IUnknown *)loc2);
             }
         }
+        /* Repair-131: CSppExtComObj activation. The SPP COM
+         * server (SppExtComObj.Exe) hosts the license-install
+         * phase; run 265 shipped without it. */
+        {
+            static const GUID kClsidSppExt131 = {
+                0x3C296D07, 0x90AE, 0x4FAC,
+                {0x86, 0xF9, 0x65, 0xEA, 0xA8, 0xB8, 0x2D, 0x22}};
+            static const GUID kIidUnknown131 = {
+                0x00000000, 0x0000, 0x0000,
+                {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+            void *sobj = NULL;
+            hr = CoCreateInstance(&kClsidSppExt131, NULL,
+                CLSCTX_LOCAL_SERVER, &kIidUnknown131, &sobj);
+            EmitLang(f, "COM-PROBE-SPP-EXTCOM %s hr=0x%08X %s obj=%s",
+                     SUCCEEDED(hr) ? "OK" : "ERR", (unsigned int)hr,
+                     HrName(hr), sobj != NULL ? "nonnull" : "null");
+            if (sobj != NULL)
+                ((IUnknown *)sobj)->lpVtbl->Release((IUnknown *)sobj);
+        }
     }
     /* Repair-116: certificate-store discriminator --
      * sppsvc/osppsvc token-store init verifies signed

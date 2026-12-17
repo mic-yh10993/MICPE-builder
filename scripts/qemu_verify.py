@@ -5025,7 +5025,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # distribution (system-kept|seeded-builtin),
                 # Shell Icons 29 seeding, HideDesktopIcons
                 # recycle-bin hiding readback.
-                type_text(qmp, 'findstr /I "icon-seed ShellIcons29" "%TEMP%\\micpe-open.log" & reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel" /v {645FF040-5081-101B-9F08-00AA002F954E}')
+                # Repair-131 (v0.7.4): known-icon system chain
+                # lines (icon known:explorer|settings
+                # source=), power glyph mask, section menus.
+                qmp.mouse_click(512, 384)
+                time.sleep(1)
+                type_text(qmp, 'cls & findstr /I "icon-seed ShellIcons29 icon known power glyph section-menu section-area-menu" "%TEMP%\\micpe-open.log" & reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel" /v {645FF040-5081-101B-9F08-00AA002F954E}')
                 qmp.key_combo(["ret"])
                 time.sleep(3)
                 seed_shot = qmp.screendump(attempt_dir / "shell-icon-seed.png")

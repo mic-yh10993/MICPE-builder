@@ -9,6 +9,7 @@
 # SLOpen succeeds but the Office app status query fails.
 # Sizes: sppsvc.exe 4,769,864 B uncompressed.
 /Windows/System32/sppsvc.exe
+/Windows/System32/SppExtComObj.Exe
 /Windows/System32/pkeyhelper.dll
 /Windows/System32/spp/plugin-manifests-signed/*.xrm-ms
 /Windows/System32/spp/tokens/issuance/*.xrm-ms
