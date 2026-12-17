@@ -12331,3 +12331,16 @@ class TestRepair145Run281(unittest.TestCase):
         self.assertIn("client-issuance-stil.xrm-ms", self.comprobe_src)
         self.assertIn("InstallLicense", self.comprobe_src)
         self.assertIn('#pragma comment(lib, "oleaut32.lib")', self.comprobe_src)
+
+
+class TestRepair146Run283(unittest.TestCase):
+    """Run 283: INSTALL145 surfaced + store-after evidence."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_surfaced(self):
+        self.assertIn("SPP-EXTCOM INSTALL145", self.verify_src)
+        self.assertIn("SPP-STORE-AFTER-INSTALL145-BEGIN", self.probe_src)

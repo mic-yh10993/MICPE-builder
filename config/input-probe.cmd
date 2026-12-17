@@ -1117,6 +1117,10 @@ rem verdicts, which the probe-tail pages type reliably.
 echo WMI-EVIDENCE-BEGIN >> "%VERDICTS%"
 findstr /I "WMI-SEC wmi-sec wmi-mofcomp" "%WinDir%\Temp\prep-verdict.txt" >> "%VERDICTS%" 2>&1
 findstr /I "COM-PROBE-WMI COM-PROBE-SPP" "%WinDir%\Temp\com-probe.txt" >> "%VERDICTS%" 2>&1
+echo SPP-STORE-AFTER-INSTALL145-BEGIN >> "%VERDICTS%"
+dir "%WinDir%\System32\spp\store" >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
+echo SPP-STORE-AFTER-INSTALL145-END >> "%VERDICTS%"
 echo WMI-EVIDENCE-END >> "%VERDICTS%"
 if exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe exit=%errorlevel% >> "%LOG%"
 if not exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe: ABSENT -- native COM probe not in image, raw HRESULTs unavailable >> "%LOG%"
