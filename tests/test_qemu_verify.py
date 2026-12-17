@@ -12241,4 +12241,16 @@ class TestRepair138Run273(unittest.TestCase):
     def test_widen_existing_dacl(self):
         self.assertIn("dacl(i).AccessMask = 393279", self.vbs_src)
         self.assertIn("WMI-SEC OK aces=", self.vbs_src)
-        self.assertNotIn("SpawnInstance_", self.vbs_src)
+
+
+class TestRepair139Run274(unittest.TestCase):
+    """Run 274: Everyone ACE appended with binary SID."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.vbs_src = (REPO / "config" / "wmi-sec.vbs").read_text()
+
+    def test_everyone_ace_and_sid_echo(self):
+        self.assertIn("trustee.SID = sidBytes", self.vbs_src)
+        self.assertIn("WMI-SEC ace idx=", self.vbs_src)
+        self.assertIn("ReDim Preserve dacl(n)", self.vbs_src)

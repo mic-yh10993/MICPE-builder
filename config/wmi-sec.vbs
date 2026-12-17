@@ -1,15 +1,14 @@
-' Repair-134/137/138: widen WMI root\cimv2 namespace
-' access. Run 268/271/272: provider-backed WMI classes
-' return WBEM_E_ACCESS_DENIED (0x80041003) while
-' GetObject and intrinsic __Namespace enumeration
-' succeed; the minimal PE repository namespace SD
-' grants read only, and SPP HWID generation rides the
-' provider query path. Run 272: SetSecurityDescriptor
-' rejected hand-built ACEs (WBEM_E_INVALID_PARAMETER
-' 0x80041008). Widen the existing DACL ACE masks in
-' place instead -- trustees stay valid by construction.
+' Repair-134/137/138/139: WMI root\cimv2 namespace
+' access. Run 273: widening the 4 existing DACL ACE
+' masks succeeded (WMI-SEC OK aces=4) yet provider
+' ExecQuery still returns WBEM_E_ACCESS_DENIED -- the
+' existing trustees apparently do not include the
+' SYSTEM caller. Echo trustee SIDs, widen masks, and
+' append an Everyone ACE built with a binary SID
+' (SIDString assignment caused INVALID_PARAMETER in
+' run 272's hand-built attempt).
 On Error Resume Next
-Dim sec, sd, ret, dacl, i
+Dim sec, sd, ret, dacl, i, n
 Set sec = GetObject("winmgmts:{impersonationLevel=impersonate}!root\cimv2:__SystemSecurity=@")
 If Err.Number <> 0 Then
   WScript.Echo "WMI-SEC getobject ERR " & Err.Number
@@ -26,9 +25,27 @@ If IsNull(dacl) Then
   WScript.Quit 4
 End If
 For i = LBound(dacl) To UBound(dacl)
+  WScript.Echo "WMI-SEC ace idx=" & i & " sid=" & dacl(i).Trustee.SIDString & " mask=" & dacl(i).AccessMask & " type=" & dacl(i).AceType
   dacl(i).AccessMask = 393279
   dacl(i).AceType = 0
 Next
+' Append Everyone (S-1-1-0) ACE with binary SID.
+Dim clsT, trustee, clsA, ace, sidBytes
+Set clsT = GetObject("winmgmts:{impersonationLevel=impersonate}!root\cimv2:Win32_Trustee")
+Set trustee = clsT.SpawnInstance_
+sidBytes = Array(1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0)
+trustee.SID = sidBytes
+trustee.Name = "Everyone"
+trustee.Domain = ""
+Set clsA = GetObject("winmgmts:{impersonationLevel=impersonate}!root\cimv2:Win32_ACE")
+Set ace = clsA.SpawnInstance_
+ace.AccessMask = 393279
+ace.AceFlags = 0
+ace.AceType = 0
+Set ace.Trustee = trustee
+n = UBound(dacl) + 1
+ReDim Preserve dacl(n)
+Set dacl(n) = ace
 sd.DACL = dacl
 sd.ControlFlags = sd.ControlFlags Or 4
 ret = sec.SetSecurityDescriptor(sd)
