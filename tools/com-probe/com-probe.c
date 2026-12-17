@@ -2900,6 +2900,57 @@ int main(void)
                 if (f != NULL) { ReportLine(f, "COM-PROBE-IDISPATCH", e, hrDisp); }
             }
         }
+        /* Repair-143: repeat the WMI verdict lines at the
+         * end of the probe output. The first emission sits
+         * mid-output where the Word error dialog overlays
+         * the pager console in the captured pages (run
+         * 278); the repeat lands on later pages. */
+        {
+            static const GUID kClsidWbemLoc143 = {
+                0x4590F811, 0x1D3A, 0x11D0,
+                {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+            static const GUID kIidWbemLoc143 = {
+                0xDC12A687, 0x737F, 0x11CF,
+                {0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+            void *loc3 = NULL;
+            HRESULT hr3 = CoCreateInstance(&kClsidWbemLoc143, NULL,
+                CLSCTX_INPROC_SERVER, &kIidWbemLoc143, &loc3);
+            if (SUCCEEDED(hr3) && loc3 != NULL) {
+                void **lvtbl = *(void ***)loc3;
+                void *ns3 = NULL;
+                typedef HRESULT (WINAPI *PFN_Connect143)(
+                    void *, const WCHAR *, const WCHAR *,
+                    const WCHAR *, const WCHAR *, LONG,
+                    const WCHAR *, void *, void **);
+                typedef HRESULT (WINAPI *PFN_ExecQuery143)(
+                    void *, const WCHAR *, const WCHAR *, LONG,
+                    void *, void **);
+                hr3 = ((PFN_Connect143)lvtbl[3])(loc3, L"ROOT\\CIMV2",
+                    NULL, NULL, NULL, 0, NULL, NULL, &ns3);
+                if (SUCCEEDED(hr3) && ns3 != NULL) {
+                    void **svtbl3 = *(void ***)ns3;
+                    static const WCHAR *kRep143[3] = {
+                        L"SELECT * FROM SoftwareLicensingService",
+                        L"SELECT UUID FROM Win32_ComputerSystemProduct",
+                        L"SELECT Caption FROM Win32_OperatingSystem"};
+                    int ri;
+                    for (ri = 0; ri < 3; ri++) {
+                        void *ren = NULL;
+                        hr3 = ((PFN_ExecQuery143)svtbl3[20])(ns3, L"WQL",
+                            kRep143[ri],
+                            0x20 /*WBEM_FLAG_FORWARD_ONLY*/, NULL, &ren);
+                        EmitLang(f, "COM-PROBE-WMI-REPEAT143 idx=%d %s hr=0x%08X %s enum=%s",
+                                 ri, SUCCEEDED(hr3) ? "OK" : "ERR",
+                                 (unsigned int)hr3, HrName(hr3),
+                                 ren != NULL ? "nonnull" : "null");
+                        if (ren != NULL)
+                            ((IUnknown *)ren)->lpVtbl->Release((IUnknown *)ren);
+                    }
+                    ((IUnknown *)ns3)->lpVtbl->Release((IUnknown *)ns3);
+                }
+                ((IUnknown *)loc3)->lpVtbl->Release((IUnknown *)loc3);
+            }
+        }
         CoUninitialize();
     } else {
         /* CoInitializeEx failed: no activation was even attempted.

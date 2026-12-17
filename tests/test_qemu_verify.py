@@ -12290,3 +12290,17 @@ class TestRepair142Run278(unittest.TestCase):
     def test_secobj_and_nofwd(self):
         self.assertIn("COM-PROBE-WMI secobj142", self.comprobe_src)
         self.assertIn("COM-PROBE-WMI hwidnofwd142", self.comprobe_src)
+
+
+class TestRepair143Run279(unittest.TestCase):
+    """Run 279: WMI verdict repeat at probe end."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_repeat_block(self):
+        self.assertIn("COM-PROBE-WMI-REPEAT143", self.comprobe_src)
+        i = self.comprobe_src.index("COM-PROBE-WMI-REPEAT143")
+        j = self.comprobe_src.index("CoUninitialize();", i)
+        self.assertLess(i, j)
