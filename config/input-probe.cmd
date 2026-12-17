@@ -1547,6 +1547,19 @@ if exist "%WinDir%\Temp\ldr-snaps-micpe-shell.txt" find /I "LDRSNAPS-ELAPSED" "%
 if exist "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" find /I "Exception" "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" find /I "OpenShellFolders" "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" find /I "FileExplorer" "%WinDir%\Temp\ldr-snaps-micpe-shell-full.txt" >> "%VERDICTS%" 2>&1
+rem repair-127: ChsIME server-process loader capture. The TIP
+rem factory refuses ITfTextInputProcessor server-side (run
+rem 261); ldr-snaps on ChsIME.exe -Embedding names the DS
+rem engine DLL loads/failures inside the server process.
+echo --- 20d loader-snaps chsime capture (repair-127) --- >> "%LOG%"
+echo [BEGIN ldr-snaps-chsime] >> "%LOG%"
+if exist "%WinDir%\System32\ldr-snaps.exe" "%WinDir%\System32\ldr-snaps.exe" --timeout 15000 --kill-on-timeout "%WinDir%\System32\InputMethod\CHS\ChsIME.exe" -Embedding >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps-chsime exit=%errorlevel% >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-chsime.txt" type "%WinDir%\Temp\ldr-snaps-chsime.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-chsime.txt" find /I "LDRSNAPS-LAST-MODULES" "%WinDir%\Temp\ldr-snaps-chsime.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-chsime.txt" find /I "LDRSNAPS-FAULT" "%WinDir%\Temp\ldr-snaps-chsime.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-chsime.txt" find /I "LDRSNAPS-EXIT" "%WinDir%\Temp\ldr-snaps-chsime.txt" >> "%VERDICTS%" 2>&1
+echo [END ldr-snaps-chsime] >> "%LOG%"
 rem repair-67: ShellExecute IDList discrimination (user
 rem real-PE: This PC click no reaction). rundll32
 rem ShellExec_RunDLL opens the namespace through the same

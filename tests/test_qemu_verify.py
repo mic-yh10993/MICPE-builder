@@ -12021,3 +12021,22 @@ class TestRepair126Run261(unittest.TestCase):
     def test_rilc_frame_clears_and_waits(self):
         self.assertIn("cls & type", self.verify_src)
         self.assertIn("sc queryex winmgmt", self.verify_src)
+
+
+class TestRepair127Run262(unittest.TestCase):
+    """Run 262: ChsIME server loader capture + activation variants."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_activation_variants(self):
+        self.assertIn("COM-PROBE-TF-TIPCREATEALL", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-TIPQIEX", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-TIPQIFACT", self.comprobe_src)
+
+    def test_chsime_snaps_and_wmi_word(self):
+        self.assertIn("ldr-snaps-chsime", self.probe_src)
+        self.assertIn("COM-PROBE-WMI", self.verify_src)

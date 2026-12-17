@@ -1586,6 +1586,45 @@ static void ReportTfThreadMgr(FILE *f)
                                         ((IUnknown *)fobj)->lpVtbl->Release((IUnknown *)fobj);
                                     ((IUnknown *)fact)->lpVtbl->Release((IUnknown *)fact);
                                 }
+                                /* Repair-127: activation-shape
+                                 * variants. Run 261 still refused
+                                 * every TIP QI with the DS engine
+                                 * dependencies shipped. Try
+                                 * CLSCTX_ALL creation, the Ex IID,
+                                 * and an IClassFactory QI on the
+                                 * object to map what it exposes. */
+                                {
+                                    static const GUID kIidTipEx127 = {
+                                        0xAA80E7F8, 0x2021, 0x11D2,
+                                        {0x93, 0xE0, 0x00, 0x60, 0xB0, 0x67, 0xB8, 0x6E}};
+                                    void *aobj = NULL;
+                                    void *eobj = NULL;
+                                    void *cobj = NULL;
+                                    hr = CoCreateInstance(&kClsidChsTip, NULL,
+                                        CLSCTX_ALL, &kIidTip116, &aobj);
+                                    EmitLang(f, "COM-PROBE-TF-TIPCREATEALL %s hr=0x%08X %s obj=%s",
+                                             SUCCEEDED(hr) ? "OK" : "ERR",
+                                             (unsigned int)hr, HrName(hr),
+                                             aobj != NULL ? "nonnull" : "null");
+                                    if (aobj != NULL)
+                                        ((IUnknown *)aobj)->lpVtbl->Release((IUnknown *)aobj);
+                                    hr = ((IUnknown *)unk)->lpVtbl->QueryInterface(
+                                        (IUnknown *)unk, &kIidTipEx127, &eobj);
+                                    EmitLang(f, "COM-PROBE-TF-TIPQIEX %s hr=0x%08X %s obj=%s",
+                                             SUCCEEDED(hr) ? "OK" : "ERR",
+                                             (unsigned int)hr, HrName(hr),
+                                             eobj != NULL ? "nonnull" : "null");
+                                    if (eobj != NULL)
+                                        ((IUnknown *)eobj)->lpVtbl->Release((IUnknown *)eobj);
+                                    hr = ((IUnknown *)unk)->lpVtbl->QueryInterface(
+                                        (IUnknown *)unk, &kIidFactory124, &cobj);
+                                    EmitLang(f, "COM-PROBE-TF-TIPQIFACT %s hr=0x%08X %s obj=%s",
+                                             SUCCEEDED(hr) ? "OK" : "ERR",
+                                             (unsigned int)hr, HrName(hr),
+                                             cobj != NULL ? "nonnull" : "null");
+                                    if (cobj != NULL)
+                                        ((IUnknown *)cobj)->lpVtbl->Release((IUnknown *)cobj);
+                                }
                             }
                             ((IUnknown *)unk)->lpVtbl->Release((IUnknown *)unk);
                         }

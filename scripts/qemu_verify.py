@@ -5898,7 +5898,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='EXCEL.EXE' call terminate")
             qmp.key_combo(["ret"])
             time.sleep(2)
-            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF COM-PROBE-DPAPI COM-PROBE-CNG COM-PROBE-SPPMOD COM-PROBE-SPPMOD2 COM-PROBE-OSPPMOD COM-PROBE-CHSIME COM-PROBE-CERTSTORE\" %WinDir%\\Temp\\com-probe.txt")
+            type_text(qmp, "findstr /I \"COM-PROBE-TIPBAR COM-PROBE-TF COM-PROBE-DPAPI COM-PROBE-CNG COM-PROBE-SPPMOD COM-PROBE-SPPMOD2 COM-PROBE-OSPPMOD COM-PROBE-CHSIME COM-PROBE-CERTSTORE COM-PROBE-WMI\" %WinDir%\\Temp\\com-probe.txt")
             qmp.key_combo(["ret"])
             time.sleep(2)
             # Repair-77: Excel's XLLEX dialog (relaunched by
