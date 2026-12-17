@@ -12304,3 +12304,16 @@ class TestRepair143Run279(unittest.TestCase):
         i = self.comprobe_src.index("COM-PROBE-WMI-REPEAT143")
         j = self.comprobe_src.index("CoUninitialize();", i)
         self.assertLess(i, j)
+
+
+class TestRepair144Run280(unittest.TestCase):
+    """Run 280: proxy blanket impersonation discrimination."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_blanket_block(self):
+        self.assertIn("CoSetProxyBlanket", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI blanketq144", self.comprobe_src)
+        self.assertIn("RPC_C_IMP_LEVEL_IMPERSONATE", self.comprobe_src)
