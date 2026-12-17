@@ -450,6 +450,10 @@ Get-Content -LiteralPath (Join-Path $config 'audio-files.txt') |
 Get-Content -LiteralPath (Join-Path $config 'spp-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
+# Repair-135: WMI provider set (CIMWin32 HWID classes).
+Get-Content -LiteralPath (Join-Path $config 'wbem-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { $want.Add($_) }
 Get-Content -LiteralPath (Join-Path $config 'tools-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
@@ -1764,6 +1768,9 @@ if (-not (Test-InFinal '\Windows\System32\pkeyhelper.dll')) { throw 'boot.wim re
 # was never in the image (run 265: store still uninitialized,
 # SPP WMI provider load failure downstream of it).
 if (-not (Test-InFinal '\Windows\System32\SppExtComObj.Exe')) { throw 'boot.wim repair-131 assertion failed, missing: \Windows\System32\SppExtComObj.Exe (CSppExtComObj LocalServer32)' }
+# Repair-135: CIMWin32 WMI provider (SPP HWID classes).
+if (-not (Test-InFinal '\Windows\System32\wbem\cimwin32.dll')) { throw 'boot.wim repair-135 assertion failed, missing: \Windows\System32\wbem\cimwin32.dll (CIMWin32 WMI provider)' }
+if (-not (Test-InFinal '\Windows\System32\wbem\cimwin32.mof')) { throw 'boot.wim repair-135 assertion failed, missing: \Windows\System32\wbem\cimwin32.mof (CIMWin32 WMI provider)' }
 # (repair-39) SysWOW64\msi.dll must be in the final boot.wim. Run
 # 160 proved the repair-38 SPPC fix closed Word's static chain
 # (UEFI probe-page-204: MSO.dll and all four clients RETURN

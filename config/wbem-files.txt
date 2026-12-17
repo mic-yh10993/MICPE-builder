@@ -1,0 +1,18 @@
+# Repair-135: WMI provider set for the SPP HWID classes.
+# Run 269: provider-backed WMI classes still return
+# WBEM_E_ACCESS_DENIED after the namespace grant; the PE
+# wbem set is the WinPE base only. Ship the CIMWin32
+# provider (ComputerSystemProduct/BaseBoard/BIOS/
+# DiskDrive/OperatingSystem) and the WMI core provider
+# host pieces from the install image.
+/Windows/System32/wbem/cimwin32.dll
+/Windows/System32/wbem/cimwin32.mof
+/Windows/System32/wbem/cimdmtf.mof
+/Windows/System32/wbem/framedyn.dll
+/Windows/System32/wbem/wbemcore.dll
+/Windows/System32/wbem/repdrvfs.dll
+/Windows/System32/wbem/wmiprov.dll
+/Windows/System32/wbem/stdprov.dll
+/Windows/System32/wbem/wbemprox.dll
+/Windows/System32/wbem/wbemsvc.dll
+/Windows/System32/wbem/wmiutils.dll

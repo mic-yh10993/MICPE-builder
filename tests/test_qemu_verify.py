@@ -12177,3 +12177,24 @@ class TestRepair134Run269(unittest.TestCase):
     def test_vbs_grants_full_rights(self):
         self.assertIn("SetSecurityDescriptor", self.vbs_src)
         self.assertIn("S-1-5-18", self.vbs_src)
+
+
+class TestRepair135Run270(unittest.TestCase):
+    """Run 270: CIMWin32 provider shipped + prep registration."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.wbem_src = (REPO / "config" / "wbem-files.txt").read_text()
+
+    def test_provider_shipped(self):
+        self.assertIn("/Windows/System32/wbem/cimwin32.dll", self.wbem_src)
+        self.assertIn("wbem-files.txt", self.build_src)
+        self.assertIn("repair-135 assertion failed, missing: \\Windows\\System32\\wbem\\cimwin32.dll", self.build_src)
+
+    def test_prep_registers_before_spp(self):
+        self.assertIn("wmi-mofcomp-cimwin32 exit=", self.prep_src)
+        i = self.prep_src.index("wmi-mofcomp-cimwin32")
+        k = self.prep_src.index("sc start sppsvc")
+        self.assertLess(i, k)

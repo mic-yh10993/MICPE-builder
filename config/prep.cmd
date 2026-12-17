@@ -144,6 +144,11 @@ rem return WBEM_E_ACCESS_DENIED, SPP HWID generation rides
 rem them; intrinsic __Namespace enumeration succeeds).
 if exist "%WinDir%\System32\wmi-sec.vbs" cscript //nologo "%WinDir%\System32\wmi-sec.vbs" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 echo wmi-sec exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
+echo wmi-sec exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+rem Repair-135: register the CIMWin32 provider now so SPP
+rem HWID generation at sppsvc first start finds the classes.
+if exist "%WinDir%\System32\wbem\mofcomp.exe" if exist "%WinDir%\System32\wbem\cimwin32.mof" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\cimwin32.mof" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo wmi-mofcomp-cimwin32 exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\sc.exe" sc start KeyIso >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" if exist "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\sppwmi.mof" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 rem repair-114: register the Office SPP WMI provider too (OSPP.VBS
