@@ -12176,7 +12176,7 @@ class TestRepair134Run269(unittest.TestCase):
 
     def test_vbs_grants_full_rights(self):
         self.assertIn("SetSecurityDescriptor", self.vbs_src)
-        self.assertIn("S-1-5-18", self.vbs_src)
+        self.assertIn("393279", self.vbs_src)
 
 
 class TestRepair135Run270(unittest.TestCase):
@@ -12225,7 +12225,20 @@ class TestRepair137Run272(unittest.TestCase):
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
 
     def test_full_wbem_mask(self):
-        self.assertIn("ace.AccessMask = 393279", self.vbs_src)
+        self.assertIn("393279", self.vbs_src)
 
     def test_script_output_in_verdicts(self):
         self.assertIn('wmi-sec.vbs" >> "%WinDir%\\Temp\\prep-verdict.txt"', self.prep_src)
+
+
+class TestRepair138Run273(unittest.TestCase):
+    """Run 273: WMI SD widen-in-place."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.vbs_src = (REPO / "config" / "wmi-sec.vbs").read_text()
+
+    def test_widen_existing_dacl(self):
+        self.assertIn("dacl(i).AccessMask = 393279", self.vbs_src)
+        self.assertIn("WMI-SEC OK aces=", self.vbs_src)
+        self.assertNotIn("SpawnInstance_", self.vbs_src)
