@@ -2401,6 +2401,30 @@ static void RunLangBarForensics(FILE *f)
                             if (hen != NULL)
                                 ((IUnknown *)hen)->lpVtbl->Release((IUnknown *)hen);
                         }
+                        /* Repair-133: run 267 HWID classes all
+                         * returned WBEM_E_ACCESS_DENIED
+                         * (0x80041003). Separate namespace
+                         * access from class/provider access
+                         * with a trivial class and a namespace
+                         * enumeration. */
+                        {
+                            static const WCHAR *kCtl133[2] = {
+                                L"SELECT Caption FROM Win32_OperatingSystem",
+                                L"SELECT * FROM __Namespace"};
+                            int ci;
+                            for (ci = 0; ci < 2; ci++) {
+                                void *cen = NULL;
+                                hr = ((PFN_ExecQuery129)svtbl[20])(ns2, L"WQL",
+                                    kCtl133[ci],
+                                    0x20 /*WBEM_FLAG_FORWARD_ONLY*/, NULL, &cen);
+                                EmitLang(f, "COM-PROBE-WMI ctl133 idx=%d %s hr=0x%08X %s enum=%s",
+                                         ci, SUCCEEDED(hr) ? "OK" : "ERR",
+                                         (unsigned int)hr, HrName(hr),
+                                         cen != NULL ? "nonnull" : "null");
+                                if (cen != NULL)
+                                    ((IUnknown *)cen)->lpVtbl->Release((IUnknown *)cen);
+                            }
+                        }
                     }
                     ((IUnknown *)ns2)->lpVtbl->Release((IUnknown *)ns2);
                 } else {

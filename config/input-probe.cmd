@@ -1100,6 +1100,16 @@ echo SPP-MOFCOMP-SPPWMI exit=%errorlevel% >> "%VERDICTS%"
 if exist "%WinDir%\System32\wbem\mofcomp.exe" if exist "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.MOF" "%WinDir%\System32\wbem\mofcomp.exe" "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.MOF" >> "%LOG%" 2>&1
 echo SPP-MOFCOMP-OSPPWMI exit=%errorlevel% >> "%VERDICTS%"
 echo SPP-MOFCOMP-RETRY-END >> "%VERDICTS%"
+rem Repair-133: WMI HWID classes returned WBEM_E_ACCESS_DENIED
+rem (run 267). Record the wbem repository/MOF surface and retry
+rem the CIMWin32 registration before com-probe re-queries.
+echo WMI-SURFACE-BEGIN >> "%VERDICTS%"
+dir "%WinDir%\System32\wbem\Repository" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\System32\wbem\cimwin32.mof" echo WMI-CIMWIN32-MOF PRESENT >> "%VERDICTS%"
+if not exist "%WinDir%\System32\wbem\cimwin32.mof" echo WMI-CIMWIN32-MOF ABSENT >> "%VERDICTS%"
+if exist "%WinDir%\System32\wbem\mofcomp.exe" if exist "%WinDir%\System32\wbem\cimwin32.mof" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\cimwin32.mof" >> "%LOG%" 2>&1
+echo WMI-MOFCOMP-CIMWIN32 exit=%errorlevel% >> "%VERDICTS%"
+echo WMI-SURFACE-END >> "%VERDICTS%"
 if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe exit=%errorlevel% >> "%LOG%"
 if not exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe: ABSENT -- native COM probe not in image, raw HRESULTs unavailable >> "%LOG%"

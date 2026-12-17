@@ -12137,3 +12137,20 @@ class TestRepair132Run267(unittest.TestCase):
     def test_extcom_surfaced_and_notepad_focus(self):
         self.assertIn("SPP-EXTCOM", self.verify_src)
         self.assertIn("qmp.mouse_click(512, 300)", self.verify_src)
+
+
+class TestRepair133Run268(unittest.TestCase):
+    """Run 268: WMI access-denied discrimination."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_wmi_control_queries(self):
+        self.assertIn("COM-PROBE-WMI ctl133", self.comprobe_src)
+        self.assertIn("Win32_OperatingSystem", self.comprobe_src)
+
+    def test_wbem_surface_evidence(self):
+        self.assertIn("WMI-SURFACE-BEGIN", self.probe_src)
+        self.assertIn("WMI-MOFCOMP-CIMWIN32", self.probe_src)
