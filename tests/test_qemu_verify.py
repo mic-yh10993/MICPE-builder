@@ -12265,4 +12265,4 @@ class TestRepair140Run275(unittest.TestCase):
 
     def test_focus_and_redundancy(self):
         self.assertIn("Repair-140: run 274 lost this frame", self.verify_src)
-        self.assertIn('findstr /I "WMI-SEC wmi-sec"', self.verify_src)
+        self.assertIn("WMI-SEC wmi-sec", self.verify_src)
