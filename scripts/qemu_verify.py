@@ -4992,6 +4992,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 type_text(qmp, 'start notepad')
                 qmp.key_combo(["ret"])
                 time.sleep(3)
+                # Repair-130: run 264 frames still showed the
+                # console; click the new notepad window area
+                # to take focus before typing.
+                qmp.mouse_click(512, 384)
+                time.sleep(1)
                 type_text(qmp, "nihao")
                 time.sleep(3)
                 late_cand = qmp.screendump(attempt_dir / "ime-late-candidate.png")

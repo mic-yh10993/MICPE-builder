@@ -1792,6 +1792,31 @@ static void RunTipbarDiscrim(FILE *f)
                 if (he != NULL) CloseHandle(he);
             }
         }
+        /* Repair-130: msctf.dll strings show the real names
+         * carry a dot suffix ("Local\\MSCTF.CtfActivated.")
+         * plus monitor/server sync objects. Sweep those. */
+        {
+            static const WCHAR *kEvNames130[6] = {
+                L"Local\\MSCTF.CtfActivated.1",
+                L"Local\\MSCTF.CtfActivated.0",
+                L"Local\\MSCTF.CtfMonitorInitialized.1",
+                L"Local\\MSCTF.CtfMonitorInitialized.0",
+                L"Local\\MSCTF.CtfServerMutex",
+                L"Local\\MSCTF.CtfMonitorInstMutex"};
+            int ei;
+            for (ei = 0; ei < 6; ei++) {
+                HANDLE he = (ei < 4)
+                    ? OpenEventW(SYNCHRONIZE, FALSE, kEvNames130[ei])
+                    : OpenMutexW(SYNCHRONIZE, FALSE, kEvNames130[ei]);
+                DWORD eg = GetLastError();
+                DWORD ew = he != NULL ? WaitForSingleObject(he, 0) : 0xFFFFFFFFUL;
+                EmitLang(f, "COM-PROBE-TIPBAR CtfSync130 idx=%d %s err=%lu wait=0x%08lX",
+                         ei, he != NULL ? "OPEN" : "ABSENT",
+                         he != NULL ? 0UL : (unsigned long)eg,
+                         (unsigned long)ew);
+                if (he != NULL) CloseHandle(he);
+            }
+        }
     }
 
     /* Step 3: hidden owner window -> GetPopupTipbar -> retry

@@ -12080,3 +12080,23 @@ class TestRepair129Run264(unittest.TestCase):
         self.assertIn("COM-PROBE-WMI sppclass", comprobe)
         self.assertIn("CtfActivatedVariant", comprobe)
         self.assertIn("start notepad", self.verify_src)
+
+
+class TestRepair130Run265(unittest.TestCase):
+    """Run 265: mofcomp retry, ctfmon snaps, CtfSync130."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_mofcomp_retry_before_comprobe(self):
+        i = self.probe_src.index("SPP-MOFCOMP-RETRY-BEGIN")
+        j = self.probe_src.index('"%WinDir%\\System32\\com-probe.exe" >> "%LOG%"')
+        self.assertLess(i, j)
+
+    def test_ctfmon_snaps_and_sync(self):
+        self.assertIn("ldr-snaps-ctfmon", self.probe_src)
+        self.assertIn("CtfSync130", self.comprobe_src)
+        self.assertIn("qmp.mouse_click(512, 384)", self.verify_src)

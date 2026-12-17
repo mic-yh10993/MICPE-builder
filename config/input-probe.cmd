@@ -1088,6 +1088,18 @@ rem means the image was built without it, never a silent skip.
 rem Stdout is appended to the log AND the file is typed back, so the
 rem lines survive even if the file write itself fails.
 set "COMPROBE=%WinDir%\Temp\com-probe.txt"
+rem Repair-130: SPP WMI provider registration retry. Run 264:
+rem WMI connect OK but SoftwareLicensingService query returned
+rem WBEM_E_PROVIDER_LOAD_FAILURE (0x80041013); prep's mofcomp
+rem runs before winmgmt/repository are ready and errors. Retry
+rem both MOFs here (winmgmt up) before com-probe re-queries.
+echo SPP-MOFCOMP-RETRY-BEGIN >> "%VERDICTS%"
+sc start winmgmt >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\sppwmi.mof" >> "%LOG%" 2>&1
+echo SPP-MOFCOMP-SPPWMI exit=%errorlevel% >> "%VERDICTS%"
+if exist "%WinDir%\System32\wbem\mofcomp.exe" if exist "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.MOF" "%WinDir%\System32\wbem\mofcomp.exe" "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.MOF" >> "%LOG%" 2>&1
+echo SPP-MOFCOMP-OSPPWMI exit=%errorlevel% >> "%VERDICTS%"
+echo SPP-MOFCOMP-RETRY-END >> "%VERDICTS%"
 if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" >> "%LOG%" 2>&1
 if exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe exit=%errorlevel% >> "%LOG%"
 if not exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe: ABSENT -- native COM probe not in image, raw HRESULTs unavailable >> "%LOG%"
@@ -1560,6 +1572,20 @@ if exist "%WinDir%\Temp\ldr-snaps-chsime.txt" find /I "LDRSNAPS-LAST-MODULES" "%
 if exist "%WinDir%\Temp\ldr-snaps-chsime.txt" find /I "LDRSNAPS-FAULT" "%WinDir%\Temp\ldr-snaps-chsime.txt" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-chsime.txt" find /I "LDRSNAPS-EXIT" "%WinDir%\Temp\ldr-snaps-chsime.txt" >> "%VERDICTS%" 2>&1
 echo [END ldr-snaps-chsime] >> "%LOG%"
+rem repair-130: ctfmon server-process loader capture. Run 264:
+rem CTFMON-RESHOOT shows msctf.dll NOTLOADED in ctfmon at +20s;
+rem name which modules ctfmon actually loads (MsCtfMonitor /
+rem MSUTB delay-load chain) and its debug strings.
+echo --- 20e loader-snaps ctfmon capture (repair-130) --- >> "%LOG%"
+echo [BEGIN ldr-snaps-ctfmon] >> "%LOG%"
+if exist "%WinDir%\System32\ldr-snaps.exe" "%WinDir%\System32\ldr-snaps.exe" --timeout 15000 --kill-on-timeout "%WinDir%\System32\ctfmon.exe" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ldr-snaps.exe" echo ldr-snaps-ctfmon exit=%errorlevel% >> "%LOG%"
+if exist "%WinDir%\Temp\ldr-snaps-ctfmon.txt" type "%WinDir%\Temp\ldr-snaps-ctfmon.txt" >> "%LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-ctfmon.txt" find /I "LDRSNAPS-LAST-MODULES" "%WinDir%\Temp\ldr-snaps-ctfmon.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-ctfmon.txt" find /I "LDRSNAPS-DEBUGSTRINGS" "%WinDir%\Temp\ldr-snaps-ctfmon.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-ctfmon.txt" find /I "LDRSNAPS-FAULT" "%WinDir%\Temp\ldr-snaps-ctfmon.txt" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-ctfmon.txt" find /I "LDRSNAPS-EXIT" "%WinDir%\Temp\ldr-snaps-ctfmon.txt" >> "%VERDICTS%" 2>&1
+echo [END ldr-snaps-ctfmon] >> "%LOG%"
 rem repair-67: ShellExecute IDList discrimination (user
 rem real-PE: This PC click no reaction). rundll32
 rem ShellExec_RunDLL opens the namespace through the same
