@@ -180,6 +180,9 @@
 #include <string.h>
 
 #pragma comment(lib, "ole32.lib")
+/* Repair-145: VARIANT/BSTR helpers for the InstallLicense
+ * ExecMethod path live in oleaut32. */
+#pragma comment(lib, "oleaut32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "advapi32.lib") /* repair-43 C: Reg* read-back */
 #pragma comment(lib, "crypt32.lib") /* repair-89: DPAPI machine-scope probe */

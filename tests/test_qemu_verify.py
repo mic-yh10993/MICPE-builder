@@ -12330,3 +12330,4 @@ class TestRepair145Run281(unittest.TestCase):
         self.assertIn("COM-PROBE-SPP-INSTALL145 exec", self.comprobe_src)
         self.assertIn("client-issuance-stil.xrm-ms", self.comprobe_src)
         self.assertIn("InstallLicense", self.comprobe_src)
+        self.assertIn('#pragma comment(lib, "oleaut32.lib")', self.comprobe_src)
