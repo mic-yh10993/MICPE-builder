@@ -12040,3 +12040,20 @@ class TestRepair127Run262(unittest.TestCase):
     def test_chsime_snaps_and_wmi_word(self):
         self.assertIn("ldr-snaps-chsime", self.probe_src)
         self.assertIn("COM-PROBE-WMI", self.verify_src)
+
+
+class TestRepair128Run263(unittest.TestCase):
+    """Run 263: late IME retest + CHSDS frame + console focus."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_late_ime_retest(self):
+        self.assertIn("ime-late.png", self.verify_src)
+        self.assertIn("ime-late-candidate.png", self.verify_src)
+        self.assertIn("Repair-128: late IME retest", self.verify_src)
+
+    def test_chsds_frame_and_focus(self):
+        self.assertIn("ime-chsds.png", self.verify_src)
+        self.assertIn("qmp.mouse_click(520, 765)", self.verify_src)

@@ -4958,6 +4958,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # the console before typing.
                 qmp.key_combo(["alt", "tab"])
                 time.sleep(1)
+                # Repair-128: alt-tab landed on notepad in runs
+                # 261/262 (typed text composed into notepad).
+                # Click the taskbar console button instead.
+                qmp.mouse_click(520, 765)
+                time.sleep(1)
                 # Repair-126: clear first and wait longer; run
                 # 260 captured the typed command but not its
                 # output.
@@ -4975,6 +4980,30 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if spp_shot:
                     _save_frame(spp_shot, "shell-spp-evidence.png", name, summary)
                     shell_actions["spp_shot"] = True
+                # Repair-128: late IME retest. Runs 261/262
+                # showed Chinese composition artifacts in
+                # notepad during this late phase while the
+                # early IME test still produced plain nihao:
+                # TIP activation may only succeed after the
+                # full probe sequence. Retest typing here.
+                qmp.mouse_click(610, 765)
+                time.sleep(2)
+                qmp.key_combo(["ctrl", "a"])
+                qmp.key_combo(["delete"])
+                type_text(qmp, "nihao")
+                time.sleep(3)
+                late_cand = qmp.screendump(attempt_dir / "ime-late-candidate.png")
+                if late_cand:
+                    _save_frame(late_cand, "ime-late-candidate.png", name, summary)
+                    shell_actions["ime_late_candidate_shot"] = True
+                qmp.key_combo(["spc"])
+                time.sleep(2)
+                late_shot = qmp.screendump(attempt_dir / "ime-late.png")
+                if late_shot:
+                    _save_frame(late_shot, "ime-late.png", name, summary)
+                    shell_actions["ime_late_shot"] = True
+                qmp.mouse_click(520, 765)
+                time.sleep(1)
                 # repair-111: the raw open log tail is flooded with
                 # rust-explorer IncludeObject lines (run 245 frame);
                 # capture the deciding lines filtered instead.
@@ -5915,6 +5944,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             ctfdbg_shot = qmp.screendump(attempt_dir / "ime-ctfdbg.png")
             if ctfdbg_shot:
                 _save_frame(ctfdbg_shot, "ime-ctfdbg.png", name, summary, result, "ime_ctfdbg_frame")
+            # Repair-128: CHSDS/WMI/MSCTFP lines scroll above
+            # the ctfdbg frame; give them a dedicated frame.
+            type_text(qmp, "cls & findstr /I \"CHSDS COM-PROBE-WMI MSCTFP IFACEREG\" %WinDir%\\Temp\\com-probe.txt & findstr /I \"LDRSNAPS-LAST-MODULES LDRSNAPS-FAULT LDRSNAPS-EXIT\" %WinDir%\\Temp\\ldr-snaps-chsime.txt")
+            qmp.key_combo(["ret"])
+            time.sleep(3)
+            chsds_shot = qmp.screendump(attempt_dir / "ime-chsds.png")
+            if chsds_shot:
+                _save_frame(chsds_shot, "ime-chsds.png", name, summary, result, "ime_chsds_frame")
             # Repair-100: run 234 lost the verdicts-key frame
             # (office-stage reserve timing); type it here too
             # -- the IME stage always runs.
