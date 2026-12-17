@@ -4991,12 +4991,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # a fresh notepad from the console instead.
                 type_text(qmp, 'start notepad')
                 qmp.key_combo(["ret"])
-                time.sleep(3)
+                time.sleep(4)
                 # Repair-130: run 264 frames still showed the
                 # console; click the new notepad window area
                 # to take focus before typing.
-                qmp.mouse_click(512, 384)
-                time.sleep(1)
+                # Repair-132: run 266 notepad opened empty --
+                # click its client area and wait longer.
+                qmp.mouse_click(512, 300)
+                time.sleep(2)
                 type_text(qmp, "nihao")
                 time.sleep(3)
                 late_cand = qmp.screendump(attempt_dir / "ime-late-candidate.png")
@@ -5980,7 +5982,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 _save_frame(ctfdbg_shot, "ime-ctfdbg.png", name, summary, result, "ime_ctfdbg_frame")
             # Repair-128: CHSDS/WMI/MSCTFP lines scroll above
             # the ctfdbg frame; give them a dedicated frame.
-            type_text(qmp, "cls & findstr /I \"CHSDS COM-PROBE-WMI MSCTFP IFACEREG\" %WinDir%\\Temp\\com-probe.txt & findstr /I \"LDRSNAPS-LAST-MODULES LDRSNAPS-FAULT LDRSNAPS-EXIT\" %WinDir%\\Temp\\ldr-snaps-chsime.txt")
+            type_text(qmp, "cls & findstr /I \"CHSDS COM-PROBE-WMI MSCTFP IFACEREG SPP-EXTCOM\" %WinDir%\\Temp\\com-probe.txt & findstr /I \"LDRSNAPS-LAST-MODULES LDRSNAPS-FAULT LDRSNAPS-EXIT\" %WinDir%\\Temp\\ldr-snaps-chsime.txt")
             qmp.key_combo(["ret"])
             time.sleep(3)
             chsds_shot = qmp.screendump(attempt_dir / "ime-chsds.png")

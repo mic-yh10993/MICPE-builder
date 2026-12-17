@@ -12120,3 +12120,20 @@ class TestRepair131Run266(unittest.TestCase):
         self.assertIn("/Windows/System32/SppExtComObj.Exe", spp)
         self.assertIn("repair-131 assertion failed, missing: \\Windows\\System32\\SppExtComObj.Exe", build)
         self.assertIn("COM-PROBE-SPP-EXTCOM", comprobe)
+
+
+class TestRepair132Run267(unittest.TestCase):
+    """Run 267: SPP HWID WMI classes + EXTCOM surfacing."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_hwid_queries(self):
+        self.assertIn("COM-PROBE-WMI hwid", self.comprobe_src)
+        self.assertIn("Win32_ComputerSystemProduct", self.comprobe_src)
+
+    def test_extcom_surfaced_and_notepad_focus(self):
+        self.assertIn("SPP-EXTCOM", self.verify_src)
+        self.assertIn("qmp.mouse_click(512, 300)", self.verify_src)

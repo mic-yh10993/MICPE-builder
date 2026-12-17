@@ -2378,6 +2378,30 @@ static void RunLangBarForensics(FILE *f)
                              HrName(hr), en != NULL ? "nonnull" : "null");
                     if (en != NULL)
                         ((IUnknown *)en)->lpVtbl->Release((IUnknown *)en);
+                    /* Repair-132: SPP HWID generation queries
+                     * CIMWin32 classes; a missing provider in
+                     * the PE WMI set aborts token-store init
+                     * silently. Query the HWID source classes. */
+                    {
+                        static const WCHAR *kHwid132[4] = {
+                            L"SELECT UUID FROM Win32_ComputerSystemProduct",
+                            L"SELECT SerialNumber FROM Win32_BaseBoard",
+                            L"SELECT SerialNumber FROM Win32_BIOS",
+                            L"SELECT SerialNumber FROM Win32_DiskDrive"};
+                        int hi;
+                        for (hi = 0; hi < 4; hi++) {
+                            void *hen = NULL;
+                            hr = ((PFN_ExecQuery129)svtbl[20])(ns2, L"WQL",
+                                kHwid132[hi],
+                                0x20 /*WBEM_FLAG_FORWARD_ONLY*/, NULL, &hen);
+                            EmitLang(f, "COM-PROBE-WMI hwid idx=%d %s hr=0x%08X %s enum=%s",
+                                     hi, SUCCEEDED(hr) ? "OK" : "ERR",
+                                     (unsigned int)hr, HrName(hr),
+                                     hen != NULL ? "nonnull" : "null");
+                            if (hen != NULL)
+                                ((IUnknown *)hen)->lpVtbl->Release((IUnknown *)hen);
+                        }
+                    }
                     ((IUnknown *)ns2)->lpVtbl->Release((IUnknown *)ns2);
                 } else {
                     EmitLang(f, "COM-PROBE-WMI sppclass ERR hr=0x%08X %s ns=null",
