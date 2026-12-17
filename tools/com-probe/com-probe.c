@@ -2445,6 +2445,36 @@ static void RunLangBarForensics(FILE *f)
                                          clsobj != NULL ? "nonnull" : "null");
                                 if (clsobj != NULL)
                                     ((IUnknown *)clsobj)->lpVtbl->Release((IUnknown *)clsobj);
+                                /* Repair-142: read back the
+                                 * namespace SD DACL natively
+                                 * (typed-frame capture of the
+                                 * prep script output kept
+                                 * failing) and retry the HWID
+                                 * query without FORWARD_ONLY. */
+                                {
+                                    void *secobj = NULL;
+                                    hr = ((PFN_GetObject136)svtbl[6])(ns2,
+                                        L"__SystemSecurity=@",
+                                        0, NULL, &secobj, NULL);
+                                    EmitLang(f, "COM-PROBE-WMI secobj142 %s hr=0x%08X %s obj=%s",
+                                             SUCCEEDED(hr) ? "OK" : "ERR",
+                                             (unsigned int)hr, HrName(hr),
+                                             secobj != NULL ? "nonnull" : "null");
+                                    if (secobj != NULL)
+                                        ((IUnknown *)secobj)->lpVtbl->Release((IUnknown *)secobj);
+                                    {
+                                        void *qen = NULL;
+                                        hr = ((PFN_ExecQuery129)svtbl[20])(ns2, L"WQL",
+                                            L"SELECT UUID FROM Win32_ComputerSystemProduct",
+                                            0, NULL, &qen);
+                                        EmitLang(f, "COM-PROBE-WMI hwidnofwd142 %s hr=0x%08X %s enum=%s",
+                                                 SUCCEEDED(hr) ? "OK" : "ERR",
+                                                 (unsigned int)hr, HrName(hr),
+                                                 qen != NULL ? "nonnull" : "null");
+                                        if (qen != NULL)
+                                            ((IUnknown *)qen)->lpVtbl->Release((IUnknown *)qen);
+                                    }
+                                }
                                 {
                                     static const GUID kCimWin32_136 = {
                                         0xD63A5850, 0x8F16, 0x11CF,

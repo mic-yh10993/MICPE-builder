@@ -12278,3 +12278,15 @@ class TestRepair141Run277(unittest.TestCase):
     def test_wmi_evidence_folded(self):
         self.assertIn("WMI-EVIDENCE-BEGIN", self.probe_src)
         self.assertIn("COM-PROBE-WMI COM-PROBE-SPP", self.probe_src)
+
+
+class TestRepair142Run278(unittest.TestCase):
+    """Run 278: native SD readback + no-forward query."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_secobj_and_nofwd(self):
+        self.assertIn("COM-PROBE-WMI secobj142", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI hwidnofwd142", self.comprobe_src)
