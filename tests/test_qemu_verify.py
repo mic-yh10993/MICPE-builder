@@ -12317,3 +12317,16 @@ class TestRepair144Run280(unittest.TestCase):
         self.assertIn("CoSetProxyBlanket", self.comprobe_src)
         self.assertIn("COM-PROBE-WMI blanketq144", self.comprobe_src)
         self.assertIn("RPC_C_IMP_LEVEL_IMPERSONATE", self.comprobe_src)
+
+
+class TestRepair145Run281(unittest.TestCase):
+    """Run 281: native InstallLicense via WMI ExecMethod."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_install_license_native(self):
+        self.assertIn("COM-PROBE-SPP-INSTALL145 exec", self.comprobe_src)
+        self.assertIn("client-issuance-stil.xrm-ms", self.comprobe_src)
+        self.assertIn("InstallLicense", self.comprobe_src)

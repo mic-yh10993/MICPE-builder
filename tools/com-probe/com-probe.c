@@ -3016,6 +3016,170 @@ int main(void)
                 ((IUnknown *)loc4)->lpVtbl->Release((IUnknown *)loc4);
             }
         }
+        /* Repair-145: run 280 blanket discrimination --
+         * with IMPERSONATE set, CIMWin32 queries succeed
+         * and the SPP class returns 0xC0020036 (store
+         * uninitialized) instead of provider load failure.
+         * The WMI path is open; drive the native
+         * InstallLicense method with the issuance license
+         * (script-engine /rilc dies at 429 in this PE). */
+        {
+            static const GUID kClsidWbemLoc145 = {
+                0x4590F811, 0x1D3A, 0x11D0,
+                {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+            static const GUID kIidWbemLoc145 = {
+                0xDC12A687, 0x737F, 0x11CF,
+                {0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+            void *loc5 = NULL;
+            HRESULT hr5 = CoCreateInstance(&kClsidWbemLoc145, NULL,
+                CLSCTX_INPROC_SERVER, &kIidWbemLoc145, &loc5);
+            if (SUCCEEDED(hr5) && loc5 != NULL) {
+                void **lvtbl5 = *(void ***)loc5;
+                void *ns5 = NULL;
+                typedef HRESULT (WINAPI *PFN_Connect145)(
+                    void *, const WCHAR *, const WCHAR *,
+                    const WCHAR *, const WCHAR *, LONG,
+                    const WCHAR *, void *, void **);
+                typedef HRESULT (WINAPI *PFN_ExecQuery145)(
+                    void *, const WCHAR *, const WCHAR *, LONG,
+                    void *, void **);
+                typedef HRESULT (WINAPI *PFN_Next145)(
+                    void *, LONG, ULONG, void **, ULONG *);
+                typedef HRESULT (WINAPI *PFN_Get145)(
+                    void *, const WCHAR *, LONG, VARIANT *,
+                    LONG *, LONG *);
+                typedef HRESULT (WINAPI *PFN_GetMethod145)(
+                    void *, const WCHAR *, LONG, void **, void **);
+                typedef HRESULT (WINAPI *PFN_Spawn145)(
+                    void *, LONG, void **);
+                typedef HRESULT (WINAPI *PFN_Put145)(
+                    void *, const WCHAR *, LONG, VARIANT *, LONG);
+                typedef HRESULT (WINAPI *PFN_ExecMethod145)(
+                    void *, const WCHAR *, const WCHAR *, LONG,
+                    void *, void *, void **);
+                hr5 = ((PFN_Connect145)lvtbl5[3])(loc5, L"ROOT\\CIMV2",
+                    NULL, NULL, NULL, 0, NULL, NULL, &ns5);
+                if (SUCCEEDED(hr5) && ns5 != NULL) {
+                    void **svtbl5 = *(void ***)ns5;
+                    void *en5 = NULL;
+                    CoSetProxyBlanket((IUnknown *)ns5,
+                        0xFFFFFFFF, 0xFFFFFFFF, NULL, 2, 3, NULL, 0);
+                    hr5 = ((PFN_ExecQuery145)svtbl5[20])(ns5, L"WQL",
+                        L"SELECT * FROM SoftwareLicensingService",
+                        0x20, NULL, &en5);
+                    EmitLang(f, "COM-PROBE-SPP-INSTALL145 query %s hr=0x%08X %s",
+                             SUCCEEDED(hr5) ? "OK" : "ERR",
+                             (unsigned int)hr5, HrName(hr5));
+                    if (SUCCEEDED(hr5) && en5 != NULL) {
+                        void **evtbl = *(void ***)en5;
+                        void *inst = NULL;
+                        ULONG got = 0;
+                        hr5 = ((PFN_Next145)evtbl[4])(en5, 10000, 1,
+                            &inst, &got);
+                        EmitLang(f, "COM-PROBE-SPP-INSTALL145 next %s hr=0x%08X %s got=%lu",
+                                 SUCCEEDED(hr5) && got == 1 ? "OK" : "ERR",
+                                 (unsigned int)hr5, HrName(hr5), got);
+                        if (SUCCEEDED(hr5) && got == 1 && inst != NULL) {
+                            void **ivtbl = *(void ***)inst;
+                            VARIANT vpath;
+                            VariantInit(&vpath);
+                            hr5 = ((PFN_Get145)ivtbl[4])(inst, L"__PATH",
+                                0, &vpath, NULL, NULL);
+                            if (SUCCEEDED(hr5) && vpath.vt == VT_BSTR) {
+                                void *incls = NULL;
+                                void *inparams = NULL;
+                                hr5 = ((PFN_GetMethod145)ivtbl[19])(inst,
+                                    L"InstallLicense", 0, &incls, NULL);
+                                EmitLang(f, "COM-PROBE-SPP-INSTALL145 getmethod %s hr=0x%08X %s",
+                                         SUCCEEDED(hr5) ? "OK" : "ERR",
+                                         (unsigned int)hr5, HrName(hr5));
+                                if (SUCCEEDED(hr5) && incls != NULL) {
+                                    void **cvtbl = *(void ***)incls;
+                                    hr5 = ((PFN_Spawn145)cvtbl[15])(incls,
+                                        0, &inparams);
+                                    if (SUCCEEDED(hr5) && inparams != NULL) {
+                                        void **pvtbl = *(void ***)inparams;
+                                        /* Read the issuance license
+                                         * and put it as the License
+                                         * in-parameter. */
+                                        HANDLE hf = CreateFileW(
+                                            L"X:\\Windows\\System32\\spp\\tokens\\issuance\\client-issuance-stil.xrm-ms",
+                                            GENERIC_READ, FILE_SHARE_READ,
+                                            NULL, OPEN_EXISTING,
+                                            FILE_ATTRIBUTE_NORMAL, NULL);
+                                        if (hf != INVALID_HANDLE_VALUE) {
+                                            DWORD fsz = GetFileSize(hf, NULL);
+                                            char *buf = (char *)HeapAlloc(
+                                                GetProcessHeap(), 0, fsz + 2);
+                                            DWORD rd = 0;
+                                            if (buf != NULL && ReadFile(hf, buf, fsz, &rd, NULL)) {
+                                                int wlen = MultiByteToWideChar(
+                                                    CP_UTF8, 0, buf, (int)rd, NULL, 0);
+                                                WCHAR *wbuf = (WCHAR *)HeapAlloc(
+                                                    GetProcessHeap(), 0,
+                                                    (wlen + 1) * sizeof(WCHAR));
+                                                if (wbuf != NULL) {
+                                                    VARIANT vlic;
+                                                    void *outp = NULL;
+                                                    MultiByteToWideChar(CP_UTF8, 0,
+                                                        buf, (int)rd, wbuf, wlen);
+                                                    wbuf[wlen] = 0;
+                                                    VariantInit(&vlic);
+                                                    vlic.vt = VT_BSTR;
+                                                    vlic.bstrVal = SysAllocString(wbuf);
+                                                    hr5 = ((PFN_Put145)pvtbl[5])(inparams,
+                                                        L"License", 0, &vlic, 0);
+                                                    EmitLang(f, "COM-PROBE-SPP-INSTALL145 put %s hr=0x%08X %s bytes=%lu",
+                                                             SUCCEEDED(hr5) ? "OK" : "ERR",
+                                                             (unsigned int)hr5, HrName(hr5), rd);
+                                                    if (SUCCEEDED(hr5)) {
+                                                        hr5 = ((PFN_ExecMethod145)svtbl5[24])(ns5,
+                                                            vpath.bstrVal, L"InstallLicense",
+                                                            0, NULL, inparams, &outp);
+                                                        EmitLang(f, "COM-PROBE-SPP-INSTALL145 exec %s hr=0x%08X %s out=%s",
+                                                                 SUCCEEDED(hr5) ? "OK" : "ERR",
+                                                                 (unsigned int)hr5, HrName(hr5),
+                                                                 outp != NULL ? "nonnull" : "null");
+                                                        if (outp != NULL) {
+                                                            void **ovtbl = *(void ***)outp;
+                                                            VARIANT vret;
+                                                            VariantInit(&vret);
+                                                            if (SUCCEEDED(((PFN_Get145)ovtbl[4])(outp,
+                                                                    L"ReturnValue", 0, &vret, NULL, NULL))
+                                                                && vret.vt == VT_I4) {
+                                                                EmitLang(f, "COM-PROBE-SPP-INSTALL145 retval=%ld",
+                                                                         vret.lVal);
+                                                            }
+                                                            VariantClear(&vret);
+                                                            ((IUnknown *)outp)->lpVtbl->Release((IUnknown *)outp);
+                                                        }
+                                                    }
+                                                    VariantClear(&vlic);
+                                                    HeapFree(GetProcessHeap(), 0, wbuf);
+                                                }
+                                            }
+                                            if (buf != NULL)
+                                                HeapFree(GetProcessHeap(), 0, buf);
+                                            CloseHandle(hf);
+                                        } else {
+                                            EmitLang(f, "COM-PROBE-SPP-INSTALL145 licensefile ERR gle=%lu",
+                                                     GetLastError());
+                                        }
+                                        ((IUnknown *)inparams)->lpVtbl->Release((IUnknown *)inparams);
+                                    }
+                                    ((IUnknown *)incls)->lpVtbl->Release((IUnknown *)incls);
+                                }
+                            }
+                            VariantClear(&vpath);
+                            ((IUnknown *)inst)->lpVtbl->Release((IUnknown *)inst);
+                        }
+                        ((IUnknown *)en5)->lpVtbl->Release((IUnknown *)en5);
+                    }
+                    ((IUnknown *)ns5)->lpVtbl->Release((IUnknown *)ns5);
+                }
+                ((IUnknown *)loc5)->lpVtbl->Release((IUnknown *)loc5);
+            }
+        }
         CoUninitialize();
     } else {
         /* CoInitializeEx failed: no activation was even attempted.
