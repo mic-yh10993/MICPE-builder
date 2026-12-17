@@ -5982,6 +5982,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 _save_frame(ctfdbg_shot, "ime-ctfdbg.png", name, summary, result, "ime_ctfdbg_frame")
             # Repair-128: CHSDS/WMI/MSCTFP lines scroll above
             # the ctfdbg frame; give them a dedicated frame.
+            # Repair-140: run 274 lost this frame to explorer
+            # foreground; click the console center first.
+            qmp.mouse_click(512, 384)
+            time.sleep(1)
             type_text(qmp, "cls & findstr /I \"CHSDS COM-PROBE-WMI MSCTFP IFACEREG SPP-EXTCOM\" %WinDir%\\Temp\\com-probe.txt & findstr /I \"LDRSNAPS-LAST-MODULES LDRSNAPS-FAULT LDRSNAPS-EXIT\" %WinDir%\\Temp\\ldr-snaps-chsime.txt & findstr /I \"wmi-sec WMI-SEC wmi-mofcomp\" %WinDir%\\Temp\\prep-verdict.txt")
             qmp.key_combo(["ret"])
             time.sleep(3)
@@ -5991,7 +5995,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Repair-100: run 234 lost the verdicts-key frame
             # (office-stage reserve timing); type it here too
             # -- the IME stage always runs.
-            type_text(qmp, "findstr /I \"SPPRUN SLOpen SPP-TOKENS LICENSE MachineKeys tokens CRYPTXML XmlLite UUID sppsvc.exe TASKLIST SLMGR License 0xC002 HWID SerialNumber SPP-RETRY OSPP TASKBAR STARTMENU SPP-DEPS RpcSs ILC tokens.dat STATE\" %WinDir%\\Temp\\input-probe-verdicts.log")
+            type_text(qmp, "findstr /I \"SPPRUN SLOpen SPP-TOKENS LICENSE MachineKeys tokens CRYPTXML XmlLite UUID sppsvc.exe TASKLIST SLMGR License 0xC002 HWID SerialNumber SPP-RETRY OSPP TASKBAR STARTMENU SPP-DEPS RpcSs ILC tokens.dat STATE\" %WinDir%\\Temp\\input-probe-verdicts.log & findstr /I \"WMI-SEC wmi-sec\" %WinDir%\\Temp\\prep-verdict.txt")
             qmp.key_combo(["ret"])
             time.sleep(3)
             vkey2_shot = qmp.screendump(attempt_dir / "verdicts-key2.png")

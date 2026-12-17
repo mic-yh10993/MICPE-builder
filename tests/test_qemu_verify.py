@@ -12254,3 +12254,15 @@ class TestRepair139Run274(unittest.TestCase):
         self.assertIn("trustee.SID = sidBytes", self.vbs_src)
         self.assertIn("WMI-SEC ace idx=", self.vbs_src)
         self.assertIn("ReDim Preserve dacl(n)", self.vbs_src)
+
+
+class TestRepair140Run275(unittest.TestCase):
+    """Run 275: chsds frame focus + WMI-SEC redundancy."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_focus_and_redundancy(self):
+        self.assertIn("Repair-140: run 274 lost this frame", self.verify_src)
+        self.assertIn('findstr /I "WMI-SEC wmi-sec"', self.verify_src)
