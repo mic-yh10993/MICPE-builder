@@ -1111,6 +1111,13 @@ if exist "%WinDir%\System32\wbem\mofcomp.exe" if exist "%WinDir%\System32\wbem\c
 echo WMI-MOFCOMP-CIMWIN32 exit=%errorlevel% >> "%VERDICTS%"
 echo WMI-SURFACE-END >> "%VERDICTS%"
 if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" >> "%LOG%" 2>&1
+rem Repair-141: typed-frame capture of the WMI lines kept
+rem losing focus (runs 274/276); fold them into the probe
+rem verdicts, which the probe-tail pages type reliably.
+echo WMI-EVIDENCE-BEGIN >> "%VERDICTS%"
+findstr /I "WMI-SEC wmi-sec wmi-mofcomp" "%WinDir%\Temp\prep-verdict.txt" >> "%VERDICTS%" 2>&1
+findstr /I "COM-PROBE-WMI COM-PROBE-SPP" "%WinDir%\Temp\com-probe.txt" >> "%VERDICTS%" 2>&1
+echo WMI-EVIDENCE-END >> "%VERDICTS%"
 if exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe exit=%errorlevel% >> "%LOG%"
 if not exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe: ABSENT -- native COM probe not in image, raw HRESULTs unavailable >> "%LOG%"
 if exist "%COMPROBE%" type "%COMPROBE%" >> "%LOG%" 2>&1

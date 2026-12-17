@@ -12266,3 +12266,15 @@ class TestRepair140Run275(unittest.TestCase):
     def test_focus_and_redundancy(self):
         self.assertIn("Repair-140: run 274 lost this frame", self.verify_src)
         self.assertIn("WMI-SEC wmi-sec", self.verify_src)
+
+
+class TestRepair141Run277(unittest.TestCase):
+    """Run 277: WMI evidence folded into probe verdicts."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_wmi_evidence_folded(self):
+        self.assertIn("WMI-EVIDENCE-BEGIN", self.probe_src)
+        self.assertIn("COM-PROBE-WMI COM-PROBE-SPP", self.probe_src)
