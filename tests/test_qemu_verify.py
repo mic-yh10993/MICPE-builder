@@ -12213,4 +12213,19 @@ class TestRepair136Run271(unittest.TestCase):
         self.assertIn("COM-PROBE-WMI provact136", self.comprobe_src)
 
     def test_prep_wmi_exits_surfaced(self):
-        self.assertIn("wmi-sec wmi-mofcomp", self.verify_src)
+        self.assertIn("wmi-sec WMI-SEC wmi-mofcomp", self.verify_src)
+
+
+class TestRepair137Run272(unittest.TestCase):
+    """Run 272: WMI SD grant mask fix."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.vbs_src = (REPO / "config" / "wmi-sec.vbs").read_text()
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+
+    def test_full_wbem_mask(self):
+        self.assertIn("ace.AccessMask = 393279", self.vbs_src)
+
+    def test_script_output_in_verdicts(self):
+        self.assertIn('wmi-sec.vbs" >> "%WinDir%\\Temp\\prep-verdict.txt"', self.prep_src)

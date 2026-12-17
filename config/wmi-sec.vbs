@@ -36,7 +36,7 @@ For i = 0 To 2
   Dim aceCls
   Set aceCls = GetObject("winmgmts:{impersonationLevel=impersonate}!root\cimv2:Win32_ACE")
   Set ace = aceCls.SpawnInstance_
-  ace.AccessMask = 131071
+  ace.AccessMask = 393279
   ace.AceFlags = 0
   ace.AceType = 0
   Set ace.Trustee = trustee

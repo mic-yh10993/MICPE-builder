@@ -142,7 +142,7 @@ rem Repair-134: grant root\cimv2 namespace access before the
 rem SPP services start (run 268: provider-backed WMI classes
 rem return WBEM_E_ACCESS_DENIED, SPP HWID generation rides
 rem them; intrinsic __Namespace enumeration succeeds).
-if exist "%WinDir%\System32\wmi-sec.vbs" cscript //nologo "%WinDir%\System32\wmi-sec.vbs" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\wmi-sec.vbs" cscript //nologo "%WinDir%\System32\wmi-sec.vbs" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 echo wmi-sec exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 echo wmi-sec exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 rem Repair-135: register the CIMWin32 provider now so SPP
