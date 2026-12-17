@@ -5982,7 +5982,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 _save_frame(ctfdbg_shot, "ime-ctfdbg.png", name, summary, result, "ime_ctfdbg_frame")
             # Repair-128: CHSDS/WMI/MSCTFP lines scroll above
             # the ctfdbg frame; give them a dedicated frame.
-            type_text(qmp, "cls & findstr /I \"CHSDS COM-PROBE-WMI MSCTFP IFACEREG SPP-EXTCOM\" %WinDir%\\Temp\\com-probe.txt & findstr /I \"LDRSNAPS-LAST-MODULES LDRSNAPS-FAULT LDRSNAPS-EXIT\" %WinDir%\\Temp\\ldr-snaps-chsime.txt")
+            type_text(qmp, "cls & findstr /I \"CHSDS COM-PROBE-WMI MSCTFP IFACEREG SPP-EXTCOM\" %WinDir%\\Temp\\com-probe.txt & findstr /I \"LDRSNAPS-LAST-MODULES LDRSNAPS-FAULT LDRSNAPS-EXIT\" %WinDir%\\Temp\\ldr-snaps-chsime.txt & findstr /I \"wmi-sec wmi-mofcomp\" %WinDir%\\Temp\\prep-verdict.txt")
             qmp.key_combo(["ret"])
             time.sleep(3)
             chsds_shot = qmp.screendump(attempt_dir / "ime-chsds.png")

@@ -2424,6 +2424,45 @@ static void RunLangBarForensics(FILE *f)
                                 if (cen != NULL)
                                     ((IUnknown *)cen)->lpVtbl->Release((IUnknown *)cen);
                             }
+                            /* Repair-136: run 270 provider classes
+                             * still WBEM_E_ACCESS_DENIED after the
+                             * namespace grant and CIMWin32 ship.
+                             * Separate class access (GetObject)
+                             * from query/provider instantiation,
+                             * and raw COM activation of the
+                             * CIMWin32 provider CLSID. */
+                            {
+                                typedef HRESULT (WINAPI *PFN_GetObject136)(
+                                    void *, const WCHAR *, LONG, void *,
+                                    void **, void **);
+                                void *clsobj = NULL;
+                                hr = ((PFN_GetObject136)svtbl[6])(ns2,
+                                    L"Win32_ComputerSystemProduct",
+                                    0, NULL, &clsobj, NULL);
+                                EmitLang(f, "COM-PROBE-WMI getobj136 %s hr=0x%08X %s obj=%s",
+                                         SUCCEEDED(hr) ? "OK" : "ERR",
+                                         (unsigned int)hr, HrName(hr),
+                                         clsobj != NULL ? "nonnull" : "null");
+                                if (clsobj != NULL)
+                                    ((IUnknown *)clsobj)->lpVtbl->Release((IUnknown *)clsobj);
+                                {
+                                    static const GUID kCimWin32_136 = {
+                                        0xD63A5850, 0x8F16, 0x11CF,
+                                        {0x9F, 0x47, 0x00, 0xAA, 0x00, 0xBF, 0x34, 0x5C}};
+                                    static const GUID kIidUnknown136 = {
+                                        0x00000000, 0x0000, 0x0000,
+                                        {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+                                    void *pobj = NULL;
+                                    hr = CoCreateInstance(&kCimWin32_136, NULL,
+                                        CLSCTX_INPROC_SERVER, &kIidUnknown136, &pobj);
+                                    EmitLang(f, "COM-PROBE-WMI provact136 %s hr=0x%08X %s obj=%s",
+                                             SUCCEEDED(hr) ? "OK" : "ERR",
+                                             (unsigned int)hr, HrName(hr),
+                                             pobj != NULL ? "nonnull" : "null");
+                                    if (pobj != NULL)
+                                        ((IUnknown *)pobj)->lpVtbl->Release((IUnknown *)pobj);
+                                }
+                            }
                         }
                     }
                     ((IUnknown *)ns2)->lpVtbl->Release((IUnknown *)ns2);

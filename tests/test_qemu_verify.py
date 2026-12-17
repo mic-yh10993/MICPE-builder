@@ -12198,3 +12198,19 @@ class TestRepair135Run270(unittest.TestCase):
         i = self.prep_src.index("wmi-mofcomp-cimwin32")
         k = self.prep_src.index("sc start sppsvc")
         self.assertLess(i, k)
+
+
+class TestRepair136Run271(unittest.TestCase):
+    """Run 271: WMI access layer discrimination."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_getobj_and_provider_activation(self):
+        self.assertIn("COM-PROBE-WMI getobj136", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI provact136", self.comprobe_src)
+
+    def test_prep_wmi_exits_surfaced(self):
+        self.assertIn("wmi-sec wmi-mofcomp", self.verify_src)
