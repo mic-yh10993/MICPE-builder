@@ -4973,7 +4973,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if rilc_shot:
                     _save_frame(rilc_shot, "shell-spp-rilc.png", name, summary)
                     shell_actions["spp_rilc_shot"] = True
-                type_text(qmp, 'find "SPPRUN" "%TEMP%\\input-probe.log" & find "SLOpen" "%TEMP%\\input-probe.log" & find "DEFVIEW" "%TEMP%\\com-probe.txt" & find "DEFECT-COUNT" "%TEMP%\\input-probe.log" & sc queryex sppsvc & sc queryex osppsvc & dir "%WinDir%\\System32\\spp\\store\\2.0" & type "%WinDir%\\Temp\\spp-events154.txt" & type "%WinDir%\\Temp\\slmgr-ipk.txt" & find "SPP-STORE-AFTER-IPK" "%TEMP%\\input-probe-verdicts.log" & dir "%WinDir%\\System32\\spp\\tokens\\rules"')
+                type_text(qmp, 'find "SPPRUN" "%TEMP%\\input-probe.log" & find "SLOpen" "%TEMP%\\input-probe.log" & find "DEFVIEW" "%TEMP%\\com-probe.txt" & find "DEFECT-COUNT" "%TEMP%\\input-probe.log" & sc queryex sppsvc & sc queryex osppsvc & dir "%WinDir%\\System32\\spp\\store\\2.0" & type "%WinDir%\\Temp\\slmgr-ipk.txt" & find "SPP-STORE-AFTER-IPK" "%TEMP%\\input-probe-verdicts.log" & dir "%WinDir%\\System32\\spp\\tokens\\rules" & cls & type "%WinDir%\\Temp\\spp-events154.txt"')
                 qmp.key_combo(["ret"])
                 time.sleep(3)
                 spp_shot = qmp.screendump(attempt_dir / "shell-spp-evidence.png")
@@ -5990,7 +5990,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             time.sleep(1)
             qmp.mouse_click(512, 384)
             time.sleep(1)
-            type_text(qmp, "cls & findstr /I \"CHSDS COM-PROBE-WMI MSCTFP IFACEREG SPP-EXTCOM INSTALL145\" %WinDir%\\Temp\\com-probe.txt & findstr /I \"LDRSNAPS-LAST-MODULES LDRSNAPS-FAULT LDRSNAPS-EXIT\" %WinDir%\\Temp\\ldr-snaps-chsime.txt & findstr /I \"wmi-sec WMI-SEC wmi-mofcomp\" %WinDir%\\Temp\\prep-verdict.txt")
+            type_text(qmp, "cls & findstr /I \"CHSDS COM-PROBE-WMI MSCTFP IFACEREG TIPINPROC154 MTF154\" %WinDir%\\Temp\\com-probe.txt & findstr /I \"LDRSNAPS-LAST-MODULES LDRSNAPS-FAULT LDRSNAPS-EXIT\" %WinDir%\\Temp\\ldr-snaps-chsime.txt & findstr /I \"wmi-sec WMI-SEC wmi-mofcomp\" %WinDir%\\Temp\\prep-verdict.txt")
             qmp.key_combo(["ret"])
             time.sleep(3)
             chsds_shot = qmp.screendump(attempt_dir / "ime-chsds.png")
@@ -5999,7 +5999,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Repair-100: run 234 lost the verdicts-key frame
             # (office-stage reserve timing); type it here too
             # -- the IME stage always runs.
-            type_text(qmp, "findstr /I \"SPPRUN SLOpen SPP-TOKENS LICENSE MachineKeys tokens CRYPTXML XmlLite UUID sppsvc.exe TASKLIST SLMGR License 0xC002 HWID SerialNumber SPP-RETRY OSPP TASKBAR STARTMENU SPP-DEPS RpcSs ILC tokens.dat STATE\" %WinDir%\\Temp\\input-probe-verdicts.log & findstr /I \"WMI-SEC wmi-sec\" %WinDir%\\Temp\\prep-verdict.txt")
+            type_text(qmp, "findstr /I \"SPPRUN SLOpen SPP-TOKENS SPP-FILES155 MachineGuid LICENSE MachineKeys tokens CRYPTXML XmlLite UUID sppsvc.exe TASKLIST SLMGR License 0xC002 HWID SerialNumber SPP-RETRY OSPP TASKBAR STARTMENU SPP-DEPS RpcSs ILC tokens.dat STATE\" %WinDir%\\Temp\\input-probe-verdicts.log & findstr /I \"WMI-SEC wmi-sec SPP-TOKENS-AFTER-RESTART155\" %WinDir%\\Temp\\prep-verdict.txt")
             qmp.key_combo(["ret"])
             time.sleep(3)
             vkey2_shot = qmp.screendump(attempt_dir / "verdicts-key2.png")

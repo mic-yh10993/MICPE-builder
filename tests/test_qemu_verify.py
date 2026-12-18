@@ -12466,3 +12466,29 @@ class TestRepair154Run291(unittest.TestCase):
         self.assertIn("COM-PROBE-TF-TIPINPROC154 factory", self.comprobe_src)
         self.assertIn("COM-PROBE-TF-TIPINPROC154 activate", self.comprobe_src)
         self.assertIn("COM-PROBE-TF-MTF154 create", self.comprobe_src)
+
+
+class TestRepair155Run292(unittest.TestCase):
+    """Run 292: sppsvc restart retry + SPP events capture fix."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_sppsvc_restart(self):
+        self.assertIn("sppsvc-restart155", self.prep_src)
+        self.assertIn("SPP-TOKENS-AFTER-RESTART155", self.prep_src)
+
+    def test_spp_files155(self):
+        self.assertIn("SPP-FILES155-BEGIN", self.probe_src)
+        self.assertIn("MachineGuid", self.probe_src)
+        self.assertIn("SPP-FILES155", self.verify_src)
+
+    def test_events_capture_last(self):
+        self.assertIn("/rd:false", self.probe_src)
+        self.assertIn('cls & type "%WinDir%\\\\Temp\\\\spp-events154.txt"', self.verify_src)
+
+    def test_chsds_tipinproc_words(self):
+        self.assertIn("TIPINPROC154 MTF154", self.verify_src)

@@ -164,6 +164,20 @@ rem licenses here so the token store is populated long before
 rem the Word launch.
 if exist "%WinDir%\System32\sc.exe" sc start CryptSvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 ping -n 16 127.0.0.1 >nul 2>&1
+rem repair-155: run 291 SLOpen itself returns 0xC0020036 --
+rem sppsvc is RUNNING but its licensing core never
+rem initialized the token store, and every client route
+rem (WMI enumeration, class-path ExecMethod 0x8004102F,
+rem CreateInstanceEnum, SLC) is refused at that gate.
+rem sppsvc's first start above races CryptSvc (started
+rem after it); if token-store init latches its failure at
+rem service start, a restart with CryptSvc already up is
+rem the discriminating retry. The RUNNING wait below and
+rem the SPP-TOKENS verdict then judge the retry.
+sc stop sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+ping -n 4 127.0.0.1 >nul 2>&1
+sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo sppsvc-restart155 done >> "%WinDir%\Temp\MICPE-startnet.log"
 for %%F in ("%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\Licenses\*.xrm-ms") do cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /inslic:"%%F" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
@@ -352,6 +366,7 @@ sc queryex osppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 sc queryex osppsvc | find "WIN32_EXIT_CODE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 dir /b "%WinDir%\System32\spp\store\2.0" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-TOKENS: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo SPP-TOKENS: ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
+if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-TOKENS-AFTER-RESTART155: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo SPP-TOKENS-AFTER-RESTART155: ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
 echo prep-done %DATE% %TIME% > "%WinDir%\Temp\prep-done.flag"
 rem content-gates-repair-5 FIX-IME-5B: second ctfmon survival checkpoint
 rem (~+35s after the probe is LAUNCHED -- repair-28: the probe runs

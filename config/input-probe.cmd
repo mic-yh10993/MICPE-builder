@@ -1132,10 +1132,24 @@ rem InstallLicense attempts, so the events cover prep's
 rem sppsvc start and this probe's install routes.
 echo SPP-EVENTS154-BEGIN >> "%VERDICTS%"
 if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" gp Microsoft-Windows-Security-SPP >> "%VERDICTS%" 2>&1
-if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /q:"*[System[Provider[@Name='Microsoft-Windows-Security-SPP']]]" /c:15 /f:text /rd:true > "%WinDir%\Temp\spp-events154.txt" 2>&1
+if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /q:"*[System[Provider[@Name='Microsoft-Windows-Security-SPP']]]" /c:8 /f:text /rd:false > "%WinDir%\Temp\spp-events154.txt" 2>&1
 if exist "%WinDir%\Temp\spp-events154.txt" type "%WinDir%\Temp\spp-events154.txt" >> "%VERDICTS%" 2>&1
 if not exist "%WinDir%\System32\wevtutil.exe" echo SPP-EVENTS154 wevtutil ABSENT >> "%VERDICTS%"
 echo SPP-EVENTS154-END >> "%VERDICTS%"
+rem Repair-155: sppsvc init inputs census. SLOpen returns
+rem 0xC0020036 (run 291) -- the licensing core never
+rem initialized. Verify the rebuild inputs are actually in
+rem the image (issuance + Professional SKU license files)
+rem and dump the registry values sppsvc binds by
+rem (MachineGuid, SoftwareProtectionPlatform key).
+echo SPP-FILES155-BEGIN >> "%VERDICTS%"
+dir /b "%WinDir%\System32\spp\tokens\issuance" >> "%VERDICTS%" 2>&1
+dir /b "%WinDir%\System32\spp\tokens\skus\Professional" >> "%VERDICTS%" 2>&1
+dir /b "%WinDir%\System32\spp\tokens\pkeyconfig" >> "%VERDICTS%" 2>&1
+reg query "HKLM\SOFTWARE\Microsoft\Cryptography" /v MachineGuid >> "%VERDICTS%" 2>&1
+reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
+reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion" /v EditionID >> "%VERDICTS%" 2>&1
+echo SPP-FILES155-END >> "%VERDICTS%"
 echo WMI-EVIDENCE-END >> "%VERDICTS%"
 if exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe exit=%errorlevel% >> "%LOG%"
 if not exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe: ABSENT -- native COM probe not in image, raw HRESULTs unavailable >> "%LOG%"
