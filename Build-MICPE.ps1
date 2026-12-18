@@ -1391,6 +1391,8 @@ $required = @(
     # PE base (Test-InBase filters it from extraction), so assert
     # it in the final image rather than the overlay.
     '\Windows\System32\hid.dll',
+    '\Windows\System32\drivers\kbdhid.sys',
+    '\Windows\System32\drivers\hidusb.sys',
     '\Windows\System32\zh-CN\Display.dll.mui',
     '\Windows\SystemResources\themecpl.dll.mun',
     '\Windows\System32\zh-CN\themecpl.dll.mui',

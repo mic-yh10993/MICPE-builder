@@ -1811,6 +1811,27 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                             }
                                             EmitLang(f, "COM-PROBE-TF-HID174 kbdclass=%d", kbdCount174);
+                                            {
+                                                static const GUID kGuidHid174 = {
+                                                    0x745A17A0, 0x74D3, 0x11D0,
+                                                    {0xB6, 0xFE, 0x00, 0xA0, 0xC9, 0x0F, 0x57, 0xDA}};
+                                                int hidCount174 = -1;
+                                                if (pGet174 != NULL && pEnum174 != NULL) {
+                                                    void *devs174b = pGet174(&kGuidHid174, NULL, NULL, 0x02);
+                                                    if (devs174b != NULL && devs174b != (void *)-1) {
+                                                        struct { DWORD cbSize; GUID ClassGuid; DWORD DevInst; ULONG_PTR Reserved; } di174b;
+                                                        DWORD idx174b = 0;
+                                                        hidCount174 = 0;
+                                                        di174b.cbSize = sizeof(di174b);
+                                                        while (pEnum174(devs174b, idx174b, &di174b)) {
+                                                            hidCount174++;
+                                                            idx174b++;
+                                                        }
+                                                        if (pDest174 != NULL) pDest174(devs174b);
+                                                    }
+                                                }
+                                                EmitLang(f, "COM-PROBE-TF-HID174 hidclass=%d", hidCount174);
+                                            }
                                             if (hSetup174 != NULL) FreeLibrary(hSetup174);
                                         }
                                     }

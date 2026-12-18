@@ -10620,6 +10620,27 @@ class TestRepair175Run320(unittest.TestCase):
         self.assertIn("repair-175: cmd.exe label/goto", self.build)
 
 
+
+
+class TestRepair176Run321(unittest.TestCase):
+    """Run 321: HID driver stack + TIMS verdicts + HID class count."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ime = (REPO / "config" / "ime-files.txt").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.iprobe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.probe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_hid_stack(self):
+        self.assertIn("kbdhid.sys", self.ime)
+        self.assertIn("hidusb.sys", self.build)
+
+    def test_tims_verdicts(self):
+        self.assertIn("TIMS176-DONE", self.iprobe)
+        self.assertIn("hidclass=%d", self.probe)
+
+
 if __name__ == "__main__":
     unittest.main()
 

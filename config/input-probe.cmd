@@ -184,6 +184,12 @@ rem repair-167: which processes host the IME server/client DLLs
 tasklist /m InputService.dll >> "%LOG%" 2>&1
 tasklist /m TabSvc.dll >> "%LOG%" 2>&1
 tasklist /m msctf.dll >> "%LOG%" 2>&1
+rem repair-176: TIMS service state + module hosts as verdicts
+sc queryex TextInputManagementService | find "STATE" >> "%VERDICTS%" 2>&1
+sc queryex TextInputManagementService | find "PID" >> "%VERDICTS%" 2>&1
+tasklist /m TabSvc.dll | find /I "svchost" >> "%VERDICTS%" 2>&1
+tasklist /m InputService.dll | find /I "ctfmon" >> "%VERDICTS%" 2>&1
+echo TIMS176-DONE >> "%VERDICTS%"
 tasklist /svc | find /I "Audiosrv" >> "%LOG%" 2>&1
 tasklist /svc | find /I "AudioEndpointBuilder" >> "%LOG%" 2>&1
 tasklist /svc | find /I "RpcSs" >> "%LOG%" 2>&1

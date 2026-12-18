@@ -101,3 +101,9 @@
 # TextInputManagementService DLL cannot load and its ALPC
 # ports never appear (ALPC167 0xC000003A in QEMU).
 /Windows/System32/hid.dll
+# repair-176: HID keyboard driver stack for TabSvc device
+# arrival (run 319: HID174 kbdclass=0 even with QEMU usb-kbd).
+/Windows/System32/drivers/kbdhid.sys
+/Windows/System32/drivers/hidusb.sys
+/Windows/System32/drivers/hidclass.sys
+/Windows/System32/drivers/hidparse.sys
