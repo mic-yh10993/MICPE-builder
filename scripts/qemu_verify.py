@@ -5984,6 +5984,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # the ctfdbg frame; give them a dedicated frame.
             # Repair-140: run 274 lost this frame to explorer
             # foreground; click the console center first.
+            # Repair-148: run 284 center click hit explorer;
+            # click the taskbar console icon to raise it.
+            qmp.mouse_click(613, 739)
+            time.sleep(1)
             qmp.mouse_click(512, 384)
             time.sleep(1)
             type_text(qmp, "cls & findstr /I \"CHSDS COM-PROBE-WMI MSCTFP IFACEREG SPP-EXTCOM INSTALL145\" %WinDir%\\Temp\\com-probe.txt & findstr /I \"LDRSNAPS-LAST-MODULES LDRSNAPS-FAULT LDRSNAPS-EXIT\" %WinDir%\\Temp\\ldr-snaps-chsime.txt & findstr /I \"wmi-sec WMI-SEC wmi-mofcomp\" %WinDir%\\Temp\\prep-verdict.txt")

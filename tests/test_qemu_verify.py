@@ -12356,3 +12356,14 @@ class TestRepair147Run284(unittest.TestCase):
     def test_branch_emits(self):
         self.assertIn("COM-PROBE-SPP-INSTALL145 locator", self.comprobe_src)
         self.assertIn("COM-PROBE-SPP-INSTALL145 connect", self.comprobe_src)
+
+
+class TestRepair148Run285(unittest.TestCase):
+    """Run 285: raise console via taskbar before typing."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_taskbar_raise(self):
+        self.assertIn("qmp.mouse_click(613, 739)", self.verify_src)
