@@ -10267,6 +10267,48 @@ class TestRepair157Run294(unittest.TestCase):
         self.assertIn('gates["ime_late"] = True', block)
 
 
+
+
+class TestRepair158Run295(unittest.TestCase):
+    """Run 295: shell32 zh-CN MUI + desktop verb language gate."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.deps = (REPO / "config" / "shell-deps.txt").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_mui_copied_and_asserted(self):
+        self.assertIn("/Windows/System32/zh-CN/shell32.dll.mui", self.deps)
+        self.assertIn("/Windows/System32/zh-CN/propsys.dll.mui", self.deps)
+        self.assertIn("/Windows/System32/zh-CN/comdlg32.dll.mui", self.deps)
+        self.assertIn("zh-CN\\shell32.dll.mui", self.build)
+
+    def test_verb_language_gate(self):
+        self.assertIn("desktop_verb_zh", self.verify)
+        self.assertIn("shell-menu.png", self.verify)
+        self.assertIn("Personalize", self.verify)
+
+
+
+
+class TestRepair159Run295(unittest.TestCase):
+    """Run 295: SPP event fallback + dedicated evidence frames."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_event_fallback(self):
+        self.assertIn("app-events159.txt", self.probe)
+        self.assertIn("SPP-EVENTS159-BEGIN", self.probe)
+
+    def test_dedicated_frames(self):
+        self.assertIn("spp-events.png", self.verify)
+        self.assertIn("tipinproc.png", self.verify)
+
+
 if __name__ == "__main__":
     unittest.main()
 

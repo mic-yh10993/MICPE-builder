@@ -1359,6 +1359,10 @@ $required = @(
     # MUI; user real-PE 2026-12-13 sc queryex zero output).
     # Extracted from install.wim via config/tools-files.txt.
     '\Windows\System32\zh-CN\sc.exe.mui',
+    # repair-158: shell32.dll comes from install.wim; its zh-CN
+    # MUI must match or desktop verbs fall back to English
+    # (user VMware run 291 frame: Display/Personalize).
+    '\Windows\System32\zh-CN\shell32.dll.mui',
     '\Windows\System32\en-US\sc.exe.mui',
     '\Windows\System32\tasklist.exe',
     # content-gates-repair-33: taskkill.exe, the §23 Word-cleanup

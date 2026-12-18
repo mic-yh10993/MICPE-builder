@@ -885,6 +885,16 @@ def content_gates(frames_dir):
     """
     gates = {}
     gates.update(gate_ime(frames_dir))
+    # Repair-158: desktop context-menu verb language. User
+    # VMware frame (run 291 image) showed English Display/
+    # Personalize beside Chinese shell verbs: shell32.dll is
+    # copied from install.wim but its zh-CN MUI was not, so
+    # system verbs fell back to English. Record the verb
+    # language from the desktop menu frame (also the verb-icon
+    # face for the shell line's pixel check).
+    menu_text = ocr_text(frames_dir / "shell-menu.png", "chi_sim+eng") or ""
+    gates["desktop_verb_zh"] = ("个性化" in menu_text or "显示" in menu_text) and "Personalize" not in menu_text and "Display settings" not in menu_text
+    gates["desktop_verb_ocr_text"] = menu_text[:300]
     gates.update(gate_office(frames_dir))
     gates.update(gate_sndvol(frames_dir))
     gates.update(gate_shell(frames_dir))
@@ -5007,6 +5017,21 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 spp_shot = qmp.screendump(attempt_dir / "shell-spp-evidence.png")
                 if spp_shot:
                     _save_frame(spp_shot, "shell-spp-evidence.png", name, summary)
+                # Repair-159: dedicated evidence frames (run 292:
+                # spp-events type scrolled out of the combined
+                # frame; TIPINPROC154 lines scrolled off chsds).
+                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-events154.txt" & findstr /I "SPP-EVENTS159" "%TEMP%\\input-probe-verdicts.log"')
+                qmp.key_combo(["ret"])
+                time.sleep(4)
+                ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
+                if ev_shot:
+                    _save_frame(ev_shot, "spp-events.png", name, summary)
+                type_text(qmp, 'cls & findstr /I "TIPINPROC154 MTF154" "%WinDir%\\Temp\\com-probe.txt" & findstr /I "SPP-FILES155 MachineGuid EditionID" "%TEMP%\\input-probe.log"')
+                qmp.key_combo(["ret"])
+                time.sleep(4)
+                tf_shot = qmp.screendump(attempt_dir / "tipinproc.png")
+                if tf_shot:
+                    _save_frame(tf_shot, "tipinproc.png", name, summary)
                     shell_actions["spp_shot"] = True
                 # Repair-128: late IME retest. Runs 261/262
                 # showed Chinese composition artifacts in
