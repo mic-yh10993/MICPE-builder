@@ -5055,6 +5055,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-167: run 295 spp-events/tipinproc frames
                 # showed a stale console (typing missed the front
                 # console window). Click the console body first.
+                # Run 296: a notepad window covered the console
+                # and swallowed the typing. Raise the console via
+                # its taskbar button first, then click its body.
+                qmp.mouse_click(520, 765)
+                time.sleep(1)
                 qmp.mouse_click(500, 400)
                 time.sleep(1)
                 type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-events154.txt" & findstr /I "SPP-EVENTS159 EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
