@@ -5031,8 +5031,20 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-128: alt-tab landed on notepad in runs
                 # 261/262 (typed text composed into notepad).
                 # Click the taskbar console button instead.
-                qmp.mouse_click(520, 765)
+                # Repair-170: taskbar-button raising is position-
+                # dependent and kept missing (runs 295-307 frames
+                # covered by Explorer/notepad/switcher). Open a
+                # FRESH console via Win+R instead: the shell raises
+                # it foreground deterministically.
+                qmp.key_combo(["ret"])  # dismiss any modal dialog
                 time.sleep(1)
+                qmp.key_combo(["meta_l", "r"])
+                time.sleep(3)
+                for ch in "cmd":
+                    qmp.key_combo([ch])
+                    time.sleep(0.4)
+                qmp.key_combo(["ret"])
+                time.sleep(5)
                 # Repair-126: clear first and wait longer; run
                 # 260 captured the typed command but not its
                 # output.
@@ -5058,29 +5070,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Run 296: a notepad window covered the console
                 # and swallowed the typing. Raise the console via
                 # its taskbar button first, then click its body.
-                qmp.mouse_click(520, 765)
-                time.sleep(1)
-                qmp.mouse_click(500, 400)
-                time.sleep(1)
                 type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-events154.txt" & findstr /I "SPP-EVENTS159 EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
                 if ev_shot:
                     _save_frame(ev_shot, "spp-events.png", name, summary)
-                type_text(qmp, 'cls & findstr /I "TIPINPROC154 MTF154 hwid162" "%WinDir%\\Temp\\com-probe.txt" & findstr /I "SPP-FILES155 MachineGuid EditionID" "%TEMP%\\input-probe.log"')
+                type_text(qmp, 'cls & findstr /I "TIPINPROC154 MTF154 hwid162 ALPC167" "%WinDir%\\Temp\\com-probe.txt" & findstr /I "SPP-FILES155 MachineGuid EditionID" "%TEMP%\\input-probe.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
-                type_text(qmp, 'cls & findstr /I "STEP156 prep-done" "%WinDir%\\Temp\\MICPE-startnet.log"')
+                # Repair-170: screenshot tipinproc NOW (it was taken
+                # after the prep-timing typing, duplicating that
+                # frame).
+                tf_shot = qmp.screendump(attempt_dir / "tipinproc.png")
+                if tf_shot:
+                    _save_frame(tf_shot, "tipinproc.png", name, summary)
+                    shell_actions["spp_shot"] = True
+                type_text(qmp, 'cls & findstr /I "STEP156 prep-done" "%WinDir%\\Temp\\MICPE-startnet.log" & findstr /I "EVTLOG166" "%WinDir%\\Temp\\prep-verdict.txt"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 pt_shot = qmp.screendump(attempt_dir / "prep-timing.png")
                 if pt_shot:
                     _save_frame(pt_shot, "prep-timing.png", name, summary)
-                tf_shot = qmp.screendump(attempt_dir / "tipinproc.png")
-                if tf_shot:
-                    _save_frame(tf_shot, "tipinproc.png", name, summary)
-                    shell_actions["spp_shot"] = True
                 # Repair-128: late IME retest. Runs 261/262
                 # showed Chinese composition artifacts in
                 # notepad during this late phase while the

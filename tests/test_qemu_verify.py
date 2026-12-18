@@ -10499,6 +10499,24 @@ class TestRepair169Run308(unittest.TestCase):
         self.assertIn("ALPC167 COM-PROBE-TF", self.verify)
 
 
+
+
+class TestRepair170Run310(unittest.TestCase):
+    """Run 310: fresh-console evidence typing + tipinproc order."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_fresh_console(self):
+        self.assertIn("Repair-170", self.verify)
+        self.assertIn("ALPC167", self.verify)
+        i = self.verify.index('findstr /I "TIPINPROC154')
+        j = self.verify.index('"tipinproc.png"', i)
+        k = self.verify.index('findstr /I "STEP156', i)
+        self.assertLess(j, k)
+
+
 if __name__ == "__main__":
     unittest.main()
 
