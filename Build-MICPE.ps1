@@ -359,12 +359,6 @@ $prepBgText = Get-Content -LiteralPath (Join-Path $system32 'prep-bg.cmd') -Raw
 # without a channel-open stall (user VMware: service RUNNING
 # yet wevtutil qe System hangs).
 $winevtLogs = Join-Path $system32 'winevt\Logs'
-$themecplMun = Join-Path (Split-Path $system32) 'SystemResources\themecpl.dll.mun'
-$themecplDll = Join-Path $system32 'themecpl.dll'
-if ((Test-Path -LiteralPath $themecplMun) -and -not (Test-Path -LiteralPath $themecplDll)) {
-    Copy-Item -LiteralPath $themecplMun -Destination $themecplDll -Force
-}
-if (-not (Test-Path -LiteralPath $themecplDll)) { throw 'repair-171 themecpl.dll assertion failed' }
 if (-not (Test-Path -LiteralPath (Join-Path $system32 'hid.dll'))) { throw 'repair-172 hid.dll assertion failed (TabSvc import)' }
 if (-not (Test-Path -LiteralPath $winevtLogs)) { New-Item -ItemType Directory -Path $winevtLogs -Force | Out-Null }
 if (-not (Test-Path -LiteralPath $winevtLogs)) { throw 'repair-165 winevt Logs dir assertion failed' }
@@ -1381,6 +1375,12 @@ $required = @(
     # MUI must match or desktop verbs fall back to English
     # (user VMware run 291 frame: Display/Personalize).
     '\Windows\System32\zh-CN\shell32.dll.mui',
+$themecplMun = Join-Path (Split-Path $system32) 'SystemResources\themecpl.dll.mun'
+$themecplDll = Join-Path $system32 'themecpl.dll'
+if ((Test-Path -LiteralPath $themecplMun) -and -not (Test-Path -LiteralPath $themecplDll)) {
+    Copy-Item -LiteralPath $themecplMun -Destination $themecplDll -Force
+}
+if (-not (Test-Path -LiteralPath $themecplDll)) { throw 'repair-171 themecpl.dll assertion failed' }
     '\Windows\System32\Display.dll',
     '\Windows\System32\zh-CN\Display.dll.mui',
     '\Windows\SystemResources\themecpl.dll.mun',
