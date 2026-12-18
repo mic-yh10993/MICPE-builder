@@ -5035,7 +5035,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-159: dedicated evidence frames (run 292:
                 # spp-events type scrolled out of the combined
                 # frame; TIPINPROC154 lines scrolled off chsds).
-                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-events154.txt" & findstr /I "SPP-EVENTS159" "%TEMP%\\input-probe-verdicts.log"')
+                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-events154.txt" & findstr /I "SPP-EVENTS159 EVTLOG164" "%TEMP%\\input-probe-verdicts.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
