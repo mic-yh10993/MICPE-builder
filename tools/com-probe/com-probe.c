@@ -2951,7 +2951,11 @@ int main(void)
                     }
                     ((IUnknown *)ns3)->lpVtbl->Release((IUnknown *)ns3);
                 }
-                ((IUnknown *)loc3)->lpVtbl->Release((IUnknown *)loc3);
+                /* Repair-151: run 287 -- execution stops
+                 * between REPEAT143's releases and the next
+                 * block's first emit. Leak loc3 instead of
+                 * releasing it and mark the spot. */
+                EmitLang(f, "COM-PROBE-WMI repeatdone151");
             }
         }
         /* Repair-145: run 280 blanket discrimination --

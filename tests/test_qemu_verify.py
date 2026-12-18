@@ -12392,3 +12392,15 @@ class TestRepair150Run287(unittest.TestCase):
         i = self.comprobe_src.index("COM-PROBE-SPP-INSTALL145 begin")
         j = self.comprobe_src.index("COM-PROBE-WMI blanket144")
         self.assertLess(i, j)
+
+
+class TestRepair151Run288(unittest.TestCase):
+    """Run 288: REPEAT143 locator leak + marker."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_leak_marker(self):
+        self.assertIn("COM-PROBE-WMI repeatdone151", self.comprobe_src)
+        self.assertIn("Repair-151", self.comprobe_src)
