@@ -10641,6 +10641,21 @@ class TestRepair176Run321(unittest.TestCase):
         self.assertIn("hidclass=%d", self.probe)
 
 
+
+
+class TestRepair177Run322(unittest.TestCase):
+    """Run 322: SPP event XML dump; prep-timing key-line frame."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.iprobe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_xml_dump(self):
+        self.assertIn("/f:xml", self.iprobe)
+        self.assertIn("PREPBG-LAUNCH", self.verify)
+
+
 if __name__ == "__main__":
     unittest.main()
 

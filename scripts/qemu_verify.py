@@ -5101,7 +5101,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if tf_shot:
                     _save_frame(tf_shot, "tipinproc.png", name, summary)
                     shell_actions["spp_shot"] = True
-                type_text(qmp, 'cls & type "%WinDir%\\Temp\\prep-verdict.txt" & findstr /I "STEP156" "%WinDir%\\Temp\\MICPE-startnet.log"')
+                type_text(qmp, 'cls & findstr /I "PREPBG EVTLOG166 TIMS172 SPP-TOKENS sc-start" "%WinDir%\\Temp\\prep-verdict.txt" & findstr /I "STEP156 PREPBG-LAUNCH" "%WinDir%\\Temp\\MICPE-startnet.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 pt_shot = qmp.screendump(attempt_dir / "prep-timing.png")

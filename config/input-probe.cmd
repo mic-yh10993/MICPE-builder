@@ -1156,13 +1156,13 @@ rem InstallLicense attempts, so the events cover prep's
 rem sppsvc start and this probe's install routes.
 echo SPP-EVENTS154-BEGIN >> "%VERDICTS%"
 if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" gp Microsoft-Windows-Security-SPP >> "%VERDICTS%" 2>&1
-if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /q:"*[System[Provider[@Guid='{e23b33b0-c8c9-472c-a5f9-f2bdfea0f156}']]]" /c:8 /f:text /rd:true > "%WinDir%\Temp\spp-events154.txt" 2>&1
+if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /q:"*[System[Provider[@Guid='{e23b33b0-c8c9-472c-a5f9-f2bdfea0f156}']]]" /c:8 /f:xml /rd:true > "%WinDir%\Temp\spp-events154.txt" 2>&1
 if exist "%WinDir%\Temp\spp-events154.txt" type "%WinDir%\Temp\spp-events154.txt" >> "%VERDICTS%" 2>&1
 rem repair-159: run 292 frame could not show whether the SPP
 rem provider query returned events or an error. Fallback dump:
 rem newest 25 Application events unfiltered + SPP findstr, so
 rem "no SPP events at all" vs "query broken" separates.
-if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:25 /f:text /rd:true > "%WinDir%\Temp\app-events159.txt" 2>&1
+if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:25 /f:xml /rd:true > "%WinDir%\Temp\app-events159.txt" 2>&1
 echo SPP-EVENTS159-BEGIN >> "%VERDICTS%"
 if exist "%WinDir%\Temp\app-events159.txt" findstr /I /C:"Security-SPP" /C:"sppsvc" /C:"事件 ID" /C:"Event ID" "%WinDir%\Temp\app-events159.txt" >> "%VERDICTS%" 2>&1
 echo SPP-EVENTS159-END >> "%VERDICTS%"
