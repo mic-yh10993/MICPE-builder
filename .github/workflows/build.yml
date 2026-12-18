@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
       qemu_disk:
-        description: QEMU disk controller variant (ide or nvme)
+        description: QEMU disk variant (ide, nvme, or none = CD-only like user VMware VM)
         default: ide
       qemu_audio:
         description: QEMU HD-audio codec variant (duplex or micro)

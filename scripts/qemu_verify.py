@@ -3656,16 +3656,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
     hdd_path = attempt_dir / "micpe-hdd.raw"
     with open(hdd_path, "wb") as fh:
         fh.truncate(64 * 1024 * 1024)
+    # Repair-160/163: disk variants for the VMware 5-minute
+    # wait-hang reproduction. nvme swaps the controller; none
+    # drops the disk entirely (user VMware VM is CD-only: no
+    # HDD, so SPP HWID disk-serial queries hit the CD-ROM
+    # storage path). Default stays IDE with fixed serial.
+    _disk_variant = os.environ.get("MICPE_QEMU_DISK", "ide")
+    _disk_args = []
+    if _disk_variant != "none":
+        _disk_args = [
+            "-drive", f"file={hdd_path},format=raw,if=none,id=hdd0",
+            "-device", ("nvme,drive=hdd0,serial=MICPE-DISK-0001" if _disk_variant == "nvme" else "ide-hd,drive=hdd0,serial=MICPE-DISK-0001"),
+        ]
     args = [
         qemu, "-m", "4096", "-smp", "2",
         "-boot", "order=d",
         "-drive", f"file={iso},format=raw,media=cdrom,readonly=on",
-        "-drive", f"file={hdd_path},format=raw,if=none,id=hdd0",
-        # Repair-160: disk-controller variant for the VMware
-        # 5-minute wait-hang reproduction (SPP HWID storage
-        # queries differ per controller). MICPE_QEMU_DISK=nvme
-        # swaps the IDE disk for NVMe; default stays IDE.
-        "-device", ("nvme,drive=hdd0,serial=MICPE-DISK-0001" if os.environ.get("MICPE_QEMU_DISK") == "nvme" else "ide-hd,drive=hdd0,serial=MICPE-DISK-0001"),
+    ] + _disk_args + [
         "-vga", "std",
         "-display", "vnc=127.0.0.1:1",
         "-qmp", "tcp:127.0.0.1:4444,server,nowait",

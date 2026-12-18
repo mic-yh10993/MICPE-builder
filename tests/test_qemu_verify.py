@@ -10371,6 +10371,22 @@ class TestRepair162Run298(unittest.TestCase):
         self.assertIn("hwid162", self.verify)
 
 
+
+
+class TestRepair163Run300(unittest.TestCase):
+    """Run 300: CD-only QEMU variant (user VMware has no HDD)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.workflow = (REPO / ".github" / "workflows" / "build.yml").read_text()
+
+    def test_disk_none_variant(self):
+        self.assertIn("_disk_variant", self.verify)
+        self.assertIn('"none"', self.verify)
+        self.assertIn("CD-only", self.workflow)
+
+
 if __name__ == "__main__":
     unittest.main()
 
