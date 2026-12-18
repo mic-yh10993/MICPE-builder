@@ -1374,6 +1374,10 @@ $required = @(
     # MUI must match or desktop verbs fall back to English
     # (user VMware run 291 frame: Display/Personalize).
     '\Windows\System32\zh-CN\shell32.dll.mui',
+    '\Windows\System32\Display.dll',
+    '\Windows\System32\zh-CN\Display.dll.mui',
+    '\Windows\SystemResources\themecpl.dll.mun',
+    '\Windows\System32\zh-CN\themecpl.dll.mui',
     '\Windows\System32\en-US\sc.exe.mui',
     '\Windows\System32\tasklist.exe',
     # content-gates-repair-33: taskkill.exe, the §23 Word-cleanup

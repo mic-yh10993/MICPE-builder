@@ -10443,6 +10443,33 @@ class TestRepair166Run305(unittest.TestCase):
         self.assertIn("EVTLOG164-SYS-OK", self.verify)
 
 
+
+
+class TestRepair167Run306(unittest.TestCase):
+    """Run 306: Display/themecpl verbs, evidence focus, ALPC probe."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.deps = (REPO / "config" / "shell-deps.txt").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.iprobe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_verb_dlls(self):
+        self.assertIn("/Windows/System32/Display.dll", self.deps)
+        self.assertIn("themecpl.dll.mun", self.deps)
+        self.assertIn("Display.dll.mui", self.build)
+
+    def test_incremental_gates(self):
+        self.assertIn("menu_text167", self.verify)
+        self.assertIn("ev_text167", self.verify)
+
+    def test_alpc_probe(self):
+        self.assertIn("ALPC167", self.probe)
+        self.assertIn("InputService.dll", self.iprobe)
+
+
 if __name__ == "__main__":
     unittest.main()
 

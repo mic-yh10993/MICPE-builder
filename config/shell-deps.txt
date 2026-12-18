@@ -41,3 +41,11 @@
 /Windows/Fonts/SegoeIcons.ttf
 /Windows/Fonts/segmdl2.ttf
 /Windows/Fonts/msyh.ttc
+# repair-167: desktop verbs Display/Personalize resolve via
+# Display.dll,-4 / themecpl.dll,-10 (install registry); both
+# DLLs were absent -> English fallback text + blank verb icons
+# (run 295 shell-menu frame + user VMware photo).
+/Windows/System32/Display.dll
+/Windows/System32/zh-CN/Display.dll.mui
+/Windows/SystemResources/themecpl.dll.mun
+/Windows/System32/zh-CN/themecpl.dll.mui

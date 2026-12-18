@@ -856,6 +856,15 @@ def gate_shell(frames_dir):
     gates["shell_taskmgr_ocr_text"] = (tm_text or "")[:300]
     popup_present = any(w in (closed_text or "")
                         for w in ("托盘中运行", "继续在托盘"))
+    # Repair-167: verb-language and EventLog gates also live
+    # here so the incremental (hard-cap) path records them;
+    # run 295 summary lacked both keys although frames existed.
+    menu_text167 = ocr_text(frames_dir / "shell-menu.png", "chi_sim+eng") or ""
+    gates["desktop_verb_zh"] = ("个性化" in menu_text167 or "显示" in menu_text167) and "Personalize" not in menu_text167 and "Display settings" not in menu_text167
+    gates["desktop_verb_ocr_text"] = menu_text167[:300]
+    ev_text167 = ocr_text(frames_dir / "spp-events.png", "eng") or ""
+    gates["eventlog_ok"] = ("EVTLOG164-SYS-OK" in ev_text167 and "EVTLOG166-EVTX-PRESENT" in ev_text167)
+    gates["eventlog_ocr_text"] = ev_text167[:300]
     gates["shell_taskmgr_close"] = bool(
         tm_text and ("任务管理器" in tm_text or "进程" in tm_text)
         and closed_text is not None and "任务管理器" not in closed_text
@@ -5043,7 +5052,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-159: dedicated evidence frames (run 292:
                 # spp-events type scrolled out of the combined
                 # frame; TIPINPROC154 lines scrolled off chsds).
-                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-events154.txt" & findstr /I "SPP-EVENTS159 EVTLOG164" "%TEMP%\\input-probe-verdicts.log"')
+                # Repair-167: run 295 spp-events/tipinproc frames
+                # showed a stale console (typing missed the front
+                # console window). Click the console body first.
+                qmp.mouse_click(500, 400)
+                time.sleep(1)
+                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-events154.txt" & findstr /I "SPP-EVENTS159 EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")

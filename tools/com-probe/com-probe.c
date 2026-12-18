@@ -1704,6 +1704,50 @@ static void ReportTfThreadMgr(FILE *f)
                                         if (mobj154 != NULL)
                                             ((IUnknown *)mobj154)->lpVtbl->Release((IUnknown *)mobj154);
                                     }
+                                    /* Repair-167: ALPC server presence.
+                                     * Run 295 (QEMU) late frame: CtfActivated
+                                     * ABSENT even late, while the same image
+                                     * composes Chinese in VMware. InputService
+                                     * (in ctfmon via MsCtfMonitor) talks ALPC
+                                     * to TextInputManagementService (TabSvc).
+                                     * Connect to the Public/Service ALPC
+                                     * ports: status 0 = server listening;
+                                     * failure separates TabSvc-not-serving
+                                     * from client-side activation failure. */
+                                    {
+                                        typedef LONG (WINAPI *PFN_NtAlpcConnectPort167)(
+                                            HANDLE *, void *, void *, void *,
+                                            ULONG, void *, void *, void *,
+                                            void *, void *, void *);
+                                        typedef void (WINAPI *PFN_RtlInitUnicodeString167)(
+                                            void *, const WCHAR *);
+                                        HMODULE hNt167 = GetModuleHandleW(L"ntdll.dll");
+                                        PFN_NtAlpcConnectPort167 pConn167 = hNt167 != NULL
+                                            ? (PFN_NtAlpcConnectPort167)GetProcAddress(hNt167, "NtAlpcConnectPort") : NULL;
+                                        PFN_RtlInitUnicodeString167 pInit167 = hNt167 != NULL
+                                            ? (PFN_RtlInitUnicodeString167)GetProcAddress(hNt167, "RtlInitUnicodeString") : NULL;
+                                        static const WCHAR *kPorts167[2] = {
+                                            L"\\RPC Control\\Input\\Public.AlpcPort\\Server",
+                                            L"\\RPC Control\\Input\\Service.AlpcPort\\Server"
+                                        };
+                                        int pi167;
+                                        for (pi167 = 0; pi167 < 2; pi167++) {
+                                            HANDLE hPort167 = NULL;
+                                            LONG st167 = 0x7FFFFFFFL;
+                                            if (pConn167 != NULL && pInit167 != NULL) {
+                                                struct { USHORT Length; USHORT MaximumLength; WCHAR *Buffer; } us167;
+                                                LARGE_INTEGER to167;
+                                                to167.QuadPart = -50000000LL; /* 5s */
+                                                pInit167(&us167, kPorts167[pi167]);
+                                                st167 = pConn167(&hPort167, &us167, NULL, NULL,
+                                                    0, NULL, NULL, NULL, NULL, NULL, &to167);
+                                            }
+                                            EmitLang(f, "COM-PROBE-TF-ALPC167 idx=%d status=0x%08X handle=%s",
+                                                     pi167, (unsigned int)st167,
+                                                     hPort167 != NULL ? "nonnull" : "null");
+                                            if (hPort167 != NULL) CloseHandle(hPort167);
+                                        }
+                                    }
                                 }
                             }
                             ((IUnknown *)unk)->lpVtbl->Release((IUnknown *)unk);

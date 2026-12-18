@@ -180,6 +180,10 @@ rem running; absent means the sc start in prep.cmd did not take effect
 rem (or the service never started). Do NOT read an absent mapping as
 rem success -- that is exactly what the old Enum lines did.
 tasklist /svc | find /I "TextInputManagementService" >> "%LOG%" 2>&1
+rem repair-167: which processes host the IME server/client DLLs
+tasklist /m InputService.dll >> "%LOG%" 2>&1
+tasklist /m TabSvc.dll >> "%LOG%" 2>&1
+tasklist /m msctf.dll >> "%LOG%" 2>&1
 tasklist /svc | find /I "Audiosrv" >> "%LOG%" 2>&1
 tasklist /svc | find /I "AudioEndpointBuilder" >> "%LOG%" 2>&1
 tasklist /svc | find /I "RpcSs" >> "%LOG%" 2>&1
