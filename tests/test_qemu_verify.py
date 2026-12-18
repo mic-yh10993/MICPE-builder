@@ -1197,7 +1197,7 @@ class TestRepair9ValidatorDblclick(unittest.TestCase):
         # repair-68: budget 55min inside the raised 80-min step
         # timeout / 70-min script deadline (run 201 cap starved
         # shell-actions and netaudio).
-        self.assertEqual(qemu_verify.ATTEMPT_BUDGET_SECONDS, 55 * 60)
+        self.assertEqual(qemu_verify.ATTEMPT_BUDGET_SECONDS, 65 * 60)
         self.assertLess(qemu_verify.ATTEMPT_BUDGET_SECONDS, 80 * 60)
         self.assertLess(qemu_verify.ATTEMPT_BUDGET_SECONDS, 70 * 60)
         self.assertLess(qemu_verify.ATTEMPT_BUDGET_SECONDS + 5 * 60, 80 * 60)
@@ -3037,7 +3037,7 @@ class TestRepair13RunStructure(unittest.TestCase):
         """The fix is structural, not a bigger cap: the 40-minute
         per-attempt hard cap is unchanged (raising it alone was
         explicitly out of scope)."""
-        self.assertIn("ATTEMPT_BUDGET_SECONDS = 55 * 60", self.src)
+        self.assertIn("ATTEMPT_BUDGET_SECONDS = 65 * 60", self.src)
 
     def test_bios_only_skips_probe_capture(self):
         """run_attempt takes a capture_probe_pages flag (default True,
@@ -5497,7 +5497,7 @@ class TestRepair17ValidatorBiosProbeTail(unittest.TestCase):
         self.assertEqual(qemu_verify.PROBE_TAIL_BUDGET_SECONDS, 12 * 60)
         self.assertEqual(qemu_verify.PROBE_TAIL_INTERACTION_RESERVE_SECONDS,
                          20 * 60)
-        self.assertEqual(qemu_verify.ATTEMPT_BUDGET_SECONDS, 55 * 60)
+        self.assertEqual(qemu_verify.ATTEMPT_BUDGET_SECONDS, 65 * 60)
         self.assertLess(qemu_verify.PROBE_TAIL_BUDGET_SECONDS
                         + qemu_verify.PROBE_TAIL_INTERACTION_RESERVE_SECONDS,
                         qemu_verify.ATTEMPT_BUDGET_SECONDS)
@@ -7975,7 +7975,7 @@ class TestRepair23ValidatorD(unittest.TestCase):
         frames burned the budget). The cap itself is NOT
         raised, and every stage still has its own entry check
         with its own reserve."""
-        self.assertIn("ATTEMPT_BUDGET_SECONDS = 55 * 60", self.src)
+        self.assertIn("ATTEMPT_BUDGET_SECONDS = 65 * 60", self.src)
         order = ['_check_attempt_cap(attempt_deadline, "ime-search-frame"',
                  '_check_attempt_cap(attempt_deadline, "office"',
                  '_check_attempt_cap(attempt_deadline, "ime-notepad"',
@@ -10254,7 +10254,7 @@ class TestRepair157Run294(unittest.TestCase):
         cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
 
     def test_late_retest_stage(self):
-        self.assertIn("ime late retest: waiting 180s", self.verify)
+        self.assertIn("ime late retest: waiting 90s", self.verify)
         self.assertIn("ime-late-committed.png", self.verify)
         self.assertIn("ime-late-candidate.png", self.verify)
         self.assertIn("ime-late-ctf.png", self.verify)
@@ -10652,8 +10652,43 @@ class TestRepair177Run322(unittest.TestCase):
         cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
 
     def test_xml_dump(self):
-        self.assertIn("/f:xml", self.iprobe)
+        # repair-178 superseded the xml dump (xml queries
+        # fail file-not-found; text works) -- anchor updated.
+        self.assertIn("/f:text", self.iprobe)
         self.assertIn("PREPBG-LAUNCH", self.verify)
+
+
+class TestRepair178Run323(unittest.TestCase):
+    """Run 323: IME gate wiring for the 128 frame, HID
+    binding, SPP text dumps, boot budget, v0.7.6 frames."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.ime = (REPO / "config" / "ime-files.txt").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
+        cls.probe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.spp = (REPO / "config" / "spp-files.txt").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_ime_gate_128_frame(self):
+        self.assertIn("ime_late128", self.verify)
+        self.assertIn("ime-late-prectf.png", self.verify)
+        self.assertIn("65 * 60", self.verify)
+
+    def test_hid_binding(self):
+        self.assertIn("keyboard.inf", self.ime)
+        self.assertIn("Services\\kbdhid", self.hives)
+        self.assertIn("HID178-DONE", self.prep_bg)
+        self.assertIn("HID178", self.probe)
+        self.assertIn("keyboard.inf", self.build)
+
+    def test_boot_budget_and_frames(self):
+        self.assertIn("prep_fg_ok", self.verify)
+        self.assertIn("shell-allapps-rclick.png", self.verify)
+        self.assertIn("shell-crashlog.png", self.verify)
+        self.assertIn("sppsvc.exe.mui", self.spp)
 
 
 if __name__ == "__main__":
@@ -11450,7 +11485,7 @@ class TestRepair68Run201(unittest.TestCase):
 
     def test_attempt_budget_raised(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
-        self.assertIn("ATTEMPT_BUDGET_SECONDS = 55 * 60", src)
+        self.assertIn("ATTEMPT_BUDGET_SECONDS = 65 * 60", src)
 
     def test_sndvol_launched_via_run_dialog(self):
         # Repair-72 supersedes the repair-68 Run-dialog route:

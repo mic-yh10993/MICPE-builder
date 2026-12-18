@@ -9,6 +9,13 @@
 # SLOpen succeeds but the Office app status query fails.
 # Sizes: sppsvc.exe 4,769,864 B uncompressed.
 /Windows/System32/sppsvc.exe
+# repair-178: zh-CN MUI for the SPP/event render path
+# (wevtutil /f:xml + gp failed with file-not-found while
+# /f:text worked; publisher metadata lives in sppsvc.exe
+# resources + MUI).
+/Windows/System32/zh-CN/sppsvc.exe.mui
+/Windows/System32/zh-CN/wevtutil.exe.mui
+/Windows/System32/zh-CN/slc.dll.mui
 /Windows/System32/SppExtComObj.Exe
 /Windows/System32/pkeyhelper.dll
 /Windows/System32/spp/plugin-manifests-signed/*.xrm-ms

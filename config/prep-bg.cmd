@@ -129,6 +129,17 @@ dir /b "%WinDir%\System32\spp\store\2.0" >> "%WinDir%\Temp\prep-verdict.txt" 2>&
 if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-TOKENS: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo SPP-TOKENS: ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
 if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-TOKENS-AFTER-RESTART155: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo SPP-TOKENS-AFTER-RESTART155: ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
 echo [STEP156] prep-bg done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+rem repair-178: install the HID keyboard driver packages
+rem (bounded, detached) BEFORE the TIMS restart below, so
+rem TabSvc sees a keyboard-class device arrival if its ALPC
+rem port creation is device-gated. pnputil may be absent in
+rem the PE base; drvload is the fallback. Result lines land
+rem in prep-verdict (HID178).
+if exist "%WinDir%\System32\pnputil.exe" (start /b pnputil /add-driver "%WinDir%\INF\keyboard.inf" /install >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1) else (echo HID178-PNPUTIL-ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
+if exist "%WinDir%\System32\pnputil.exe" (start /b pnputil /add-driver "%WinDir%\INF\input.inf" /install >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1)
+ping -n 6 127.0.0.1 >nul
+sc query kbdhid | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo HID178-DONE >> "%WinDir%\Temp\prep-verdict.txt"
 rem repair-172: restart TextInputManagementService once the
 rem service/PnP stack has settled. Run 308 ALPC167: the TabSvc
 rem ALPC ports (Input\Public.AlpcPort\Server) do not exist in

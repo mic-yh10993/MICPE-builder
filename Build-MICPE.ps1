@@ -1393,6 +1393,10 @@ $required = @(
     '\Windows\System32\hid.dll',
     '\Windows\System32\drivers\kbdhid.sys',
     '\Windows\System32\drivers\hidusb.sys',
+    # repair-178: HID binding INF + class driver in final image
+    '\Windows\System32\drivers\kbdclass.sys',
+    '\Windows\INF\keyboard.inf',
+    '\Windows\INF\input.inf',
     '\Windows\System32\zh-CN\Display.dll.mui',
     '\Windows\SystemResources\themecpl.dll.mun',
     '\Windows\System32\zh-CN\themecpl.dll.mui',

@@ -1832,6 +1832,53 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                                 EmitLang(f, "COM-PROBE-TF-HID174 hidclass=%d", hidCount174);
                                             }
+                                            /* Repair-178: per-device instance id +
+                                             * problem code for Keyboard/HID classes
+                                             * (run 321: kbdclass=0 hidclass=2 --
+                                             * which devices exist and why the
+                                             * keyboard stack does not start). */
+                                            {
+                                                typedef BOOL (WINAPI *PFN_GetInstId178)(void *, void *, WCHAR *, DWORD, DWORD *);
+                                                typedef DWORD (WINAPI *PFN_CmStatus178)(ULONG *, ULONG *, DWORD, ULONG);
+                                                PFN_GetInstId178 pInst178 = hSetup174 != NULL
+                                                    ? (PFN_GetInstId178)GetProcAddress(hSetup174, "SetupDiGetDeviceInstanceIdW") : NULL;
+                                                HMODULE hCfg178 = LoadLibraryW(L"cfgmgr32.dll");
+                                                PFN_CmStatus178 pCm178 = hCfg178 != NULL
+                                                    ? (PFN_CmStatus178)GetProcAddress(hCfg178, "CM_Get_DevNode_Status") : NULL;
+                                                const GUID *cls178[2];
+                                                const char *tag178[2];
+                                                int ci178;
+                                                cls178[0] = &kGuidKeyboard174; tag178[0] = "kbd";
+                                                cls178[1] = &kGuidHid174; tag178[1] = "hid";
+                                                for (ci178 = 0; ci178 < 2; ci178++) {
+                                                    void *devs178;
+                                                    DWORD idx178 = 0;
+                                                    if (pGet174 == NULL || pEnum174 == NULL) break;
+                                                    devs178 = pGet174(cls178[ci178], NULL, NULL, 0x02);
+                                                    if (devs178 == NULL || devs178 == (void *)-1) continue;
+                                                    for (;;) {
+                                                        struct { DWORD cbSize; GUID ClassGuid; DWORD DevInst; ULONG_PTR Reserved; } di178;
+                                                        WCHAR inst178[160];
+                                                        ULONG st178 = 0, prob178 = 0;
+                                                        DWORD cr178 = 0xFFFFFFFF;
+                                                        di178.cbSize = sizeof(di178);
+                                                        if (!pEnum174(devs178, idx178, &di178)) break;
+                                                        inst178[0] = 0;
+                                                        if (pInst178 != NULL)
+                                                            pInst178(devs178, &di178, inst178, 160, NULL);
+                                                        if (pCm178 != NULL)
+                                                            cr178 = pCm178(&st178, &prob178, di178.DevInst, 0);
+                                                        EmitLang(f, "COM-PROBE-TF-HID178 %s idx=%lu inst=%ls status=0x%lX problem=%lu cr=%lu",
+                                                                 tag178[ci178], (unsigned long)idx178, inst178,
+                                                                 (unsigned long)st178, (unsigned long)prob178,
+                                                                 (unsigned long)cr178);
+                                                        idx178++;
+                                                        if (idx178 >= 6) break;
+                                                    }
+                                                    if (pDest174 != NULL) pDest174(devs178);
+                                                }
+                                                if (hCfg178 != NULL) FreeLibrary(hCfg178);
+                                            }
                                             if (hSetup174 != NULL) FreeLibrary(hSetup174);
                                         }
                                     }

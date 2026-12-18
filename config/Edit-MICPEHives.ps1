@@ -1007,6 +1007,14 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # through CNG, whose machine-key operations need KeyIso
     # (lsass-hosted). Copy the service key like sppsvc.
     Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\KeyIso' $m "$cs\Services\KeyIso" -Critical
+    # Repair-178: HID keyboard stack service keys. Run 321
+    # shipped the .sys files (176) but no keyboard-class
+    # device ever started (kbdclass=0): PnP had no service
+    # keys to bind. Copy from install (all Start=3 demand).
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\kbdhid' $m "$cs\Services\kbdhid" -Critical
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\hidusb' $m "$cs\Services\hidusb" -Critical
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\kbdclass' $m "$cs\Services\kbdclass" -Critical
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\i8042prt' $m "$cs\Services\i8042prt" -Critical
     New-Item -Path "Registry::$m\Setup\AllowStart\KeyIso" -Force | Out-Null
     New-Item -Path "Registry::$m\Setup\AllowStart\sppsvc" -Force | Out-Null
     # Repair-51: sppsvc ships LaunchProtected=1 (PPL) with

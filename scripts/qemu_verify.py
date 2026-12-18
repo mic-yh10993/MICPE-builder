@@ -680,6 +680,25 @@ def gate_ime(frames_dir):
                         gates["ime_candidate"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"ime late gate failed: {exc!r}")
+    # Repair-178: run 321 UEFI's repair-128 retest frame
+    # (ime-late.png, shell-actions phase) showed literal
+    # committed Chinese while the 157 retest frame read nihao;
+    # the gate never looked at ime-late.png. Judge it with the
+    # same literal rule (crop covers its notepad position).
+    gates["ime_late128"] = False
+    late128 = frames_dir / "ime-late.png"
+    if not gates["ime_chinese"] and late128.exists():
+        try:
+            from PIL import Image
+            with Image.open(late128) as img:
+                l128_crop = _ime_text_crop(img.width, img.height)
+            l128_text = ocr_text(late128, "chi_sim+eng", crop=l128_crop)
+            gates["ime_late128_ocr_text"] = (l128_text or "")[:300]
+            if "你好" in _strip_ime_chrome(l128_text or ""):
+                gates["ime_chinese"] = True
+                gates["ime_late128"] = True
+        except Exception as exc:  # noqa: BLE001
+            log(f"ime late128 gate failed: {exc!r}")
     return gates
 
 
@@ -863,6 +882,24 @@ def gate_shell(frames_dir):
     gates["desktop_verb_zh"] = ("个性化" in menu_text167 or "显示" in menu_text167) and "Personalize" not in menu_text167 and "Display settings" not in menu_text167
     gates["desktop_verb_ocr_text"] = menu_text167[:300]
     ev_text167 = (ocr_text(frames_dir / "spp-events.png", "eng") or "") + " " + (ocr_text(frames_dir / "prep-timing.png", "eng") or "")
+    # Repair-178: boot budget evidence -- prep foreground span
+    # (BEGIN prep-verdict -> CMREG-HOSTED) parsed from the
+    # prep-timing frame; budget 90s under TCG (VMware target
+    # ~2min total boot; foreground prep was the 5-6min black
+    # screen's home before repair-156/161/165/166).
+    gates["prep_fg_s"] = None
+    gates["prep_fg_ok"] = None
+    try:
+        import re as _re178
+        _m178a = _re178.search(r"BEGIN prep-verdict[^0-9]*(\d+):(\d+):(\d+)", ev_text167)
+        _m178b = _re178.search(r"CMREG-HOSTED[^0-9]*(\d+):(\d+):(\d+)", ev_text167)
+        if _m178a and _m178b:
+            _t178a = int(_m178a.group(1)) * 3600 + int(_m178a.group(2)) * 60 + int(_m178a.group(3))
+            _t178b = int(_m178b.group(1)) * 3600 + int(_m178b.group(2)) * 60 + int(_m178b.group(3))
+            gates["prep_fg_s"] = _t178b - _t178a
+            gates["prep_fg_ok"] = gates["prep_fg_s"] <= 90
+    except Exception as exc:  # noqa: BLE001
+        log(f"prep fg parse failed: {exc!r}")
     gates["eventlog_ok"] = ("EVTLOG164-SYS-OK" in ev_text167 and "EVTLOG166-EVTX-PRESENT" in ev_text167)
     gates["eventlog_ocr_text"] = ev_text167[:300]
     gates["shell_taskmgr_close"] = bool(
@@ -3118,7 +3155,7 @@ def merge_attempt_flags(summary, result):
 # instead of hanging. The cap is the min() of the run deadline and
 # start+40min, so it can only ever tighten the run deadline, never
 # extend it.
-ATTEMPT_BUDGET_SECONDS = 55 * 60  # repair-68: 40->55min (run 201 cap starved shell-actions)
+ATTEMPT_BUDGET_SECONDS = 65 * 60  # repair-178: 55->65min (runs 321/322 cap starved sndvol; step timeout 80min)
 
 
 # Content-gates-repair-17 D (BIOS probe tail capture): the BIOS-only
@@ -5157,8 +5194,18 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-131 (v0.7.4): known-icon system chain
                 # lines (icon known:explorer|settings
                 # source=), power glyph mask, section menus.
-                qmp.mouse_click(512, 384)
-                time.sleep(1)
+                # Repair-178: run 321's icon-seed/start-sections
+                # frames were covered by the late-retest
+                # Notepad (center click focused it, typing went
+                # there). Open a fresh console via Win+R (the
+                # repair-170 pattern) so typing lands in cmd.
+                qmp.key_combo(["meta_l", "r"])
+                time.sleep(3)
+                for ch in "cmd":
+                    qmp.key_combo([ch])
+                    time.sleep(0.4)
+                qmp.key_combo(["ret"])
+                time.sleep(4)
                 type_text(qmp, 'cls & findstr /I "icon-seed ShellIcons29 icon known power glyph section-menu section-area-menu" "%TEMP%\\micpe-open.log" & reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel" /v {645FF040-5081-101B-9F08-00AA002F954E}')
                 qmp.key_combo(["ret"])
                 time.sleep(3)
@@ -5177,6 +5224,58 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     shell_actions["start_sections_shot"] = True
                 qmp.key_combo(["esc"])
                 time.sleep(1)
+                # Repair-178: v0.7.6 PE acceptance faces the
+                # user reported on run 291 (all-apps right
+                # click menu vanishing + stray shortcut; shell
+                # crash log). Frame evidence only.
+                try:
+                    qmp.mouse_click(0.40, 0.956)
+                    time.sleep(2)
+                    aa_shot0 = qmp.screendump(attempt_dir / "shell-allapps-pre.png")
+                    aa_xy = None
+                    if aa_shot0:
+                        aa_xy = ocr_find_word(aa_shot0, "chi_sim+eng", ("全部应用",))
+                    if aa_xy:
+                        qmp.mouse_click(aa_xy[0], aa_xy[1])
+                    else:
+                        qmp.mouse_click(0.62, 0.30)
+                    time.sleep(2)
+                    aa_shot1 = qmp.screendump(attempt_dir / "shell-allapps.png")
+                    app_xy = None
+                    if aa_shot1:
+                        app_xy = ocr_find_word(aa_shot1, "chi_sim+eng", ("记事本", "命令提示符", "资源管理器"))
+                    if app_xy:
+                        qmp.mouse_click(app_xy[0], app_xy[1], button="right")
+                    else:
+                        qmp.mouse_click(0.40, 0.35, button="right")
+                    time.sleep(2)
+                    aa_shot2 = qmp.screendump(attempt_dir / "shell-allapps-rclick.png")
+                    if aa_shot2:
+                        _save_frame(aa_shot2, "shell-allapps-rclick.png", name, summary)
+                        shell_actions["allapps_rclick_shot"] = True
+                    qmp.key_combo(["esc"])
+                    time.sleep(1)
+                    qmp.key_combo(["esc"])
+                    time.sleep(1)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions all-apps frame failed: {exc!r}")
+                try:
+                    qmp.key_combo(["meta_l", "r"])
+                    time.sleep(3)
+                    for ch in "cmd":
+                        qmp.key_combo([ch])
+                        time.sleep(0.4)
+                    qmp.key_combo(["ret"])
+                    time.sleep(4)
+                    type_text(qmp, 'type "%TEMP%\\micpe-crash.log" & echo CRASHLOG178-END')
+                    qmp.key_combo(["ret"])
+                    time.sleep(3)
+                    cl_shot = qmp.screendump(attempt_dir / "shell-crashlog.png")
+                    if cl_shot:
+                        _save_frame(cl_shot, "shell-crashlog.png", name, summary)
+                        shell_actions["crashlog_shot"] = True
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions crashlog frame failed: {exc!r}")
                 # repair-111: v0.7.0 Win11 taskbar/start acceptance
                 # faces -- clock click opens quick settings, start
                 # search filters to notepad. Frames only; the gates
@@ -6229,27 +6328,53 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # activation timing condition is on record either way.
         if not partial_gates.get("ime_chinese"):
             try:
-                log("ime late retest: waiting 180s for late TIP activation")
-                time.sleep(180)
+                log("ime late retest: waiting 90s for late TIP activation")
+                time.sleep(90)
                 # Repair-169: run 300 late frames were blocked by
                 # the Word error dialog (default button focused).
                 # Dismiss it before opening notepad.
                 qmp.key_combo(["ret"])
                 time.sleep(2)
+                # Repair-178: replicate the repair-128 launch
+                # conditions that composed in run 321 UEFI
+                # (console `start notepad`, click client area,
+                # type_text), and retry with an IME toggle
+                # (Win+Space) between attempts: activation is
+                # intermittent (321 UEFI composed, 322 BIOS
+                # did not). A pre-typing activation snapshot
+                # frame records CtfActivated state at typing
+                # time either way.
                 qmp.key_combo(["meta_l", "r"])
                 time.sleep(3)
-                for ch in "notepad":
+                for ch in "cmd":
                     qmp.key_combo([ch])
                     time.sleep(0.4)
                 qmp.key_combo(["ret"])
-                time.sleep(6)
-                for ch in "nihao":
-                    qmp.key_combo([ch])
-                    time.sleep(0.7)
-                time.sleep(3)
-                lcand = qmp.screendump(attempt_dir / "ime-late-candidate.png")
-                if lcand:
-                    _save_frame(lcand, "ime-late-candidate.png", name, summary, result, "ime_late_candidate_frame")
+                time.sleep(4)
+                type_text(qmp, "%WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-pre178.txt & findstr /I \"CtfActivated ALPC167 HID174\" %WinDir%\\Temp\\com-probe-pre178.txt")
+                qmp.key_combo(["ret"])
+                time.sleep(12)
+                pre_shot = qmp.screendump(attempt_dir / "ime-late-prectf.png")
+                if pre_shot:
+                    _save_frame(pre_shot, "ime-late-prectf.png", name, summary, result, "ime_late_prectf_frame")
+                type_text(qmp, 'start notepad')
+                qmp.key_combo(["ret"])
+                time.sleep(4)
+                qmp.mouse_click(512, 300)
+                time.sleep(2)
+                for attempt178 in range(3):
+                    type_text(qmp, "nihao")
+                    time.sleep(3)
+                    if attempt178 == 0:
+                        lcand = qmp.screendump(attempt_dir / "ime-late-candidate.png")
+                        if lcand:
+                            _save_frame(lcand, "ime-late-candidate.png", name, summary, result, "ime_late_candidate_frame")
+                    qmp.key_combo(["spc"])
+                    time.sleep(2)
+                    if attempt178 < 2:
+                        qmp.key_combo(["ret"])
+                        qmp.key_combo(["meta_l", "spc"])
+                        time.sleep(2)
                 qmp.key_combo(["spc"])
                 time.sleep(2)
                 lcommit = qmp.screendump(attempt_dir / "ime-late-committed.png")

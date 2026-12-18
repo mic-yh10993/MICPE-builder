@@ -107,3 +107,22 @@
 /Windows/System32/drivers/hidusb.sys
 /Windows/System32/drivers/hidclass.sys
 /Windows/System32/drivers/hidparse.sys
+# repair-178: driver files alone never bound a keyboard-class
+# device (run 321: kbdclass=0 hidclass=2). Add the INF +
+# DriverStore packages + class drivers so PnP can install
+# the HID keyboard stack (service keys copied in
+# Edit-MICPEHives; prep-bg runs bounded pnputil install).
+/Windows/System32/drivers/kbdclass.sys
+/Windows/System32/drivers/i8042prt.sys
+/Windows/INF/keyboard.inf
+/Windows/INF/input.inf
+/Windows/INF/c_keyboard.inf
+/Windows/INF/c_hidclass.inf
+/Windows/System32/DriverStore/FileRepository/input.inf_amd64_9f759745bfe0ce53/input.inf
+/Windows/System32/DriverStore/FileRepository/input.inf_amd64_9f759745bfe0ce53/hidclass.sys
+/Windows/System32/DriverStore/FileRepository/input.inf_amd64_9f759745bfe0ce53/hidparse.sys
+/Windows/System32/DriverStore/FileRepository/input.inf_amd64_9f759745bfe0ce53/hidusb.sys
+/Windows/System32/DriverStore/FileRepository/keyboard.inf_amd64_90b9952b2a770dc9/keyboard.inf
+/Windows/System32/DriverStore/FileRepository/keyboard.inf_amd64_90b9952b2a770dc9/kbdclass.sys
+/Windows/System32/DriverStore/FileRepository/keyboard.inf_amd64_90b9952b2a770dc9/kbdhid.sys
+/Windows/System32/DriverStore/FileRepository/keyboard.inf_amd64_90b9952b2a770dc9/i8042prt.sys
