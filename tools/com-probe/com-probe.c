@@ -1848,8 +1848,11 @@ static void ReportTfThreadMgr(FILE *f)
                                                 const GUID *cls178[2];
                                                 const char *tag178[2];
                                                 int ci178;
+                                                static const GUID kGuidHid178 = {
+                                                    0x745A17A0, 0x74D3, 0x11D0,
+                                                    {0xB6, 0xFE, 0x00, 0xA0, 0xC9, 0x0F, 0x57, 0xDA}};
                                                 cls178[0] = &kGuidKeyboard174; tag178[0] = "kbd";
-                                                cls178[1] = &kGuidHid174; tag178[1] = "hid";
+                                                cls178[1] = &kGuidHid178; tag178[1] = "hid";
                                                 for (ci178 = 0; ci178 < 2; ci178++) {
                                                     void *devs178;
                                                     DWORD idx178 = 0;
