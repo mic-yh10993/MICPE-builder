@@ -3262,9 +3262,13 @@ def _unverified_content_gates(stage, frames_dir):
             "frames_present": frames}
 
 
+# Repair-171: desktop_verb_zh/eventlog_ok joined the incremental
+# set; the fixed key list dropped them on cap-ended attempts
+# (runs 305-307 summaries recorded both as None).
 _GATE_KEYS = ("ime_chinese", "ime_candidate", "office_word", "sndvol_window",
               "shell_start_notepad", "shell_thispc_window",
-              "shell_new_folder", "shell_taskmgr_close")
+              "shell_new_folder", "shell_taskmgr_close",
+              "desktop_verb_zh", "eventlog_ok")
 
 
 def _merge_partial_gates(unverified, partial):
@@ -3292,6 +3296,9 @@ def _merge_partial_gates(unverified, partial):
         if value is not None:
             unverified[key] = value
             evaluated.append(key)
+    for key in ("desktop_verb_ocr_text", "eventlog_ocr_text"):
+        if partial.get(key):
+            unverified[key] = partial[key]
     if not evaluated:
         return unverified
     if len(evaluated) == len(_GATE_KEYS):

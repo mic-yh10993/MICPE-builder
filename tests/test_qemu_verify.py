@@ -10517,6 +10517,25 @@ class TestRepair170Run310(unittest.TestCase):
         self.assertLess(j, k)
 
 
+
+
+class TestRepair171Run311(unittest.TestCase):
+    """Run 311: incremental gate keys + themecpl.dll materialize."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_gate_keys(self):
+        self.assertIn('"desktop_verb_zh", "eventlog_ok"', self.verify)
+        self.assertIn("desktop_verb_ocr_text", self.verify)
+
+    def test_themecpl(self):
+        self.assertIn("repair-171 themecpl.dll assertion failed", self.build)
+        self.assertIn("themecpl.dll.mun", self.build)
+
+
 if __name__ == "__main__":
     unittest.main()
 

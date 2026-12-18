@@ -359,6 +359,12 @@ $prepBgText = Get-Content -LiteralPath (Join-Path $system32 'prep-bg.cmd') -Raw
 # without a channel-open stall (user VMware: service RUNNING
 # yet wevtutil qe System hangs).
 $winevtLogs = Join-Path $system32 'winevt\Logs'
+$themecplMun = Join-Path (Split-Path $system32) 'SystemResources\themecpl.dll.mun'
+$themecplDll = Join-Path $system32 'themecpl.dll'
+if ((Test-Path -LiteralPath $themecplMun) -and -not (Test-Path -LiteralPath $themecplDll)) {
+    Copy-Item -LiteralPath $themecplMun -Destination $themecplDll -Force
+}
+if (-not (Test-Path -LiteralPath $themecplDll)) { throw 'repair-171 themecpl.dll assertion failed' }
 if (-not (Test-Path -LiteralPath $winevtLogs)) { New-Item -ItemType Directory -Path $winevtLogs -Force | Out-Null }
 if (-not (Test-Path -LiteralPath $winevtLogs)) { throw 'repair-165 winevt Logs dir assertion failed' }
 # repair-166: grant the EventLog service account write on the
@@ -1378,6 +1384,13 @@ $required = @(
     '\Windows\System32\zh-CN\Display.dll.mui',
     '\Windows\SystemResources\themecpl.dll.mun',
     '\Windows\System32\zh-CN\themecpl.dll.mui',
+# repair-171: run 306 menu: Display verb localized (Display.dll
+# present) but Personalize stayed English: @themecpl.dll,-10
+# resolves through themecpl.dll, which exists only as a .mun
+# resource file in install.wim; the PE loader does not follow
+# the .mun redirect for a missing DLL file. Materialize the
+# .mun as System32\themecpl.dll so the indirect-string load
+# succeeds and the zh-CN MUI applies.
     '\Windows\System32\en-US\sc.exe.mui',
     '\Windows\System32\tasklist.exe',
     # content-gates-repair-33: taskkill.exe, the §23 Word-cleanup
