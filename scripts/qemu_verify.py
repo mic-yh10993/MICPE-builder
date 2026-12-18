@@ -754,7 +754,7 @@ def gate_sndvol(frames_dir):
     # Repair-61: the flyout lives ~500ms; any burst frame
     # carrying volume UI passes.
     sndvol_text = ""
-    for _f in ("sndvol.png", "sndvol-2.png", "sndvol-3.png", "sndvol-4.png", "sndvol-5.png", "sndvol-6.png"):
+    for _f in ("sndvol.png", "sndvol-2.png", "sndvol-3.png", "sndvol-4.png", "sndvol-5.png", "sndvol-6.png", "sndvol-f.png", "sndvol-f2.png"):
         _t = ocr_text(frames_dir / _f, "chi_sim+eng") or ""
         sndvol_text = (sndvol_text + " " + _t).strip()
     sndvol_low = (sndvol_text or "").lower()
@@ -764,6 +764,23 @@ def gate_sndvol(frames_dir):
                                  for w in ("音量", "扬声器", "静音", "volume", "speaker"))
     gates["sndvol_ocr_text"] = (sndvol_text or "")[:300]
     return gates
+
+
+def _dismiss_switcher(qmp):
+    """Repair-179: run 324 UEFI -- the shell Alt-Tab switcher
+    stayed open covering every later frame (alt key-up lost
+    under TCG). Esc closes it; a bare alt press/release also
+    completes a stuck chord. Cheap insurance before stages
+    that type or screenshot."""
+    try:
+        qmp.key_combo(["esc"])
+        time.sleep(0.6)
+        qmp.key_combo(["alt"])
+        time.sleep(0.6)
+        qmp.key_combo(["esc"])
+        time.sleep(0.6)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def gate_shell(frames_dir):
@@ -5078,7 +5095,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-125: run 259 BIOS frames were lost to
                 # an explorer window holding focus; alt-tab to
                 # the console before typing.
-                qmp.key_combo(["alt", "tab"])
+                # Repair-179: the repair-125 alt-tab here is
+                # vestigial since repair-170 (fresh Win+R
+                # console) and run 324 UEFI shows the shell
+                # task switcher stuck open from this point,
+                # covering every later frame. Removed.
                 time.sleep(1)
                 # Repair-128: alt-tab landed on notepad in runs
                 # 261/262 (typed text composed into notepad).
@@ -5122,7 +5143,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Run 296: a notepad window covered the console
                 # and swallowed the typing. Raise the console via
                 # its taskbar button first, then click its body.
-                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-events154.txt" & type "%WinDir%\\Temp\\app-events159.txt" & findstr /I "SPP-EVENTS159 EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
+                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-gp179.txt" & type "%WinDir%\\Temp\\spp-events154.txt" & findstr /I "SPP-EVENTS159 SPP-EVENTS179 EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
@@ -5138,7 +5159,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if tf_shot:
                     _save_frame(tf_shot, "tipinproc.png", name, summary)
                     shell_actions["spp_shot"] = True
-                type_text(qmp, 'cls & findstr /I "PREPBG EVTLOG166 TIMS172 SPP-TOKENS sc-start" "%WinDir%\\Temp\\prep-verdict.txt" & findstr /I "STEP156 PREPBG-LAUNCH" "%WinDir%\\Temp\\MICPE-startnet.log"')
+                # Repair-179: the BEGIN/CMREG lines scrolled off
+                # the combined frame (run 324 prep_fg=None).
+                # Print only the deciding lines after cls.
+                type_text(qmp, 'cls & findstr /I "BEGIN prep-verdict CMREG-HOSTED PREPBG-BEGIN PREPBG-LAUNCH HID178 TIMS172" "%WinDir%\\Temp\\prep-verdict.txt" & findstr /I "STEP156 PREPBG-LAUNCH" "%WinDir%\\Temp\\MICPE-startnet.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 pt_shot = qmp.screendump(attempt_dir / "prep-timing.png")
@@ -5153,6 +5177,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-129: run 263's taskbar click missed
                 # notepad (frames showed the console); launch
                 # a fresh notepad from the console instead.
+                _dismiss_switcher(qmp)
                 type_text(qmp, 'start notepad')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
@@ -5175,6 +5200,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if late_shot:
                     _save_frame(late_shot, "ime-late.png", name, summary)
                     shell_actions["ime_late_shot"] = True
+                # Repair-179: evaluate the IME gate NOW (run 324
+                # BIOS composed at this frame but the hard cap
+                # hit before the final re-probe, recording
+                # ime_late128=None). Incremental eval survives
+                # a later cap (repair-12 pattern).
+                try:
+                    partial_gates.update(gate_ime(attempt_dir))
+                    log(f"ime gate evaluated incrementally: ime_chinese={partial_gates.get('ime_chinese')} ime_late128={partial_gates.get('ime_late128')}")
+                except Exception as exc:  # noqa: BLE001
+                    log(f"incremental ime gate failed: {exc!r}")
                 qmp.mouse_click(520, 765)
                 time.sleep(1)
                 # repair-111: the raw open log tail is flooded with
@@ -5235,6 +5270,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     aa_xy = None
                     if aa_shot0:
                         aa_xy = ocr_find_word(aa_shot0, "chi_sim+eng", ("全部应用",))
+                    if not aa_xy:
+                        # Repair-179: run 324 BIOS start click
+                        # missed (console stayed foreground).
+                        # Dismiss, click the Start button again.
+                        _dismiss_switcher(qmp)
+                        qmp.mouse_click(0.40, 0.956)
+                        time.sleep(2)
+                        aa_shot0 = qmp.screendump(attempt_dir / "shell-allapps-pre.png")
+                        if aa_shot0:
+                            aa_xy = ocr_find_word(aa_shot0, "chi_sim+eng", ("全部应用",))
                     if aa_xy:
                         qmp.mouse_click(aa_xy[0], aa_xy[1])
                     else:
@@ -6514,6 +6559,25 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             vol_shot_f = qmp.screendump(attempt_dir / "sndvol-6.png")
             if vol_shot_f:
                 _save_frame(vol_shot_f, "sndvol-6.png", name, summary, result, "sndvol_frame_6")
+            # Repair-179: run 324 SNDVOLWATCH -- sndvol exits
+            # in ~1s without loading MMDevAPI (flyout path
+            # bails early). The /f full-mixer form takes a
+            # different path; try it and burst-shoot.
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(2)
+            type_text(qmp, "cmd")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+            type_text(qmp, "start sndvol /f & exit")
+            qmp.key_combo(["ret"])
+            time.sleep(1.0)
+            vol_f = qmp.screendump(attempt_dir / "sndvol-f.png")
+            if vol_f:
+                _save_frame(vol_f, "sndvol-f.png", name, summary, result, "sndvol_f_frame")
+            time.sleep(1.0)
+            vol_f2 = qmp.screendump(attempt_dir / "sndvol-f2.png")
+            if vol_f2:
+                _save_frame(vol_f2, "sndvol-f2.png", name, summary, result, "sndvol_f2_frame")
             # Repair-72: the burst console exited above; reopen
             # one for the diagnostics typing below (run 206's
             # snaps typing only worked because its console had

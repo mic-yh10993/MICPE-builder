@@ -10684,6 +10684,14 @@ class TestRepair178Run323(unittest.TestCase):
         self.assertIn("HID178", self.probe)
         self.assertIn("keyboard.inf", self.build)
 
+    def test_repair179(self):
+        self.assertIn("_dismiss_switcher", self.verify)
+        self.assertIn("ime gate evaluated incrementally", self.verify)
+        self.assertIn("sndvol-f.png", self.verify)
+        iprobe = (REPO / "config" / "input-probe.cmd").read_text()
+        self.assertIn("spp-gp179.txt", iprobe)
+        self.assertIn("Provider[@Name=", iprobe)
+
     def test_boot_budget_and_frames(self):
         self.assertIn("prep_fg_ok", self.verify)
         self.assertIn("shell-allapps-rclick.png", self.verify)
