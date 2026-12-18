@@ -13,6 +13,9 @@ on:
       qemu_disk:
         description: QEMU disk controller variant (ide or nvme)
         default: ide
+      qemu_audio:
+        description: QEMU HD-audio codec variant (duplex or micro)
+        default: duplex
   push:
     branches: [main]
 
@@ -558,7 +561,7 @@ jobs:
       - name: QEMU boot screenshot verification
         timeout-minutes: 80
         run: |
-          MICPE_QEMU_DISK=${{ inputs.qemu_disk }} python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 70 --firmware ${{ matrix.firmware }}
+          MICPE_QEMU_DISK=${{ inputs.qemu_disk }} MICPE_QEMU_AUDIO=${{ inputs.qemu_audio }} python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 70 --firmware ${{ matrix.firmware }}
 
       - name: Upload QEMU verification evidence
         if: always()

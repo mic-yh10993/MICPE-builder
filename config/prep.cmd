@@ -248,36 +248,10 @@ rem (run 121: the +5s/+35s check-done markers were pushed out of frame
 rem by the tables above them). find hit = ALIVE, miss = DEAD; a DEAD
 rem line is valid negative evidence, not a failure of this line.
 tasklist | find /I "ctfmon.exe" >nul && echo CTFMON-ALIVE %TIME% >> "%WinDir%\Temp\MICPE-startnet.log" || echo CTFMON-DEAD %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
-rem Audio: start the endpoint builder before the audio service (Audiosrv
-rem depends on AudioEndpointBuilder). No sc query here: sc.exe prints
-rem nothing in this PE (run 111 audio.png, run 108 probe-page-03 S4),
-rem so startup is fire-and-log only; verification is reg/tasklist/pnputil
-rem in qemu_verify.py, not sc. (diag-audio-probe.md S1.8 R-A1)
-start /b sc start AudioEndpointBuilder >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-for /L %%i in (1,1,10) do ( sc query AudioEndpointBuilder | find "RUNNING" >nul && goto aeb156done & ping -n 2 127.0.0.1 >nul )
-:aeb156done
-sc query AudioEndpointBuilder | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-if exist "%WinDir%\System32\sc.exe" echo sc-start-AudioEndpointBuilder-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
-if exist "%WinDir%\System32\sc.exe" echo sc-start-AudioEndpointBuilder-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
-start /b sc start Audiosrv >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-for /L %%i in (1,1,10) do ( sc query Audiosrv | find "RUNNING" >nul && goto aud156done & ping -n 2 127.0.0.1 >nul )
-:aud156done
-sc query Audiosrv | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-if exist "%WinDir%\System32\sc.exe" echo sc-start-Audiosrv-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
-if exist "%WinDir%\System32\sc.exe" echo sc-start-Audiosrv-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
-rem content-gates-repair-5 FIX-WORD-1: start the event log service before
-rem input-probe runs, so its S11 SideBySide export (and the verifier's
-rem post-Word export) can actually open the Application log. Run 119
-rem proved wevtutil itself runs but cannot open the log (system cannot
-rem find the file) because the service never started / no log file
-rem exists yet. Fire-and-log only: sc.exe prints nothing usable here,
-rem the wevtutil output itself is the proof.
-start /b sc start EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-for /L %%i in (1,1,10) do ( sc query EventLog | find "RUNNING" >nul && goto evl156done & ping -n 2 127.0.0.1 >nul )
-:evl156done
-sc query EventLog | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-if exist "%WinDir%\System32\sc.exe" echo sc-start-EventLog-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
-if exist "%WinDir%\System32\sc.exe" echo sc-start-EventLog-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+rem repair-161: AudioEndpointBuilder/Audiosrv/EventLog starts
+rem moved to prep-bg.cmd head (bounded there). VMware device
+rem evidence (run 291 image): HD-audio endpoint enumeration is
+rem a wait suspect; the shell must never wait on audio.
 echo [END prep-verdict] >> "%WinDir%\Temp\prep-verdict.txt"
 rem Input runtime probe (diag-audio-probe.md S2.2): the display pager must
 rem start DETACHED (it waits for [END input-probe] then pages 20

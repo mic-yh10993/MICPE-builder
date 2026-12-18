@@ -353,9 +353,9 @@ $prepText = Get-Content -LiteralPath (Join-Path $system32 'prep.cmd') -Raw
 if ($prepText -notmatch 'ctfmon\.exe') { throw 'prep.cmd assertion failed: ctfmon.exe launch line missing' }
 if ($prepText -notmatch 'tasklist' -or $prepText -notmatch 'find /I "ctfmon') { throw 'prep.cmd assertion failed: ctfmon launch must be followed by a tasklist | find /I "ctfmon" liveness check (diag-ime.md §6 P0-3)' }
 if ($prepText -notmatch 'tasklist >> "%WinDir%\\Temp\\MICPE-startnet\.log"') { throw 'prep.cmd assertion failed: ctfmon survival evidence must dump the full tasklist table into MICPE-startnet.log -- /FI is systemically unusable in this PE (run 120: "无法识别搜索/筛选器" on all four channels), so the table itself is the visible evidence (content-gates-repair-6 FIX-IME-6B)' }
-if ($prepText -notmatch 'sc start AudioEndpointBuilder' -or $prepText -notmatch 'sc start Audiosrv') { throw 'prep.cmd assertion failed: audio services must be started explicitly (diag-audio-probe.md §1.8 R-A1)' }
-if ($prepText -notmatch 'prep-done\.flag') { throw 'prep.cmd assertion failed: prep-done.flag touch missing (repair-67 probe trigger waits on it)' }
 $prepBgText = Get-Content -LiteralPath (Join-Path $system32 'prep-bg.cmd') -Raw
+if ($prepBgText -notmatch 'sc start AudioEndpointBuilder' -or $prepBgText -notmatch 'sc start Audiosrv') { throw 'prep-bg.cmd assertion failed: audio services must be started explicitly, detached and bounded (diag-audio-probe.md §1.8 R-A1; repair-161)' }
+if ($prepText -notmatch 'prep-done\.flag') { throw 'prep.cmd assertion failed: prep-done.flag touch missing (repair-67 probe trigger waits on it)' }
 if ($prepBgText -notmatch '/inslic:' -or $prepBgText -notmatch 'sppsvc-restart155' -or $prepBgText -notmatch 'prep-bg-done\.flag') { throw 'prep-bg.cmd assertion failed: detached licensing prep incomplete (repair-156)' }
 if ($prepText -match '/inslic:' -or $prepText -match 'sc start Winmgmt') { throw 'prep.cmd assertion failed: synchronous SPP/WMI licensing block must stay in prep-bg.cmd, never gate the shell (repair-156, VMware wait-hang)' }
 if ($prepText -notmatch 'prep-bg\.cmd' -or $prepText -notmatch 'STEP156') { throw 'prep.cmd assertion failed: prep-bg launch or STEP156 markers missing (repair-156)' }

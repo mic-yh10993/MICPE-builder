@@ -9,6 +9,23 @@ rem script proceeds regardless and records the STATE line.
 rem Step markers go to the startnet log and the console so a
 rem hang point is readable from a screenshot or the log tail.
 echo [STEP156] prep-bg begin %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+rem repair-161 (moved from prep.cmd, bounded): audio + event log.
+echo [STEP156] audio-start %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+start /b sc start AudioEndpointBuilder >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query AudioEndpointBuilder | find "RUNNING" >nul && goto aeb156done & ping -n 2 127.0.0.1 >nul )
+:aeb156done
+sc query AudioEndpointBuilder | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo sc-start-AudioEndpointBuilder-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+start /b sc start Audiosrv >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query Audiosrv | find "RUNNING" >nul && goto aud156done & ping -n 2 127.0.0.1 >nul )
+:aud156done
+sc query Audiosrv | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo sc-start-Audiosrv-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+start /b sc start EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query EventLog | find "RUNNING" >nul && goto evl156done & ping -n 2 127.0.0.1 >nul )
+:evl156done
+sc query EventLog | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo sc-start-EventLog-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 rem repair-60/134/135 (moved): Winmgmt + namespace grant +
 rem CIMWin32 provider registration before the SPP services.
 start /b sc start Winmgmt >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1

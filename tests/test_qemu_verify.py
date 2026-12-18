@@ -10329,6 +10329,30 @@ class TestRepair160Run296(unittest.TestCase):
         self.assertIn("STEP156 prep-done", self.verify)
 
 
+
+
+class TestRepair161Run297(unittest.TestCase):
+    """Run 297: audio/EventLog detached; QEMU audio variant."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.workflow = (REPO / ".github" / "workflows" / "build.yml").read_text()
+
+    def test_audio_detached(self):
+        self.assertNotIn("sc start Audiosrv", self.prep)
+        self.assertIn("start /b sc start Audiosrv", self.prep_bg)
+        self.assertIn("start /b sc start AudioEndpointBuilder", self.prep_bg)
+        self.assertIn("start /b sc start EventLog", self.prep_bg)
+
+    def test_audio_variant(self):
+        self.assertIn("MICPE_QEMU_AUDIO", self.verify)
+        self.assertIn("hda-micro", self.verify)
+        self.assertIn("qemu_audio", self.workflow)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -10390,8 +10414,10 @@ class TestRepair45Evidence(unittest.TestCase):
         # prep: CMREG inside prep-verdict, END after sc-starts.
         self.assertIn('CMREG-HOSTED %TIME% >> "%WinDir%\\Temp\\prep-verdict.txt"',
                       self.prep)
-        self.assertGreater(self.prep.index("echo [END prep-verdict]"),
-                           self.prep.index("sc-start-EventLog-exit"))
+        # repair-161: EventLog start moved to prep-bg; END stays
+        # in prep (bg appends its SPP/audio verdicts after it).
+        self.assertIn("echo [END prep-verdict]", self.prep)
+        self.assertIn("sc-start-EventLog-exit", self.prep_bg)
 
     def test_mso_probe_v2_surface(self):
         for token in ("MSOPROBE-LANG1247", "MSOPROBE-VERDICT",

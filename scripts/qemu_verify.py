@@ -3683,7 +3683,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         "-smbios", "type=3,manufacturer=MICPE,serial=MICPE-CHASSIS-0001",
         "-usb", "-device", "usb-tablet",
         "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
-        "-audiodev", "none,id=snd0", "-device", "ich9-intel-hda", "-device", "hda-duplex,audiodev=snd0",
+        # Repair-161: audio codec variant for the VMware
+        # wait-hang reproduction (VMware HD-audio codec
+        # enumeration vs QEMU duplex). MICPE_QEMU_AUDIO=micro
+        # swaps hda-duplex for hda-micro; default duplex.
+        "-audiodev", "none,id=snd0", "-device", "ich9-intel-hda", "-device", ("hda-micro,audiodev=snd0" if os.environ.get("MICPE_QEMU_AUDIO") == "micro" else "hda-duplex,audiodev=snd0"),
     ]
     if use_kvm:
         args += ["-accel", "kvm", "-cpu", "host"]
