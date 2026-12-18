@@ -217,6 +217,12 @@ Log 'Office user directory tree pre-created in overlay (repair-44)'
 Copy-Item -LiteralPath (Join-Path $config 'winpeshl.ini') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'prep.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'prep-bg.cmd') -Destination $system32
+# repair-175: cmd.exe label/goto handling in prep-bg.cmd is
+# goto-heavy; normalize to CRLF so label search cannot fail
+# on LF-only endings (run 318: prep-bg produced no output).
+$prepBgPath = Join-Path $system32 'prep-bg.cmd'
+$prepBgRaw = [IO.File]::ReadAllText($prepBgPath) -replace "`r`n", "`n" -replace "`n", "`r`n"
+[IO.File]::WriteAllText($prepBgPath, $prepBgRaw, [Text.Encoding]::ASCII)
 Copy-Item -LiteralPath (Join-Path $config 'input-probe.cmd') -Destination $system32
 # Repair-134: WMI namespace security grant script (run by
 # prep.cmd after Winmgmt starts, before the SPP services).

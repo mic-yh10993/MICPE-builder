@@ -290,6 +290,8 @@ rem slow boot). CI triggers micpe-probe-run.cmd after the
 rem desktop appears; normal boots never show a probe window.
 echo [STEP156] launch prep-bg %TIME%
 start /min cmd /c "%WinDir%\System32\prep-bg.cmd"
+ping -n 4 127.0.0.1 >nul
+findstr /C:"PREPBG-BEGIN" "%WinDir%\Temp\prep-verdict.txt" >nul && echo PREPBG-LAUNCH-OK %TIME% >> "%WinDir%\Temp\MICPE-startnet.log" || echo PREPBG-LAUNCH-FAIL %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 echo prep-done %DATE% %TIME% > "%WinDir%\Temp\prep-done.flag"
 rem content-gates-repair-5 FIX-IME-5B: second ctfmon survival checkpoint
 rem (~+35s after the probe is LAUNCHED -- repair-28: the probe runs

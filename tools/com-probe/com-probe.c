@@ -3619,7 +3619,10 @@ int main(void)
                         val5[0] = '\0';
                         if (SUCCEEDED(hr5) && en5 != NULL) {
                             void **evtbl5 = *(void ***)en5;
-                            /* Repair-168: run 299 all six hwid162
+                            /* Repair-175: IEnumWbemClassObject::Next is vtbl[4]
+                             * (Reset is [3]); run 318 step=next
+                             * 0x80041016 was Reset called as Next.
+                             * Repair-168: run 299 all six hwid162
                              * ERR 0x80041016 (WBEM_E_INVALID_OPERATION)
                              * while blanketq144 ExecQuery on the same
                              * query was OK. The enumerator/object are
@@ -3627,7 +3630,7 @@ int main(void)
                              * does not cover Next/Get. Blanket each. */
                             CoSetProxyBlanket((IUnknown *)en5,
                                 0xFFFFFFFF, 0xFFFFFFFF, NULL, 2, 3, NULL, 0);
-                            hr5 = ((PFN_Next162)evtbl5[3])(en5, 5000, 1,
+                            hr5 = ((PFN_Next162)evtbl5[4])(en5, 5000, 1,
                                 &obj5, &got5);
                             EmitLang(f, "COM-PROBE-WMI hwid162 %ls step=next hr=0x%08X got=%lu obj=%s",
                                      kHwid162[hi][0], (unsigned int)hr5, got5,

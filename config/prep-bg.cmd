@@ -9,6 +9,7 @@ rem script proceeds regardless and records the STATE line.
 rem Step markers go to the startnet log and the console so a
 rem hang point is readable from a screenshot or the log tail.
 echo [STEP156] prep-bg begin %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+echo PREPBG-BEGIN %TIME% >> "%WinDir%\Temp\prep-verdict.txt"
 rem repair-161 (moved from prep.cmd, bounded): audio + event log.
 echo [STEP156] audio-start %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 start /b sc start AudioEndpointBuilder >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1

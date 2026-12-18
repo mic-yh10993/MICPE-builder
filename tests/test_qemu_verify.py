@@ -10595,6 +10595,31 @@ class TestRepair174Run319(unittest.TestCase):
         self.assertIn("HID174 kbdclass", self.probe)
 
 
+
+
+class TestRepair175Run320(unittest.TestCase):
+    """Run 320: hwid Next vtbl[4], SPP GUID query, prep-bg launch proof."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.iprobe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.bg = (REPO / "config" / "prep-bg.cmd").read_text()
+        cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_next_index(self):
+        self.assertIn("evtbl5[4])(en5, 5000", self.probe)
+
+    def test_spp_query(self):
+        self.assertIn("e23b33b0-c8c9-472c-a5f9-f2bdfea0f156", self.iprobe)
+
+    def test_prepbg_launch(self):
+        self.assertIn("PREPBG-BEGIN", self.bg)
+        self.assertIn("PREPBG-LAUNCH-OK", self.prep)
+        self.assertIn("repair-175: cmd.exe label/goto", self.build)
+
+
 if __name__ == "__main__":
     unittest.main()
 
