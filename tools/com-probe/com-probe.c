@@ -3036,6 +3036,9 @@ int main(void)
             void *loc5 = NULL;
             HRESULT hr5 = CoCreateInstance(&kClsidWbemLoc145, NULL,
                 CLSCTX_INPROC_SERVER, &kIidWbemLoc145, &loc5);
+            EmitLang(f, "COM-PROBE-SPP-INSTALL145 locator %s hr=0x%08X %s",
+                     SUCCEEDED(hr5) ? "OK" : "ERR",
+                     (unsigned int)hr5, HrName(hr5));
             if (SUCCEEDED(hr5) && loc5 != NULL) {
                 void **lvtbl5 = *(void ***)loc5;
                 void *ns5 = NULL;
@@ -3062,6 +3065,9 @@ int main(void)
                     void *, void *, void **);
                 hr5 = ((PFN_Connect145)lvtbl5[3])(loc5, L"ROOT\\CIMV2",
                     NULL, NULL, NULL, 0, NULL, NULL, &ns5);
+                EmitLang(f, "COM-PROBE-SPP-INSTALL145 connect %s hr=0x%08X %s",
+                         SUCCEEDED(hr5) ? "OK" : "ERR",
+                         (unsigned int)hr5, HrName(hr5));
                 if (SUCCEEDED(hr5) && ns5 != NULL) {
                     void **svtbl5 = *(void ***)ns5;
                     void *en5 = NULL;

@@ -12344,3 +12344,15 @@ class TestRepair146Run283(unittest.TestCase):
     def test_surfaced(self):
         self.assertIn("SPP-EXTCOM INSTALL145", self.verify_src)
         self.assertIn("SPP-STORE-AFTER-INSTALL145-BEGIN", self.probe_src)
+
+
+class TestRepair147Run284(unittest.TestCase):
+    """Run 284: INSTALL145 branch emits."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_branch_emits(self):
+        self.assertIn("COM-PROBE-SPP-INSTALL145 locator", self.comprobe_src)
+        self.assertIn("COM-PROBE-SPP-INSTALL145 connect", self.comprobe_src)
