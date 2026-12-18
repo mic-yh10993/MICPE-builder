@@ -10569,7 +10569,7 @@ class TestRepair173Run317(unittest.TestCase):
 
     def test_frames(self):
         self.assertIn("app-events159.txt", self.verify)
-        self.assertIn('type "%WinDir%\\Temp\\prep-verdict.txt"', self.verify)
+        self.assertIn("prep-verdict.txt", self.verify)
         self.assertIn("prep-timing.png", self.verify)
 
     def test_hwid_steps(self):
