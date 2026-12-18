@@ -10577,6 +10577,24 @@ class TestRepair173Run317(unittest.TestCase):
         self.assertIn("step=next", self.probe)
 
 
+
+
+class TestRepair174Run319(unittest.TestCase):
+    """Run 319: QEMU usb-kbd for TabSvc HID gate + HID174 probe."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_usb_kbd(self):
+        self.assertIn('"usb-kbd"', self.verify)
+        self.assertIn("shell-menu-crop.png", self.verify)
+
+    def test_hid_probe(self):
+        self.assertIn("HID174 kbdclass", self.probe)
+
+
 if __name__ == "__main__":
     unittest.main()
 

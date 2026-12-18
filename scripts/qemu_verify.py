@@ -859,7 +859,7 @@ def gate_shell(frames_dir):
     # Repair-167: verb-language and EventLog gates also live
     # here so the incremental (hard-cap) path records them;
     # run 295 summary lacked both keys although frames existed.
-    menu_text167 = ocr_text(frames_dir / "shell-menu.png", "chi_sim+eng") or ""
+    menu_text167 = (ocr_text(frames_dir / "shell-menu.png", "chi_sim+eng") or "") + " " + (ocr_text(frames_dir / "shell-menu-crop.png", "chi_sim+eng") or "")
     gates["desktop_verb_zh"] = ("个性化" in menu_text167 or "显示" in menu_text167) and "Personalize" not in menu_text167 and "Display settings" not in menu_text167
     gates["desktop_verb_ocr_text"] = menu_text167[:300]
     ev_text167 = (ocr_text(frames_dir / "spp-events.png", "eng") or "") + " " + (ocr_text(frames_dir / "prep-timing.png", "eng") or "")
@@ -3713,6 +3713,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         "-smbios", "type=2,manufacturer=MICPE,product=MICPE-BOARD,serial=MICPE-BOARD-0001",
         "-smbios", "type=3,manufacturer=MICPE,serial=MICPE-CHASSIS-0001",
         "-usb", "-device", "usb-tablet",
+        # Repair-174: TabSvc (TextInputManagementService) creates
+        # its Input ALPC ports on HID device arrival
+        # (HidD_GetHidGuid + RegisterDeviceNotificationW). QEMU
+        # PS/2 keyboard is not HID class, so the ports never
+        # appeared in CI (ALPC167 0xC000003A, ALPC172 dir
+        # 0xC0000034) while VMware's USB keyboard works. Add a
+        # USB HID keyboard to match real hardware.
+        "-device", "usb-kbd",
         "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
         # Repair-161: audio codec variant for the VMware
         # wait-hang reproduction (VMware HD-audio codec

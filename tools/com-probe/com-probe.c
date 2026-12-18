@@ -1776,6 +1776,43 @@ static void ReportTfThreadMgr(FILE *f)
                                                 if (hDir172 != NULL) CloseHandle(hDir172);
                                             }
                                         }
+                                        /* Repair-174: count HID keyboard-class
+                                         * devices (TabSvc port creation is
+                                         * HID-arrival gated). */
+                                        {
+                                            typedef void *(WINAPI *PFN_SetupDiGetClassDevs174)(
+                                                const GUID *, const WCHAR *, HWND, DWORD);
+                                            typedef BOOL (WINAPI *PFN_SetupDiEnumDeviceInfo174)(
+                                                void *, DWORD, void *);
+                                            typedef BOOL (WINAPI *PFN_SetupDiDestroy174)(void *);
+                                            static const GUID kGuidKeyboard174 = {
+                                                0x884B96C3, 0x56EF, 0x11D1,
+                                                {0xBC, 0x8C, 0x00, 0xA0, 0xC9, 0x14, 0x05, 0xDD}};
+                                            HMODULE hSetup174 = LoadLibraryW(L"setupapi.dll");
+                                            PFN_SetupDiGetClassDevs174 pGet174 = hSetup174 != NULL
+                                                ? (PFN_SetupDiGetClassDevs174)GetProcAddress(hSetup174, "SetupDiGetClassDevsW") : NULL;
+                                            PFN_SetupDiEnumDeviceInfo174 pEnum174 = hSetup174 != NULL
+                                                ? (PFN_SetupDiEnumDeviceInfo174)GetProcAddress(hSetup174, "SetupDiEnumDeviceInfo") : NULL;
+                                            PFN_SetupDiDestroy174 pDest174 = hSetup174 != NULL
+                                                ? (PFN_SetupDiDestroy174)GetProcAddress(hSetup174, "SetupDiDestroyDeviceInfoList") : NULL;
+                                            int kbdCount174 = -1;
+                                            if (pGet174 != NULL && pEnum174 != NULL) {
+                                                void *devs174 = pGet174(&kGuidKeyboard174, NULL, NULL, 0x02 /*DIGCF_PRESENT*/);
+                                                if (devs174 != NULL && devs174 != (void *)-1) {
+                                                    struct { DWORD cbSize; GUID ClassGuid; DWORD DevInst; ULONG_PTR Reserved; } di174;
+                                                    DWORD idx174 = 0;
+                                                    kbdCount174 = 0;
+                                                    di174.cbSize = sizeof(di174);
+                                                    while (pEnum174(devs174, idx174, &di174)) {
+                                                        kbdCount174++;
+                                                        idx174++;
+                                                    }
+                                                    if (pDest174 != NULL) pDest174(devs174);
+                                                }
+                                            }
+                                            EmitLang(f, "COM-PROBE-TF-HID174 kbdclass=%d", kbdCount174);
+                                            if (hSetup174 != NULL) FreeLibrary(hSetup174);
+                                        }
                                     }
                                 }
                             }
