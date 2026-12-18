@@ -2954,72 +2954,6 @@ int main(void)
                 ((IUnknown *)loc3)->lpVtbl->Release((IUnknown *)loc3);
             }
         }
-        /* Repair-144: run 279 frame evidence -- the namespace
-         * DACL grants Authenticated Users (S-1-5-11) and the
-         * widen succeeded, yet provider ExecQuery still
-         * returns ACCESS_DENIED while GetObject works. That
-         * split matches a missing proxy-blanket impersonation
-         * level: intrinsic classes answer at IDENTIFY,
-         * provider-backed queries require IMPERSONATE. Set
-         * the blanket and re-query. */
-        {
-            static const GUID kClsidWbemLoc144 = {
-                0x4590F811, 0x1D3A, 0x11D0,
-                {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
-            static const GUID kIidWbemLoc144 = {
-                0xDC12A687, 0x737F, 0x11CF,
-                {0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
-            void *loc4 = NULL;
-            HRESULT hr4 = CoCreateInstance(&kClsidWbemLoc144, NULL,
-                CLSCTX_INPROC_SERVER, &kIidWbemLoc144, &loc4);
-            if (SUCCEEDED(hr4) && loc4 != NULL) {
-                void **lvtbl4 = *(void ***)loc4;
-                void *ns4 = NULL;
-                typedef HRESULT (WINAPI *PFN_Connect144)(
-                    void *, const WCHAR *, const WCHAR *,
-                    const WCHAR *, const WCHAR *, LONG,
-                    const WCHAR *, void *, void **);
-                typedef HRESULT (WINAPI *PFN_ExecQuery144)(
-                    void *, const WCHAR *, const WCHAR *, LONG,
-                    void *, void **);
-                hr4 = ((PFN_Connect144)lvtbl4[3])(loc4, L"ROOT\\CIMV2",
-                    NULL, NULL, NULL, 0, NULL, NULL, &ns4);
-                if (SUCCEEDED(hr4) && ns4 != NULL) {
-                    void **svtbl4 = *(void ***)ns4;
-                    hr4 = CoSetProxyBlanket((IUnknown *)ns4,
-                        0xFFFFFFFF /*RPC_C_AUTHN_DEFAULT*/,
-                        0xFFFFFFFF /*RPC_C_AUTHZ_DEFAULT*/, NULL,
-                        2 /*RPC_C_AUTHN_LEVEL_CALL*/,
-                        3 /*RPC_C_IMP_LEVEL_IMPERSONATE*/, NULL,
-                        0 /*EOAC_NONE*/);
-                    EmitLang(f, "COM-PROBE-WMI blanket144 %s hr=0x%08X %s",
-                             SUCCEEDED(hr4) ? "OK" : "ERR",
-                             (unsigned int)hr4, HrName(hr4));
-                    {
-                        static const WCHAR *kRep144[3] = {
-                            L"SELECT * FROM SoftwareLicensingService",
-                            L"SELECT UUID FROM Win32_ComputerSystemProduct",
-                            L"SELECT Caption FROM Win32_OperatingSystem"};
-                        int ri;
-                        for (ri = 0; ri < 3; ri++) {
-                            void *ren = NULL;
-                            hr4 = ((PFN_ExecQuery144)svtbl4[20])(ns4, L"WQL",
-                                kRep144[ri],
-                                0x20 /*WBEM_FLAG_FORWARD_ONLY*/, NULL, &ren);
-                            EmitLang(f, "COM-PROBE-WMI blanketq144 idx=%d %s hr=0x%08X %s enum=%s",
-                                     ri, SUCCEEDED(hr4) ? "OK" : "ERR",
-                                     (unsigned int)hr4, HrName(hr4),
-                                     ren != NULL ? "nonnull" : "null");
-                            if (ren != NULL)
-                                ((IUnknown *)ren)->lpVtbl->Release((IUnknown *)ren);
-                        }
-                    }
-                    ((IUnknown *)ns4)->lpVtbl->Release((IUnknown *)ns4);
-                }
-                ((IUnknown *)loc4)->lpVtbl->Release((IUnknown *)loc4);
-            }
-            EmitLang(f, "COM-PROBE-WMI blanketdone149");
-        }
         /* Repair-145: run 280 blanket discrimination --
          * with IMPERSONATE set, CIMWin32 queries succeed
          * and the SPP class returns 0xC0020036 (store
@@ -3190,6 +3124,72 @@ int main(void)
                 }
                 ((IUnknown *)loc5)->lpVtbl->Release((IUnknown *)loc5);
             }
+        }
+        /* Repair-144: run 279 frame evidence -- the namespace
+         * DACL grants Authenticated Users (S-1-5-11) and the
+         * widen succeeded, yet provider ExecQuery still
+         * returns ACCESS_DENIED while GetObject works. That
+         * split matches a missing proxy-blanket impersonation
+         * level: intrinsic classes answer at IDENTIFY,
+         * provider-backed queries require IMPERSONATE. Set
+         * the blanket and re-query. */
+        {
+            static const GUID kClsidWbemLoc144 = {
+                0x4590F811, 0x1D3A, 0x11D0,
+                {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+            static const GUID kIidWbemLoc144 = {
+                0xDC12A687, 0x737F, 0x11CF,
+                {0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+            void *loc4 = NULL;
+            HRESULT hr4 = CoCreateInstance(&kClsidWbemLoc144, NULL,
+                CLSCTX_INPROC_SERVER, &kIidWbemLoc144, &loc4);
+            if (SUCCEEDED(hr4) && loc4 != NULL) {
+                void **lvtbl4 = *(void ***)loc4;
+                void *ns4 = NULL;
+                typedef HRESULT (WINAPI *PFN_Connect144)(
+                    void *, const WCHAR *, const WCHAR *,
+                    const WCHAR *, const WCHAR *, LONG,
+                    const WCHAR *, void *, void **);
+                typedef HRESULT (WINAPI *PFN_ExecQuery144)(
+                    void *, const WCHAR *, const WCHAR *, LONG,
+                    void *, void **);
+                hr4 = ((PFN_Connect144)lvtbl4[3])(loc4, L"ROOT\\CIMV2",
+                    NULL, NULL, NULL, 0, NULL, NULL, &ns4);
+                if (SUCCEEDED(hr4) && ns4 != NULL) {
+                    void **svtbl4 = *(void ***)ns4;
+                    hr4 = CoSetProxyBlanket((IUnknown *)ns4,
+                        0xFFFFFFFF /*RPC_C_AUTHN_DEFAULT*/,
+                        0xFFFFFFFF /*RPC_C_AUTHZ_DEFAULT*/, NULL,
+                        2 /*RPC_C_AUTHN_LEVEL_CALL*/,
+                        3 /*RPC_C_IMP_LEVEL_IMPERSONATE*/, NULL,
+                        0 /*EOAC_NONE*/);
+                    EmitLang(f, "COM-PROBE-WMI blanket144 %s hr=0x%08X %s",
+                             SUCCEEDED(hr4) ? "OK" : "ERR",
+                             (unsigned int)hr4, HrName(hr4));
+                    {
+                        static const WCHAR *kRep144[3] = {
+                            L"SELECT * FROM SoftwareLicensingService",
+                            L"SELECT UUID FROM Win32_ComputerSystemProduct",
+                            L"SELECT Caption FROM Win32_OperatingSystem"};
+                        int ri;
+                        for (ri = 0; ri < 3; ri++) {
+                            void *ren = NULL;
+                            hr4 = ((PFN_ExecQuery144)svtbl4[20])(ns4, L"WQL",
+                                kRep144[ri],
+                                0x20 /*WBEM_FLAG_FORWARD_ONLY*/, NULL, &ren);
+                            EmitLang(f, "COM-PROBE-WMI blanketq144 idx=%d %s hr=0x%08X %s enum=%s",
+                                     ri, SUCCEEDED(hr4) ? "OK" : "ERR",
+                                     (unsigned int)hr4, HrName(hr4),
+                                     ren != NULL ? "nonnull" : "null");
+                            if (ren != NULL)
+                                ((IUnknown *)ren)->lpVtbl->Release((IUnknown *)ren);
+                        }
+                    }
+                    ((IUnknown *)ns4)->lpVtbl->Release((IUnknown *)ns4);
+                }
+                ((IUnknown *)loc4)->lpVtbl->Release((IUnknown *)loc4);
+            }
+            EmitLang(f, "COM-PROBE-WMI blanketdone149");
         }
         CoUninitialize();
     } else {

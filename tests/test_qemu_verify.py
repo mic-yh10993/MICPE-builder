@@ -12379,3 +12379,16 @@ class TestRepair149Run286(unittest.TestCase):
     def test_markers(self):
         self.assertIn("COM-PROBE-SPP-INSTALL145 begin", self.comprobe_src)
         self.assertIn("COM-PROBE-WMI blanketdone149", self.comprobe_src)
+
+
+class TestRepair150Run287(unittest.TestCase):
+    """Run 287: INSTALL145 before blanket block."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_order(self):
+        i = self.comprobe_src.index("COM-PROBE-SPP-INSTALL145 begin")
+        j = self.comprobe_src.index("COM-PROBE-WMI blanket144")
+        self.assertLess(i, j)
