@@ -1020,6 +1020,32 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     $sppLp = (Get-ItemProperty -Path $sppPath -Name 'LaunchProtected' -ErrorAction SilentlyContinue).LaunchProtected
     if ($sppLp -ne 0) { throw "repair-51 sppsvc LaunchProtected readback failed: '$sppLp'" }
     Write-Host 'sppsvc service copied + AllowStart + PPL cleared (repair-50/51)'
+    # Repair-154: SPP event evidence + WPA key. Run 290 proved
+    # the WMI instance enumeration itself returns 0xC0020036
+    # (store uninitialized) and tokens.dat never appears, but
+    # sppsvc's own failure reason is invisible: wevtutil by
+    # provider name fails because neither the EventLog source
+    # key nor the WINEVT publisher registration was copied
+    # (offline install-hive facts: source
+    # Services\EventLog\Application\Microsoft-Windows-Security-SPP
+    # with ProviderGuid {e23b33b0-c8c9-472c-a5f9-f2bdfea0f156},
+    # publisher ResourceFileName=%windir%\system32\sppsvc.exe).
+    # Copy both so SPP events (store-init failures, token
+    # store recreation) are readable in the PE. Also ensure
+    # SYSTEM\WPA exists with NetworkService write access:
+    # sppsvc.exe references SYSTEM\WPA at token-store init
+    # (offline strings), and the WinPE base SYSTEM hive may
+    # not carry the key at all.
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\EventLog\Application\Microsoft-Windows-Security-SPP' $m "$cs\Services\EventLog\Application\Microsoft-Windows-Security-SPP" -Critical
+    $wpaPath = "Registry::$m\WPA"
+    New-Item -Path $wpaPath -Force | Out-Null
+    $wpaAcl = Get-Acl -Path $wpaPath
+    $wpaRule = New-Object System.Security.AccessControl.RegistryAccessRule('NT AUTHORITY\NETWORK SERVICE', 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+    $wpaAcl.AddAccessRule($wpaRule)
+    Set-Acl -Path $wpaPath -AclObject $wpaAcl
+    $wpaRules = (Get-Acl -Path $wpaPath).Access | Where-Object { $_.IdentityReference -match 'NETWORK SERVICE' }
+    if (-not $wpaRules) { throw 'repair-154 WPA key ACL readback failed' }
+    Write-Host 'SPP EventLog source copied + WPA key granted (repair-154)'
     # Repair-75: sppsvc still dies WIN32_EXIT_CODE=5 after the
     # token-store dir grants (63/72), the SPP registry-key
     # grant (67) and the service-key grants (74). The
@@ -1338,6 +1364,13 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # base SOFTWARE hive may not carry it. Copy from install.
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform' $m 'Microsoft\Windows NT\CurrentVersion\SoftwareProtectionPlatform' -Critical
     Write-Host 'Windows SPP registry key copied (repair-61)'
+    # Repair-154: WINEVT publisher registration for
+    # Microsoft-Windows-Security-SPP ({e23b33b0-c8c9-472c-a5f9-
+    # f2bdfea0f156}, ResourceFileName sppsvc.exe) so wevtutil
+    # can resolve the provider name and render SPP events;
+    # pairs with the SYSTEM EventLog source copy above.
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{e23b33b0-c8c9-472c-a5f9-f2bdfea0f156}' $m 'Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{e23b33b0-c8c9-472c-a5f9-f2bdfea0f156}' -Critical
+    Write-Host 'SPP WINEVT publisher copied (repair-154)'
     # Repair-115: sppsvc binds licenses by EditionId
     # (SppPkeyBindingEditionId in sppsvc strings). The WinPE
     # base carries EditionID=WindowsPE, which has no SKU

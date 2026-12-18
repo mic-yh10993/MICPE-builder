@@ -4973,7 +4973,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if rilc_shot:
                     _save_frame(rilc_shot, "shell-spp-rilc.png", name, summary)
                     shell_actions["spp_rilc_shot"] = True
-                type_text(qmp, 'find "SPPRUN" "%TEMP%\\input-probe.log" & find "SLOpen" "%TEMP%\\input-probe.log" & find "DEFVIEW" "%TEMP%\\com-probe.txt" & find "DEFECT-COUNT" "%TEMP%\\input-probe.log" & sc queryex sppsvc & sc queryex osppsvc & dir "%WinDir%\\System32\\spp\\store\\2.0" & type "%WinDir%\\Temp\\spp-events.txt" & type "%WinDir%\\Temp\\slmgr-ipk.txt" & find "SPP-STORE-AFTER-IPK" "%TEMP%\\input-probe-verdicts.log" & dir "%WinDir%\\System32\\spp\\tokens\\rules"')
+                type_text(qmp, 'find "SPPRUN" "%TEMP%\\input-probe.log" & find "SLOpen" "%TEMP%\\input-probe.log" & find "DEFVIEW" "%TEMP%\\com-probe.txt" & find "DEFECT-COUNT" "%TEMP%\\input-probe.log" & sc queryex sppsvc & sc queryex osppsvc & dir "%WinDir%\\System32\\spp\\store\\2.0" & type "%WinDir%\\Temp\\spp-events154.txt" & type "%WinDir%\\Temp\\slmgr-ipk.txt" & find "SPP-STORE-AFTER-IPK" "%TEMP%\\input-probe-verdicts.log" & dir "%WinDir%\\System32\\spp\\tokens\\rules"')
                 qmp.key_combo(["ret"])
                 time.sleep(3)
                 spp_shot = qmp.screendump(attempt_dir / "shell-spp-evidence.png")

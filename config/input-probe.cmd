@@ -1121,6 +1121,21 @@ echo SPP-STORE-AFTER-INSTALL145-BEGIN >> "%VERDICTS%"
 dir "%WinDir%\System32\spp\store" >> "%VERDICTS%" 2>&1
 dir "%WinDir%\System32\spp\store\2.0" >> "%VERDICTS%" 2>&1
 echo SPP-STORE-AFTER-INSTALL145-END >> "%VERDICTS%"
+rem Repair-154: SPP event evidence. Run 290: WMI enumeration
+rem returns 0xC0020036 and tokens.dat never appears, but
+rem sppsvc's own store-init failure reason was invisible
+rem (wevtutil by provider name failed -- EventLog source +
+rem WINEVT publisher keys were not in the image; both now
+rem copied at build). Dump the provider registration check
+rem and the newest SPP events right after com-probe's
+rem InstallLicense attempts, so the events cover prep's
+rem sppsvc start and this probe's install routes.
+echo SPP-EVENTS154-BEGIN >> "%VERDICTS%"
+if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" gp Microsoft-Windows-Security-SPP >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /q:"*[System[Provider[@Name='Microsoft-Windows-Security-SPP']]]" /c:15 /f:text /rd:true > "%WinDir%\Temp\spp-events154.txt" 2>&1
+if exist "%WinDir%\Temp\spp-events154.txt" type "%WinDir%\Temp\spp-events154.txt" >> "%VERDICTS%" 2>&1
+if not exist "%WinDir%\System32\wevtutil.exe" echo SPP-EVENTS154 wevtutil ABSENT >> "%VERDICTS%"
+echo SPP-EVENTS154-END >> "%VERDICTS%"
 echo WMI-EVIDENCE-END >> "%VERDICTS%"
 if exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe exit=%errorlevel% >> "%LOG%"
 if not exist "%WinDir%\System32\com-probe.exe" echo com-probe.exe: ABSENT -- native COM probe not in image, raw HRESULTs unavailable >> "%LOG%"

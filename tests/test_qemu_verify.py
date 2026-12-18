@@ -11069,7 +11069,7 @@ class TestRepair71Run205(unittest.TestCase):
 
     def test_spp_events_console_capture(self):
         src = Path("scripts/qemu_verify.py").read_text(encoding="utf-8")
-        self.assertIn("spp-events.txt", src)
+        self.assertIn("spp-events154.txt", src)
         self.assertIn("sc queryex sppsvc", src)
 
 
@@ -12429,3 +12429,40 @@ class TestRepair153Run290(unittest.TestCase):
     def test_prefix(self):
         self.assertIn("COM-PROBE-WMI install145 exec", self.comprobe_src)
         self.assertNotIn("COM-PROBE-SPP-INSTALL145", self.comprobe_src)
+
+
+class TestRepair154Run291(unittest.TestCase):
+    """Run 291: InstallLicense bypass + SPP events + TIP in-proc."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_install145_bypass(self):
+        self.assertIn("COM-PROBE-WMI install145 getclass", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI install145 exec2", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI install145 enum145", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI install145 query2", self.comprobe_src)
+
+    def test_slc_direct(self):
+        self.assertIn("COM-PROBE-WMI slc145 slopen145", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI slc145 slinstall145", self.comprobe_src)
+        self.assertIn("SLInstallLicense", self.comprobe_src)
+
+    def test_spp_event_keys(self):
+        self.assertIn("Microsoft-Windows-Security-SPP", self.hives)
+        self.assertIn("{e23b33b0-c8c9-472c-a5f9-f2bdfea0f156}", self.hives)
+        self.assertIn("repair-154 WPA key ACL readback failed", self.hives)
+
+    def test_spp_events154(self):
+        self.assertIn("SPP-EVENTS154-BEGIN", self.probe_src)
+        self.assertIn("spp-events154.txt", self.probe_src)
+        self.assertIn("spp-events154.txt", self.verify_src)
+
+    def test_tip_inproc154(self):
+        self.assertIn("COM-PROBE-TF-TIPINPROC154 factory", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-TIPINPROC154 activate", self.comprobe_src)
+        self.assertIn("COM-PROBE-TF-MTF154 create", self.comprobe_src)

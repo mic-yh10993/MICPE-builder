@@ -1628,6 +1628,83 @@ static void ReportTfThreadMgr(FILE *f)
                                     if (cobj != NULL)
                                         ((IUnknown *)cobj)->lpVtbl->Release((IUnknown *)cobj);
                                 }
+                                /* Repair-154: run 290 offline --
+                                 * ITfTextInputProcessor{,Ex} have
+                                 * no Interface proxy/stub
+                                 * registration even in install
+                                 * Windows (only 11 TF interfaces
+                                 * registered, PS msctfp), so the
+                                 * cross-process QI E_NOINTERFACE
+                                 * above is expected and is not
+                                 * the fault. Real activation
+                                 * loads InputService.dll in-proc
+                                 * (ChxProcessor), which talks
+                                 * ALPC (Input\*.AlpcPort\Server)
+                                 * to TextInputManagementService.
+                                 * Test InputService's own class
+                                 * factory for the Chs TIP CLSID
+                                 * plus MTFServer transport
+                                 * creation. */
+                                {
+                                    static const GUID kIidFactory154 = {
+                                        0x00000001, 0x0000, 0x0000,
+                                        {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+                                    typedef HRESULT (WINAPI *PFN_DllGetClassObject154)(
+                                        const GUID *, const GUID *, void **);
+                                    typedef HRESULT (WINAPI *PFN_CreateInst154)(void *self,
+                                        void *pUnkOuter, const GUID *riid, void **ppv);
+                                    HMODULE hIs = LoadLibraryW(L"InputService.dll");
+                                    EmitLang(f, "COM-PROBE-TF-TIPINPROC154 load %s gle=%lu",
+                                             hIs != NULL ? "OK" : "ERR", GetLastError());
+                                    if (hIs != NULL) {
+                                        PFN_DllGetClassObject154 pGco =
+                                            (PFN_DllGetClassObject154)GetProcAddress(hIs, "DllGetClassObject");
+                                        EmitLang(f, "COM-PROBE-TF-TIPINPROC154 gco %s",
+                                                 pGco != NULL ? "OK" : "ERR");
+                                        if (pGco != NULL) {
+                                            void *fact154 = NULL;
+                                            HRESULT hr154 = pGco(&kClsidChsTip, &kIidFactory154, &fact154);
+                                            EmitLang(f, "COM-PROBE-TF-TIPINPROC154 factory %s hr=0x%08X %s fact=%s",
+                                                     SUCCEEDED(hr154) ? "OK" : "ERR",
+                                                     (unsigned int)hr154, HrName(hr154),
+                                                     fact154 != NULL ? "nonnull" : "null");
+                                            if (fact154 != NULL) {
+                                                void **fvtbl154 = *(void ***)fact154;
+                                                void *tobj154 = NULL;
+                                                hr154 = ((PFN_CreateInst154)fvtbl154[3])(fact154, NULL, &kIidTip116, &tobj154);
+                                                EmitLang(f, "COM-PROBE-TF-TIPINPROC154 create %s hr=0x%08X %s obj=%s",
+                                                         SUCCEEDED(hr154) ? "OK" : "ERR",
+                                                         (unsigned int)hr154, HrName(hr154),
+                                                         tobj154 != NULL ? "nonnull" : "null");
+                                                if (tobj154 != NULL) {
+                                                    typedef HRESULT (WINAPI *PFN_TipActivate154)(void *, void *, DWORD);
+                                                    void **tvtbl154 = *(void ***)tobj154;
+                                                    hr154 = ((PFN_TipActivate154)tvtbl154[3])(tobj154, tm, clientId);
+                                                    EmitLang(f, "COM-PROBE-TF-TIPINPROC154 activate %s hr=0x%08X %s",
+                                                             SUCCEEDED(hr154) ? "OK" : "ERR",
+                                                             (unsigned int)hr154, HrName(hr154));
+                                                    ((IUnknown *)tobj154)->lpVtbl->Release((IUnknown *)tobj154);
+                                                }
+                                                ((IUnknown *)fact154)->lpVtbl->Release((IUnknown *)fact154);
+                                            }
+                                        }
+                                        FreeLibrary(hIs);
+                                    }
+                                    {
+                                        static const GUID kClsidMtf154 = {
+                                            0xA508E5FE, 0x7D8F, 0x4006,
+                                            {0xAE, 0x92, 0xA4, 0x4E, 0x69, 0xF8, 0x7D, 0xA3}};
+                                        void *mobj154 = NULL;
+                                        HRESULT hr154 = CoCreateInstance(&kClsidMtf154, NULL,
+                                            CLSCTX_INPROC_SERVER, &kIidUnknown117, &mobj154);
+                                        EmitLang(f, "COM-PROBE-TF-MTF154 create %s hr=0x%08X %s obj=%s",
+                                                 SUCCEEDED(hr154) ? "OK" : "ERR",
+                                                 (unsigned int)hr154, HrName(hr154),
+                                                 mobj154 != NULL ? "nonnull" : "null");
+                                        if (mobj154 != NULL)
+                                            ((IUnknown *)mobj154)->lpVtbl->Release((IUnknown *)mobj154);
+                                    }
+                                }
                             }
                             ((IUnknown *)unk)->lpVtbl->Release((IUnknown *)unk);
                         }
@@ -2964,6 +3041,118 @@ int main(void)
                     EmitLang(f, "COM-PROBE-WMI install145 query %s hr=0x%08X %s",
                              SUCCEEDED(hr5) ? "OK" : "ERR",
                              (unsigned int)hr5, HrName(hr5));
+                    /* Repair-154: run 290 query ERR
+                     * 0xC0020036 -- instance enumeration
+                     * itself is refused while the store is
+                     * uninitialized, so InstallLicense was
+                     * never reached. Bypass enumeration:
+                     * GetObject the class, spawn the method
+                     * input from the class definition, and
+                     * ExecMethod on the class path. Also
+                     * try CreateInstanceEnum as a second
+                     * enumeration route. */
+                    {
+                        typedef HRESULT (WINAPI *PFN_GetObject154)(
+                            void *, const WCHAR *, LONG, void *, void **, void **);
+                        typedef HRESULT (WINAPI *PFN_CreateEnum154)(
+                            void *, const WCHAR *, LONG, void *, void **);
+                        void *cls154 = NULL;
+                        HRESULT hr6 = ((PFN_GetObject154)svtbl5[6])(ns5,
+                            L"SoftwareLicensingService", 0, NULL, &cls154, NULL);
+                        EmitLang(f, "COM-PROBE-WMI install145 getclass %s hr=0x%08X %s",
+                                 SUCCEEDED(hr6) ? "OK" : "ERR",
+                                 (unsigned int)hr6, HrName(hr6));
+                        if (SUCCEEDED(hr6) && cls154 != NULL) {
+                            void **cvtbl154 = *(void ***)cls154;
+                            void *incls154 = NULL;
+                            void *inparams154 = NULL;
+                            hr6 = ((PFN_GetMethod145)cvtbl154[19])(cls154,
+                                L"InstallLicense", 0, &incls154, NULL);
+                            EmitLang(f, "COM-PROBE-WMI install145 getmethod2 %s hr=0x%08X %s",
+                                     SUCCEEDED(hr6) ? "OK" : "ERR",
+                                     (unsigned int)hr6, HrName(hr6));
+                            if (SUCCEEDED(hr6) && incls154 != NULL) {
+                                void **ivtbl154 = *(void ***)incls154;
+                                hr6 = ((PFN_Spawn145)ivtbl154[15])(incls154, 0, &inparams154);
+                                if (SUCCEEDED(hr6) && inparams154 != NULL) {
+                                    void **pvtbl154 = *(void ***)inparams154;
+                                    HANDLE hf154 = CreateFileW(
+                                        L"X:\\Windows\\System32\\spp\\tokens\\issuance\\client-issuance-stil.xrm-ms",
+                                        GENERIC_READ, FILE_SHARE_READ, NULL,
+                                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+                                    if (hf154 != INVALID_HANDLE_VALUE) {
+                                        DWORD fsz154 = GetFileSize(hf154, NULL);
+                                        char *buf154 = (char *)HeapAlloc(GetProcessHeap(), 0, fsz154 + 2);
+                                        DWORD rd154 = 0;
+                                        if (buf154 != NULL && ReadFile(hf154, buf154, fsz154, &rd154, NULL)) {
+                                            int wlen154 = MultiByteToWideChar(CP_UTF8, 0, buf154, (int)rd154, NULL, 0);
+                                            WCHAR *wbuf154 = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (wlen154 + 1) * sizeof(WCHAR));
+                                            if (wbuf154 != NULL) {
+                                                VARIANT vlic154;
+                                                void *out154 = NULL;
+                                                MultiByteToWideChar(CP_UTF8, 0, buf154, (int)rd154, wbuf154, wlen154);
+                                                wbuf154[wlen154] = 0;
+                                                VariantInit(&vlic154);
+                                                vlic154.vt = VT_BSTR;
+                                                vlic154.bstrVal = SysAllocString(wbuf154);
+                                                hr6 = ((PFN_Put145)pvtbl154[5])(inparams154, L"License", 0, &vlic154, 0);
+                                                EmitLang(f, "COM-PROBE-WMI install145 put2 %s hr=0x%08X %s bytes=%lu",
+                                                         SUCCEEDED(hr6) ? "OK" : "ERR",
+                                                         (unsigned int)hr6, HrName(hr6), rd154);
+                                                if (SUCCEEDED(hr6)) {
+                                                    hr6 = ((PFN_ExecMethod145)svtbl5[24])(ns5,
+                                                        L"SoftwareLicensingService", L"InstallLicense",
+                                                        0, NULL, inparams154, &out154);
+                                                    EmitLang(f, "COM-PROBE-WMI install145 exec2 %s hr=0x%08X %s out=%s",
+                                                             SUCCEEDED(hr6) ? "OK" : "ERR",
+                                                             (unsigned int)hr6, HrName(hr6),
+                                                             out154 != NULL ? "nonnull" : "null");
+                                                    if (out154 != NULL) {
+                                                        void **ovtbl154 = *(void ***)out154;
+                                                        VARIANT vret154;
+                                                        VariantInit(&vret154);
+                                                        if (SUCCEEDED(((PFN_Get145)ovtbl154[4])(out154, L"ReturnValue", 0, &vret154, NULL, NULL)) && vret154.vt == VT_I4) {
+                                                            EmitLang(f, "COM-PROBE-WMI install145 retval2=%ld", vret154.lVal);
+                                                        }
+                                                        VariantClear(&vret154);
+                                                        ((IUnknown *)out154)->lpVtbl->Release((IUnknown *)out154);
+                                                    }
+                                                }
+                                                VariantClear(&vlic154);
+                                                HeapFree(GetProcessHeap(), 0, wbuf154);
+                                            }
+                                        }
+                                        if (buf154 != NULL) HeapFree(GetProcessHeap(), 0, buf154);
+                                        CloseHandle(hf154);
+                                    } else {
+                                        EmitLang(f, "COM-PROBE-WMI install145 licensefile2 ERR gle=%lu", GetLastError());
+                                    }
+                                    ((IUnknown *)inparams154)->lpVtbl->Release((IUnknown *)inparams154);
+                                }
+                                ((IUnknown *)incls154)->lpVtbl->Release((IUnknown *)incls154);
+                            }
+                            ((IUnknown *)cls154)->lpVtbl->Release((IUnknown *)cls154);
+                        }
+                        {
+                            void *en154 = NULL;
+                            HRESULT hr7 = ((PFN_CreateEnum154)svtbl5[18])(ns5,
+                                L"SoftwareLicensingService", 0x20, NULL, &en154);
+                            EmitLang(f, "COM-PROBE-WMI install145 enum145 %s hr=0x%08X %s",
+                                     SUCCEEDED(hr7) ? "OK" : "ERR",
+                                     (unsigned int)hr7, HrName(hr7));
+                            if (SUCCEEDED(hr7) && en154 != NULL) {
+                                void **evtbl154 = *(void ***)en154;
+                                void *inst154 = NULL;
+                                ULONG got154 = 0;
+                                hr7 = ((PFN_Next145)evtbl154[4])(en154, 10000, 1, &inst154, &got154);
+                                EmitLang(f, "COM-PROBE-WMI install145 enumnext145 %s hr=0x%08X %s got=%lu",
+                                         SUCCEEDED(hr7) && got154 == 1 ? "OK" : "ERR",
+                                         (unsigned int)hr7, HrName(hr7), got154);
+                                if (inst154 != NULL) ((IUnknown *)inst154)->lpVtbl->Release((IUnknown *)inst154);
+                                ((IUnknown *)en154)->lpVtbl->Release((IUnknown *)en154);
+                            }
+                        }
+                    }
                     if (SUCCEEDED(hr5) && en5 != NULL) {
                         void **evtbl = *(void ***)en5;
                         void *inst = NULL;
@@ -3068,6 +3257,70 @@ int main(void)
                             ((IUnknown *)inst)->lpVtbl->Release((IUnknown *)inst);
                         }
                         ((IUnknown *)en5)->lpVtbl->Release((IUnknown *)en5);
+                    }
+                    /* Repair-154: direct SLC route. SLOpen
+                     * + SLInstallLicense (path-based) skips
+                     * the WMI provider entirely; if SLOpen
+                     * itself returns 0xC0020036 the refusal
+                     * sits inside sppsvc's service init,
+                     * not in the provider. Then re-query
+                     * to see whether any route initialized
+                     * the store. */
+                    {
+                        HMODULE hSlc = LoadLibraryW(L"slc.dll");
+                        EmitLang(f, "COM-PROBE-WMI slc145 load %s gle=%lu",
+                                 hSlc != NULL ? "OK" : "ERR", GetLastError());
+                        if (hSlc != NULL) {
+                            typedef HRESULT (WINAPI *PFN_SLOpen154)(void **);
+                            typedef HRESULT (WINAPI *PFN_SLInstall154)(void *, const WCHAR *);
+                            typedef HRESULT (WINAPI *PFN_SLClose154)(void *);
+                            PFN_SLOpen154 pOpen = (PFN_SLOpen154)GetProcAddress(hSlc, "SLOpen");
+                            PFN_SLInstall154 pInst = (PFN_SLInstall154)GetProcAddress(hSlc, "SLInstallLicense");
+                            PFN_SLClose154 pClose = (PFN_SLClose154)GetProcAddress(hSlc, "SLClose");
+                            EmitLang(f, "COM-PROBE-WMI slc145 procs open=%s install=%s close=%s",
+                                     pOpen != NULL ? "OK" : "ERR",
+                                     pInst != NULL ? "OK" : "ERR",
+                                     pClose != NULL ? "OK" : "ERR");
+                            if (pOpen != NULL) {
+                                void *hslc = NULL;
+                                HRESULT hr8 = pOpen(&hslc);
+                                EmitLang(f, "COM-PROBE-WMI slc145 slopen145 %s hr=0x%08X %s",
+                                         SUCCEEDED(hr8) ? "OK" : "ERR",
+                                         (unsigned int)hr8, HrName(hr8));
+                                if (SUCCEEDED(hr8) && hslc != NULL && pInst != NULL) {
+                                    hr8 = pInst(hslc, L"X:\\Windows\\System32\\spp\\tokens\\issuance\\client-issuance-stil.xrm-ms");
+                                    EmitLang(f, "COM-PROBE-WMI slc145 slinstall145 %s hr=0x%08X %s",
+                                             SUCCEEDED(hr8) ? "OK" : "ERR",
+                                             (unsigned int)hr8, HrName(hr8));
+                                    {
+                                        WIN32_FIND_DATAW fd154;
+                                        HANDLE hFind = FindFirstFileW(L"X:\\Windows\\System32\\spp\\tokens\\skus\\Professional\\*.xrm-ms", &fd154);
+                                        if (hFind != INVALID_HANDLE_VALUE) {
+                                            WCHAR skuPath[512];
+                                            wsprintfW(skuPath, L"X:\\Windows\\System32\\spp\\tokens\\skus\\Professional\\%s", fd154.cFileName);
+                                            hr8 = pInst(hslc, skuPath);
+                                            EmitLang(f, "COM-PROBE-WMI slc145 slsku145 %s hr=0x%08X %s",
+                                                     SUCCEEDED(hr8) ? "OK" : "ERR",
+                                                     (unsigned int)hr8, HrName(hr8));
+                                            FindClose(hFind);
+                                        } else {
+                                            EmitLang(f, "COM-PROBE-WMI slc145 slsku145 ERR gle=%lu", GetLastError());
+                                        }
+                                    }
+                                }
+                                if (hslc != NULL && pClose != NULL) pClose(hslc);
+                            }
+                            FreeLibrary(hSlc);
+                        }
+                    }
+                    {
+                        void *en9 = NULL;
+                        HRESULT hr9 = ((PFN_ExecQuery145)svtbl5[20])(ns5, L"WQL",
+                            L"SELECT * FROM SoftwareLicensingService", 0x20, NULL, &en9);
+                        EmitLang(f, "COM-PROBE-WMI install145 query2 %s hr=0x%08X %s",
+                                 SUCCEEDED(hr9) ? "OK" : "ERR",
+                                 (unsigned int)hr9, HrName(hr9));
+                        if (en9 != NULL) ((IUnknown *)en9)->lpVtbl->Release((IUnknown *)en9);
                     }
                     ((IUnknown *)ns5)->lpVtbl->Release((IUnknown *)ns5);
                 }
