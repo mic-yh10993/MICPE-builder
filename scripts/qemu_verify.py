@@ -6205,6 +6205,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             try:
                 log("ime late retest: waiting 180s for late TIP activation")
                 time.sleep(180)
+                # Repair-169: run 300 late frames were blocked by
+                # the Word error dialog (default button focused).
+                # Dismiss it before opening notepad.
+                qmp.key_combo(["ret"])
+                time.sleep(2)
                 qmp.key_combo(["meta_l", "r"])
                 time.sleep(3)
                 for ch in "notepad":
@@ -6231,7 +6236,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     time.sleep(0.4)
                 qmp.key_combo(["ret"])
                 time.sleep(4)
-                type_text(qmp, "tasklist /m msctf.dll & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-late.txt & findstr /I \"TIPINPROC154 MTF154 CtfActivated COM-PROBE-TF\" %WinDir%\\Temp\\com-probe-late.txt")
+                type_text(qmp, "tasklist /m msctf.dll & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-late.txt & findstr /I \"TIPINPROC154 MTF154 CtfActivated ALPC167 COM-PROBE-TF\" %WinDir%\\Temp\\com-probe-late.txt")
                 qmp.key_combo(["ret"])
                 time.sleep(12)
                 lctf = qmp.screendump(attempt_dir / "ime-late-ctf.png")

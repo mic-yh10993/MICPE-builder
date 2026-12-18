@@ -10485,6 +10485,20 @@ class TestRepair168Run307(unittest.TestCase):
         self.assertIn("CoSetProxyBlanket((IUnknown *)obj5", self.probe)
 
 
+
+
+class TestRepair169Run308(unittest.TestCase):
+    """Run 308: late IME retest dialog dismissal + ALPC167 word."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_late_retest_dismissal(self):
+        self.assertIn("Repair-169", self.verify)
+        self.assertIn("ALPC167 COM-PROBE-TF", self.verify)
+
+
 if __name__ == "__main__":
     unittest.main()
 
