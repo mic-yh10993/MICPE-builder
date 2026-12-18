@@ -1306,6 +1306,12 @@ $wimCommands = @(
     'delete --force /Windows/System32/taskmgr.exe'
     ('add --no-acls "{0}" /' -f $overlay)
 )
+$themecplMun = Join-Path (Split-Path $system32) 'SystemResources\themecpl.dll.mun'
+$themecplDll = Join-Path $system32 'themecpl.dll'
+if ((Test-Path -LiteralPath $themecplMun) -and -not (Test-Path -LiteralPath $themecplDll)) {
+    Copy-Item -LiteralPath $themecplMun -Destination $themecplDll -Force
+}
+if (-not (Test-Path -LiteralPath $themecplDll)) { throw 'repair-171 themecpl.dll assertion failed' }
 $wimCommands | & $wimlib update $wim 1 --rebuild --check --quiet
 if ($LASTEXITCODE -ne 0) { throw "wimlib update failed with exit code $LASTEXITCODE" }
 Invoke-BuildTool $wimlib @('verify', $wim, '--quiet')
@@ -1375,12 +1381,6 @@ $required = @(
     # MUI must match or desktop verbs fall back to English
     # (user VMware run 291 frame: Display/Personalize).
     '\Windows\System32\zh-CN\shell32.dll.mui',
-$themecplMun = Join-Path (Split-Path $system32) 'SystemResources\themecpl.dll.mun'
-$themecplDll = Join-Path $system32 'themecpl.dll'
-if ((Test-Path -LiteralPath $themecplMun) -and -not (Test-Path -LiteralPath $themecplDll)) {
-    Copy-Item -LiteralPath $themecplMun -Destination $themecplDll -Force
-}
-if (-not (Test-Path -LiteralPath $themecplDll)) { throw 'repair-171 themecpl.dll assertion failed' }
     '\Windows\System32\Display.dll',
     '\Windows\System32\zh-CN\Display.dll.mui',
     '\Windows\SystemResources\themecpl.dll.mun',
