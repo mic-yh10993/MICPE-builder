@@ -10470,6 +10470,21 @@ class TestRepair167Run306(unittest.TestCase):
         self.assertIn("InputService.dll", self.iprobe)
 
 
+
+
+class TestRepair168Run307(unittest.TestCase):
+    """Run 307: hwid162 enumerator/object proxy blankets."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_enumerator_blanket(self):
+        self.assertIn("Repair-168", self.probe)
+        self.assertIn("CoSetProxyBlanket((IUnknown *)en5", self.probe)
+        self.assertIn("CoSetProxyBlanket((IUnknown *)obj5", self.probe)
+
+
 if __name__ == "__main__":
     unittest.main()
 

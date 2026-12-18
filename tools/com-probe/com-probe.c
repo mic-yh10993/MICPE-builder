@@ -3550,10 +3550,20 @@ int main(void)
                         val5[0] = '\0';
                         if (SUCCEEDED(hr5) && en5 != NULL) {
                             void **evtbl5 = *(void ***)en5;
+                            /* Repair-168: run 299 all six hwid162
+                             * ERR 0x80041016 (WBEM_E_INVALID_OPERATION)
+                             * while blanketq144 ExecQuery on the same
+                             * query was OK. The enumerator/object are
+                             * separate proxies: the blanket set on ns5
+                             * does not cover Next/Get. Blanket each. */
+                            CoSetProxyBlanket((IUnknown *)en5,
+                                0xFFFFFFFF, 0xFFFFFFFF, NULL, 2, 3, NULL, 0);
                             hr5 = ((PFN_Next162)evtbl5[3])(en5, 5000, 1,
                                 &obj5, &got5);
                             if (SUCCEEDED(hr5) && obj5 != NULL && got5 > 0) {
                                 void **ovtbl5 = *(void ***)obj5;
+                                CoSetProxyBlanket((IUnknown *)obj5,
+                                    0xFFFFFFFF, 0xFFFFFFFF, NULL, 2, 3, NULL, 0);
                                 VariantInit(&var5);
                                 hr5 = ((PFN_Get162)ovtbl5[4])(obj5,
                                     kHwid162[hi][2], 0, &var5, NULL, NULL);
