@@ -10557,6 +10557,26 @@ class TestRepair172Run312(unittest.TestCase):
         self.assertIn("ALPC172 inputdir", self.probe)
 
 
+
+
+class TestRepair173Run317(unittest.TestCase):
+    """Run 317: full prep-verdict frame, SPP dump frame, hwid steps."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.probe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_frames(self):
+        self.assertIn("app-events159.txt", self.verify)
+        self.assertIn('type "%WinDir%\\Temp\\prep-verdict.txt"', self.verify)
+        self.assertIn("prep-timing.png", self.verify)
+
+    def test_hwid_steps(self):
+        self.assertIn("step=query", self.probe)
+        self.assertIn("step=next", self.probe)
+
+
 if __name__ == "__main__":
     unittest.main()
 

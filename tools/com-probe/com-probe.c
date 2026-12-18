@@ -3576,6 +3576,9 @@ int main(void)
                         char val5[64];
                         hr5 = ((PFN_ExecQuery162)svtbl5[20])(ns5, L"WQL",
                             kHwid162[hi][1], 0x20, NULL, &en5);
+                        EmitLang(f, "COM-PROBE-WMI hwid162 %ls step=query hr=0x%08X enum=%s",
+                                 kHwid162[hi][0], (unsigned int)hr5,
+                                 en5 != NULL ? "nonnull" : "null");
                         val5[0] = '\0';
                         if (SUCCEEDED(hr5) && en5 != NULL) {
                             void **evtbl5 = *(void ***)en5;
@@ -3589,6 +3592,9 @@ int main(void)
                                 0xFFFFFFFF, 0xFFFFFFFF, NULL, 2, 3, NULL, 0);
                             hr5 = ((PFN_Next162)evtbl5[3])(en5, 5000, 1,
                                 &obj5, &got5);
+                            EmitLang(f, "COM-PROBE-WMI hwid162 %ls step=next hr=0x%08X got=%lu obj=%s",
+                                     kHwid162[hi][0], (unsigned int)hr5, got5,
+                                     obj5 != NULL ? "nonnull" : "null");
                             if (SUCCEEDED(hr5) && obj5 != NULL && got5 > 0) {
                                 void **ovtbl5 = *(void ***)obj5;
                                 CoSetProxyBlanket((IUnknown *)obj5,

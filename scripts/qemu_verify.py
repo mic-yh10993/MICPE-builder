@@ -862,7 +862,7 @@ def gate_shell(frames_dir):
     menu_text167 = ocr_text(frames_dir / "shell-menu.png", "chi_sim+eng") or ""
     gates["desktop_verb_zh"] = ("个性化" in menu_text167 or "显示" in menu_text167) and "Personalize" not in menu_text167 and "Display settings" not in menu_text167
     gates["desktop_verb_ocr_text"] = menu_text167[:300]
-    ev_text167 = ocr_text(frames_dir / "spp-events.png", "eng") or ""
+    ev_text167 = (ocr_text(frames_dir / "spp-events.png", "eng") or "") + " " + (ocr_text(frames_dir / "prep-timing.png", "eng") or "")
     gates["eventlog_ok"] = ("EVTLOG164-SYS-OK" in ev_text167 and "EVTLOG166-EVTX-PRESENT" in ev_text167)
     gates["eventlog_ocr_text"] = ev_text167[:300]
     gates["shell_taskmgr_close"] = bool(
@@ -909,7 +909,7 @@ def content_gates(frames_dir):
     # found. The spp-events frame carries the probe's bounded
     # EVTLOG164/166 verdicts; require System channel OK and
     # System.evtx present.
-    ev_text = ocr_text(frames_dir / "spp-events.png", "eng") or ""
+    ev_text = (ocr_text(frames_dir / "spp-events.png", "eng") or "") + " " + (ocr_text(frames_dir / "prep-timing.png", "eng") or "")
     gates["eventlog_ok"] = ("EVTLOG164-SYS-OK" in ev_text and "EVTLOG166-EVTX-PRESENT" in ev_text)
     gates["eventlog_ocr_text"] = ev_text[:300]
     gates.update(gate_office(frames_dir))
@@ -5077,7 +5077,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Run 296: a notepad window covered the console
                 # and swallowed the typing. Raise the console via
                 # its taskbar button first, then click its body.
-                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-events154.txt" & findstr /I "SPP-EVENTS159 EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
+                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-events154.txt" & type "%WinDir%\\Temp\\app-events159.txt" & findstr /I "SPP-EVENTS159 EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
@@ -5093,7 +5093,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if tf_shot:
                     _save_frame(tf_shot, "tipinproc.png", name, summary)
                     shell_actions["spp_shot"] = True
-                type_text(qmp, 'cls & findstr /I "STEP156 prep-done" "%WinDir%\\Temp\\MICPE-startnet.log" & findstr /I "EVTLOG166" "%WinDir%\\Temp\\prep-verdict.txt"')
+                type_text(qmp, 'cls & type "%WinDir%\\Temp\\prep-verdict.txt" & findstr /I "STEP156" "%WinDir%\\Temp\\MICPE-startnet.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 pt_shot = qmp.screendump(attempt_dir / "prep-timing.png")
