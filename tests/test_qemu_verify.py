@@ -10421,6 +10421,28 @@ class TestRepair165Run304(unittest.TestCase):
         self.assertIn("EVTLOG164-GLI-OK", self.probe)
 
 
+
+
+class TestRepair166Run305(unittest.TestCase):
+    """Run 305: EventLog channel files creation fix."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.bg = (REPO / "config" / "prep-bg.cmd").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_logs_acl_and_restart(self):
+        self.assertIn("EVTLOG166-EVTX-PRESENT", self.bg)
+        self.assertIn("LOCAL SERVICE:(OI)(CI)F", self.bg)
+        self.assertIn("sc stop EventLog", self.bg)
+        self.assertIn("repair-166", self.build)
+
+    def test_eventlog_gate(self):
+        self.assertIn("eventlog_ok", self.verify)
+        self.assertIn("EVTLOG164-SYS-OK", self.verify)
+
+
 if __name__ == "__main__":
     unittest.main()
 

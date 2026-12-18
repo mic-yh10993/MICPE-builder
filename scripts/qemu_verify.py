@@ -895,6 +895,14 @@ def content_gates(frames_dir):
     menu_text = ocr_text(frames_dir / "shell-menu.png", "chi_sim+eng") or ""
     gates["desktop_verb_zh"] = ("个性化" in menu_text or "显示" in menu_text) and "Personalize" not in menu_text and "Display settings" not in menu_text
     gates["desktop_verb_ocr_text"] = menu_text[:300]
+    # Repair-166: EventLog channel health gate. User VMware:
+    # service RUNNING, zero .evtx files, gli System file-not-
+    # found. The spp-events frame carries the probe's bounded
+    # EVTLOG164/166 verdicts; require System channel OK and
+    # System.evtx present.
+    ev_text = ocr_text(frames_dir / "spp-events.png", "eng") or ""
+    gates["eventlog_ok"] = ("EVTLOG164-SYS-OK" in ev_text and "EVTLOG166-EVTX-PRESENT" in ev_text)
+    gates["eventlog_ocr_text"] = ev_text[:300]
     gates.update(gate_office(frames_dir))
     gates.update(gate_sndvol(frames_dir))
     gates.update(gate_shell(frames_dir))

@@ -21,11 +21,26 @@ for /L %%i in (1,1,10) do ( sc query Audiosrv | find "RUNNING" >nul && goto aud1
 :aud156done
 sc query Audiosrv | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 echo sc-start-Audiosrv-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+rem repair-166: user VMware forensics -- EventLog RUNNING
+rem but winevt\Logs holds ZERO .evtx files and gli System
+rem reports file-not-found: the service never created its
+rem channel files (Logs dir ACL in the PE base denies the
+rem LocalService account the service runs as). Grant the
+rem dir, restart the service bounded, and verdict whether
+rem System.evtx materializes.
+if not exist "%WinDir%\System32\winevt\Logs" mkdir "%WinDir%\System32\winevt\Logs" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" /grant "NT AUTHORITY\LOCAL SERVICE:(OI)(CI)F" /grant "NT AUTHORITY\SYSTEM:(OI)(CI)F" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+start /b sc stop EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query EventLog | find "STOPPED" >nul && goto evlstop166done & ping -n 2 127.0.0.1 >nul )
+:evlstop166done
 start /b sc start EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 for /L %%i in (1,1,10) do ( sc query EventLog | find "RUNNING" >nul && goto evl156done & ping -n 2 127.0.0.1 >nul )
 :evl156done
 sc query EventLog | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 echo sc-start-EventLog-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+ping -n 11 127.0.0.1 >nul
+dir "%WinDir%\System32\winevt\Logs" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+if exist "%WinDir%\System32\winevt\Logs\System.evtx" (echo EVTLOG166-EVTX-PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo EVTLOG166-EVTX-ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
 rem repair-60/134/135 (moved): Winmgmt + namespace grant +
 rem CIMWin32 provider registration before the SPP services.
 start /b sc start Winmgmt >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1

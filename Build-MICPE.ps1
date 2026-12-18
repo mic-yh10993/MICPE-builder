@@ -361,6 +361,10 @@ $prepBgText = Get-Content -LiteralPath (Join-Path $system32 'prep-bg.cmd') -Raw
 $winevtLogs = Join-Path $system32 'winevt\Logs'
 if (-not (Test-Path -LiteralPath $winevtLogs)) { New-Item -ItemType Directory -Path $winevtLogs -Force | Out-Null }
 if (-not (Test-Path -LiteralPath $winevtLogs)) { throw 'repair-165 winevt Logs dir assertion failed' }
+# repair-166: grant the EventLog service account write on the
+# Logs dir at build time as well (runtime prep-bg re-grants
+# and restarts the service; user VMware: zero .evtx files).
+& icacls.exe $winevtLogs /grant 'NT AUTHORITY\LOCAL SERVICE:(OI)(CI)F' /grant 'NT AUTHORITY\SYSTEM:(OI)(CI)F' /T | Out-Null
 if ($prepBgText -notmatch 'sc start AudioEndpointBuilder' -or $prepBgText -notmatch 'sc start Audiosrv') { throw 'prep-bg.cmd assertion failed: audio services must be started explicitly, detached and bounded (diag-audio-probe.md §1.8 R-A1; repair-161)' }
 if ($prepText -notmatch 'prep-done\.flag') { throw 'prep.cmd assertion failed: prep-done.flag touch missing (repair-67 probe trigger waits on it)' }
 if ($prepBgText -notmatch '/inslic:' -or $prepBgText -notmatch 'sppsvc-restart155' -or $prepBgText -notmatch 'prep-bg-done\.flag') { throw 'prep-bg.cmd assertion failed: detached licensing prep incomplete (repair-156)' }
