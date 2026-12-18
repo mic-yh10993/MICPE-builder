@@ -1,0 +1,99 @@
+@echo off
+rem repair-156: background licensing prep, launched DETACHED by
+rem prep.cmd after the shell-critical steps. Everything here may
+rem wait on services/WMI/SPP; a wait-type hang (VMware, run 291
+rem image: Windows spinner, cursor, then nothing at CPU 0) must
+rem never gate the desktop. Every service start/stop is bounded:
+rem launched detached, then polled for at most ~20s, then the
+rem script proceeds regardless and records the STATE line.
+rem Step markers go to the startnet log and the console so a
+rem hang point is readable from a screenshot or the log tail.
+echo [STEP156] prep-bg begin %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+rem repair-60/134/135 (moved): Winmgmt + namespace grant +
+rem CIMWin32 provider registration before the SPP services.
+start /b sc start Winmgmt >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,15) do ( sc query Winmgmt | find "RUNNING" >nul && goto winmgmt156done & ping -n 2 127.0.0.1 >nul )
+:winmgmt156done
+sc query Winmgmt | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo [STEP156] wmi-sec %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\wmi-sec.vbs" cscript //nologo "%WinDir%\System32\wmi-sec.vbs" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo wmi-sec exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
+echo wmi-sec exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+echo [STEP156] mofcomp-cimwin32 %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\wbem\mofcomp.exe" if exist "%WinDir%\System32\wbem\cimwin32.mof" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\cimwin32.mof" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo wmi-mofcomp-cimwin32 exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+echo [STEP156] mofcomp-sppwmi %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+start /b sc start KeyIso >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query KeyIso | find "RUNNING" >nul && goto keyiso156done & ping -n 2 127.0.0.1 >nul )
+:keyiso156done
+if exist "%WinDir%\System32\sc.exe" if exist "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\sppwmi.mof" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo [STEP156] mofcomp-osppwmi %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\wbem\mofcomp.exe" if exist "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.MOF" "%WinDir%\System32\wbem\mofcomp.exe" "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.MOF" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo [STEP156] sppsvc-start %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+start /b sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,15) do ( sc query sppsvc | find "RUNNING" >nul && goto sppsvc156done & ping -n 2 127.0.0.1 >nul )
+:sppsvc156done
+sc query sppsvc | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo [STEP156] osppsvc-start %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+start /b sc start osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,15) do ( sc query osppsvc | find "RUNNING" >nul && goto osppsvc156done & ping -n 2 127.0.0.1 >nul )
+:osppsvc156done
+sc query osppsvc | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo [STEP156] cryptsvc-start %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+start /b sc start CryptSvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query CryptSvc | find "RUNNING" >nul && goto crypt156done & ping -n 2 127.0.0.1 >nul )
+:crypt156done
+ping -n 16 127.0.0.1 >nul 2>&1
+rem repair-155 (moved, bounded): restart sppsvc with CryptSvc up.
+echo [STEP156] sppsvc-restart155 %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+start /b sc stop sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query sppsvc | find "STOPPED" >nul && goto sppstop156done & ping -n 2 127.0.0.1 >nul )
+:sppstop156done
+ping -n 4 127.0.0.1 >nul 2>&1
+start /b sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,15) do ( sc query sppsvc | find "RUNNING" >nul && goto spprestart156done & ping -n 2 127.0.0.1 >nul )
+:spprestart156done
+echo sppsvc-restart155 done >> "%WinDir%\Temp\MICPE-startnet.log"
+rem repair-58 (moved): install Office licenses; marker per file
+rem so a blocking inslic is identifiable in the log tail.
+echo [STEP156] inslic %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+for %%F in ("%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\Licenses\*.xrm-ms") do (
+  echo [STEP156] inslic %%~nxF %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+  cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /inslic:"%%F" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+)
+echo [STEP156] dstatus %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem repair-69/73 (moved): bounded RUNNING head starts.
+for /L %%i in (1,1,45) do (
+  sc query sppsvc | find "RUNNING" >nul && goto sppdone
+  ping -n 3 127.0.0.1 >nul
+)
+:sppdone
+sc query sppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+for /L %%i in (1,1,45) do (
+  sc query osppsvc | find "RUNNING" >nul && goto osppdone
+  ping -n 3 127.0.0.1 >nul
+)
+:osppdone
+rem repair-78 (moved, bounded): restart osppsvc once sppsvc runs.
+echo [STEP156] osppsvc-restart %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+start /b sc stop osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query osppsvc | find "STOPPED" >nul && goto osppstop156done & ping -n 2 127.0.0.1 >nul )
+:osppstop156done
+start /b sc start osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,15) do ( sc query osppsvc | find "RUNNING" >nul && goto ospprestart156done & ping -n 2 127.0.0.1 >nul )
+:ospprestart156done
+ping -n 6 127.0.0.1 >nul
+if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+sc query osppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+findstr /I /C:"OSPP" /C:"inslic" /C:"LICENSE" "%WinDir%\Temp\MICPE-startnet.log" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+rem repair-76 (moved): SPP state into prep-verdict.
+sc queryex sppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+sc queryex sppsvc | find "WIN32_EXIT_CODE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+sc queryex osppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+sc queryex osppsvc | find "WIN32_EXIT_CODE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+dir /b "%WinDir%\System32\spp\store\2.0" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-TOKENS: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo SPP-TOKENS: ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
+if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-TOKENS-AFTER-RESTART155: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo SPP-TOKENS-AFTER-RESTART155: ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
+echo [STEP156] prep-bg done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+echo prep-bg-done %DATE% %TIME% > "%WinDir%\Temp\prep-bg-done.flag"

@@ -652,6 +652,34 @@ def gate_ime(frames_dir):
             gates["ime_candidate"] = bool(cand_has_cjk) and diff_pct is not None and diff_pct >= 0.5
         except Exception as exc:  # noqa: BLE001
             log(f"ime candidate gate failed: {exc!r}")
+    # Repair-157: user real-PE evidence (run 291 image, VMware,
+    # 2026-12-18) shows the IME composing with a candidate bar
+    # LATE (start-menu rename), while the early CI test still
+    # reads plain nihao -- the TIP activates late. The late
+    # retest stage writes ime-late-*.png; judge them with the
+    # same literal rule and let a late pass count.
+    gates["ime_late"] = False
+    late_committed = frames_dir / "ime-late-committed.png"
+    if not gates["ime_chinese"] and late_committed.exists():
+        try:
+            from PIL import Image
+            with Image.open(late_committed) as img:
+                late_crop = _ime_text_crop(img.width, img.height)
+            late_text = ocr_text(late_committed, "chi_sim+eng", crop=late_crop)
+            gates["ime_late_ocr_text"] = (late_text or "")[:300]
+            if "你好" in _strip_ime_chrome(late_text or ""):
+                gates["ime_chinese"] = True
+                gates["ime_late"] = True
+                late_cand = frames_dir / "ime-late-candidate.png"
+                if late_cand.exists():
+                    with Image.open(late_cand) as img:
+                        lc_crop = _ime_candidate_crop(img.width, img.height)
+                    lc_text = ocr_text(late_cand, "chi_sim+eng", crop=lc_crop)
+                    gates["ime_late_candidate_ocr_text"] = (lc_text or "")[:300]
+                    if len(_CJK_RE.findall(_strip_ime_chrome(lc_text or ""))) >= 2:
+                        gates["ime_candidate"] = True
+        except Exception as exc:  # noqa: BLE001
+            log(f"ime late gate failed: {exc!r}")
     return gates
 
 
@@ -5990,7 +6018,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             time.sleep(1)
             qmp.mouse_click(512, 384)
             time.sleep(1)
-            type_text(qmp, "cls & findstr /I \"CHSDS COM-PROBE-WMI MSCTFP IFACEREG TIPINPROC154 MTF154\" %WinDir%\\Temp\\com-probe.txt & findstr /I \"LDRSNAPS-LAST-MODULES LDRSNAPS-FAULT LDRSNAPS-EXIT\" %WinDir%\\Temp\\ldr-snaps-chsime.txt & findstr /I \"wmi-sec WMI-SEC wmi-mofcomp\" %WinDir%\\Temp\\prep-verdict.txt")
+            type_text(qmp, "cls & findstr /I \"CHSDS COM-PROBE-WMI SPP-EXTCOM INSTALL145 MSCTFP IFACEREG TIPINPROC154 MTF154\" %WinDir%\\Temp\\com-probe.txt & findstr /I \"LDRSNAPS-LAST-MODULES LDRSNAPS-FAULT LDRSNAPS-EXIT\" %WinDir%\\Temp\\ldr-snaps-chsime.txt & findstr /I \"wmi-sec WMI-SEC wmi-mofcomp\" %WinDir%\\Temp\\prep-verdict.txt")
             qmp.key_combo(["ret"])
             time.sleep(3)
             chsds_shot = qmp.screendump(attempt_dir / "ime-chsds.png")
@@ -6094,6 +6122,55 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             log(f"ime gates evaluated incrementally: ime_chinese={partial_gates.get('ime_chinese')} ime_candidate={partial_gates.get('ime_candidate')}")
         except Exception as exc:  # noqa: BLE001
             log(f"incremental ime gates failed: {exc!r}")
+        # Repair-157: late IME retest (user VMware run 291 image:
+        # composition + candidate bar appear late; early CI test
+        # reads nihao). If the early gate failed, wait for the
+        # desktop to settle, reopen notepad, retype, and capture
+        # late frames + late ctfmon/com-probe evidence so the
+        # activation timing condition is on record either way.
+        if not partial_gates.get("ime_chinese"):
+            try:
+                log("ime late retest: waiting 180s for late TIP activation")
+                time.sleep(180)
+                qmp.key_combo(["meta_l", "r"])
+                time.sleep(3)
+                for ch in "notepad":
+                    qmp.key_combo([ch])
+                    time.sleep(0.4)
+                qmp.key_combo(["ret"])
+                time.sleep(6)
+                for ch in "nihao":
+                    qmp.key_combo([ch])
+                    time.sleep(0.7)
+                time.sleep(3)
+                lcand = qmp.screendump(attempt_dir / "ime-late-candidate.png")
+                if lcand:
+                    _save_frame(lcand, "ime-late-candidate.png", name, summary, result, "ime_late_candidate_frame")
+                qmp.key_combo(["spc"])
+                time.sleep(2)
+                lcommit = qmp.screendump(attempt_dir / "ime-late-committed.png")
+                if lcommit:
+                    _save_frame(lcommit, "ime-late-committed.png", name, summary, result, "ime_late_committed_frame")
+                qmp.key_combo(["meta_l", "r"])
+                time.sleep(3)
+                for ch in "cmd":
+                    qmp.key_combo([ch])
+                    time.sleep(0.4)
+                qmp.key_combo(["ret"])
+                time.sleep(4)
+                type_text(qmp, "tasklist /m msctf.dll & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-late.txt & findstr /I \"TIPINPROC154 MTF154 CtfActivated COM-PROBE-TF\" %WinDir%\\Temp\\com-probe-late.txt")
+                qmp.key_combo(["ret"])
+                time.sleep(12)
+                lctf = qmp.screendump(attempt_dir / "ime-late-ctf.png")
+                if lctf:
+                    _save_frame(lctf, "ime-late-ctf.png", name, summary, result, "ime_late_ctf_frame")
+                type_text(qmp, "exit")
+                qmp.key_combo(["ret"])
+                time.sleep(2)
+                partial_gates.update(gate_ime(attempt_dir))
+                log(f"ime late retest gates: ime_chinese={partial_gates.get('ime_chinese')} ime_candidate={partial_gates.get('ime_candidate')} ime_late={partial_gates.get('ime_late')}")
+            except Exception as exc:  # noqa: BLE001
+                log(f"ime late retest failed: {exc!r}")
         # sndvol from cmd. Do NOT trust the errorlevel: sndvol.exe is a GUI
         # program, so cmd does not wait for it -- `sndvol & call echo
         # %errorlevel%` printed 0 in run 111 while no window ever appeared

@@ -183,6 +183,7 @@ class TestRepair6ImeVerifier(unittest.TestCase):
     def setUpClass(cls):
         cls.verifier_src = (REPO / "scripts" / "qemu_verify.py").read_text()
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
         cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
 
@@ -380,6 +381,7 @@ class TestRepair7ImeVerifier(unittest.TestCase):
     def setUpClass(cls):
         cls.verifier_src = (REPO / "scripts" / "qemu_verify.py").read_text()
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
 
     def test_watchdog_uses_full_path_wmic_and_no_taskkill(self):
@@ -615,6 +617,7 @@ class TestRepair8ImeExitcodes(unittest.TestCase):
     def setUpClass(cls):
         cls.verifier_src = (REPO / "scripts" / "qemu_verify.py").read_text()
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
         cls.notes_src = (REPO / "NOTES.md").read_text()
 
@@ -3401,6 +3404,7 @@ class TestRepair14CtfmonEarly(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
         cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
         cls.watch = (REPO / "tools" / "ctfmon-watch" / "ctfmon-watch.c").read_text()
@@ -8153,6 +8157,7 @@ class TestRepair28ProbeDecoupled(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.show_src = (REPO / "config" / "input-probe-show.cmd").read_text()
         cls.winpeshl_src = (REPO / "config" / "winpeshl.ini").read_text()
         cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
@@ -8170,7 +8175,7 @@ class TestRepair28ProbeDecoupled(unittest.TestCase):
         # minimized start.
         prep_cmd_lines = [ln for ln in self.prep_src.splitlines()
                           if not ln.strip().lower().startswith("rem")]
-        self.assertFalse(any("start /min" in ln for ln in prep_cmd_lines))
+        self.assertFalse(any("start /min" in ln and "prep-bg.cmd" not in ln for ln in prep_cmd_lines))
         run_src = (REPO / "config" / "micpe-probe-run.cmd").read_text()
         self.assertIn(
             'if exist "%WinDir%\\System32\\input-probe.cmd" start /min "" '
@@ -8604,6 +8609,7 @@ class TestRepair34ProbeConsoleMinimizedAndForegroundTaskkill(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         # Repair-67: probe launch moved to micpe-probe-run.cmd.
         cls.run_src = (REPO / "config" / "micpe-probe-run.cmd").read_text()
         cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
@@ -9496,6 +9502,7 @@ class TestRepair44WordEnvironmentAndPlacement(unittest.TestCase):
         cls.hive_src = (
             REPO / "config" / "Edit-MICPEHives.ps1").read_text()
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.probe_src = (
             REPO / "config" / "input-probe.cmd").read_text()
         cls.yml_src = (
@@ -9849,6 +9856,7 @@ class TestRepair44ImeCoreMessaging(unittest.TestCase):
             REPO / "config" / "ime-files.txt").read_text()
         cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.verify_src = (
             REPO / "scripts" / "qemu_verify.py").read_text()
 
@@ -10198,6 +10206,67 @@ class TestRepair45ShellIntegration(unittest.TestCase):
             self.assertAlmostEqual(xy[1], 0.4125 / 2, delta=0.01)
 
 
+
+
+class TestRepair156Run294(unittest.TestCase):
+    """Run 294: VMware wait-hang -- licensing prep detached."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+
+    def test_shell_never_gated_by_licensing(self):
+        self.assertNotIn("/inslic:", self.prep)
+        self.assertNotIn("sc start Winmgmt", self.prep)
+        self.assertNotIn("sc start sppsvc", self.prep)
+        self.assertIn("prep-bg.cmd", self.prep)
+        self.assertIn("[STEP156]", self.prep)
+        self.assertIn("start /min cmd /c", self.prep)
+
+    def test_bg_bounded_and_complete(self):
+        self.assertIn("start /b sc start sppsvc", self.prep_bg)
+        self.assertIn("start /b sc stop sppsvc", self.prep_bg)
+        self.assertIn("start /b sc start Winmgmt", self.prep_bg)
+        self.assertIn("/inslic:", self.prep_bg)
+        self.assertIn("prep-bg-done.flag", self.prep_bg)
+        self.assertIn("[STEP156] inslic", self.prep_bg)
+
+    def test_probe_waits_bounded_for_bg(self):
+        self.assertIn("prep-bg-done.flag", self.probe)
+        self.assertIn("PREPBG-WAIT-TIMEOUT156", self.probe)
+        self.assertIn("PREPBG-WAIT-DONE156", self.probe)
+
+    def test_build_stages_bg(self):
+        self.assertIn("prep-bg.cmd", self.build)
+        self.assertIn("repair-156", self.build)
+
+
+
+
+class TestRepair157Run294(unittest.TestCase):
+    """Run 294: late IME retest (user VMware composition evidence)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_late_retest_stage(self):
+        self.assertIn("ime late retest: waiting 180s", self.verify)
+        self.assertIn("ime-late-committed.png", self.verify)
+        self.assertIn("ime-late-candidate.png", self.verify)
+        self.assertIn("ime-late-ctf.png", self.verify)
+        self.assertIn("com-probe-late.txt", self.verify)
+
+    def test_late_gate_same_literal_rule(self):
+        i = self.verify.index("Repair-157: user real-PE evidence")
+        block = self.verify[i:i + 2600]
+        self.assertIn('"你好" in _strip_ime_chrome(late_text', block)
+        self.assertIn('gates["ime_late"] = True', block)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -10214,6 +10283,7 @@ class TestRepair45Evidence(unittest.TestCase):
         cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
         cls.show = (REPO / "config" / "input-probe-show.cmd").read_text()
         cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
         cls.ime_files = (REPO / "config" / "ime-files.txt").read_text()
         cls.build = (REPO / "Build-MICPE.ps1").read_text()
@@ -10614,6 +10684,7 @@ class TestRepair53Convictions(unittest.TestCase):
         cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
         cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
         cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
 
     def test_skulanguage_all_views(self):
         self.assertIn(
@@ -10624,7 +10695,7 @@ class TestRepair53Convictions(unittest.TestCase):
             self.hives)
 
     def test_sppsvc_prestart_and_ctfmon_replay(self):
-        self.assertIn("sc start sppsvc", self.prep)
+        self.assertIn("sc start sppsvc", self.prep_bg)
         self.assertIn("taskkill /F /IM ctfmon.exe", self.probe)
 
 
@@ -10638,6 +10709,7 @@ class TestRepair54Convictions(unittest.TestCase):
         cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
         cls.build = (REPO / "Build-MICPE.ps1").read_text()
         cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
 
     def test_office_gate_rejects_error_dialog(self):
@@ -10647,7 +10719,7 @@ class TestRepair54Convictions(unittest.TestCase):
     def test_osppsvc_platform(self):
         self.assertIn("OfficeSoftwareProtectionPlatform", self.build)
         self.assertIn("Services\\osppsvc", self.hives)
-        self.assertIn("sc start osppsvc", self.prep)
+        self.assertIn("sc start osppsvc", self.prep_bg)
         self.assertIn("svc-ospp.txt", self.probe)
 
 
@@ -10721,11 +10793,12 @@ class TestRepair58Convictions(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
 
     def test_prep_license_install(self):
-        self.assertIn("sc start CryptSvc", self.prep)
-        self.assertIn("/inslic:", self.prep)
+        self.assertIn("sc start CryptSvc", self.prep_bg)
+        self.assertIn("/inslic:", self.prep_bg)
 
     def test_pending_discriminators(self):
         self.assertIn("svc-ospp-wait.txt", self.probe)
@@ -10743,12 +10816,13 @@ class TestRepair59Convictions(unittest.TestCase):
         cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
         cls.build = (REPO / "Build-MICPE.ps1").read_text()
         cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
         cls.sndvol = (REPO / "tools" / "sndvol-watch" / "sndvol-watch.c").read_text()
 
     def test_keyiso_and_stores(self):
         self.assertIn("Services\\KeyIso", self.hives)
-        self.assertIn("sc start KeyIso", self.prep)
+        self.assertIn("sc start KeyIso", self.prep_bg)
         self.assertIn("Crypto\\Keys", self.build)
         self.assertIn("svc-keyiso.txt", self.probe)
 
@@ -10764,11 +10838,12 @@ class TestRepair60Convictions(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
         cls.sndvol = (REPO / "tools" / "sndvol-watch" / "sndvol-watch.c").read_text()
 
     def test_winmgmt_and_tail(self):
-        self.assertIn("sc start Winmgmt", self.prep)
+        self.assertIn("sc start Winmgmt", self.prep_bg)
         self.assertIn("svc-winmgmt.txt", self.probe)
         self.assertIn("svc-keyiso2.txt", self.probe)
 
@@ -10826,6 +10901,7 @@ class TestRepair63Convictions(unittest.TestCase):
     def setUpClass(cls):
         cls.src = (REPO / "scripts" / "qemu_verify.py").read_text()
         cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
 
     def test_spp_acl_grants(self):
@@ -10869,6 +10945,7 @@ class TestRepair65Convictions(unittest.TestCase):
     def setUpClass(cls):
         cls.build = (REPO / "Build-MICPE.ps1").read_text()
         cls.prep = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
 
     def test_machinekeys(self):
@@ -11025,9 +11102,9 @@ class TestRepair69Run202(unittest.TestCase):
 
     def test_spp_wait_windows(self):
         probe = Path("config/input-probe.cmd").read_text(encoding="utf-8")
-        prep = Path("config/prep.cmd").read_text(encoding="utf-8")
+        prep_bg = Path("config/prep-bg.cmd").read_text(encoding="utf-8")
         self.assertIn("for /L %%i in (1,1,60)", probe)
-        self.assertIn(":sppdone", prep)
+        self.assertIn(":sppdone", prep_bg)
 
 
 class TestRepair70Run203(unittest.TestCase):
@@ -11124,9 +11201,9 @@ class TestRepair73Run207(unittest.TestCase):
         self.assertIn("repair-73", build)
 
     def test_osppsvc_head_start(self):
-        prep = Path("config/prep.cmd").read_text(encoding="utf-8")
-        self.assertIn("sc query osppsvc", prep)
-        self.assertIn("osppdone", prep)
+        prep_bg = Path("config/prep-bg.cmd").read_text(encoding="utf-8")
+        self.assertIn("sc query osppsvc", prep_bg)
+        self.assertIn("osppdone", prep_bg)
 
     def test_probe_osppsvc_and_ctf_services(self):
         probe = Path("config/input-probe.cmd").read_text(encoding="utf-8")
@@ -11213,6 +11290,7 @@ class TestRepair76Run210(unittest.TestCase):
         cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
         cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
 
     def test_v060_staging(self):
@@ -11233,7 +11311,7 @@ class TestRepair76Run210(unittest.TestCase):
         self.assertIn('MICPEShellthemes.mic', self.probe_src)
 
     def test_prep_verdict_spp(self):
-        self.assertIn("SPP-TOKENS", self.prep_src)
+        self.assertIn("SPP-TOKENS", self.prep_bg)
 
     def test_shell_stage_pager_kill_and_menu_crop(self):
         self.assertIn("shell-menu-crop.png", self.verify_src)
@@ -11276,6 +11354,7 @@ class TestRepair78Run212(unittest.TestCase):
         cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
         cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
 
     def test_office_gate_ribbon_trio(self):
         self.assertIn('all(w in (office_text or "")', self.verify_src)
@@ -11285,7 +11364,7 @@ class TestRepair78Run212(unittest.TestCase):
 
     def test_spp_cache_and_restart(self):
         self.assertIn("OfficeSoftwareProtectionPlatform\\cache", self.build_src)
-        self.assertIn("sc stop osppsvc", self.prep_src)
+        self.assertIn("sc stop osppsvc", self.prep_bg)
 
 
 class TestRepair79Run213(unittest.TestCase):
@@ -11677,10 +11756,11 @@ class TestRepair107Run241(unittest.TestCase):
     def setUpClass(cls):
         cls.spp_src = (REPO / "config" / "spp-files.txt").read_text()
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
 
     def test_sppwmi_mof(self):
         self.assertIn("sppwmi.mof", self.spp_src)
-        self.assertIn("mofcomp.exe", self.prep_src)
+        self.assertIn("mofcomp.exe", self.prep_bg)
 
 
 class TestRepair108Run242(unittest.TestCase):
@@ -11802,6 +11882,7 @@ class TestRepair114Run248(unittest.TestCase):
     def setUpClass(cls):
         cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
         cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
 
@@ -11810,7 +11891,7 @@ class TestRepair114Run248(unittest.TestCase):
         self.assertIn("COM-PROBE-TF-DEFAULTPROFILE", self.comprobe_src)  # repair-115 replaces slot-11 readback
 
     def test_osppwmi_mofcomp(self):
-        self.assertIn("OSPPWMI.MOF", self.prep_src)
+        self.assertIn("OSPPWMI.MOF", self.prep_bg)
 
     def test_dstatus_frame(self):
         self.assertIn("ospp-dstatus-full.txt", self.probe_src)
@@ -12163,14 +12244,15 @@ class TestRepair134Run269(unittest.TestCase):
     def setUpClass(cls):
         cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.vbs_src = (REPO / "config" / "wmi-sec.vbs").read_text()
 
     def test_wmi_sec_staged_and_run(self):
         self.assertIn("wmi-sec.vbs", self.build_src)
-        self.assertIn("wmi-sec exit=", self.prep_src)
-        i = self.prep_src.index("sc start Winmgmt")
-        j = self.prep_src.index("wmi-sec.vbs")
-        k = self.prep_src.index("sc start sppsvc")
+        self.assertIn("wmi-sec exit=", self.prep_bg)
+        i = self.prep_bg.index("sc start Winmgmt")
+        j = self.prep_bg.index("wmi-sec.vbs")
+        k = self.prep_bg.index("sc start sppsvc")
         self.assertLess(i, j)
         self.assertLess(j, k)
 
@@ -12186,6 +12268,7 @@ class TestRepair135Run270(unittest.TestCase):
     def setUpClass(cls):
         cls.build_src = (REPO / "Build-MICPE.ps1").read_text()
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.wbem_src = (REPO / "config" / "wbem-files.txt").read_text()
 
     def test_provider_shipped(self):
@@ -12194,9 +12277,9 @@ class TestRepair135Run270(unittest.TestCase):
         self.assertIn("repair-135 assertion failed, missing: \\Windows\\System32\\wbem\\cimwin32.dll", self.build_src)
 
     def test_prep_registers_before_spp(self):
-        self.assertIn("wmi-mofcomp-cimwin32 exit=", self.prep_src)
-        i = self.prep_src.index("wmi-mofcomp-cimwin32")
-        k = self.prep_src.index("sc start sppsvc")
+        self.assertIn("wmi-mofcomp-cimwin32 exit=", self.prep_bg)
+        i = self.prep_bg.index("wmi-mofcomp-cimwin32")
+        k = self.prep_bg.index("sc start sppsvc")
         self.assertLess(i, k)
 
 
@@ -12223,12 +12306,13 @@ class TestRepair137Run272(unittest.TestCase):
     def setUpClass(cls):
         cls.vbs_src = (REPO / "config" / "wmi-sec.vbs").read_text()
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
 
     def test_full_wbem_mask(self):
         self.assertIn("393279", self.vbs_src)
 
     def test_script_output_in_verdicts(self):
-        self.assertIn('wmi-sec.vbs" >> "%WinDir%\\Temp\\prep-verdict.txt"', self.prep_src)
+        self.assertIn('wmi-sec.vbs" >> "%WinDir%\\Temp\\prep-verdict.txt"', self.prep_bg)
 
 
 class TestRepair138Run273(unittest.TestCase):
@@ -12474,12 +12558,13 @@ class TestRepair155Run292(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.prep_src = (REPO / "config" / "prep.cmd").read_text()
+        cls.prep_bg = (REPO / "config" / "prep-bg.cmd").read_text()
         cls.probe_src = (REPO / "config" / "input-probe.cmd").read_text()
         cls.verify_src = (REPO / "scripts" / "qemu_verify.py").read_text()
 
     def test_sppsvc_restart(self):
-        self.assertIn("sppsvc-restart155", self.prep_src)
-        self.assertIn("SPP-TOKENS-AFTER-RESTART155", self.prep_src)
+        self.assertIn("sppsvc-restart155", self.prep_bg)
+        self.assertIn("SPP-TOKENS-AFTER-RESTART155", self.prep_bg)
 
     def test_spp_files155(self):
         self.assertIn("SPP-FILES155-BEGIN", self.probe_src)

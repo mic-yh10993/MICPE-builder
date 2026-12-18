@@ -216,6 +216,7 @@ Log 'Office user directory tree pre-created in overlay (repair-44)'
 # session open and the guest resets as soon as prep.cmd ends (run 49). ---
 Copy-Item -LiteralPath (Join-Path $config 'winpeshl.ini') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'prep.cmd') -Destination $system32
+Copy-Item -LiteralPath (Join-Path $config 'prep-bg.cmd') -Destination $system32
 Copy-Item -LiteralPath (Join-Path $config 'input-probe.cmd') -Destination $system32
 # Repair-134: WMI namespace security grant script (run by
 # prep.cmd after Winmgmt starts, before the SPP services).
@@ -354,6 +355,10 @@ if ($prepText -notmatch 'tasklist' -or $prepText -notmatch 'find /I "ctfmon') { 
 if ($prepText -notmatch 'tasklist >> "%WinDir%\\Temp\\MICPE-startnet\.log"') { throw 'prep.cmd assertion failed: ctfmon survival evidence must dump the full tasklist table into MICPE-startnet.log -- /FI is systemically unusable in this PE (run 120: "无法识别搜索/筛选器" on all four channels), so the table itself is the visible evidence (content-gates-repair-6 FIX-IME-6B)' }
 if ($prepText -notmatch 'sc start AudioEndpointBuilder' -or $prepText -notmatch 'sc start Audiosrv') { throw 'prep.cmd assertion failed: audio services must be started explicitly (diag-audio-probe.md §1.8 R-A1)' }
 if ($prepText -notmatch 'prep-done\.flag') { throw 'prep.cmd assertion failed: prep-done.flag touch missing (repair-67 probe trigger waits on it)' }
+$prepBgText = Get-Content -LiteralPath (Join-Path $system32 'prep-bg.cmd') -Raw
+if ($prepBgText -notmatch '/inslic:' -or $prepBgText -notmatch 'sppsvc-restart155' -or $prepBgText -notmatch 'prep-bg-done\.flag') { throw 'prep-bg.cmd assertion failed: detached licensing prep incomplete (repair-156)' }
+if ($prepText -match '/inslic:' -or $prepText -match 'sc start Winmgmt') { throw 'prep.cmd assertion failed: synchronous SPP/WMI licensing block must stay in prep-bg.cmd, never gate the shell (repair-156, VMware wait-hang)' }
+if ($prepText -notmatch 'prep-bg\.cmd' -or $prepText -notmatch 'STEP156') { throw 'prep.cmd assertion failed: prep-bg launch or STEP156 markers missing (repair-156)' }
 if ($prepText -match 'start /min.*input-probe\.cmd') { throw 'prep.cmd assertion failed: probe must not auto-start at boot (repair-67, user real-PE report)' }
 if ($prepText -match 'start\s+""\s+.*MICPE-Shell\.exe') { throw 'prep.cmd assertion failed: shell must NOT be launched detached (start "" ...) -- the shell itself is the last LaunchApps item' }
 if ($prepText -notmatch 'MICPE-Shell\.exe') { throw 'prep.cmd assertion failed: missing-shell fallback (MICPE-Shell.exe existence check) missing' }

@@ -29,6 +29,8 @@ rem LINK: the shell release's PECMD.ini contains no LINK lines (only IFEX
 rem hard-call links + SHEL), and the shell draws its own desktop icons;
 rem Office Start-menu .lnk files are baked into the image at build time
 rem (Build-MICPE.ps1), so no shortcut generation is needed here.
+echo [STEP156] begin %TIME%
+echo [STEP156] begin %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 echo MICPE startnet: %DATE% %TIME% > "%WinDir%\Temp\MICPE-startnet.log"
 rem content-gates-repair-8 R8-IME-1: verdict-file header (overwrite, so
 rem a stale file can never be read back as this boot's verdict).
@@ -56,6 +58,8 @@ rem a skipped registration must not write a stale %errorlevel% into the
 rem verdict file -- a skip is recorded by the SKIPPED mirror lines
 rem below instead. The R7 log echo lines below are kept verbatim (the
 rem R7 unit test anchors on them). Condition: NOTES.md R7-IME-7.
+echo [STEP156] regsvr32 %TIME%
+echo [STEP156] regsvr32 %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\Msutb.dll" "%WinDir%\System32\regsvr32.exe" /S "%WinDir%\System32\Msutb.dll" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 echo regsvr32 Msutb.dll exit=%errorlevel% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\Msutb.dll" echo regsvr32 Msutb.dll exit=%errorlevel% >> "%WinDir%\Temp\prep-verdict.txt"
@@ -99,7 +103,10 @@ rem cannot race a service that has not come up yet. sc.exe prints
 rem nothing usable in this PE, so this line produces no readable
 rem evidence of its own -- the verdict comes from the R1 CTFMON-ALIVE /
 rem CTFMON-DEAD lines and the R4 exit-code probe.
-if exist "%WinDir%\System32\sc.exe" sc start TextInputManagementService >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+start /b sc start TextInputManagementService >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query TextInputManagementService | find "RUNNING" >nul && goto tims156done & ping -n 2 127.0.0.1 >nul )
+:tims156done
+sc query TextInputManagementService | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-TextInputManagementService-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" echo sc-start-TextInputManagementService-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 rem content-gates-repair-44 (IME): start CoreMessagingRegistrar
@@ -118,7 +125,12 @@ rem because sc.exe.mui was missing (repair-44 adds it); the
 rem exit-code line below separates mute-but-started from failed,
 rem and the CMREG-HOSTED verdict (tasklist /svc shape) stays the
 rem hosting evidence -- never sc output alone.
-if exist "%WinDir%\System32\sc.exe" sc start CoreMessagingRegistrar >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+start /b sc start CoreMessagingRegistrar >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query CoreMessagingRegistrar | find "RUNNING" >nul && goto cmreg156done & ping -n 2 127.0.0.1 >nul )
+:cmreg156done
+sc query CoreMessagingRegistrar | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
+if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 rem repair-53: sppsvc auto-start does not fire in this PE
 rem (trigger-start service; run 181 STOPPED, run 182 manual
 rem sc start worked with exit 0). Start it here so the
@@ -137,51 +149,13 @@ rem repair-65: run 195 one SPP service still exit 5 --
 rem token-store DPAPI machine keys live in Crypto\RSA\
 rem MachineKeys (CAPI), not only CNG Crypto\Keys.
 if exist "%WinDir%\System32\icacls.exe" icacls "%ProgramData%\Microsoft\Crypto\RSA\MachineKeys" /grant "NT AUTHORITY\NETWORK SERVICE:(OI)(CI)F" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-if exist "%WinDir%\System32\sc.exe" sc start Winmgmt >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-rem Repair-134: grant root\cimv2 namespace access before the
-rem SPP services start (run 268: provider-backed WMI classes
-rem return WBEM_E_ACCESS_DENIED, SPP HWID generation rides
-rem them; intrinsic __Namespace enumeration succeeds).
-if exist "%WinDir%\System32\wmi-sec.vbs" cscript //nologo "%WinDir%\System32\wmi-sec.vbs" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
-echo wmi-sec exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
-echo wmi-sec exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
-rem Repair-135: register the CIMWin32 provider now so SPP
-rem HWID generation at sppsvc first start finds the classes.
-if exist "%WinDir%\System32\wbem\mofcomp.exe" if exist "%WinDir%\System32\wbem\cimwin32.mof" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\cimwin32.mof" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-echo wmi-mofcomp-cimwin32 exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
-if exist "%WinDir%\System32\sc.exe" sc start KeyIso >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-if exist "%WinDir%\System32\sc.exe" if exist "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\sppwmi.mof" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-rem repair-114: register the Office SPP WMI provider too (OSPP.VBS
-rem /dstatus rides it; it was staged but never mofcomp'd).
-if exist "%WinDir%\System32\wbem\mofcomp.exe" if exist "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.MOF" "%WinDir%\System32\wbem\mofcomp.exe" "%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.MOF" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-if exist "%WinDir%\System32\sc.exe" sc start osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-rem repair-58: osppsvc stuck START_PENDING in run 187 and the
-rem probe-time license install raced it. Start CryptSvc
-rem (plugin-manifest signature validation), give osppsvc time
-rem to finish token-store init, then install the Office
-rem licenses here so the token store is populated long before
-rem the Word launch.
-if exist "%WinDir%\System32\sc.exe" sc start CryptSvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-ping -n 16 127.0.0.1 >nul 2>&1
-rem repair-155: run 291 SLOpen itself returns 0xC0020036 --
-rem sppsvc is RUNNING but its licensing core never
-rem initialized the token store, and every client route
-rem (WMI enumeration, class-path ExecMethod 0x8004102F,
-rem CreateInstanceEnum, SLC) is refused at that gate.
-rem sppsvc's first start above races CryptSvc (started
-rem after it); if token-store init latches its failure at
-rem service start, a restart with CryptSvc already up is
-rem the discriminating retry. The RUNNING wait below and
-rem the SPP-TOKENS verdict then judge the retry.
-sc stop sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-ping -n 4 127.0.0.1 >nul 2>&1
-sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-echo sppsvc-restart155 done >> "%WinDir%\Temp\MICPE-startnet.log"
-for %%F in ("%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\Licenses\*.xrm-ms") do cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /inslic:"%%F" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
-if exist "%WinDir%\System32\sc.exe" echo sc-start-CoreMessagingRegistrar-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+rem repair-156: the SPP/WMI licensing block (Winmgmt, wmi-sec,
+rem mofcomp, KeyIso, sppsvc/osppsvc/CryptSvc, inslic, dstatus)
+rem moved to prep-bg.cmd, launched detached below. A wait-type
+rem hang there (VMware run 291 image: spinner, cursor, then
+rem nothing, CPU 0) must never gate the shell again.
+echo [STEP156] ctfmon %TIME%
+echo [STEP156] ctfmon %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\ctfmon.exe" start "" "%WinDir%\System32\ctfmon.exe"
 rem content-gates-repair-14 C: ctfmon early-death forensics. The S10
 rem snapshots start ~8s after this line, so the first 8 seconds were
@@ -279,10 +253,16 @@ rem depends on AudioEndpointBuilder). No sc query here: sc.exe prints
 rem nothing in this PE (run 111 audio.png, run 108 probe-page-03 S4),
 rem so startup is fire-and-log only; verification is reg/tasklist/pnputil
 rem in qemu_verify.py, not sc. (diag-audio-probe.md S1.8 R-A1)
-if exist "%WinDir%\System32\sc.exe" sc start AudioEndpointBuilder >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+start /b sc start AudioEndpointBuilder >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query AudioEndpointBuilder | find "RUNNING" >nul && goto aeb156done & ping -n 2 127.0.0.1 >nul )
+:aeb156done
+sc query AudioEndpointBuilder | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-AudioEndpointBuilder-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" echo sc-start-AudioEndpointBuilder-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
-if exist "%WinDir%\System32\sc.exe" sc start Audiosrv >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+start /b sc start Audiosrv >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query Audiosrv | find "RUNNING" >nul && goto aud156done & ping -n 2 127.0.0.1 >nul )
+:aud156done
+sc query Audiosrv | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-Audiosrv-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" echo sc-start-Audiosrv-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 rem content-gates-repair-5 FIX-WORD-1: start the event log service before
@@ -292,7 +272,10 @@ rem proved wevtutil itself runs but cannot open the log (system cannot
 rem find the file) because the service never started / no log file
 rem exists yet. Fire-and-log only: sc.exe prints nothing usable here,
 rem the wevtutil output itself is the proof.
-if exist "%WinDir%\System32\sc.exe" sc start EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+start /b sc start EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query EventLog | find "RUNNING" >nul && goto evl156done & ping -n 2 127.0.0.1 >nul )
+:evl156done
+sc query EventLog | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 if exist "%WinDir%\System32\sc.exe" echo sc-start-EventLog-exit=%ERRORLEVEL% >> "%WinDir%\Temp\MICPE-startnet.log"
 if exist "%WinDir%\System32\sc.exe" echo sc-start-EventLog-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 echo [END prep-verdict] >> "%WinDir%\Temp\prep-verdict.txt"
@@ -331,42 +314,8 @@ rem repair-67: the probe no longer auto-starts at boot (user
 rem real-PE report 2026-12-14: probe windows on the desktop,
 rem slow boot). CI triggers micpe-probe-run.cmd after the
 rem desktop appears; normal boots never show a probe window.
-rem repair-69: give sppsvc a bounded head start before the
-rem probe measures SLOpen (run 202 SPPRUN timeout).
-for /L %%i in (1,1,45) do (
-  sc query sppsvc | find "RUNNING" >nul && goto sppdone
-  ping -n 3 127.0.0.1 >nul
-)
-:sppdone
-sc query sppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
-rem repair-73: Office licensing routes through osppsvc, not
-rem sppsvc (run 207: SPPRUN running yet SLOpen still
-rem 0xC0000022). Give osppsvc the same bounded head start and
-rem record both states.
-for /L %%i in (1,1,45) do (
-  sc query osppsvc | find "RUNNING" >nul && goto osppdone
-  ping -n 3 127.0.0.1 >nul
-)
-:osppdone
-rem repair-78: restart osppsvc once sppsvc is RUNNING
-rem (run 212: sppsvc running, osppsvc exit 2 from its
-rem early start), then record /dstatus.
-sc stop osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-sc start osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-ping -n 6 127.0.0.1 >nul
-if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
-sc query osppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
-findstr /I /C:"OSPP" /C:"inslic" /C:"LICENSE" "%WinDir%\Temp\MICPE-startnet.log" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
-rem repair-76: SPP state into prep-verdict (run 210 lost the
-rem SPPRUN/SLOpen evidence to pager races; prep-verdict is the
-rem reliably captured frame). Service states + token store.
-sc queryex sppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
-sc queryex sppsvc | find "WIN32_EXIT_CODE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
-sc queryex osppsvc | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
-sc queryex osppsvc | find "WIN32_EXIT_CODE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
-dir /b "%WinDir%\System32\spp\store\2.0" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
-if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-TOKENS: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo SPP-TOKENS: ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
-if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-TOKENS-AFTER-RESTART155: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo SPP-TOKENS-AFTER-RESTART155: ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
+echo [STEP156] launch prep-bg %TIME%
+start /min cmd /c "%WinDir%\System32\prep-bg.cmd"
 echo prep-done %DATE% %TIME% > "%WinDir%\Temp\prep-done.flag"
 rem content-gates-repair-5 FIX-IME-5B: second ctfmon survival checkpoint
 rem (~+35s after the probe is LAUNCHED -- repair-28: the probe runs

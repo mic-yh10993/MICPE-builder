@@ -509,6 +509,20 @@ rem contain no parentheses, so the paren-block form is safe.
 if exist "%WinDir%\System32\winevt\Logs" (dir "%WinDir%\System32\winevt\Logs" >> "%LOG%" 2>&1) else (echo winevt\Logs: ABSENT -- no .evtx backing files >> "%LOG%")
 echo [END sidebyside-events] >> "%LOG%"
 echo --- 12 prep regsvr32 verdict file (content-gates-repair-8 R8-IME-1) --- >> "%LOG%"
+rem repair-156: SPP licensing prep runs detached (prep-bg.cmd)
+rem so a wait-type hang there cannot gate the desktop; wait
+rem bounded for its done flag before reading the verdict file
+rem so the SPP lines are present. Timeout is evidence, not a
+rem probe failure: PREPBG-WAIT-TIMEOUT156 means bg hung.
+for /L %%i in (1,1,120) do (
+  if exist "%WinDir%\Temp\prep-bg-done.flag" goto prepbg156done
+  ping -n 2 127.0.0.1 >nul
+)
+echo PREPBG-WAIT-TIMEOUT156 >> "%LOG%"
+goto prepbg156read
+:prepbg156done
+echo PREPBG-WAIT-DONE156 >> "%LOG%"
+:prepbg156read
 echo [BEGIN prep-verdict-readback] >> "%LOG%"
 rem Run 122 lost the regsvr32 exit codes: prep.cmd wrote them only into
 rem the startnet log, and section 10 types that log under two full
