@@ -365,6 +365,7 @@ if ((Test-Path -LiteralPath $themecplMun) -and -not (Test-Path -LiteralPath $the
     Copy-Item -LiteralPath $themecplMun -Destination $themecplDll -Force
 }
 if (-not (Test-Path -LiteralPath $themecplDll)) { throw 'repair-171 themecpl.dll assertion failed' }
+if (-not (Test-Path -LiteralPath (Join-Path $system32 'hid.dll'))) { throw 'repair-172 hid.dll assertion failed (TabSvc import)' }
 if (-not (Test-Path -LiteralPath $winevtLogs)) { New-Item -ItemType Directory -Path $winevtLogs -Force | Out-Null }
 if (-not (Test-Path -LiteralPath $winevtLogs)) { throw 'repair-165 winevt Logs dir assertion failed' }
 # repair-166: grant the EventLog service account write on the

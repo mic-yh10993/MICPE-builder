@@ -10536,6 +10536,27 @@ class TestRepair171Run311(unittest.TestCase):
         self.assertIn("themecpl.dll.mun", self.build)
 
 
+
+
+class TestRepair172Run312(unittest.TestCase):
+    """Run 312: hid.dll for TabSvc, TIMS restart, ALPC172 dir probe."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ime = (REPO / "config" / "ime-files.txt").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.bg = (REPO / "config" / "prep-bg.cmd").read_text()
+        cls.probe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_hid(self):
+        self.assertIn("/Windows/System32/hid.dll", self.ime)
+        self.assertIn("repair-172 hid.dll assertion failed", self.build)
+
+    def test_tims_restart_and_dir_probe(self):
+        self.assertIn("TIMS172-RESTART-DONE", self.bg)
+        self.assertIn("ALPC172 inputdir", self.probe)
+
+
 if __name__ == "__main__":
     unittest.main()
 

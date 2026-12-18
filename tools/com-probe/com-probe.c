@@ -1747,6 +1747,35 @@ static void ReportTfThreadMgr(FILE *f)
                                                      hPort167 != NULL ? "nonnull" : "null");
                                             if (hPort167 != NULL) CloseHandle(hPort167);
                                         }
+                                        /* Repair-172: is the \RPC Control\Input
+                                         * object directory present at all?
+                                         * STATUS_OBJECT_PATH_NOT_FOUND on
+                                         * connect can mean the intermediate
+                                         * directory was never created. */
+                                        {
+                                            typedef LONG (WINAPI *PFN_NtOpenDirectoryObject172)(
+                                                HANDLE *, ULONG, void *);
+                                            PFN_NtOpenDirectoryObject172 pOpen172 = hNt167 != NULL
+                                                ? (PFN_NtOpenDirectoryObject172)GetProcAddress(hNt167, "NtOpenDirectoryObject") : NULL;
+                                            if (pOpen172 != NULL && pInit167 != NULL) {
+                                                struct { USHORT Length; USHORT MaximumLength; WCHAR *Buffer; } us172;
+                                                struct { ULONG Length; HANDLE RootDirectory; void *ObjectName; ULONG Attributes; void *SecurityDescriptor; void *SecurityQualityOfService; } oa172;
+                                                HANDLE hDir172 = NULL;
+                                                LONG st172;
+                                                pInit167(&us172, L"\\RPC Control\\Input");
+                                                oa172.Length = sizeof(oa172);
+                                                oa172.RootDirectory = NULL;
+                                                oa172.ObjectName = &us172;
+                                                oa172.Attributes = 0x40; /* OBJ_CASE_INSENSITIVE */
+                                                oa172.SecurityDescriptor = NULL;
+                                                oa172.SecurityQualityOfService = NULL;
+                                                st172 = pOpen172(&hDir172, 0x0001 /*DIRECTORY_QUERY*/, &oa172);
+                                                EmitLang(f, "COM-PROBE-TF-ALPC172 inputdir status=0x%08X handle=%s",
+                                                         (unsigned int)st172,
+                                                         hDir172 != NULL ? "nonnull" : "null");
+                                                if (hDir172 != NULL) CloseHandle(hDir172);
+                                            }
+                                        }
                                     }
                                 }
                             }

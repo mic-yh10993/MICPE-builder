@@ -128,4 +128,19 @@ dir /b "%WinDir%\System32\spp\store\2.0" >> "%WinDir%\Temp\prep-verdict.txt" 2>&
 if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-TOKENS: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo SPP-TOKENS: ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
 if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (echo SPP-TOKENS-AFTER-RESTART155: PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo SPP-TOKENS-AFTER-RESTART155: ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
 echo [STEP156] prep-bg done %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+rem repair-172: restart TextInputManagementService once the
+rem service/PnP stack has settled. Run 308 ALPC167: the TabSvc
+rem ALPC ports (Input\Public.AlpcPort\Server) do not exist in
+rem QEMU (0xC000003A) although the same image composes Chinese
+rem in VMware; a late bounded restart separates start-order
+rem from a deterministic TabSvc init failure. Verdicts land in
+rem prep-verdict.txt (TIMS172 lines).
+start /b sc stop TextInputManagementService >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query TextInputManagementService | find "STOPPED" >nul && goto tims172stop & ping -n 2 127.0.0.1 >nul )
+:tims172stop
+start /b sc start TextInputManagementService >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,15) do ( sc query TextInputManagementService | find "RUNNING" >nul && goto tims172run & ping -n 2 127.0.0.1 >nul )
+:tims172run
+sc query TextInputManagementService | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo TIMS172-RESTART-DONE >> "%WinDir%\Temp\prep-verdict.txt"
 echo prep-bg-done %DATE% %TIME% > "%WinDir%\Temp\prep-bg-done.flag"

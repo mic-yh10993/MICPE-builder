@@ -97,3 +97,7 @@
 /Windows/System32/twinapi.dll
 /Windows/System32/CoreUIComponents.dll
 /Windows/System32/InputViewExperience.dll
+# repair-172: TabSvc.dll imports HID.DLL; without it the
+# TextInputManagementService DLL cannot load and its ALPC
+# ports never appear (ALPC167 0xC000003A in QEMU).
+/Windows/System32/hid.dll
