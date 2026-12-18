@@ -3448,6 +3448,97 @@ int main(void)
             }
             EmitLang(f, "COM-PROBE-WMI blanketdone149");
         }
+        /* Repair-162: HWID input census. sppsvc token-store
+         * creation binds the store to a hardware ID built from
+         * SMBIOS/disk/MAC/CPU values read through WMI. SLOpen
+         * still returns 0xC0020036 after the sppsvc restart
+         * (run 292), so read back every HWID component the
+         * way sppsvc would (blanket + ExecQuery + property
+         * Get) and name any empty/error component. */
+        {
+            static const GUID kClsidWbemLoc162 = {
+                0x4590F811, 0x1D3A, 0x11D0,
+                {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+            static const GUID kIidWbemLoc162 = {
+                0xDC12A687, 0x737F, 0x11CF,
+                {0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+            static const WCHAR *kHwid162[6][3] = {
+                {L"uuid", L"SELECT UUID FROM Win32_ComputerSystemProduct", L"UUID"},
+                {L"board", L"SELECT SerialNumber FROM Win32_BaseBoard", L"SerialNumber"},
+                {L"bios", L"SELECT SerialNumber FROM Win32_BIOS", L"SerialNumber"},
+                {L"disk", L"SELECT SerialNumber FROM Win32_DiskDrive", L"SerialNumber"},
+                {L"mac", L"SELECT MACAddress FROM Win32_NetworkAdapter WHERE MACAddress IS NOT NULL", L"MACAddress"},
+                {L"cpu", L"SELECT ProcessorId FROM Win32_Processor", L"ProcessorId"}};
+            void *loc5 = NULL;
+            HRESULT hr5 = CoCreateInstance(&kClsidWbemLoc162, NULL,
+                CLSCTX_INPROC_SERVER, &kIidWbemLoc162, &loc5);
+            EmitLang(f, "COM-PROBE-WMI hwid162 begin");
+            if (SUCCEEDED(hr5) && loc5 != NULL) {
+                void **lvtbl5 = *(void ***)loc5;
+                void *ns5 = NULL;
+                typedef HRESULT (WINAPI *PFN_Connect162)(
+                    void *, const WCHAR *, const WCHAR *,
+                    const WCHAR *, const WCHAR *, LONG,
+                    const WCHAR *, void *, void **);
+                typedef HRESULT (WINAPI *PFN_ExecQuery162)(
+                    void *, const WCHAR *, const WCHAR *, LONG,
+                    void *, void **);
+                typedef HRESULT (WINAPI *PFN_Next162)(
+                    void *, LONG, ULONG, void **, ULONG *);
+                typedef HRESULT (WINAPI *PFN_Get162)(
+                    void *, const WCHAR *, LONG, VARIANT *,
+                    LONG *, LONG *);
+                hr5 = ((PFN_Connect162)lvtbl5[3])(loc5, L"ROOT\\CIMV2",
+                    NULL, NULL, NULL, 0, NULL, NULL, &ns5);
+                if (SUCCEEDED(hr5) && ns5 != NULL) {
+                    void **svtbl5 = *(void ***)ns5;
+                    int hi;
+                    CoSetProxyBlanket((IUnknown *)ns5,
+                        0xFFFFFFFF, 0xFFFFFFFF, NULL, 2, 3, NULL, 0);
+                    for (hi = 0; hi < 6; hi++) {
+                        void *en5 = NULL;
+                        void *obj5 = NULL;
+                        ULONG got5 = 0;
+                        VARIANT var5;
+                        char val5[64];
+                        hr5 = ((PFN_ExecQuery162)svtbl5[20])(ns5, L"WQL",
+                            kHwid162[hi][1], 0x20, NULL, &en5);
+                        val5[0] = '\0';
+                        if (SUCCEEDED(hr5) && en5 != NULL) {
+                            void **evtbl5 = *(void ***)en5;
+                            hr5 = ((PFN_Next162)evtbl5[3])(en5, 5000, 1,
+                                &obj5, &got5);
+                            if (SUCCEEDED(hr5) && obj5 != NULL && got5 > 0) {
+                                void **ovtbl5 = *(void ***)obj5;
+                                VariantInit(&var5);
+                                hr5 = ((PFN_Get162)ovtbl5[4])(obj5,
+                                    kHwid162[hi][2], 0, &var5, NULL, NULL);
+                                if (SUCCEEDED(hr5) && var5.vt == VT_BSTR &&
+                                    var5.bstrVal != NULL) {
+                                    WideCharToMultiByte(CP_UTF8, 0,
+                                        var5.bstrVal, 24, val5,
+                                        (int)sizeof(val5) - 1, NULL, NULL);
+                                    val5[sizeof(val5) - 1] = '\0';
+                                }
+                                VariantClear(&var5);
+                                ((IUnknown *)obj5)->lpVtbl->Release(
+                                    (IUnknown *)obj5);
+                            }
+                            ((IUnknown *)en5)->lpVtbl->Release(
+                                (IUnknown *)en5);
+                        }
+                        EmitLang(f, "COM-PROBE-WMI hwid162 %ls %s hr=0x%08X %s val=%s",
+                                 kHwid162[hi][0],
+                                 SUCCEEDED(hr5) ? "OK" : "ERR",
+                                 (unsigned int)hr5, HrName(hr5),
+                                 val5[0] != '\0' ? val5 : "EMPTY");
+                    }
+                    ((IUnknown *)ns5)->lpVtbl->Release((IUnknown *)ns5);
+                }
+                ((IUnknown *)loc5)->lpVtbl->Release((IUnknown *)loc5);
+            }
+            EmitLang(f, "COM-PROBE-WMI hwid162done");
+        }
         CoUninitialize();
     } else {
         /* CoInitializeEx failed: no activation was even attempted.

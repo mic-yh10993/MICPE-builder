@@ -10353,6 +10353,24 @@ class TestRepair161Run297(unittest.TestCase):
         self.assertIn("qemu_audio", self.workflow)
 
 
+
+
+class TestRepair162Run298(unittest.TestCase):
+    """Run 298: HWID input census for SPP store creation."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_hwid_census(self):
+        self.assertIn("hwid162 begin", self.comprobe)
+        self.assertIn("Win32_DiskDrive", self.comprobe)
+        self.assertIn("Win32_ComputerSystemProduct", self.comprobe)
+        self.assertIn("hwid162done", self.comprobe)
+        self.assertIn("hwid162", self.verify)
+
+
 if __name__ == "__main__":
     unittest.main()
 
