@@ -12367,3 +12367,15 @@ class TestRepair148Run285(unittest.TestCase):
 
     def test_taskbar_raise(self):
         self.assertIn("qmp.mouse_click(613, 739)", self.verify_src)
+
+
+class TestRepair149Run286(unittest.TestCase):
+    """Run 286: INSTALL145 entry markers."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_markers(self):
+        self.assertIn("COM-PROBE-SPP-INSTALL145 begin", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI blanketdone149", self.comprobe_src)

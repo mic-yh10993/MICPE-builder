@@ -3018,6 +3018,7 @@ int main(void)
                 }
                 ((IUnknown *)loc4)->lpVtbl->Release((IUnknown *)loc4);
             }
+            EmitLang(f, "COM-PROBE-WMI blanketdone149");
         }
         /* Repair-145: run 280 blanket discrimination --
          * with IMPERSONATE set, CIMWin32 queries succeed
@@ -3027,6 +3028,7 @@ int main(void)
          * InstallLicense method with the issuance license
          * (script-engine /rilc dies at 429 in this PE). */
         {
+            EmitLang(f, "COM-PROBE-SPP-INSTALL145 begin");
             static const GUID kClsidWbemLoc145 = {
                 0x4590F811, 0x1D3A, 0x11D0,
                 {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
