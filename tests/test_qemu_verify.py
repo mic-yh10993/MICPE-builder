@@ -10387,6 +10387,23 @@ class TestRepair163Run300(unittest.TestCase):
         self.assertIn("CD-only", self.workflow)
 
 
+
+
+class TestRepair164Run302(unittest.TestCase):
+    """Run 302: EventLog health discrimination (wevtutil hang)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+
+    def test_evtlog_bounded_probes(self):
+        self.assertIn("EVTLOG164-SYS-HANG", self.probe)
+        self.assertIn("EVTLOG164-APP-OK", self.probe)
+        self.assertIn("taskkill /im wevtutil.exe", self.probe)
+        self.assertIn("EVTLOG164", self.verify)
+
+
 if __name__ == "__main__":
     unittest.main()
 

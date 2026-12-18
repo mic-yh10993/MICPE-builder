@@ -1156,6 +1156,26 @@ if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Ap
 echo SPP-EVENTS159-BEGIN >> "%VERDICTS%"
 if exist "%WinDir%\Temp\app-events159.txt" findstr /I /C:"Security-SPP" /C:"sppsvc" /C:"事件 ID" /C:"Event ID" "%WinDir%\Temp\app-events159.txt" >> "%VERDICTS%" 2>&1
 echo SPP-EVENTS159-END >> "%VERDICTS%"
+rem repair-164: EventLog health discrimination. User VMware
+rem forensics (run 291 image): wevtutil qe System hangs with
+rem no output -- the EventLog channel/service itself is a
+rem boot-wait suspect (services blocking on ReportEvent RPC
+rem into a hung EventLog). Bounded probes: service state,
+rem channel files, and one-event queries per channel with a
+rem kill-after-10s guard so the probe itself never hangs.
+echo EVTLOG164-BEGIN >> "%VERDICTS%"
+sc queryex eventlog | find "STATE" >> "%VERDICTS%" 2>&1
+sc queryex eventlog | find "WIN32_EXIT_CODE" >> "%VERDICTS%" 2>&1
+dir "%WinDir%\System32\winevt\Logs" >> "%VERDICTS%" 2>&1
+start /b cmd /c "wevtutil qe System /c:1 /f:text > %WinDir%\Temp\evt-sys164.txt 2>&1"
+ping -n 11 127.0.0.1 >nul
+tasklist | find /I "wevtutil.exe" >nul && (echo EVTLOG164-SYS-HANG >> "%VERDICTS%" & taskkill /im wevtutil.exe /f >nul 2>&1) || echo EVTLOG164-SYS-OK >> "%VERDICTS%"
+if exist "%WinDir%\Temp\evt-sys164.txt" type "%WinDir%\Temp\evt-sys164.txt" >> "%VERDICTS%" 2>&1
+start /b cmd /c "wevtutil qe Application /c:1 /f:text > %WinDir%\Temp\evt-app164.txt 2>&1"
+ping -n 11 127.0.0.1 >nul
+tasklist | find /I "wevtutil.exe" >nul && (echo EVTLOG164-APP-HANG >> "%VERDICTS%" & taskkill /im wevtutil.exe /f >nul 2>&1) || echo EVTLOG164-APP-OK >> "%VERDICTS%"
+if exist "%WinDir%\Temp\evt-app164.txt" type "%WinDir%\Temp\evt-app164.txt" >> "%VERDICTS%" 2>&1
+echo EVTLOG164-END >> "%VERDICTS%"
 if not exist "%WinDir%\System32\wevtutil.exe" echo SPP-EVENTS154 wevtutil ABSENT >> "%VERDICTS%"
 echo SPP-EVENTS154-END >> "%VERDICTS%"
 rem Repair-155: sppsvc init inputs census. SLOpen returns
