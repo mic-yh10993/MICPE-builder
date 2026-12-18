@@ -5034,7 +5034,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
                 if ev_shot:
                     _save_frame(ev_shot, "spp-events.png", name, summary)
-                type_text(qmp, 'cls & findstr /I "TIPINPROC154 MTF154" "%WinDir%\\Temp\\com-probe.txt" & findstr /I "SPP-FILES155 MachineGuid EditionID" "%TEMP%\\input-probe.log"')
+                type_text(qmp, 'cls & findstr /I "TIPINPROC154 MTF154 hwid162" "%WinDir%\\Temp\\com-probe.txt" & findstr /I "SPP-FILES155 MachineGuid EditionID" "%TEMP%\\input-probe.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 type_text(qmp, 'cls & findstr /I "STEP156 prep-done" "%WinDir%\\Temp\\MICPE-startnet.log"')
