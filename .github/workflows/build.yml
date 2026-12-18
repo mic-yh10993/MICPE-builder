@@ -10,6 +10,9 @@ on:
         description: Enable DWM component (default off; only check to enable)
         type: boolean
         default: false
+      qemu_disk:
+        description: QEMU disk controller variant (ide or nvme)
+        default: ide
   push:
     branches: [main]
 
@@ -555,7 +558,7 @@ jobs:
       - name: QEMU boot screenshot verification
         timeout-minutes: 80
         run: |
-          python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 70 --firmware ${{ matrix.firmware }}
+          MICPE_QEMU_DISK=${{ inputs.qemu_disk }} python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 70 --firmware ${{ matrix.firmware }}
 
       - name: Upload QEMU verification evidence
         if: always()

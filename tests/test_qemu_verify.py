@@ -10309,6 +10309,26 @@ class TestRepair159Run295(unittest.TestCase):
         self.assertIn("tipinproc.png", self.verify)
 
 
+
+
+class TestRepair160Run296(unittest.TestCase):
+    """Run 296: QEMU disk variant + prep timing frame."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts" / "qemu_verify.py").read_text()
+        cls.workflow = (REPO / ".github" / "workflows" / "build.yml").read_text()
+
+    def test_disk_variant(self):
+        self.assertIn("MICPE_QEMU_DISK", self.verify)
+        self.assertIn("nvme,drive=hdd0", self.verify)
+        self.assertIn("qemu_disk", self.workflow)
+
+    def test_prep_timing_frame(self):
+        self.assertIn("prep-timing.png", self.verify)
+        self.assertIn("STEP156 prep-done", self.verify)
+
+
 if __name__ == "__main__":
     unittest.main()
 

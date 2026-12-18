@@ -3661,7 +3661,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         "-boot", "order=d",
         "-drive", f"file={iso},format=raw,media=cdrom,readonly=on",
         "-drive", f"file={hdd_path},format=raw,if=none,id=hdd0",
-        "-device", "ide-hd,drive=hdd0,serial=MICPE-DISK-0001",
+        # Repair-160: disk-controller variant for the VMware
+        # 5-minute wait-hang reproduction (SPP HWID storage
+        # queries differ per controller). MICPE_QEMU_DISK=nvme
+        # swaps the IDE disk for NVMe; default stays IDE.
+        "-device", ("nvme,drive=hdd0,serial=MICPE-DISK-0001" if os.environ.get("MICPE_QEMU_DISK") == "nvme" else "ide-hd,drive=hdd0,serial=MICPE-DISK-0001"),
         "-vga", "std",
         "-display", "vnc=127.0.0.1:1",
         "-qmp", "tcp:127.0.0.1:4444,server,nowait",
@@ -5029,6 +5033,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 type_text(qmp, 'cls & findstr /I "TIPINPROC154 MTF154" "%WinDir%\\Temp\\com-probe.txt" & findstr /I "SPP-FILES155 MachineGuid EditionID" "%TEMP%\\input-probe.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
+                type_text(qmp, 'cls & findstr /I "STEP156 prep-done" "%WinDir%\\Temp\\MICPE-startnet.log"')
+                qmp.key_combo(["ret"])
+                time.sleep(4)
+                pt_shot = qmp.screendump(attempt_dir / "prep-timing.png")
+                if pt_shot:
+                    _save_frame(pt_shot, "prep-timing.png", name, summary)
                 tf_shot = qmp.screendump(attempt_dir / "tipinproc.png")
                 if tf_shot:
                     _save_frame(tf_shot, "tipinproc.png", name, summary)
