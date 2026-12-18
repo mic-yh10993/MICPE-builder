@@ -1173,6 +1173,13 @@ rem "no SPP events at all" vs "query broken" separates.
 if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:200 /f:text /rd:true > "%WinDir%\Temp\app-events159.txt" 2>&1
 echo SPP-EVENTS159-BEGIN >> "%VERDICTS%"
 if exist "%WinDir%\Temp\app-events159.txt" findstr /I /C:"Security-SPP" /C:"sppsvc" /C:"Software Protection" /C:"许可证" "%WinDir%\Temp\app-events159.txt" >> "%VERDICTS%" 2>&1
+rem repair-180: matched SPP lines + provider messageFile
+rem into one small file the frame can show whole.
+echo SPP-MATCH179-BEGIN > "%WinDir%\Temp\spp-match179.txt"
+if exist "%WinDir%\Temp\spp-gp179.txt" findstr /I /C:"messageFile" /C:"resourceFile" /C:"parameterFile" "%WinDir%\Temp\spp-gp179.txt" >> "%WinDir%\Temp\spp-match179.txt" 2>&1
+if exist "%WinDir%\Temp\spp-events154.txt" type "%WinDir%\Temp\spp-events154.txt" >> "%WinDir%\Temp\spp-match179.txt" 2>&1
+if exist "%WinDir%\Temp\app-events159.txt" findstr /I /C:"Security-SPP" /C:"sppsvc" /C:"Software Protection" /C:"许可证" "%WinDir%\Temp\app-events159.txt" >> "%WinDir%\Temp\spp-match179.txt" 2>&1
+echo SPP-MATCH179-END >> "%WinDir%\Temp\spp-match179.txt"
 echo SPP-EVENTS179-DONE >> "%VERDICTS%"
 echo SPP-EVENTS159-END >> "%VERDICTS%"
 rem repair-164: EventLog health discrimination. User VMware

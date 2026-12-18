@@ -10693,6 +10693,12 @@ class TestRepair178Run323(unittest.TestCase):
         self.assertIn("spp-gp179.txt", iprobe)
         self.assertIn("Provider[@Name=", iprobe)
 
+    def test_repair180(self):
+        self.assertIn("start notepad & exit", self.verify)
+        self.assertIn("spp-match179.txt", self.verify)
+        iprobe = (REPO / "config" / "input-probe.cmd").read_text()
+        self.assertIn("SPP-MATCH179-BEGIN", iprobe)
+
     def test_boot_budget_and_frames(self):
         self.assertIn("prep_fg_ok", self.verify)
         self.assertIn("shell-allapps-rclick.png", self.verify)

@@ -5143,7 +5143,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Run 296: a notepad window covered the console
                 # and swallowed the typing. Raise the console via
                 # its taskbar button first, then click its body.
-                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-gp179.txt" & type "%WinDir%\\Temp\\spp-events154.txt" & findstr /I "SPP-EVENTS159 SPP-EVENTS179 EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
+                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-match179.txt" & findstr /I "SPP-EVENTS159 SPP-EVENTS179 EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
@@ -5162,7 +5162,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-179: the BEGIN/CMREG lines scrolled off
                 # the combined frame (run 324 prep_fg=None).
                 # Print only the deciding lines after cls.
-                type_text(qmp, 'cls & findstr /I "BEGIN prep-verdict CMREG-HOSTED PREPBG-BEGIN PREPBG-LAUNCH HID178 TIMS172" "%WinDir%\\Temp\\prep-verdict.txt" & findstr /I "STEP156 PREPBG-LAUNCH" "%WinDir%\\Temp\\MICPE-startnet.log"')
+                type_text(qmp, 'cls & findstr /I /C:"BEGIN prep-verdict" /C:"CMREG-HOSTED" /C:"PREPBG-BEGIN" /C:"HID178" /C:"TIMS172" "%WinDir%\\Temp\\prep-verdict.txt"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 pt_shot = qmp.screendump(attempt_dir / "prep-timing.png")
@@ -5178,7 +5178,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # notepad (frames showed the console); launch
                 # a fresh notepad from the console instead.
                 _dismiss_switcher(qmp)
-                type_text(qmp, 'start notepad')
+                # Repair-180: run 326 BIOS typed nihao into the
+                # console (notepad opened behind it). Exit the
+                # console in the same line so notepad is
+                # foreground (repair-74 pattern).
+                type_text(qmp, 'start notepad & exit')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 # Repair-130: run 264 frames still showed the
@@ -5186,7 +5190,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # to take focus before typing.
                 # Repair-132: run 266 notepad opened empty --
                 # click its client area and wait longer.
-                qmp.mouse_click(512, 300)
+                qmp.mouse_click(0.40, 0.39)
                 time.sleep(2)
                 type_text(qmp, "nihao")
                 time.sleep(3)
@@ -5273,9 +5277,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     if not aa_xy:
                         # Repair-179: run 324 BIOS start click
                         # missed (console stayed foreground).
-                        # Dismiss, click the Start button again.
+                        # Repair-180: run 326 click missed again;
+                        # open Start with the Win key instead.
                         _dismiss_switcher(qmp)
-                        qmp.mouse_click(0.40, 0.956)
+                        qmp.key_combo(["meta_l"])
                         time.sleep(2)
                         aa_shot0 = qmp.screendump(attempt_dir / "shell-allapps-pre.png")
                         if aa_shot0:
@@ -6564,10 +6569,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # bails early). The /f full-mixer form takes a
             # different path; try it and burst-shoot.
             qmp.key_combo(["meta_l", "r"])
-            time.sleep(2)
+            time.sleep(3)
             type_text(qmp, "cmd")
             qmp.key_combo(["ret"])
-            time.sleep(4)
+            time.sleep(5)
+            qmp.mouse_click(0.40, 0.39)
+            time.sleep(1)
             type_text(qmp, "start sndvol /f & exit")
             qmp.key_combo(["ret"])
             time.sleep(1.0)
