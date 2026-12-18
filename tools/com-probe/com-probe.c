@@ -2911,7 +2911,7 @@ int main(void)
          * InstallLicense method with the issuance license
          * (script-engine /rilc dies at 429 in this PE). */
         {
-            EmitLang(f, "COM-PROBE-SPP-INSTALL145 begin");
+            EmitLang(f, "COM-PROBE-WMI install145 begin");
             static const GUID kClsidWbemLoc145 = {
                 0x4590F811, 0x1D3A, 0x11D0,
                 {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
@@ -2921,7 +2921,7 @@ int main(void)
             void *loc5 = NULL;
             HRESULT hr5 = CoCreateInstance(&kClsidWbemLoc145, NULL,
                 CLSCTX_INPROC_SERVER, &kIidWbemLoc145, &loc5);
-            EmitLang(f, "COM-PROBE-SPP-INSTALL145 locator %s hr=0x%08X %s",
+            EmitLang(f, "COM-PROBE-WMI install145 locator %s hr=0x%08X %s",
                      SUCCEEDED(hr5) ? "OK" : "ERR",
                      (unsigned int)hr5, HrName(hr5));
             if (SUCCEEDED(hr5) && loc5 != NULL) {
@@ -2950,7 +2950,7 @@ int main(void)
                     void *, void *, void **);
                 hr5 = ((PFN_Connect145)lvtbl5[3])(loc5, L"ROOT\\CIMV2",
                     NULL, NULL, NULL, 0, NULL, NULL, &ns5);
-                EmitLang(f, "COM-PROBE-SPP-INSTALL145 connect %s hr=0x%08X %s",
+                EmitLang(f, "COM-PROBE-WMI install145 connect %s hr=0x%08X %s",
                          SUCCEEDED(hr5) ? "OK" : "ERR",
                          (unsigned int)hr5, HrName(hr5));
                 if (SUCCEEDED(hr5) && ns5 != NULL) {
@@ -2961,7 +2961,7 @@ int main(void)
                     hr5 = ((PFN_ExecQuery145)svtbl5[20])(ns5, L"WQL",
                         L"SELECT * FROM SoftwareLicensingService",
                         0x20, NULL, &en5);
-                    EmitLang(f, "COM-PROBE-SPP-INSTALL145 query %s hr=0x%08X %s",
+                    EmitLang(f, "COM-PROBE-WMI install145 query %s hr=0x%08X %s",
                              SUCCEEDED(hr5) ? "OK" : "ERR",
                              (unsigned int)hr5, HrName(hr5));
                     if (SUCCEEDED(hr5) && en5 != NULL) {
@@ -2970,7 +2970,7 @@ int main(void)
                         ULONG got = 0;
                         hr5 = ((PFN_Next145)evtbl[4])(en5, 10000, 1,
                             &inst, &got);
-                        EmitLang(f, "COM-PROBE-SPP-INSTALL145 next %s hr=0x%08X %s got=%lu",
+                        EmitLang(f, "COM-PROBE-WMI install145 next %s hr=0x%08X %s got=%lu",
                                  SUCCEEDED(hr5) && got == 1 ? "OK" : "ERR",
                                  (unsigned int)hr5, HrName(hr5), got);
                         if (SUCCEEDED(hr5) && got == 1 && inst != NULL) {
@@ -2984,7 +2984,7 @@ int main(void)
                                 void *inparams = NULL;
                                 hr5 = ((PFN_GetMethod145)ivtbl[19])(inst,
                                     L"InstallLicense", 0, &incls, NULL);
-                                EmitLang(f, "COM-PROBE-SPP-INSTALL145 getmethod %s hr=0x%08X %s",
+                                EmitLang(f, "COM-PROBE-WMI install145 getmethod %s hr=0x%08X %s",
                                          SUCCEEDED(hr5) ? "OK" : "ERR",
                                          (unsigned int)hr5, HrName(hr5));
                                 if (SUCCEEDED(hr5) && incls != NULL) {
@@ -3023,14 +3023,14 @@ int main(void)
                                                     vlic.bstrVal = SysAllocString(wbuf);
                                                     hr5 = ((PFN_Put145)pvtbl[5])(inparams,
                                                         L"License", 0, &vlic, 0);
-                                                    EmitLang(f, "COM-PROBE-SPP-INSTALL145 put %s hr=0x%08X %s bytes=%lu",
+                                                    EmitLang(f, "COM-PROBE-WMI install145 put %s hr=0x%08X %s bytes=%lu",
                                                              SUCCEEDED(hr5) ? "OK" : "ERR",
                                                              (unsigned int)hr5, HrName(hr5), rd);
                                                     if (SUCCEEDED(hr5)) {
                                                         hr5 = ((PFN_ExecMethod145)svtbl5[24])(ns5,
                                                             vpath.bstrVal, L"InstallLicense",
                                                             0, NULL, inparams, &outp);
-                                                        EmitLang(f, "COM-PROBE-SPP-INSTALL145 exec %s hr=0x%08X %s out=%s",
+                                                        EmitLang(f, "COM-PROBE-WMI install145 exec %s hr=0x%08X %s out=%s",
                                                                  SUCCEEDED(hr5) ? "OK" : "ERR",
                                                                  (unsigned int)hr5, HrName(hr5),
                                                                  outp != NULL ? "nonnull" : "null");
@@ -3041,7 +3041,7 @@ int main(void)
                                                             if (SUCCEEDED(((PFN_Get145)ovtbl[4])(outp,
                                                                     L"ReturnValue", 0, &vret, NULL, NULL))
                                                                 && vret.vt == VT_I4) {
-                                                                EmitLang(f, "COM-PROBE-SPP-INSTALL145 retval=%ld",
+                                                                EmitLang(f, "COM-PROBE-WMI install145 retval=%ld",
                                                                          vret.lVal);
                                                             }
                                                             VariantClear(&vret);
@@ -3056,7 +3056,7 @@ int main(void)
                                                 HeapFree(GetProcessHeap(), 0, buf);
                                             CloseHandle(hf);
                                         } else {
-                                            EmitLang(f, "COM-PROBE-SPP-INSTALL145 licensefile ERR gle=%lu",
+                                            EmitLang(f, "COM-PROBE-WMI install145 licensefile ERR gle=%lu",
                                                      GetLastError());
                                         }
                                         ((IUnknown *)inparams)->lpVtbl->Release((IUnknown *)inparams);

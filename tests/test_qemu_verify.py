@@ -12327,7 +12327,7 @@ class TestRepair145Run281(unittest.TestCase):
         cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
 
     def test_install_license_native(self):
-        self.assertIn("COM-PROBE-SPP-INSTALL145 exec", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI install145 exec", self.comprobe_src)
         self.assertIn("client-issuance-stil.xrm-ms", self.comprobe_src)
         self.assertIn("InstallLicense", self.comprobe_src)
         self.assertIn('#pragma comment(lib, "oleaut32.lib")', self.comprobe_src)
@@ -12354,8 +12354,8 @@ class TestRepair147Run284(unittest.TestCase):
         cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
 
     def test_branch_emits(self):
-        self.assertIn("COM-PROBE-SPP-INSTALL145 locator", self.comprobe_src)
-        self.assertIn("COM-PROBE-SPP-INSTALL145 connect", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI install145 locator", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI install145 connect", self.comprobe_src)
 
 
 class TestRepair148Run285(unittest.TestCase):
@@ -12377,7 +12377,7 @@ class TestRepair149Run286(unittest.TestCase):
         cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
 
     def test_markers(self):
-        self.assertIn("COM-PROBE-SPP-INSTALL145 begin", self.comprobe_src)
+        self.assertIn("COM-PROBE-WMI install145 begin", self.comprobe_src)
         self.assertIn("COM-PROBE-WMI blanketdone149", self.comprobe_src)
 
 
@@ -12389,7 +12389,7 @@ class TestRepair150Run287(unittest.TestCase):
         cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
 
     def test_order(self):
-        i = self.comprobe_src.index("COM-PROBE-SPP-INSTALL145 begin")
+        i = self.comprobe_src.index("COM-PROBE-WMI install145 begin")
         j = self.comprobe_src.index("COM-PROBE-WMI blanket144")
         self.assertLess(i, j)
 
@@ -12414,6 +12414,18 @@ class TestRepair152Run289(unittest.TestCase):
         cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
 
     def test_order(self):
-        i = self.comprobe_src.index("COM-PROBE-SPP-INSTALL145 begin")
+        i = self.comprobe_src.index("COM-PROBE-WMI install145 begin")
         j = self.comprobe_src.index("COM-PROBE-WMI-REPEAT143")
         self.assertLess(i, j)
+
+
+class TestRepair153Run290(unittest.TestCase):
+    """Run 290: install145 lines under COM-PROBE-WMI prefix."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_prefix(self):
+        self.assertIn("COM-PROBE-WMI install145 exec", self.comprobe_src)
+        self.assertNotIn("COM-PROBE-SPP-INSTALL145", self.comprobe_src)
