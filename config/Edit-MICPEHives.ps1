@@ -1046,6 +1046,21 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     $wpaRules = (Get-Acl -Path $wpaPath).Access | Where-Object { $_.IdentityReference -match 'NETWORK SERVICE' }
     if (-not $wpaRules) { throw 'repair-154 WPA key ACL readback failed' }
     Write-Host 'SPP EventLog source copied + WPA key granted (repair-154)'
+    # Repair-165: classic log channel configuration. User
+    # VMware forensics: EventLog service RUNNING yet
+    # wevtutil qe System hangs -- suspicion moved to the
+    # channel/log-file layer. The classic System/Application/
+    # Security logs are configured under Services\EventLog\<log>
+    # (File/MaxSize/Retention), not WINEVT\Channels. Pin the
+    # three logs' File/MaxSize/Retention from install so the
+    # PE base cannot carry a broken channel definition.
+    foreach ($logName in @('System', 'Application', 'Security')) {
+        Copy-InstallKey 'SYSTEM' "ControlSet001\Services\EventLog\$logName" $m "$cs\Services\EventLog\$logName" -Critical
+        $chkLog = Open-TargetKeyRead "$($m -replace '^HKLM\\', '')\$cs\Services\EventLog\$logName"
+        try { $fileVal = $chkLog.GetValue('File', $null) } finally { $chkLog.Dispose() }
+        if (-not $fileVal -or $fileVal -notmatch 'winevt') { throw "repair-165 EventLog $logName File readback failed: '$fileVal'" }
+    }
+    Write-Host 'EventLog classic log configs pinned (repair-165)'
     # Repair-75: sppsvc still dies WIN32_EXIT_CODE=5 after the
     # token-store dir grants (63/72), the SPP registry-key
     # grant (67) and the service-key grants (74). The

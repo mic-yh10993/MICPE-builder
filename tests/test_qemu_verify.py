@@ -10404,6 +10404,23 @@ class TestRepair164Run302(unittest.TestCase):
         self.assertIn("EVTLOG164", self.verify)
 
 
+
+
+class TestRepair165Run304(unittest.TestCase):
+    """Run 304: classic EventLog channel config pinned."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hives = (REPO / "config" / "Edit-MICPEHives.ps1").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.probe = (REPO / "config" / "input-probe.cmd").read_text()
+
+    def test_log_configs_pinned(self):
+        self.assertIn("EventLog classic log configs pinned (repair-165)", self.hives)
+        self.assertIn("winevt Logs dir assertion failed", self.build)
+        self.assertIn("EVTLOG164-GLI-OK", self.probe)
+
+
 if __name__ == "__main__":
     unittest.main()
 

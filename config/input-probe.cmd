@@ -1175,6 +1175,10 @@ start /b cmd /c "wevtutil qe Application /c:1 /f:text > %WinDir%\Temp\evt-app164
 ping -n 11 127.0.0.1 >nul
 tasklist | find /I "wevtutil.exe" >nul && (echo EVTLOG164-APP-HANG >> "%VERDICTS%" & taskkill /im wevtutil.exe /f >nul 2>&1) || echo EVTLOG164-APP-OK >> "%VERDICTS%"
 if exist "%WinDir%\Temp\evt-app164.txt" type "%WinDir%\Temp\evt-app164.txt" >> "%VERDICTS%" 2>&1
+start /b cmd /c "wevtutil gli System > %WinDir%\Temp\evt-gli164.txt 2>&1"
+ping -n 11 127.0.0.1 >nul
+tasklist | find /I "wevtutil.exe" >nul && (echo EVTLOG164-GLI-HANG >> "%VERDICTS%" & taskkill /im wevtutil.exe /f >nul 2>&1) || echo EVTLOG164-GLI-OK >> "%VERDICTS%"
+if exist "%WinDir%\Temp\evt-gli164.txt" type "%WinDir%\Temp\evt-gli164.txt" >> "%VERDICTS%" 2>&1
 echo EVTLOG164-END >> "%VERDICTS%"
 if not exist "%WinDir%\System32\wevtutil.exe" echo SPP-EVENTS154 wevtutil ABSENT >> "%VERDICTS%"
 echo SPP-EVENTS154-END >> "%VERDICTS%"
