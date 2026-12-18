@@ -12404,3 +12404,16 @@ class TestRepair151Run288(unittest.TestCase):
     def test_leak_marker(self):
         self.assertIn("COM-PROBE-WMI repeatdone151", self.comprobe_src)
         self.assertIn("Repair-151", self.comprobe_src)
+
+
+class TestRepair152Run289(unittest.TestCase):
+    """Run 289: INSTALL145 earliest of the WMI blocks."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe_src = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+
+    def test_order(self):
+        i = self.comprobe_src.index("COM-PROBE-SPP-INSTALL145 begin")
+        j = self.comprobe_src.index("COM-PROBE-WMI-REPEAT143")
+        self.assertLess(i, j)
