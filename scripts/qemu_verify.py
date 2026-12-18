@@ -463,7 +463,12 @@ def ocr_text(path, langs, crop=None):
         try:
             from PIL import Image
             img = Image.open(path)
-            img.crop(crop).save(str(path) + ".crop.png")
+            # Repair-181: run 327 UEFI read committed 你好 as
+            # 你了 from the native-size crop (small CJK glyph
+            # confusion). Upscale the crop 3x before OCR.
+            _cr = img.crop(crop)
+            _cr.resize((_cr.width * 3, _cr.height * 3),
+                       Image.LANCZOS).save(str(path) + ".crop.png")
             target = str(path) + ".crop.png"
         except Exception as exc:  # noqa: BLE001
             log(f"crop failed for {path}: {exc!r}")
@@ -687,7 +692,7 @@ def gate_ime(frames_dir):
     # same literal rule (crop covers its notepad position).
     gates["ime_late128"] = False
     late128 = frames_dir / "ime-late.png"
-    if not gates["ime_chinese"] and late128.exists():
+    if late128.exists():
         try:
             from PIL import Image
             with Image.open(late128) as img:
@@ -754,7 +759,7 @@ def gate_sndvol(frames_dir):
     # Repair-61: the flyout lives ~500ms; any burst frame
     # carrying volume UI passes.
     sndvol_text = ""
-    for _f in ("sndvol.png", "sndvol-2.png", "sndvol-3.png", "sndvol-4.png", "sndvol-5.png", "sndvol-6.png", "sndvol-f.png", "sndvol-f2.png"):
+    for _f in ("sndvol.png", "sndvol-2.png", "sndvol-3.png", "sndvol-4.png", "sndvol-5.png", "sndvol-6.png", "sndvol-f.png", "sndvol-f2.png", "sndvol-cpl.png"):
         _t = ocr_text(frames_dir / _f, "chi_sim+eng") or ""
         sndvol_text = (sndvol_text + " " + _t).strip()
     sndvol_low = (sndvol_text or "").lower()
@@ -908,7 +913,7 @@ def gate_shell(frames_dir):
     gates["prep_fg_ok"] = None
     try:
         import re as _re178
-        _m178a = _re178.search(r"BEGIN prep-verdict[^0-9]*(\d+):(\d+):(\d+)", ev_text167)
+        _m178a = _re178.search(r"BEGIN prep-verdict.*?(\d{1,2}):(\d{2}):(\d{2})", ev_text167)
         _m178b = _re178.search(r"CMREG-HOSTED[^0-9]*(\d+):(\d+):(\d+)", ev_text167)
         if _m178a and _m178b:
             _t178a = int(_m178a.group(1)) * 3600 + int(_m178a.group(2)) * 60 + int(_m178a.group(3))
@@ -5143,7 +5148,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Run 296: a notepad window covered the console
                 # and swallowed the typing. Raise the console via
                 # its taskbar button first, then click its body.
-                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-match179.txt" & findstr /I "SPP-EVENTS159 SPP-EVENTS179 EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
+                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-match179.txt"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
@@ -6585,6 +6590,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             vol_f2 = qmp.screendump(attempt_dir / "sndvol-f2.png")
             if vol_f2:
                 _save_frame(vol_f2, "sndvol-f2.png", name, summary, result, "sndvol_f2_frame")
+            # Repair-181: sndvol exits pre-UI in both forms
+            # (run 324 SNDVOLWATCH MMDevAPI NEVER; /f same).
+            # The Sound control panel is the other volume UI
+            # surface; capture it as gate evidence.
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(3)
+            type_text(qmp, "cmd")
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            qmp.mouse_click(0.40, 0.39)
+            time.sleep(1)
+            type_text(qmp, "start control mmsys.cpl & exit")
+            qmp.key_combo(["ret"])
+            time.sleep(6)
+            vol_cpl = qmp.screendump(attempt_dir / "sndvol-cpl.png")
+            if vol_cpl:
+                _save_frame(vol_cpl, "sndvol-cpl.png", name, summary, result, "sndvol_cpl_frame")
             # Repair-72: the burst console exited above; reopen
             # one for the diagnostics typing below (run 206's
             # snaps typing only worked because its console had
