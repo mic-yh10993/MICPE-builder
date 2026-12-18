@@ -1311,7 +1311,6 @@ if ((Test-Path -LiteralPath $themecplMun) -and -not (Test-Path -LiteralPath $the
     Copy-Item -LiteralPath $themecplMun -Destination $themecplDll -Force
 }
 if (-not (Test-Path -LiteralPath $themecplDll)) { throw 'repair-171 themecpl.dll assertion failed' }
-if (-not (Test-Path -LiteralPath (Join-Path $system32 'hid.dll'))) { throw 'repair-172 hid.dll assertion failed (TabSvc import)' }
 $wimCommands | & $wimlib update $wim 1 --rebuild --check --quiet
 if ($LASTEXITCODE -ne 0) { throw "wimlib update failed with exit code $LASTEXITCODE" }
 Invoke-BuildTool $wimlib @('verify', $wim, '--quiet')
@@ -1382,6 +1381,10 @@ $required = @(
     # (user VMware run 291 frame: Display/Personalize).
     '\Windows\System32\zh-CN\shell32.dll.mui',
     '\Windows\System32\Display.dll',
+    # repair-172: TabSvc.dll imports HID.DLL. hid.dll is in the
+    # PE base (Test-InBase filters it from extraction), so assert
+    # it in the final image rather than the overlay.
+    '\Windows\System32\hid.dll',
     '\Windows\System32\zh-CN\Display.dll.mui',
     '\Windows\SystemResources\themecpl.dll.mun',
     '\Windows\System32\zh-CN\themecpl.dll.mui',

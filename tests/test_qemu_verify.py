@@ -10550,7 +10550,7 @@ class TestRepair172Run312(unittest.TestCase):
 
     def test_hid(self):
         self.assertIn("/Windows/System32/hid.dll", self.ime)
-        self.assertIn("repair-172 hid.dll assertion failed", self.build)
+        self.assertIn("repair-172: TabSvc.dll imports HID.DLL", self.build)
 
     def test_tims_restart_and_dir_probe(self):
         self.assertIn("TIMS172-RESTART-DONE", self.bg)
