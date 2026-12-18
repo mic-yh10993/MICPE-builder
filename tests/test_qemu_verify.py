@@ -10568,7 +10568,8 @@ class TestRepair173Run317(unittest.TestCase):
         cls.probe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
 
     def test_frames(self):
-        self.assertIn("app-events159.txt", self.verify)
+        # repair-179: spp frame types spp-gp179.txt instead
+        self.assertIn("spp-gp179.txt", self.verify)
         self.assertIn("prep-verdict.txt", self.verify)
         self.assertIn("prep-timing.png", self.verify)
 
