@@ -24,11 +24,18 @@
 # firmwares -> dwminit.dll alone is the logon-init trigger.
 # dwminit restored; Reg tier (Themes + DWM key closure) tests
 # whether dwminit init succeeds once its registry closure exists.
+# Repair-196: run 343 Reg tier STILL fails logon both firmwares.
+# dwminit registry reads (DWM key, Session Manager values) are
+# already satisfied offline; the failure is inside dwminit
+# load/init or dwm.exe start. dwminit goes back OUT of System32
+# and ships as System32\MICPE\dwminit-probe.dll so com-probe
+# DWM196 can LoadLibrary it in a booting image and name the
+# failure (gle) without winlogon gating logon on it.
 dwm.exe
 dwmcore.dll
 dcomp.dll
 dwmghost.dll
-dwminit.dll
+#dwminit.dll
 dwmredir.dll
 uDWM.dll
 dwmscene.dll
@@ -41,7 +48,7 @@ themeservice.dll
 themeui.dll
 zh-CN/dwm.exe.mui
 zh-CN/dwmcore.dll.mui
-zh-CN/dwminit.dll.mui
+#zh-CN/dwminit.dll.mui
 zh-CN/dwmredir.dll.mui
 zh-CN/uDWM.dll.mui
 zh-CN/mscms.dll.mui

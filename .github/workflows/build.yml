@@ -498,7 +498,9 @@ jobs:
           # Repair-195: push default is the Reg tier while the
           # dwminit bisect runs (Files+dwminit is the convicted
           # logon-failure control, runs 337/338/340).
-          if ('${{ github.event_name }}' -eq 'push' -or -not $tier) { $tier = 'reg' }
+          # Repair-196: back to Files for the DWM196 probe run
+          # (dwminit ships as probe copy only; image must boot).
+          if ('${{ github.event_name }}' -eq 'push' -or -not $tier) { $tier = 'files' }
           $tierCap = (Get-Culture).TextInfo.ToTitleCase($tier)
           Write-Host "DWM tier: $tierCap"
           .\Build-MICPE.ps1 -WimlibDir $env:WIMLIB_DIR -OscdimgExe $env:OSCDIMG_EXE -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out -DwmTier $tierCap

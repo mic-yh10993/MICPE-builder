@@ -486,6 +486,12 @@ if ($DwmTier -ne 'Off') {
             $want.Add($p)
         }
     Log "DWM tier $DwmTier : dwm-files closure queued (no-overwrite asserted vs base)"
+    # Repair-196: dwminit.dll is extracted only to be relocated
+    # to System32\MICPE\dwminit-probe.dll after extraction, so
+    # com-probe DWM196 can LoadLibrary it in a booting image
+    # (winlogon loads System32\dwminit.dll at logon and fails
+    # session init, runs 337-343).
+    $want.Add('/Windows/System32/dwminit.dll')
 } else {
     $want.Add('/Windows/System32/dxgi.dll'); $want.Add('/Windows/System32/DXCore.dll'); $want.Add('/Windows/System32/dwmapi.dll')
 }
@@ -577,6 +583,15 @@ foreach ($p in $winsxsPaths) { Log "  WinSxS extract: $p" }
 if ($sourcePaths.Count -gt 0) {
     Invoke-BuildTool $wimlib (@('extract', $InstallWim, "$installIndex") + $sourcePaths +
         @("--dest-dir=$overlay", '--no-acls', '--preserve-dir-structure', '--quiet'))
+}
+# Repair-196: relocate dwminit.dll to the probe path (see above).
+if ($DwmTier -ne 'Off') {
+    $dwminitSrc = Join-Path $overlay 'Windows\System32\dwminit.dll'
+    $dwminitDst = Join-Path $overlay 'Windows\System32\MICPE\dwminit-probe.dll'
+    if (-not (Test-Path -LiteralPath $dwminitSrc)) { throw 'repair-196 dwminit.dll extraction missing for probe relocation' }
+    New-Item -ItemType Directory -Path (Split-Path $dwminitDst) -Force | Out-Null
+    Move-Item -LiteralPath $dwminitSrc -Destination $dwminitDst -Force
+    Log 'dwminit.dll relocated to System32\MICPE\dwminit-probe.dll (repair-196)'
 }
 
 # --- VC++ 2015-2022 x86 runtime fallback: MSO.dll/WINWORD.EXE link
@@ -1597,8 +1612,10 @@ if ($DwmTier -ne 'Off') {
     # dwm-files.txt; assert the still-listed closure members.
     # Repair-194: dwm.exe back in, dwminit still out.
     # Repair-195: dwminit restored (Reg-tier test).
+    # Repair-196: dwminit out of System32 again; probe copy at
+    # System32\MICPE\dwminit-probe.dll (asserted below).
     $required += '\Windows\System32\dwm.exe'
-    $required += '\Windows\System32\dwminit.dll'
+    $required += '\Windows\System32\MICPE\dwminit-probe.dll'
     $required += '\Windows\System32\dwmcore.dll'
     $required += '\Windows\System32\uDWM.dll'
     $required += '\Windows\System32\dcomp.dll'

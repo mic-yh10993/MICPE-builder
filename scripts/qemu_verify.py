@@ -5472,7 +5472,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # DWM_START tier's "launch dwm.exe after shell" step;
                 # System events localize a logon-init failure now that
                 # the EventLog channels are healthy.
-                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & findstr /I "DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt')
+                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & findstr /I "DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(30)
                 dwm_shot = qmp.screendump(attempt_dir / "dwm-status.png")

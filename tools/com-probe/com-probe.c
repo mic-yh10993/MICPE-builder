@@ -2065,6 +2065,73 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                                 if (hPsapi190 != NULL) FreeLibrary(hPsapi190);
                                             }
+                                            /* Repair-196: dwminit load/init
+                                             * discriminator. Runs 337-343:
+                                             * System32\dwminit.dll present
+                                             * -> winlogon session-init
+                                             * failure; absent -> boots.
+                                             * LoadLibrary the probe copy
+                                             * (System32\MICPE\dwminit-probe
+                                             * .dll) here: gle separates
+                                             * missing-dependency (126) from
+                                             * DllMain failure (1114) from
+                                             * clean load (init export path
+                                             * is then the failure). Also
+                                             * load each closure DLL and
+                                             * CreateProcess dwm.exe for its
+                                             * exit code. */
+                                            {
+                                                static const WCHAR *dlls196[] = {
+                                                    L"C:\\Windows\\System32\\MICPE\\dwminit-probe.dll",
+                                                    L"dwmcore.dll", L"dcomp.dll",
+                                                    L"uDWM.dll", L"dwmghost.dll",
+                                                    L"themeservice.dll", L"themeui.dll",
+                                                    L"dwmscene.dll", L"dwmredir.dll"
+                                                };
+                                                DWORD i196;
+                                                WCHAR sys196[MAX_PATH];
+                                                GetSystemDirectoryW(sys196, MAX_PATH);
+                                                for (i196 = 0; i196 < 9; i196++) {
+                                                    WCHAR path196[MAX_PATH];
+                                                    HMODULE h196;
+                                                    if (i196 == 0) {
+                                                        wsprintfW(path196, L"%s\\MICPE\\dwminit-probe.dll", sys196);
+                                                    } else {
+                                                        wsprintfW(path196, L"%s\\%s", sys196, dlls196[i196]);
+                                                    }
+                                                    SetLastError(0);
+                                                    h196 = LoadLibraryW(path196);
+                                                    EmitLang(f, "COM-PROBE-TF-DWM196 DWM196-LOAD %ls ok=%d gle=%lu",
+                                                             dlls196[i196], h196 != NULL ? 1 : 0,
+                                                             (unsigned long)GetLastError());
+                                                    if (h196 != NULL) FreeLibrary(h196);
+                                                }
+                                                {
+                                                    WCHAR exe196[MAX_PATH];
+                                                    STARTUPINFOW si196;
+                                                    PROCESS_INFORMATION pi196;
+                                                    DWORD wait196, exit196 = 0;
+                                                    wsprintfW(exe196, L"%s\\dwm.exe", sys196);
+                                                    ZeroMemory(&si196, sizeof(si196));
+                                                    si196.cb = sizeof(si196);
+                                                    ZeroMemory(&pi196, sizeof(pi196));
+                                                    SetLastError(0);
+                                                    if (CreateProcessW(exe196, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &si196, &pi196)) {
+                                                        wait196 = WaitForSingleObject(pi196.hProcess, 8000);
+                                                        if (wait196 == WAIT_OBJECT_0) {
+                                                            GetExitCodeProcess(pi196.hProcess, &exit196);
+                                                            EmitLang(f, "COM-PROBE-TF-DWM196 DWM196-DWMEXE exited=1 exit=0x%08X", (unsigned int)exit196);
+                                                        } else {
+                                                            EmitLang(f, "COM-PROBE-TF-DWM196 DWM196-DWMEXE exited=0 still-running");
+                                                            TerminateProcess(pi196.hProcess, 0);
+                                                        }
+                                                        CloseHandle(pi196.hProcess);
+                                                        CloseHandle(pi196.hThread);
+                                                    } else {
+                                                        EmitLang(f, "COM-PROBE-TF-DWM196 DWM196-DWMEXE create-failed gle=%lu", (unsigned long)GetLastError());
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
