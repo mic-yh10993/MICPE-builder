@@ -2088,6 +2088,70 @@ static void ReportTfThreadMgr(FILE *f)
                                                     if (tok199 != NULL) CloseHandle(tok199);
                                                     if (hAdv199 != NULL) FreeLibrary(hAdv199);
                                                 }
+                                                /* Repair-200: pre-create
+                                                 * empty .evtx files, restart
+                                                 * EventLog, re-query. Splits
+                                                 * service create-path failure
+                                                 * from open-path failure
+                                                 * (EVT199: LocalService file
+                                                 * creation works). */
+                                                {
+                                                    WCHAR p200[MAX_PATH];
+                                                    HANDLE hf200;
+                                                    typedef void *(WINAPI *PFN_OpenSCM200)(const WCHAR *, const WCHAR *, DWORD);
+                                                    typedef void *(WINAPI *PFN_OpenSvc200)(void *, const WCHAR *, DWORD);
+                                                    typedef BOOL (WINAPI *PFN_CtrlSvc200)(void *, DWORD, void *);
+                                                    typedef BOOL (WINAPI *PFN_StartSvc200)(void *, DWORD, const WCHAR **);
+                                                    typedef BOOL (WINAPI *PFN_CloseSvc200)(void *);
+                                                    HMODULE hAdv200 = LoadLibraryW(L"advapi32.dll");
+                                                    PFN_OpenSCM200 pScm200 = hAdv200 != NULL ? (PFN_OpenSCM200)GetProcAddress(hAdv200, "OpenSCManagerW") : NULL;
+                                                    PFN_OpenSvc200 pOpen200 = hAdv200 != NULL ? (PFN_OpenSvc200)GetProcAddress(hAdv200, "OpenServiceW") : NULL;
+                                                    PFN_CtrlSvc200 pCtrl200 = hAdv200 != NULL ? (PFN_CtrlSvc200)GetProcAddress(hAdv200, "ControlService") : NULL;
+                                                    PFN_StartSvc200 pStart200 = hAdv200 != NULL ? (PFN_StartSvc200)GetProcAddress(hAdv200, "StartServiceW") : NULL;
+                                                    PFN_CloseSvc200 pClose200 = hAdv200 != NULL ? (PFN_CloseSvc200)GetProcAddress(hAdv200, "CloseServiceHandle") : NULL;
+                                                    GetSystemDirectoryW(p200, MAX_PATH);
+                                                    lstrcatW(p200, L"\\winevt\\Logs\\System.evtx");
+                                                    hf200 = CreateFileW(p200, 0x40000000, 0, NULL, 2, 0x80, NULL);
+                                                    if (hf200 != INVALID_HANDLE_VALUE) CloseHandle(hf200);
+                                                    GetSystemDirectoryW(p200, MAX_PATH);
+                                                    lstrcatW(p200, L"\\winevt\\Logs\\Application.evtx");
+                                                    hf200 = CreateFileW(p200, 0x40000000, 0, NULL, 2, 0x80, NULL);
+                                                    if (hf200 != INVALID_HANDLE_VALUE) CloseHandle(hf200);
+                                                    EmitLang(f, "COM-PROBE-TF-EVT200 EVT200-PRECREATE done");
+                                                    if (pScm200 != NULL && pOpen200 != NULL) {
+                                                        void *scm200 = pScm200(NULL, NULL, 0x000F003F);
+                                                        void *svc200 = scm200 != NULL ? pOpen200(scm200, L"EventLog", 0x000F01FF) : NULL;
+                                                        BYTE st200[64];
+                                                        if (svc200 != NULL && pCtrl200 != NULL) {
+                                                            pCtrl200(svc200, 1, st200);
+                                                            Sleep(3000);
+                                                            if (pStart200 != NULL) pStart200(svc200, 0, NULL);
+                                                            Sleep(3000);
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-EVT200 EVT200-RESTART scm=%p svc=%p gle=%lu", scm200, svc200, (unsigned long)GetLastError());
+                                                        if (svc200 != NULL && pClose200 != NULL) pClose200(svc200);
+                                                        if (scm200 != NULL && pClose200 != NULL) pClose200(scm200);
+                                                    }
+                                                    if (hAdv200 != NULL) FreeLibrary(hAdv200);
+                                                    {
+                                                        void *hq200 = NULL;
+                                                        DWORD gle200 = 0;
+                                                        if (pQ191 != NULL) {
+                                                            hq200 = pQ191(NULL, L"System", NULL, 0x1);
+                                                            gle200 = GetLastError();
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-EVT200 EVT200-QUERY-AFTER query=%s gle=%lu", hq200 != NULL ? "ok" : "null", (unsigned long)gle200);
+                                                        if (hq200 != NULL && pC191 != NULL) pC191(hq200);
+                                                    }
+                                                    {
+                                                        WCHAR p200b[MAX_PATH];
+                                                        DWORD attr200;
+                                                        GetSystemDirectoryW(p200b, MAX_PATH);
+                                                        lstrcatW(p200b, L"\\winevt\\Logs\\System.evtx");
+                                                        attr200 = GetFileAttributesW(p200b);
+                                                        EmitLang(f, "COM-PROBE-TF-EVT200 EVT200-SYSTEMEVTX attr=0x%08X gle=%lu", (unsigned int)attr200, (unsigned long)GetLastError());
+                                                    }
+                                                }
                                                 if (hWevt191 != NULL) FreeLibrary(hWevt191);
                                             }
                                             /* Repair-190 (DWM round): composition
