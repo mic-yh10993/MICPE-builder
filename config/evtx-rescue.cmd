@@ -14,6 +14,8 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     copy /y "%WinDir%\System32\winevt\Logs\Application.evtx" %%D:\MICPE-LOGS\Application.evtx >nul 2>&1
     copy /y "%WinDir%\Temp\prep-verdict.txt" %%D:\MICPE-LOGS\prep-verdict.txt >nul 2>&1
     copy /y "%WinDir%\Temp\MICPE-startnet.log" %%D:\MICPE-LOGS\MICPE-startnet.log >nul 2>&1
+    copy /y "%WinDir%\Temp\com-probe-dwm190.txt" %%D:\MICPE-LOGS\com-probe-dwm190.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\com-probe-spp186.txt" %%D:\MICPE-LOGS\com-probe-spp186.txt >nul 2>&1
   )
 )
 ping -n 61 127.0.0.1 >nul

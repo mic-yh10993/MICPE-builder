@@ -2276,6 +2276,33 @@ static void ReportTfThreadMgr(FILE *f)
                                                     r197 = pNotify197(tok197);
                                                     EmitLang(f, "COM-PROBE-TF-DWM197 DWM197-NOTIFY ret=%d gle=%lu", r197, (unsigned long)GetLastError());
                                                 }
+                                                /* Repair-198: side-effect
+                                                 * audit -- how far did
+                                                 * DwmpNotifyUserLogon get?
+                                                 * DWM-0 account created?
+                                                 * dwm.exe running? session
+                                                 * event present? */
+                                                {
+                                                    typedef long (WINAPI *PFN_NetUserGet198)(const WCHAR *, const WCHAR *, DWORD, BYTE **);
+                                                    typedef long (WINAPI *PFN_NetFree198)(void *);
+                                                    typedef int (WINAPI *PFN_DwmInitial198)(void);
+                                                    HMODULE hNet198 = LoadLibraryW(L"netapi32.dll");
+                                                    PFN_NetUserGet198 pGet198 = hNet198 != NULL ? (PFN_NetUserGet198)GetProcAddress(hNet198, "NetUserGetInfo") : NULL;
+                                                    PFN_NetFree198 pFree198 = hNet198 != NULL ? (PFN_NetFree198)GetProcAddress(hNet198, "NetApiBufferFree") : NULL;
+                                                    BYTE *buf198 = NULL;
+                                                    long rc198 = -1;
+                                                    DWORD pid198 = 0;
+                                                    PFN_DwmInitial198 pInit198 = hInit197 != NULL ? (PFN_DwmInitial198)GetProcAddress(hInit197, "DwmpIsInitialSessionInteractive") : NULL;
+                                                    if (pGet198 != NULL) {
+                                                        rc198 = pGet198(NULL, L"DWM-0", 1, &buf198);
+                                                        if (buf198 != NULL && pFree198 != NULL) pFree198(buf198);
+                                                    }
+                                                    ProcessPresent("dwm.exe", &pid198);
+                                                    EmitLang(f, "COM-PROBE-TF-DWM198 DWM198-AUDIT userget=%ld dwmpid=%lu initial=%d",
+                                                             rc198, (unsigned long)pid198,
+                                                             pInit198 != NULL ? pInit198() : -1);
+                                                    if (hNet198 != NULL) FreeLibrary(hNet198);
+                                                }
                                                 if (tok197 != NULL) CloseHandle(tok197);
                                                 if (hInit197 != NULL) FreeLibrary(hInit197);
                                             }
