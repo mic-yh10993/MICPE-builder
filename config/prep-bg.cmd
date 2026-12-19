@@ -155,4 +155,34 @@ for /L %%i in (1,1,15) do ( sc query TextInputManagementService | find "RUNNING"
 :tims172run
 sc query TextInputManagementService | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 echo TIMS172-RESTART-DONE >> "%WinDir%\Temp\prep-verdict.txt"
+rem repair-190: event-log rescue loop (detached, unbounded by
+rem design; each pass is bounded copies). Started before the
+rem Manual DWM start so a dwm/winlogon hang still leaves logs.
+start /b "" "%WinDir%\System32\evtx-rescue.cmd"
+echo DWM190-RESCUE-STARTED >> "%WinDir%\Temp\prep-verdict.txt"
+rem repair-190 Manual tier: start dwm.exe after the shell is up.
+rem OneCoreNoBootDWM keeps the base original, so winlogon never
+rem gates logon on DWM; a failure here kills only dwm.exe and its
+rem exit + Application-log fault stay readable. Bounded waits.
+set DWM190TIER=
+if exist "%WinDir%\System32\MICPE\dwm-tier.txt" set /p DWM190TIER=<"%WinDir%\System32\MICPE\dwm-tier.txt"
+echo DWM190-TIER=%DWM190TIER% >> "%WinDir%\Temp\prep-verdict.txt"
+if /I "%DWM190TIER%"=="Manual" call :dwm190manual
 echo prep-bg-done %DATE% %TIME% > "%WinDir%\Temp\prep-bg-done.flag"
+goto :eof
+:dwm190manual
+start /b sc start Themes >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,15) do ( sc query Themes | find "RUNNING" >nul && goto themes190done & ping -n 2 127.0.0.1 >nul )
+:themes190done
+sc query Themes | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo DWM190-MANUAL-START %TIME% >> "%WinDir%\Temp\prep-verdict.txt"
+start "" "%WinDir%\System32\dwm.exe"
+ping -n 16 127.0.0.1 >nul
+tasklist | findstr /I "dwm.exe" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo DWM190-MANUAL-TASKLIST-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" > "%WinDir%\Temp\com-probe-dwm190.txt" 2>&1
+findstr /I "DWM190" "%WinDir%\Temp\com-probe-dwm190.txt" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+wevtutil qe Application /c:20 /rd:true /f:text > "%WinDir%\Temp\dwm190-app.txt" 2>&1
+findstr /I /C:"dwm" /C:"1000" /C:"1001" "%WinDir%\Temp\dwm190-app.txt" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo DWM190-MANUAL-DONE >> "%WinDir%\Temp\prep-verdict.txt"
+goto :eof

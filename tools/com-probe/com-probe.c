@@ -1944,6 +1944,71 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                                 if (hWevt186 != NULL) FreeLibrary(hWevt186);
                                             }
+                                            /* Repair-190 (DWM round): composition
+                                             * state straight from dwmapi.
+                                             * DWM190-COMP=1 is the Start-tier
+                                             * success criterion; gle separates
+                                             * "dwmapi present, DWM not running"
+                                             * from a missing-module failure. */
+                                            {
+                                                typedef long (WINAPI *PFN_DwmIsComp190)(int *);
+                                                typedef long (WINAPI *PFN_DwmColor190)(DWORD *, int *);
+                                                HMODULE hDwm190 = LoadLibraryW(L"dwmapi.dll");
+                                                PFN_DwmIsComp190 pComp190 = hDwm190 != NULL ? (PFN_DwmIsComp190)GetProcAddress(hDwm190, "DwmIsCompositionEnabled") : NULL;
+                                                PFN_DwmColor190 pColor190 = hDwm190 != NULL ? (PFN_DwmColor190)GetProcAddress(hDwm190, "DwmGetColorizationColor") : NULL;
+                                                int comp190 = -1;
+                                                long hr190 = pComp190 != NULL ? pComp190(&comp190) : -1;
+                                                DWORD color190 = 0;
+                                                int opaque190 = -1;
+                                                long hrC190 = pColor190 != NULL ? pColor190(&color190, &opaque190) : -1;
+                                                EmitLang(f, "COM-PROBE-TF-DWM190 DWM190-COMP=%d hr=0x%08X color=0x%08X opaque=%d hrcolor=0x%08X gle=%lu",
+                                                         comp190, (unsigned int)hr190,
+                                                         (unsigned int)color190, opaque190,
+                                                         (unsigned int)hrC190,
+                                                         (unsigned long)GetLastError());
+                                                if (hDwm190 != NULL) FreeLibrary(hDwm190);
+                                            }
+                                            /* Repair-190 dynamic closure: dwm.exe
+                                             * loaded-module list (ProcMon is not
+                                             * in the PE; module presence proves
+                                             * dwrite/windowscodecs/uxtheme/WARP
+                                             * actually loaded, and a dwm exit +
+                                             * Application 1000 fault module
+                                             * names the missing piece). */
+                                            {
+                                                typedef BOOL (WINAPI *PFN_EnumMods190)(HANDLE, HMODULE *, DWORD, DWORD *, DWORD);
+                                                typedef DWORD (WINAPI *PFN_ModName190)(HANDLE, HMODULE, WCHAR *, DWORD);
+                                                HMODULE hPsapi190 = LoadLibraryW(L"psapi.dll");
+                                                PFN_EnumMods190 pEnum190 = hPsapi190 != NULL ? (PFN_EnumMods190)GetProcAddress(hPsapi190, "EnumProcessModulesEx") : NULL;
+                                                PFN_ModName190 pName190 = hPsapi190 != NULL ? (PFN_ModName190)GetProcAddress(hPsapi190, "GetModuleBaseNameW") : NULL;
+                                                DWORD dwmPid190 = 0;
+                                                ProcessPresent("dwm.exe", &dwmPid190);
+                                                EmitLang(f, "COM-PROBE-TF-DWM190 DWM190-PID=%lu", (unsigned long)dwmPid190);
+                                                if (dwmPid190 != 0 && pEnum190 != NULL && pName190 != NULL) {
+                                                    HANDLE hp190 = OpenProcess(0x0410 /*QUERY_INFORMATION|VM_READ*/, FALSE, dwmPid190);
+                                                    if (hp190 != NULL) {
+                                                        HMODULE mods190[256];
+                                                        DWORD need190 = 0;
+                                                        if (pEnum190(hp190, mods190, sizeof(mods190), &need190, 3 /*LIST_MODULES_ALL*/)) {
+                                                            DWORD n190 = need190 / sizeof(HMODULE);
+                                                            DWORD i190;
+                                                            if (n190 > 256) n190 = 256;
+                                                            for (i190 = 0; i190 < n190; i190++) {
+                                                                WCHAR nm190[128];
+                                                                nm190[0] = 0;
+                                                                pName190(hp190, mods190[i190], nm190, 128);
+                                                                EmitLang(f, "COM-PROBE-TF-DWM190 DWM190-MOD %ls", nm190);
+                                                            }
+                                                        } else {
+                                                            EmitLang(f, "COM-PROBE-TF-DWM190 DWM190-MOD enum-failed gle=%lu", (unsigned long)GetLastError());
+                                                        }
+                                                        CloseHandle(hp190);
+                                                    } else {
+                                                        EmitLang(f, "COM-PROBE-TF-DWM190 DWM190-MOD open-failed gle=%lu", (unsigned long)GetLastError());
+                                                    }
+                                                }
+                                                if (hPsapi190 != NULL) FreeLibrary(hPsapi190);
+                                            }
                                         }
                                     }
                                 }

@@ -14,10 +14,19 @@ param(
     [string]$ShellTag = 'latest',
     [string]$ShellZipPath,
     [string]$OutDir,
-    [switch]$DisableDwm
+    [switch]$DisableDwm,
+    # Repair-190 DWM four-tier bisect: Off (legacy, no DWM files),
+    # Files (closure files only, DWM stays off), Reg (Files + service/
+    # registry closure, OneCoreNoBootDWM keeps base original), Manual
+    # (Reg + prep-bg starts dwm.exe after shell), Boot (Manual chain
+    # replaced by winlogon: OneCoreNoBootDWM=0 + appearance values).
+    # -DisableDwm = Off.
+    [ValidateSet('Off', 'Files', 'Reg', 'Manual', 'Boot')]
+    [string]$DwmTier = 'Files'
 )
 $ErrorActionPreference = 'Stop'
-$EnableDwm = -not $DisableDwm
+if ($DisableDwm) { $DwmTier = 'Off' }
+$EnableDwm = ($DwmTier -eq 'Boot')
 # BISECT CONTROL ROUND (follow-up to run 51, head 21abdf5): WOW64 files
 # are EXCLUDED again, registry supplement RETAINED. Run 51 changed two
 # things at once vs run 50 -- re-enabled WOW64 files (this flag) + hard-fail
@@ -69,7 +78,7 @@ if (-not (Test-Path $oscdimg)) { throw "oscdimg not found at $oscdimg" }
 Log "wimlib: $wimlib (libwim-15.dll present)"
 Log "oscdimg: $oscdimg"
 Log 'Startup chain: native WinPE (winpeshl.ini + prep.cmd + MICPE-Shell.exe), no PECMD'
-Log "EnableDwm: $EnableDwm"
+Log "EnableDwm: $EnableDwm (DwmTier: $DwmTier)"
 
 $work = Join-Path $out 'work'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
@@ -223,6 +232,16 @@ Copy-Item -LiteralPath (Join-Path $config 'prep-bg.cmd') -Destination $system32
 $prepBgPath = Join-Path $system32 'prep-bg.cmd'
 $prepBgRaw = [IO.File]::ReadAllText($prepBgPath) -replace "`r`n", "`n" -replace "`n", "`r`n"
 [IO.File]::WriteAllText($prepBgPath, $prepBgRaw, [Text.Encoding]::ASCII)
+# Repair-190: evtx rescue loop (detached from prep-bg) + DWM tier
+# marker prep-bg reads for the Manual tier.
+Copy-Item -LiteralPath (Join-Path $config 'evtx-rescue.cmd') -Destination $system32
+$evtxRescuePath = Join-Path $system32 'evtx-rescue.cmd'
+$evtxRescueRaw = [IO.File]::ReadAllText($evtxRescuePath) -replace "`r`n", "`n" -replace "`n", "`r`n"
+[IO.File]::WriteAllText($evtxRescuePath, $evtxRescueRaw, [Text.Encoding]::ASCII)
+$micpeDir = Join-Path $system32 'MICPE'
+New-Item -ItemType Directory -Force -Path $micpeDir | Out-Null
+[IO.File]::WriteAllText((Join-Path $micpeDir 'dwm-tier.txt'), "$DwmTier`r`n", [Text.Encoding]::ASCII)
+Log "DWM tier marker written: $DwmTier"
 Copy-Item -LiteralPath (Join-Path $config 'input-probe.cmd') -Destination $system32
 # Repair-134: WMI namespace security grant script (run by
 # prep.cmd after Winmgmt starts, before the SPP services).
@@ -444,10 +463,22 @@ Log "base boot.wim *policy.6.0.microsoft.windows.common-controls* paths ($($base
 foreach ($p in $basePolicy) { Log "  base-policy: $p" }
 
 $want = [System.Collections.Generic.List[string]]::new()
-if ($EnableDwm) {
+if ($DwmTier -ne 'Off') {
+    # Repair-190: closure list is new-files-only. Assert no entry
+    # already exists in the PE base, so extraction can never
+    # overwrite a base file (run-24 scheme overwrote dwmapi/dxgi
+    # etc. silently). Same-build files would match anyway, but the
+    # no-overwrite property is now proven, not assumed.
     Get-Content -LiteralPath (Join-Path $config 'dwm-files.txt') |
         Where-Object { $_ -and -not $_.StartsWith('#') } |
-        ForEach-Object { $want.Add("/Windows/System32/$_") }
+        ForEach-Object {
+            $p = "/Windows/System32/$_"
+            if ($baseSet.ContainsKey($p.ToLowerInvariant())) {
+                throw "repair-190 dwm-files entry already in PE base (overwrite forbidden): $p"
+            }
+            $want.Add($p)
+        }
+    Log "DWM tier $DwmTier : dwm-files closure queued (no-overwrite asserted vs base)"
 } else {
     $want.Add('/Windows/System32/dxgi.dll'); $want.Add('/Windows/System32/DXCore.dll'); $want.Add('/Windows/System32/dwmapi.dll')
 }
@@ -1036,7 +1067,7 @@ Invoke-BuildTool $wimlib @('extract', $InstallWim, "$installIndex", '/Windows/Sy
 # config/mpc-manager.reg header for source + SHA256). Written only when
 # DWM is enabled; see the EnableDwm guard in Edit-MICPEHives.ps1.
 $mpc = Join-Path $config 'mpc-manager.reg'
-& (Join-Path $config 'Edit-MICPEHives.ps1') -HiveFolder $hiveFolder -InstallHiveFolder $installHiveFolder -MpcRegistryFile $mpc -EnableDwm:$EnableDwm
+& (Join-Path $config 'Edit-MICPEHives.ps1') -HiveFolder $hiveFolder -InstallHiveFolder $installHiveFolder -MpcRegistryFile $mpc -DwmTier $DwmTier
 
 # --- IME registry readback: the values Edit-MICPEHives.ps1 just wrote must
 # read back correctly from the edited hive files, or the build fails here
@@ -1552,7 +1583,17 @@ if (-not $script:DiagSkipWow64) {
         '\Windows\WinSxS\Manifests\x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.22621.2361_none_6ec005ac87ff2149.manifest'
     )
 }
-if ($EnableDwm) { $required += '\Windows\System32\dwm.exe' }
+if ($DwmTier -ne 'Off') {
+    # Repair-190: closure readback in the shipped boot.wim (Files tier
+    # included -- files must land even though DWM stays off).
+    $required += '\Windows\System32\dwm.exe'
+    $required += '\Windows\System32\dwmcore.dll'
+    $required += '\Windows\System32\uDWM.dll'
+    $required += '\Windows\System32\dwminit.dll'
+    $required += '\Windows\System32\themeservice.dll'
+    $required += '\Windows\System32\zh-CN\dwm.exe.mui'
+    $required += '\Windows\System32\zh-CN\dwmcore.dll.mui'
+}
 # TIP CLSID server exe (content-gates-repair-3): the LocalServer32 target
 # resolved from install.wim in the probe above must be in the shipped
 # boot.wim, or the copied CLSID key points at a missing file and the TIP

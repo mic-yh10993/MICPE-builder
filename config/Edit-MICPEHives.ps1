@@ -2,9 +2,18 @@ param(
     [Parameter(Mandatory)][string]$HiveFolder,
     [string]$InstallHiveFolder,
     [string]$MpcRegistryFile,
-    [switch]$EnableDwm
+    [switch]$EnableDwm,
+    # Repair-190 DWM four-tier bisect (see Build-MICPE.ps1). Reg/
+    # Manual/Boot add the service/registry closure; only Boot flips
+    # OneCoreNoBootDWM to 0 and writes appearance values.
+    # -EnableDwm (legacy) means Boot.
+    [ValidateSet('Off', 'Files', 'Reg', 'Manual', 'Boot')]
+    [string]$DwmTier = 'Files'
 )
 $ErrorActionPreference = 'Stop'
+if ($EnableDwm) { $DwmTier = 'Boot' }
+$EnableDwm = ($DwmTier -eq 'Boot')
+$DwmReg = ($DwmTier -in @('Reg', 'Manual', 'Boot'))
 
 # P/Invoke helper: enable privileges in the current token, and open
 # registry keys with REG_OPTION_BACKUP_RESTORE. The backup flag is the
@@ -893,9 +902,26 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     $cmrServiceDll = (Get-ItemProperty -Path $cmrParams -Name 'ServiceDll' -ErrorAction SilentlyContinue).ServiceDll
     if (-not $cmrServiceDll) { throw "repair-44 CoreMessagingRegistrar assertion failed: Parameters\ServiceDll missing or empty after copy ($cmrParams); svchost cannot host the service and ctfmon's CoreMessaging clients fail-fast (run 168)" }
     Write-Host "CoreMessagingRegistrar Parameters\ServiceDll read back: $cmrServiceDll"
-    if ($EnableDwm) {
-        Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\StateRepository' $m "$cs\Services\StateRepository"
-        Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\Themes' $m "$cs\Services\Themes"
+    if ($DwmReg) {
+        # Repair-190 (DWM Reg tier): registry closure from the offline
+        # diff (content-gates-repair-45/dwm/registry-report.txt).
+        # UxSms does not exist in 22631 install.wim (Win11 removed the
+        # service; dwminit.dll is hosted by winlogon), so there is no
+        # UxSms key to copy -- the run-24 scheme's missing-UxSms
+        # suspicion is moot on this build. Themes is absent from the
+        # PE base and is the one service key to add; Start is copied
+        # verbatim (2 in install) and read back, never rewritten.
+        # StateRepository already ships in the PE base (Start=2,
+        # appmodel group member): assert-only, no overwrite.
+        Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\Themes' $m "$cs\Services\Themes" -Critical -VerifySubkeys @('Parameters')
+        $themesStart = (Get-ItemProperty -Path "Registry::$m\$cs\Services\Themes" -Name 'Start').Start
+        if ($themesStart -ne 2) { throw "repair-190 Themes Start readback failed: $themesStart (install original is 2; Start must stay verbatim, not 0/1)" }
+        $themesDll = (Get-ItemProperty -Path "Registry::$m\$cs\Services\Themes\Parameters" -Name 'ServiceDll' -ErrorAction SilentlyContinue).ServiceDll
+        if (-not $themesDll) { throw 'repair-190 Themes Parameters\ServiceDll missing after copy' }
+        Write-Host "repair-190 Themes Start=$themesStart ServiceDll=$themesDll (verbatim from install)"
+        $srStart = (Get-ItemProperty -Path "Registry::$m\$cs\Services\StateRepository" -Name 'Start' -ErrorAction SilentlyContinue).Start
+        if ($srStart -ne 2) { throw "repair-190 StateRepository Start readback failed: $srStart (PE base ships 2)" }
+        Write-Host "repair-190 StateRepository Start=$srStart (already in PE base, assert-only)"
         New-Item -Path "Registry::$m\Setup\AllowStart\StateRepository" -Force | Out-Null
         New-Item -Path "Registry::$m\Setup\AllowStart\Themes" -Force | Out-Null
     }
@@ -1211,18 +1237,55 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     param($m)
     $winlogon = Get-ItemProperty -Path "Registry::$m\Microsoft\Windows NT\CurrentVersion\Winlogon" -ErrorAction SilentlyContinue
     Write-Host "Winlogon Shell=$($winlogon.Shell) Userinit=$($winlogon.Userinit)"
-    if ($EnableDwm) {
-        Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\DWM' $m 'Microsoft\Windows\DWM'
-        Copy-InstallKey 'SOFTWARE' 'Microsoft\WindowsRuntime' $m 'Microsoft\WindowsRuntime'
-        Copy-InstallKey 'SOFTWARE' 'Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel' $m 'Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel'
-        Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\AppModel' $m 'Microsoft\Windows\CurrentVersion\AppModel'
-        Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\AppX' $m 'Microsoft\Windows\CurrentVersion\AppX'
-    }
+    # Repair-190: record the PE base original OneCoreNoBootDWM BEFORE
+    # the DWM key copy below (offline diff: the whole DWM key is
+    # absent in the PE base, install.wim has the key with 0 -- the
+    # copy would otherwise smuggle 0 into Reg/Manual). Reg/Manual
+    # restore the base original; Boot writes 0 (forces winlogon to
+    # start DWM during logon init -- the run-24 failure trigger);
+    # Off/Files keep the legacy explicit 1.
     $dwm = "Registry::$m\Microsoft\Windows\DWM"
+    $ocnbdOrig = (Get-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -ErrorAction SilentlyContinue).OneCoreNoBootDWM
+    if ($null -eq $ocnbdOrig) { $ocnbdOrig = 'absent' }
+    if ($DwmReg) {
+        Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\DWM' $m 'Microsoft\Windows\DWM'
+        # Repair-190: the run-24 scheme copied the Themes service key
+        # but never added Themes to the svchost netsvcs group, so
+        # svchost could not host it. PE base netsvcs exists without
+        # Themes (offline diff). Append + read back. The whole-key
+        # WindowsRuntime/AppModel/AppX copies of the old scheme are
+        # dropped: repair-45 already copies WinRT classes for shipped
+        # DLLs unconditionally, and whole-key copies would register
+        # classes backed by absent DLLs.
+        $svchostPath = "Registry::$m\Microsoft\Windows NT\CurrentVersion\Svchost"
+        $netsvcs = @((Get-ItemProperty -Path $svchostPath -Name 'netsvcs' -ErrorAction SilentlyContinue).netsvcs)
+        if ($netsvcs -notcontains 'Themes') {
+            $netsvcs += 'Themes'
+            Set-ItemProperty -Path $svchostPath -Name 'netsvcs' -Value $netsvcs
+        }
+        $netsvcsBack = @((Get-ItemProperty -Path $svchostPath -Name 'netsvcs').netsvcs)
+        if ($netsvcsBack -notcontains 'Themes') { throw 'repair-190 Svchost netsvcs readback failed: Themes missing after append' }
+        Write-Host "repair-190 Svchost netsvcs contains Themes ($($netsvcsBack.Count) members)"
+    }
     New-Item -Path $dwm -Force | Out-Null
-    New-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -Value ([int](-not $EnableDwm)) -PropertyType DWord -Force | Out-Null
-    New-ItemProperty -Path $dwm -Name 'ForceEffectMode' -Value 2 -PropertyType DWord -Force | Out-Null
-    New-ItemProperty -Path $dwm -Name 'ColorPrevalence' -Value 1 -PropertyType DWord -Force | Out-Null
+    if ($DwmTier -eq 'Boot') {
+        New-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -Value 0 -PropertyType DWord -Force | Out-Null
+    } elseif ($DwmTier -in @('Off', 'Files')) {
+        New-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -Value 1 -PropertyType DWord -Force | Out-Null
+    } elseif ($ocnbdOrig -eq 'absent') {
+        Remove-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -ErrorAction SilentlyContinue
+    } else {
+        New-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -Value ([int]$ocnbdOrig) -PropertyType DWord -Force | Out-Null
+    }
+    $ocnbd = (Get-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -ErrorAction SilentlyContinue).OneCoreNoBootDWM
+    if ($null -eq $ocnbd) { $ocnbd = 'absent' }
+    Write-Host "repair-190 OneCoreNoBootDWM base-original=$ocnbdOrig final=$ocnbd (DwmTier=$DwmTier)"
+    if ($DwmTier -eq 'Boot') {
+        # Appearance values belong to the Boot tier only (Reg/Manual
+        # carry no appearance state).
+        New-ItemProperty -Path $dwm -Name 'ForceEffectMode' -Value 2 -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $dwm -Name 'ColorPrevalence' -Value 1 -PropertyType DWord -Force | Out-Null
+    }
     # content-gates-repair-44 (IME): the MPCManager security
     # descriptor protects the CoreMessaging ALPC port, and the
     # CoreMessagingRegistrar service (now copied unconditionally in
@@ -1676,9 +1739,12 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     param($m)
     $dwm = "Registry::$m\Software\Microsoft\Windows\DWM"
     New-Item -Path $dwm -Force | Out-Null
-    New-ItemProperty -Path $dwm -Name 'Composition' -Value 1 -PropertyType DWord -Force | Out-Null
-    New-ItemProperty -Path $dwm -Name 'ColorizationGlassAttribute' -Value 0 -PropertyType DWord -Force | Out-Null
-    New-ItemProperty -Path $dwm -Name 'ColorPrevalence' -Value 1 -PropertyType DWord -Force | Out-Null
+    # Repair-190: per-user appearance values are Boot-tier only.
+    if ($DwmTier -eq 'Boot') {
+        New-ItemProperty -Path $dwm -Name 'Composition' -Value 1 -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $dwm -Name 'ColorizationGlassAttribute' -Value 0 -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $dwm -Name 'ColorPrevalence' -Value 1 -PropertyType DWord -Force | Out-Null
+    }
     $desktop = "Registry::$m\Control Panel\Desktop"
     New-Item -Path $desktop -Force | Out-Null
     New-ItemProperty -Path $desktop -Name 'WallPaper' -Value 'X:\Windows\System32\MICPE\Branding\wallpaper.jpg' -PropertyType String -Force | Out-Null

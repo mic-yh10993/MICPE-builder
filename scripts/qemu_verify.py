@@ -590,6 +590,78 @@ def locate_thispc(frame):
     return (0.042, 0.16)
 
 
+def gate_dwm(frames_dir):
+    """DWM gates (repair-190): dwm.exe process presence, composition
+    state from com-probe DWM190, Themes service running. OCRed from
+    the dwm-status / dwm-manual frames. Composition is the Start-tier
+    success criterion; process+services separate the Reg tier."""
+    gates = {}
+    status_text = ocr_text(frames_dir / "dwm-status.png", "eng") or ""
+    manual_text = ocr_text(frames_dir / "dwm-manual.png", "eng") or ""
+    gates["dwm_process"] = "dwm.exe" in status_text.lower()
+    gates["dwm_process_manual"] = "dwm.exe" in manual_text.lower()
+    gates["dwm_composition"] = ("DWM190-COMP=1" in status_text
+                                or "DWM190-COMP=1" in manual_text)
+    gates["dwm_themes_running"] = ("themes" in status_text.lower()
+                                   and "running" in status_text.lower())
+    gates["dwm_ocr_text"] = (status_text or "")[:300]
+    return gates
+
+
+_RESCUE_PART_OFFSET = 2048 * 512
+
+
+def _format_rescue_hdd(hdd_path):
+    """Repair-190: MBR + FAT32 on the harness disk so the PE evtx
+    rescue loop has a writable volume. Best-effort (mkfs.vfat)."""
+    try:
+        size = hdd_path.stat().st_size
+        sectors = size // 512 - 2048
+        mbr = bytearray(512)
+        entry = 446
+        mbr[entry + 4] = 0x0C  # FAT32 LBA
+        mbr[entry + 8:entry + 12] = (2048).to_bytes(4, "little")
+        mbr[entry + 12:entry + 16] = sectors.to_bytes(4, "little")
+        mbr[510:512] = b"\x55\xaa"
+        with open(hdd_path, "r+b") as fh:
+            fh.seek(0)
+            fh.write(mbr)
+        mkfs = shutil.which("mkfs.vfat") or shutil.which("mkfs.fat")
+        if not mkfs:
+            log("rescue hdd: mkfs.vfat absent, disk left raw")
+            return
+        r = subprocess.run([mkfs, "-F", "32", "-n", "MICPELOGS",
+                            f"--offset={_RESCUE_PART_OFFSET}", str(hdd_path)],
+                           capture_output=True, text=True, timeout=60)
+        log(f"rescue hdd formatted: rc={r.returncode} {r.stderr.strip()[:200]}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"rescue hdd format failed: {exc!r}")
+
+
+def _extract_rescue_logs(hdd_path, attempt_dir):
+    """Repair-190: copy MICPE-LOGS off the harness disk (mtools)."""
+    try:
+        if not hdd_path.exists():
+            return
+        mcopy = shutil.which("mcopy")
+        if not mcopy:
+            log("rescue logs: mcopy absent, extraction skipped")
+            return
+        dest = attempt_dir / "rescued-logs"
+        dest.mkdir(exist_ok=True)
+        src = f"{hdd_path}@@{_RESCUE_PART_OFFSET}"
+        for name in ("System.evtx", "Application.evtx",
+                     "prep-verdict.txt", "MICPE-startnet.log"):
+            r = subprocess.run([mcopy, "-i", src, f"::MICPE-LOGS/{name}",
+                                str(dest / name)],
+                               capture_output=True, text=True, timeout=60)
+            if r.returncode == 0:
+                log(f"rescue logs: extracted {name}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"rescue logs extraction failed: {exc!r}")
+
+
+
 def gate_ime(frames_dir):
     """IME gates only (ime_chinese + ime_candidate), OCRed from the
     Notepad frames. Split out of content_gates() by repair-12 C so the
@@ -1075,6 +1147,7 @@ def content_gates(frames_dir):
     gates.update(gate_office(frames_dir))
     gates.update(gate_sndvol(frames_dir))
     gates.update(gate_shell(frames_dir))
+    gates.update(gate_dwm(frames_dir))
     log(f"content gates: ime_chinese={gates['ime_chinese']} "
         f"ime_candidate={gates['ime_candidate']} (diff_pct={gates['ime_candidate_diff_pct']}) "
         f"office_word={gates['office_word']} sndvol_window={gates['sndvol_window']} "
@@ -3840,6 +3913,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
     hdd_path = attempt_dir / "micpe-hdd.raw"
     with open(hdd_path, "wb") as fh:
         fh.truncate(64 * 1024 * 1024)
+    # Repair-190: pre-format the harness disk (MBR + FAT32) so the
+    # PE-side evtx-rescue loop has a writable volume; a winlogon/DWM
+    # hang then still leaves System/Application evtx in the artifact.
+    # Best-effort: without mkfs.vfat the disk stays raw (legacy).
+    if os.environ.get("MICPE_QEMU_DISK", "ide") != "none":
+        _format_rescue_hdd(hdd_path)
     # Repair-160/163: disk variants for the VMware 5-minute
     # wait-hang reproduction. nvme swaps the controller; none
     # drops the disk entirely (user VMware VM is CD-only: no
@@ -5281,6 +5360,39 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 pt_shot = qmp.screendump(attempt_dir / "prep-timing.png")
                 if pt_shot:
                     _save_frame(pt_shot, "prep-timing.png", name, summary)
+                # Repair-190 (DWM round): three-tier bisect evidence.
+                # dwm-status separates Files (no process) from Reg
+                # (services registered/running) from Start (dwm.exe +
+                # DWM190-COMP=1). The manual start attempt covers the
+                # DWM_START tier's "launch dwm.exe after shell" step;
+                # System events localize a logon-init failure now that
+                # the EventLog channels are healthy.
+                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & findstr /I "DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt')
+                qmp.key_combo(["ret"])
+                time.sleep(30)
+                dwm_shot = qmp.screendump(attempt_dir / "dwm-status.png")
+                if dwm_shot:
+                    _save_frame(dwm_shot, "dwm-status.png", name, summary)
+                type_text(qmp, 'start dwm.exe & echo DWM190-MANUAL-STARTED')
+                qmp.key_combo(["ret"])
+                time.sleep(12)
+                type_text(qmp, 'cls & echo DWM190-MANUAL & tasklist | findstr /I dwm & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190b.txt & findstr /I "DWM190" %WinDir%\\Temp\\com-probe-dwm190b.txt')
+                qmp.key_combo(["ret"])
+                time.sleep(30)
+                dwm_m_shot = qmp.screendump(attempt_dir / "dwm-manual.png")
+                if dwm_m_shot:
+                    _save_frame(dwm_m_shot, "dwm-manual.png", name, summary)
+                type_text(qmp, 'cls & echo DWM190-SYSEVENTS & wevtutil qe System /c:120 /rd:true /f:text > %WinDir%\\Temp\\sys190.txt & findstr /I /C:"winlogon" /C:"dwm" /C:"themes" /C:"7000" /C:"7009" /C:"7023" /C:"7024" /C:"7036" %WinDir%\\Temp\\sys190.txt & echo DWM190-APPEVENTS & wevtutil qe Application /c:60 /rd:true /f:text > %WinDir%\\Temp\\app190.txt & findstr /I /C:"dwm" /C:"1000" /C:"1001" %WinDir%\\Temp\\app190.txt & findstr /I "DWM190" "%WinDir%\\Temp\\prep-verdict.txt"')
+                qmp.key_combo(["ret"])
+                time.sleep(8)
+                dwm_e_shot = qmp.screendump(attempt_dir / "dwm-sysevents.png")
+                if dwm_e_shot:
+                    _save_frame(dwm_e_shot, "dwm-sysevents.png", name, summary)
+                try:
+                    partial_gates.update(gate_dwm(attempt_dir))
+                    log(f"dwm gate evaluated incrementally: dwm_process={partial_gates.get('dwm_process')} dwm_composition={partial_gates.get('dwm_composition')} dwm_themes_running={partial_gates.get('dwm_themes_running')}")
+                except Exception as exc:  # noqa: BLE001
+                    log(f"incremental dwm gate failed: {exc!r}")
                 # Repair-128: late IME retest. Runs 261/262
                 # showed Chinese composition artifacts in
                 # notepad during this late phase while the
@@ -7306,6 +7418,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 proc.kill()
         stdout.close()
         stderr.close()
+        # Repair-190: pull rescued evtx/logs off the harness disk.
+        _extract_rescue_logs(attempt_dir / "micpe-hdd.raw", attempt_dir)
         for f in [attempt_dir / "qemu.stderr.log", attempt_dir / "qemu.stdout.log", attempt_dir / "serial.log"]:
             if f.exists() and f.stat().st_size == 0:
                 f.write_text("(empty: QEMU produced no output on this stream; see summary.json and qmp-transcript.txt)\n")

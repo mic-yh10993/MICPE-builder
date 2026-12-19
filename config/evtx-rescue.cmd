@@ -1,0 +1,20 @@
+@echo off
+rem repair-190: event-log rescue loop, launched detached by
+rem prep-bg.cmd. A winlogon/DWM hang loses the RAM-disk evtx on
+rem reboot, so copy System/Application logs (plus prep verdicts)
+rem to every writable non-X: volume every ~60s. No persistent
+rem volume = silent no-op (never blocks, never formats anything;
+rem CI pre-formats its harness disk, a user second disk or shared
+rem folder works as-is).
+:rescue190loop
+for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
+  if exist %%D:\ (
+    mkdir %%D:\MICPE-LOGS 2>nul
+    copy /y "%WinDir%\System32\winevt\Logs\System.evtx" %%D:\MICPE-LOGS\System.evtx >nul 2>&1
+    copy /y "%WinDir%\System32\winevt\Logs\Application.evtx" %%D:\MICPE-LOGS\Application.evtx >nul 2>&1
+    copy /y "%WinDir%\Temp\prep-verdict.txt" %%D:\MICPE-LOGS\prep-verdict.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\MICPE-startnet.log" %%D:\MICPE-LOGS\MICPE-startnet.log >nul 2>&1
+  )
+)
+ping -n 61 127.0.0.1 >nul
+goto rescue190loop

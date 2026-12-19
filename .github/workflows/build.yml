@@ -7,9 +7,14 @@ on:
         description: MICPE-Shell release tag (latest = newest release)
         default: latest
       enable_dwm:
-        description: Enable DWM component (default off; only check to enable)
+        description: Enable DWM component (legacy; true = dwm_tier start)
         type: boolean
         default: false
+      dwm_tier:
+        description: DWM bisect tier (files = closure files only, reg = + services/registry, manual = reg + prep-bg starts dwm.exe, boot = winlogon starts DWM, off = legacy)
+        type: choice
+        options: [files, reg, manual, boot, off]
+        default: files
       qemu_disk:
         description: QEMU disk variant (ide, nvme, or none = CD-only like user VMware VM)
         default: ide
@@ -484,14 +489,16 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = if ('${{ inputs.shell_tag }}') { '${{ inputs.shell_tag }}' } else { 'latest' }
-          # DWM is off by default (single-variable test vs run 47694344404);
-          # only an explicit workflow_dispatch with enable_dwm=true turns it
-          # on. Push runs have no input and keep DWM off (builder-21 state).
-          if ('${{ inputs.enable_dwm }}' -eq 'false' -or '${{ github.event_name }}' -eq 'push') {
-            .\Build-MICPE.ps1 -WimlibDir $env:WIMLIB_DIR -OscdimgExe $env:OSCDIMG_EXE -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out -DisableDwm
-          } else {
-            .\Build-MICPE.ps1 -WimlibDir $env:WIMLIB_DIR -OscdimgExe $env:OSCDIMG_EXE -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out
-          }
+          # Repair-190 DWM four-tier bisect: push runs use the Files
+          # tier (closure files land, DWM stays off, no registry
+          # change); dispatch selects reg/manual/boot/off. Legacy
+          # enable_dwm=true maps to boot.
+          $tier = '${{ inputs.dwm_tier }}'
+          if ('${{ inputs.enable_dwm }}' -eq 'true') { $tier = 'boot' }
+          if ('${{ github.event_name }}' -eq 'push' -or -not $tier) { $tier = 'files' }
+          $tierCap = (Get-Culture).TextInfo.ToTitleCase($tier)
+          Write-Host "DWM tier: $tierCap"
+          .\Build-MICPE.ps1 -WimlibDir $env:WIMLIB_DIR -OscdimgExe $env:OSCDIMG_EXE -BaseBootWim base\boot.wim -InstallWim base\install.wim -MediaDir media -ShellTag $tag -OutDir out -DwmTier $tierCap
 
       # Repair-44 (user 2026-12-13): the downloadable artifact is
       # ISO + logs only. boot.wim ships as its own artifact so the
@@ -553,7 +560,7 @@ jobs:
           sudo apt-get update
           # tesseract + chi_sim data + Pillow: the content gates in
           # scripts/qemu_verify.py OCR the IME/Office/sndvol screenshots.
-          sudo apt-get install -y qemu-system-x86 ovmf python3 tesseract-ocr tesseract-ocr-chi-sim python3-pil
+          sudo apt-get install -y qemu-system-x86 ovmf python3 tesseract-ocr tesseract-ocr-chi-sim python3-pil mtools dosfstools
           qemu-system-x86_64 --version
           tesseract --list-langs
           ls -l /dev/kvm || echo "no /dev/kvm; TCG will be used"
