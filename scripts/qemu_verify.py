@@ -4068,6 +4068,34 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # moved up; the probe-page recording below reads
                 # the same text.
                 boot_text = ocr_text(shot, "eng")
+                # Repair-192: winlogon interactive-logon-init failure
+                # dialog (run 337 Files tier, both firmwares; run 24
+                # signature). The boot OCR is eng-only, so detect the
+                # dialog shape (small bright center on black, no
+                # taskbar band) and re-OCR with chi_sim. Record the
+                # failure, click 确定, and keep polling: winlogon
+                # retry either reaches the shell (evidence continues)
+                # or loops/shuts down (also evidence). Without this
+                # the attempt just times out on a static dialog.
+                if (3.0 <= m.get("nonblack_pct", 0) <= 14.0
+                        and m.get("bottom_nonblack_pct", 1) == 0
+                        and m.get("center_nonblack_pct", 0) > 5.0
+                        and result.get("logon_fail_clicks", 0) < 2):
+                    zh_text = ocr_text(shot, "chi_sim+eng") or ""
+                    if "登录过程初始化失败" in zh_text:
+                        result["logon_init_failed"] = True
+                        result["logon_fail_clicks"] = result.get("logon_fail_clicks", 0) + 1
+                        try:
+                            shutil.copyfile(shot, attempt_dir / "logon-fail.png")
+                            summary["screenshots"].append(f"{name}/logon-fail.png")
+                        except OSError:
+                            pass
+                        log(f"frame {frame}: interactive logon init failure dialog; clicking OK (#{result['logon_fail_clicks']})")
+                        qmp.mouse_click(0.465, 0.52)
+                        time.sleep(6)
+                        after = qmp.screendump(attempt_dir / "logon-fail-after.png")
+                        if after:
+                            _save_frame(after, "logon-fail-after.png", name, summary)
                 has_probe_text = bool(boot_text) and any(
                     marker in boot_text for marker in _PROBE_TEXT_MARKERS)
                 if boot_text and record_probe_page(probe_pages, seen_probe_pages,
