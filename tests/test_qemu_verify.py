@@ -10707,7 +10707,8 @@ class TestRepair178Run323(unittest.TestCase):
 
     def test_repair182(self):
         self.assertIn("sndvol-qs.png", self.verify)
-        self.assertIn("_x182", self.verify)
+        # repair-184 superseded X clicks with wmic terminate
+        self.assertIn("Repair-184: X clicks missed", self.verify)
         iprobe = (REPO / "config" / "input-probe.cmd").read_text()
         self.assertIn("SPP181-XML-EXIT", iprobe)
 
@@ -10715,6 +10716,11 @@ class TestRepair178Run323(unittest.TestCase):
         self.assertIn("sndvol_qs_slider_run", self.verify)
         self.assertIn("_crop183", self.verify)
         self.assertIn("EVTLOG166", self.verify)
+
+    def test_repair184(self):
+        self.assertIn("sndvol_qs_ocr_text", self.verify)
+        self.assertIn("MICPE-Explorer.exe' call terminate", self.verify)
+        self.assertIn('spp-match179.txt" & findstr', self.verify)
 
     def test_boot_budget_and_frames(self):
         self.assertIn("prep_fg_ok", self.verify)

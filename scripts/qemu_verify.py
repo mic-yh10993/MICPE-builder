@@ -791,7 +791,12 @@ def gate_sndvol(frames_dir):
                             else:
                                 _run = 0
                     gates["sndvol_qs_slider_run"] = _best
-                    if _best >= 40:
+                    # Repair-184: run 330 UEFI matched the
+                    # wallpaper's blue waves (flyout never
+                    # opened). Require a flyout label too.
+                    _qs_text = ocr_text(_qs, "chi_sim+eng") or ""
+                    gates["sndvol_qs_ocr_text"] = _qs_text[:200]
+                    if _best >= 40 and any(w in _qs_text for w in ("辅助功能", "蓝牙", "Wi-Fi", "WiFi")):
                         gates["sndvol_window"] = True
         except Exception as exc:  # noqa: BLE001
             log(f"sndvol qs slider check failed: {exc!r}")
@@ -5163,9 +5168,20 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # whole diagnostics block (Win+R lost the race,
                 # repair-101 pattern). Close it first.
                 _dismiss_switcher(qmp)
-                for _x182 in range(2):
-                    qmp.mouse_click(0.989, 0.017)
-                    time.sleep(2)
+                # Repair-184: X clicks missed in run 330 BIOS
+                # (window still maximized at the 128 retest).
+                # Terminate the Rust Explorer outright (IME
+                # stage repair-88 pattern) via a fresh console.
+                qmp.key_combo(["meta_l", "r"])
+                time.sleep(3)
+                for ch in "cmd":
+                    qmp.key_combo([ch])
+                    time.sleep(0.4)
+                qmp.key_combo(["ret"])
+                time.sleep(5)
+                type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-Explorer.exe' call terminate")
+                qmp.key_combo(["ret"])
+                time.sleep(4)
                 qmp.key_combo(["meta_l", "r"])
                 time.sleep(3)
                 for ch in "cmd":
@@ -5198,7 +5214,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Run 296: a notepad window covered the console
                 # and swallowed the typing. Raise the console via
                 # its taskbar button first, then click its body.
-                type_text(qmp, 'cls & findstr /I "SPP-MATCH SPP181 messageFile Security-SPP Software" "%WinDir%\\Temp\\spp-match179.txt" & findstr /I "EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
+                # Repair-184: run 330's findstr matched nothing
+                # -- the probe's SPP section (wevtutil /c:200
+                # under TCG) may still be running when the
+                # shell stage types. Wait, then show the match
+                # file's existence before its deciding lines.
+                time.sleep(15)
+                type_text(qmp, 'cls & dir "%WinDir%\\Temp\\spp-match179.txt" & findstr /I "SPP-MATCH SPP181 messageFile Security-SPP Software" "%WinDir%\\Temp\\spp-match179.txt" & findstr /I "EVTLOG164 EVTLOG166 SPP-EVENTS179" "%TEMP%\\input-probe-verdicts.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
