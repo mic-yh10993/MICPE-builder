@@ -5256,7 +5256,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # numeric EventID query (1 event), EVTLOG lines.
                 type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "SPP186" %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
                 qmp.key_combo(["ret"])
-                time.sleep(4)
+                # Repair-189: com-probe takes ~15-25s under TCG;
+                # run 335's frame caught it still running.
+                time.sleep(30)
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
                 if ev_shot:
                     _save_frame(ev_shot, "spp-events.png", name, summary)

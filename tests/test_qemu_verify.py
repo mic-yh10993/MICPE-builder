@@ -10743,6 +10743,9 @@ class TestRepair178Run323(unittest.TestCase):
         self.assertIn("_ensure_console", self.verify)
         self.assertIn("com-probe-spp186.txt", self.verify)
 
+    def test_repair189(self):
+        self.assertIn("Repair-189: com-probe takes", self.verify)
+
     def test_boot_budget_and_frames(self):
         self.assertIn("prep_fg_ok", self.verify)
         self.assertIn("shell-allapps-rclick.png", self.verify)
