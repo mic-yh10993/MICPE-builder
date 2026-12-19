@@ -634,7 +634,11 @@ def _format_rescue_hdd(hdd_path):
         sectors = size // 512 - 2048
         mbr = bytearray(512)
         entry = 446
+        # Repair-194: valid CHS start/end (zeroed CHS made WinPE
+        # mountmgr ignore the partition in runs 339/341).
+        mbr[entry + 1:entry + 4] = bytes([0x20, 0x21, 0x00])  # H=32,S=33,C=0 (LBA 2048)
         mbr[entry + 4] = 0x0C  # FAT32 LBA
+        mbr[entry + 5:entry + 8] = bytes([0xFE, 0xFF, 0xFF])  # CHS max
         mbr[entry + 8:entry + 12] = (2048).to_bytes(4, "little")
         mbr[entry + 12:entry + 16] = sectors.to_bytes(4, "little")
         mbr[510:512] = b"\x55\xaa"
@@ -5108,6 +5112,50 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 pre = qmp.screendump(attempt_dir / "shell-desktop-pre.png")
                 if pre:
                     _save_frame(pre, "shell-desktop-pre.png", name, summary)
+                # Repair-194 (v0.7.7 acceptance, moved early: the
+                # late placement starved under the shell deadline in
+                # runs 339/341): tray overflow popup, taskbar group
+                # popup, This PC window drag -- AA/ClearType/redraw
+                #亲看 frames on a clean desktop.
+                try:
+                    qmp.mouse_click(0.885, 0.965)
+                    time.sleep(3)
+                    to_shot = qmp.screendump(attempt_dir / "shell-tray-overflow.png")
+                    if to_shot:
+                        _save_frame(to_shot, "shell-tray-overflow.png", name, summary)
+                        shell_actions["tray_overflow_shot"] = True
+                    qmp.key_combo(["esc"])
+                    time.sleep(1)
+                    qmp.mouse_click(0.47, 0.965)
+                    time.sleep(3)
+                    tg_shot = qmp.screendump(attempt_dir / "shell-taskbar-group.png")
+                    if tg_shot:
+                        _save_frame(tg_shot, "shell-taskbar-group.png", name, summary)
+                        shell_actions["taskbar_group_shot"] = True
+                    qmp.key_combo(["esc"])
+                    time.sleep(1)
+                    if desktop_png:
+                        qmp.mouse_click(*locate_thispc(desktop_png), double=True)
+                        time.sleep(4)
+                        qmp.mouse_drag(0.50, 0.09, 0.68, 0.30)
+                        wd_shot = qmp.screendump(attempt_dir / "shell-window-drag.png")
+                        if wd_shot:
+                            _save_frame(wd_shot, "shell-window-drag.png", name, summary)
+                            shell_actions["window_drag_shot"] = True
+                        qmp.mouse_release()
+                        time.sleep(2)
+                        wa_shot = qmp.screendump(attempt_dir / "shell-window-drag-after.png")
+                        if wa_shot:
+                            _save_frame(wa_shot, "shell-window-drag-after.png", name, summary)
+                        qmp.mouse_click(0.985, 0.018)
+                        time.sleep(2)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"v077 early frames failed: {exc!r}")
+                    try:
+                        qmp.mouse_release()
+                    except Exception:
+                        pass
+                    qmp.key_combo(["esc"])
                 _check_shell_deadline(shell_deadline)
                 # Desktop right-click on empty area (icons live
                 # top-left; the taskbar is the bottom 48px).
@@ -5379,7 +5427,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # in this console instead of depending on the
                 # probe's timing: provider-Name query (1 event),
                 # numeric EventID query (1 event), EVTLOG lines.
-                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG193 EVTLOG166 RESCUE193" "%WinDir%\\Temp\\prep-verdict.txt"')
+                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG194 EVTLOG193 EVTLOG166 RESCUE194 RESCUE193" "%WinDir%\\Temp\\prep-verdict.txt"')
                 qmp.key_combo(["ret"])
                 # Repair-189: com-probe takes ~15-25s under TCG;
                 # run 335's frame caught it still running.
@@ -5610,25 +5658,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     shell_actions["clock_shot"] = True
                 qmp.key_combo(["esc"])
                 time.sleep(1)
-                # Repair-191 (MICPE-Shell v0.7.7 PE acceptance): tray
-                # overflow popup + taskbar group popup frames for the
-                # AA亲看 verdict (Claude AA rounded-corner drawing).
-                qmp.mouse_click(0.885, 0.965)
-                time.sleep(3)
-                to_shot = qmp.screendump(attempt_dir / "shell-tray-overflow.png")
-                if to_shot:
-                    _save_frame(to_shot, "shell-tray-overflow.png", name, summary)
-                    shell_actions["tray_overflow_shot"] = True
-                qmp.key_combo(["esc"])
-                time.sleep(1)
-                qmp.mouse_click(0.47, 0.965)
-                time.sleep(3)
-                tg_shot = qmp.screendump(attempt_dir / "shell-taskbar-group.png")
-                if tg_shot:
-                    _save_frame(tg_shot, "shell-taskbar-group.png", name, summary)
-                    shell_actions["taskbar_group_shot"] = True
-                qmp.key_combo(["esc"])
-                time.sleep(1)
                 qmp.key_combo(["meta_l"])
                 time.sleep(3)
                 type_text(qmp, "notepad")
@@ -5658,27 +5687,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if tm_shot:
                     _save_frame(tm_shot, "shell-taskmgr.png", name, summary)
                     shell_actions["taskmgr_shot"] = True
-                # Repair-191 (v0.7.7): window-drag redraw frames --
-                # mid-drag tearing/ghosting is the high-frequency
-                # redraw evidence (TCG numbers are meaningless; the
-                # verdict is visual integrity,亲看).
-                try:
-                    qmp.mouse_drag(0.50, 0.09, 0.68, 0.30)
-                    wd_shot = qmp.screendump(attempt_dir / "shell-window-drag.png")
-                    if wd_shot:
-                        _save_frame(wd_shot, "shell-window-drag.png", name, summary)
-                        shell_actions["window_drag_shot"] = True
-                    qmp.mouse_release()
-                    time.sleep(2)
-                    wa_shot = qmp.screendump(attempt_dir / "shell-window-drag-after.png")
-                    if wa_shot:
-                        _save_frame(wa_shot, "shell-window-drag-after.png", name, summary)
-                except Exception as exc:  # noqa: BLE001
-                    log(f"window-drag frame failed: {exc!r}")
-                    try:
-                        qmp.mouse_release()
-                    except Exception:
-                        pass
                 _check_shell_deadline(shell_deadline)
                 # Repair-47: Alt+F4 is the taskmgr-close gate, but
                 # only with the taskmgr window OCR-confirmed and

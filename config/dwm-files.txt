@@ -17,11 +17,10 @@
 # for the session-init failure. uDWM imports COMCTL32.dll; if the
 # Manual tier shows uDWM load failure, the fix is an external
 # dwm.exe.manifest SxS declaration, not the flat stub.
-# Repair-193 bisect step: dwm.exe + dwminit.dll (+MUI) commented
-# out. Run 339 Off-tier control boots (desktop, IME True), so the
-# closure files trigger the logon-init failure; dwminit is the
-# winlogon-hosted DWM session manager and the prime suspect.
-#dwm.exe
+# Repair-194 bisect step: dwm.exe added back, dwminit.dll stays
+# out. Run 341 (both out) boots both firmwares, so the pair is
+# convicted; this step separates dwm.exe presence from dwminit.
+dwm.exe
 dwmcore.dll
 dcomp.dll
 dwmghost.dll
@@ -36,7 +35,7 @@ wuceffects.dll
 mscms.dll
 themeservice.dll
 themeui.dll
-#zh-CN/dwm.exe.mui
+zh-CN/dwm.exe.mui
 zh-CN/dwmcore.dll.mui
 #zh-CN/dwminit.dll.mui
 zh-CN/dwmredir.dll.mui

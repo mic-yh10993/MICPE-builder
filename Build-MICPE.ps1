@@ -1588,6 +1588,8 @@ if ($DwmTier -ne 'Off') {
     # included -- files must land even though DWM stays off).
     # Repair-193: dwm.exe/dwminit are bisect-commented in
     # dwm-files.txt; assert the still-listed closure members.
+    # Repair-194: dwm.exe back in, dwminit still out.
+    $required += '\Windows\System32\dwm.exe'
     $required += '\Windows\System32\dwmcore.dll'
     $required += '\Windows\System32\uDWM.dll'
     $required += '\Windows\System32\dcomp.dll'

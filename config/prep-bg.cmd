@@ -38,8 +38,18 @@ if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" /
 echo EVTLOG193-ICACLS-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 sc qc EventLog >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+sc query EventLog | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 wevtutil gl System >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 echo EVTLOG193-GL-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+rem repair-194: run 341 gl exit=2 with icacls exit=0. Force the
+rem channel open (sl /e:true) and capture gli + service state.
+wevtutil sl System /e:true >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo EVTLOG194-SL-SYSTEM-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+wevtutil sl Application /e:true >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo EVTLOG194-SL-APP-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+wevtutil gli System >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo EVTLOG194-GLI-SYSTEM-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" | findstr /I "S-1-5" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 start /b sc stop EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 for /L %%i in (1,1,10) do ( sc query EventLog | find "STOPPED" >nul && goto evlstop166done & ping -n 2 127.0.0.1 >nul )
 :evlstop166done
@@ -180,6 +190,12 @@ start /b cmd /c "%WinDir%\System32\evtx-rescue.cmd"
 echo DWM190-RESCUE-STARTED >> "%WinDir%\Temp\prep-verdict.txt"
 rem repair-193: rescue self-test (run 339 harness disk stayed
 rem empty -- prove drive visibility + one synchronous copy).
+rem repair-194: runs 339/341 saw no C-H drive at all; capture
+rem mountvol/diskpart state and try assigning a letter.
+mountvol >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo list volume > "%WinDir%\Temp\rescue194-dp.txt"
+diskpart /s "%WinDir%\Temp\rescue194-dp.txt" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo RESCUE194-DISKPART-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 for %%D in (C D E F G H) do if exist %%D:\ echo RESCUE193-DRIVE-%%D >> "%WinDir%\Temp\prep-verdict.txt"
 for %%D in (C D E F G H) do if exist %%D:\ (
   mkdir %%D:\MICPE-LOGS 2>nul
