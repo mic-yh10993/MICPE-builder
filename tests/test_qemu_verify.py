@@ -10711,6 +10711,11 @@ class TestRepair178Run323(unittest.TestCase):
         iprobe = (REPO / "config" / "input-probe.cmd").read_text()
         self.assertIn("SPP181-XML-EXIT", iprobe)
 
+    def test_repair183(self):
+        self.assertIn("sndvol_qs_slider_run", self.verify)
+        self.assertIn("_crop183", self.verify)
+        self.assertIn("EVTLOG166", self.verify)
+
     def test_boot_budget_and_frames(self):
         self.assertIn("prep_fg_ok", self.verify)
         self.assertIn("shell-allapps-rclick.png", self.verify)

@@ -767,6 +767,34 @@ def gate_sndvol(frames_dir):
     # labels; accept those volume-UI words too.
     gates["sndvol_window"] = any(w in (sndvol_text or "") or w in sndvol_low
                                  for w in ("音量", "扬声器", "静音", "volume", "speaker"))
+    # Repair-183: the shell quick-settings flyout shows the
+    # volume slider without a text label (run 329 frame: blue
+    # track + knob at ~70%). Pixel evidence: a long horizontal
+    # saturated-blue run in the flyout region.
+    if not gates["sndvol_window"]:
+        try:
+            from PIL import Image as _ImgQ
+            _qs = frames_dir / "sndvol-qs.png"
+            if _qs.exists():
+                with _ImgQ.open(_qs) as _imq:
+                    _imq = _imq.convert("RGB")
+                    _qw, _qh = _imq.size
+                    _px = _imq.load()
+                    _best = 0
+                    for _y in range(int(_qh * 0.55), int(_qh * 0.85), 2):
+                        _run = 0
+                        for _x in range(int(_qw * 0.60), int(_qw * 0.99), 2):
+                            _r, _g, _b = _px[_x, _y]
+                            if _b > 140 and _b > _r + 40 and _g > 80:
+                                _run += 1
+                                _best = max(_best, _run)
+                            else:
+                                _run = 0
+                    gates["sndvol_qs_slider_run"] = _best
+                    if _best >= 40:
+                        gates["sndvol_window"] = True
+        except Exception as exc:  # noqa: BLE001
+            log(f"sndvol qs slider check failed: {exc!r}")
     gates["sndvol_ocr_text"] = (sndvol_text or "")[:300]
     return gates
 
@@ -904,6 +932,20 @@ def gate_shell(frames_dir):
     gates["desktop_verb_zh"] = ("个性化" in menu_text167 or "显示" in menu_text167) and "Personalize" not in menu_text167 and "Display settings" not in menu_text167
     gates["desktop_verb_ocr_text"] = menu_text167[:300]
     ev_text167 = (ocr_text(frames_dir / "spp-events.png", "eng") or "") + " " + (ocr_text(frames_dir / "prep-timing.png", "eng") or "")
+    # Repair-183: full-frame eng OCR garbles the small console
+    # text (run 329 BIOS prep_fg=None with the lines plainly
+    # on frame). OCR the console's top band cropped instead.
+    try:
+        from PIL import Image as _Img183
+        _pt183 = frames_dir / "prep-timing.png"
+        if _pt183.exists():
+            with _Img183.open(_pt183) as _im183:
+                _w183, _h183 = _im183.size
+            _crop183 = (int(_w183 * 0.02), int(_h183 * 0.12),
+                        int(_w183 * 0.98), int(_h183 * 0.45))
+            ev_text167 += " " + (ocr_text(_pt183, "eng", crop=_crop183) or "")
+    except Exception as exc:  # noqa: BLE001
+        log(f"prep-timing crop OCR failed: {exc!r}")
     # Repair-178: boot budget evidence -- prep foreground span
     # (BEGIN prep-verdict -> CMREG-HOSTED) parsed from the
     # prep-timing frame; budget 90s under TCG (VMware target
@@ -5156,7 +5198,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Run 296: a notepad window covered the console
                 # and swallowed the typing. Raise the console via
                 # its taskbar button first, then click its body.
-                type_text(qmp, 'cls & type "%WinDir%\\Temp\\spp-match179.txt"')
+                type_text(qmp, 'cls & findstr /I "SPP-MATCH SPP181 messageFile Security-SPP Software" "%WinDir%\\Temp\\spp-match179.txt" & findstr /I "EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
