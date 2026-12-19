@@ -759,7 +759,7 @@ def gate_sndvol(frames_dir):
     # Repair-61: the flyout lives ~500ms; any burst frame
     # carrying volume UI passes.
     sndvol_text = ""
-    for _f in ("sndvol.png", "sndvol-2.png", "sndvol-3.png", "sndvol-4.png", "sndvol-5.png", "sndvol-6.png", "sndvol-f.png", "sndvol-f2.png", "sndvol-cpl.png"):
+    for _f in ("sndvol.png", "sndvol-2.png", "sndvol-3.png", "sndvol-4.png", "sndvol-5.png", "sndvol-6.png", "sndvol-f.png", "sndvol-f2.png", "sndvol-cpl.png", "sndvol-qs.png"):
         _t = ocr_text(frames_dir / _f, "chi_sim+eng") or ""
         sndvol_text = (sndvol_text + " " + _t).strip()
     sndvol_low = (sndvol_text or "").lower()
@@ -5116,6 +5116,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # it foreground deterministically.
                 qmp.key_combo(["ret"])  # dismiss any modal dialog
                 time.sleep(1)
+                # Repair-182: run 328 BIOS -- the maximized This
+                # PC window held the foreground through the
+                # whole diagnostics block (Win+R lost the race,
+                # repair-101 pattern). Close it first.
+                _dismiss_switcher(qmp)
+                for _x182 in range(2):
+                    qmp.mouse_click(0.989, 0.017)
+                    time.sleep(2)
                 qmp.key_combo(["meta_l", "r"])
                 time.sleep(3)
                 for ch in "cmd":
@@ -6607,6 +6615,17 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             vol_cpl = qmp.screendump(attempt_dir / "sndvol-cpl.png")
             if vol_cpl:
                 _save_frame(vol_cpl, "sndvol-cpl.png", name, summary, result, "sndvol_cpl_frame")
+            # Repair-182: the shell quick-settings flyout is
+            # the volume UI users actually get in this PE
+            # (slider PE-visible since run 321). Click the
+            # taskbar status/clock area and capture it.
+            qmp.mouse_click(0.93, 0.956)
+            time.sleep(3)
+            vol_qs = qmp.screendump(attempt_dir / "sndvol-qs.png")
+            if vol_qs:
+                _save_frame(vol_qs, "sndvol-qs.png", name, summary, result, "sndvol_qs_frame")
+            qmp.key_combo(["esc"])
+            time.sleep(1)
             # Repair-72: the burst console exited above; reopen
             # one for the diagnostics typing below (run 206's
             # snaps typing only worked because its console had

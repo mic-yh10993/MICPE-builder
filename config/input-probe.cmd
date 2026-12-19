@@ -1184,8 +1184,10 @@ rem no-events: numeric EventID filter, xml unfiltered,
 rem and a total Application event count.
 if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /q:"*[System[EventID=1000]]" /c:2 /f:text /rd:true >> "%WinDir%\Temp\spp-match179.txt" 2>&1
 echo SPP181-NUMERIC-DONE >> "%WinDir%\Temp\spp-match179.txt"
-if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:2 /f:xml /rd:true >> "%WinDir%\Temp\spp-match179.txt" 2>&1
-echo SPP181-XML-DONE >> "%WinDir%\Temp\spp-match179.txt"
+rem repair-182: xml body flooded the match file off-frame;
+rem record only the query outcome.
+if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:2 /f:xml /rd:true >nul 2>> "%WinDir%\Temp\spp-match179.txt"
+echo SPP181-XML-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\spp-match179.txt"
 if exist "%WinDir%\Temp\app-events159.txt" find /C "Event ID" "%WinDir%\Temp\app-events159.txt" >> "%WinDir%\Temp\spp-match179.txt" 2>&1
 echo SPP-MATCH179-END >> "%WinDir%\Temp\spp-match179.txt"
 echo SPP-EVENTS179-DONE >> "%VERDICTS%"

@@ -10705,6 +10705,12 @@ class TestRepair178Run323(unittest.TestCase):
         iprobe = (REPO / "config" / "input-probe.cmd").read_text()
         self.assertIn("SPP181-NUMERIC-DONE", iprobe)
 
+    def test_repair182(self):
+        self.assertIn("sndvol-qs.png", self.verify)
+        self.assertIn("_x182", self.verify)
+        iprobe = (REPO / "config" / "input-probe.cmd").read_text()
+        self.assertIn("SPP181-XML-EXIT", iprobe)
+
     def test_boot_budget_and_frames(self):
         self.assertIn("prep_fg_ok", self.verify)
         self.assertIn("shell-allapps-rclick.png", self.verify)
