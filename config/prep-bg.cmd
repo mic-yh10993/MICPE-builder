@@ -30,7 +30,16 @@ rem LocalService account the service runs as). Grant the
 rem dir, restart the service bounded, and verdict whether
 rem System.evtx materializes.
 if not exist "%WinDir%\System32\winevt\Logs" mkdir "%WinDir%\System32\winevt\Logs" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
-if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" /grant "NT AUTHORITY\LOCAL SERVICE:(OI)(CI)F" /grant "NT AUTHORITY\SYSTEM:(OI)(CI)F" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem repair-193: SID-form grants (localized account names may not
+rem resolve under icacls on a zh-CN PE; run 339 Logs stayed empty
+rem and every EvtQuery failed gle=2). *S-1-5-19 = LocalService
+rem (the EventLog service account), *S-1-5-18 = SYSTEM.
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" /grant "*S-1-5-19:(OI)(CI)F" /grant "*S-1-5-18:(OI)(CI)F" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo EVTLOG193-ICACLS-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+sc qc EventLog >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+wevtutil gl System >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo EVTLOG193-GL-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 start /b sc stop EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 for /L %%i in (1,1,10) do ( sc query EventLog | find "STOPPED" >nul && goto evlstop166done & ping -n 2 127.0.0.1 >nul )
 :evlstop166done
@@ -40,8 +49,17 @@ for /L %%i in (1,1,10) do ( sc query EventLog | find "RUNNING" >nul && goto evl1
 sc query EventLog | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 echo sc-start-EventLog-exit=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 ping -n 11 127.0.0.1 >nul
+rem repair-193: clearing a channel forces the service to open (and
+rem create) its log file; record the outcome either way.
+wevtutil cl System >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo EVTLOG193-CL-SYSTEM-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+wevtutil cl Application >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo EVTLOG193-CL-APP-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+ping -n 6 127.0.0.1 >nul
 dir "%WinDir%\System32\winevt\Logs" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 if exist "%WinDir%\System32\winevt\Logs\System.evtx" (echo EVTLOG166-EVTX-PRESENT >> "%WinDir%\Temp\prep-verdict.txt") else (echo EVTLOG166-EVTX-ABSENT >> "%WinDir%\Temp\prep-verdict.txt")
+wevtutil qe System /c:1 /f:text >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo EVTLOG193-QE-SYSTEM-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 rem repair-60/134/135 (moved): Winmgmt + namespace grant +
 rem CIMWin32 provider registration before the SPP services.
 start /b sc start Winmgmt >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
@@ -158,8 +176,17 @@ echo TIMS172-RESTART-DONE >> "%WinDir%\Temp\prep-verdict.txt"
 rem repair-190: event-log rescue loop (detached, unbounded by
 rem design; each pass is bounded copies). Started before the
 rem Manual DWM start so a dwm/winlogon hang still leaves logs.
-start /b "" "%WinDir%\System32\evtx-rescue.cmd"
+start /b cmd /c "%WinDir%\System32\evtx-rescue.cmd"
 echo DWM190-RESCUE-STARTED >> "%WinDir%\Temp\prep-verdict.txt"
+rem repair-193: rescue self-test (run 339 harness disk stayed
+rem empty -- prove drive visibility + one synchronous copy).
+for %%D in (C D E F G H) do if exist %%D:\ echo RESCUE193-DRIVE-%%D >> "%WinDir%\Temp\prep-verdict.txt"
+for %%D in (C D E F G H) do if exist %%D:\ (
+  mkdir %%D:\MICPE-LOGS 2>nul
+  copy /y "%WinDir%\Temp\prep-verdict.txt" %%D:\MICPE-LOGS\prep-verdict.txt >nul 2>&1
+  echo RESCUE193-COPY-%%D-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+  dir %%D:\MICPE-LOGS >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+)
 rem repair-190 Manual tier: start dwm.exe after the shell is up.
 rem OneCoreNoBootDWM keeps the base original, so winlogon never
 rem gates logon on DWM; a failure here kills only dwm.exe and its

@@ -1586,12 +1586,12 @@ if (-not $script:DiagSkipWow64) {
 if ($DwmTier -ne 'Off') {
     # Repair-190: closure readback in the shipped boot.wim (Files tier
     # included -- files must land even though DWM stays off).
-    $required += '\Windows\System32\dwm.exe'
+    # Repair-193: dwm.exe/dwminit are bisect-commented in
+    # dwm-files.txt; assert the still-listed closure members.
     $required += '\Windows\System32\dwmcore.dll'
     $required += '\Windows\System32\uDWM.dll'
-    $required += '\Windows\System32\dwminit.dll'
+    $required += '\Windows\System32\dcomp.dll'
     $required += '\Windows\System32\themeservice.dll'
-    $required += '\Windows\System32\zh-CN\dwm.exe.mui'
     $required += '\Windows\System32\zh-CN\dwmcore.dll.mui'
 }
 # TIP CLSID server exe (content-gates-repair-3): the LocalServer32 target

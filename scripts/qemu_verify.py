@@ -5052,7 +5052,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             log("shell-actions stage skipped: <900s before attempt cap; "
                 "protecting office/ime-notepad/sndvol reserves")
         else:
-            shell_deadline = time.time() + 240
+            # Repair-193: 240s starved the clock/tray/group/drag/
+            # taskmgr frames under TCG (run 339 shell stage ended
+            # at start-sections). 420s within the 65-min attempt.
+            shell_deadline = time.time() + 420
             try:
                 shell_actions["ran"] = True
                 qmp.key_combo(["esc"])
@@ -5376,7 +5379,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # in this console instead of depending on the
                 # probe's timing: provider-Name query (1 event),
                 # numeric EventID query (1 event), EVTLOG lines.
-                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
+                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG193 EVTLOG166 RESCUE193" "%WinDir%\\Temp\\prep-verdict.txt"')
                 qmp.key_combo(["ret"])
                 # Repair-189: com-probe takes ~15-25s under TCG;
                 # run 335's frame caught it still running.
