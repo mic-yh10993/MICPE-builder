@@ -10,6 +10,13 @@
 # run-24 list had none). Deferred pending Start-tier evidence:
 # twinui/Windows.UI.Immersive/ISM/GameInput (immersive shell
 # surfaces, not DWM session core), Windows.UI.Input.Inking (WinRT).
+# Repair-191: comctl32.dll REMOVED after run 337 (Files tier) hit
+# interactive-logon-init failure on both firmwares with
+# OneCoreNoBootDWM=1 -- the flat comctl32 stub redirects to the
+# SxS v6 assembly and winlogon (no manifest) is the prime suspect
+# for the session-init failure. uDWM imports COMCTL32.dll; if the
+# Manual tier shows uDWM load failure, the fix is an external
+# dwm.exe.manifest SxS declaration, not the flat stub.
 dwm.exe
 dwmcore.dll
 dcomp.dll
@@ -25,7 +32,6 @@ wuceffects.dll
 mscms.dll
 themeservice.dll
 themeui.dll
-comctl32.dll
 zh-CN/dwm.exe.mui
 zh-CN/dwmcore.dll.mui
 zh-CN/dwminit.dll.mui

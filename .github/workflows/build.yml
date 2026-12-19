@@ -13,7 +13,7 @@ on:
       dwm_tier:
         description: DWM bisect tier (files = closure files only, reg = + services/registry, manual = reg + prep-bg starts dwm.exe, boot = winlogon starts DWM, off = legacy)
         type: choice
-        options: [files, reg, manual, boot, off]
+        options: [files, reg, manual, boot, 'off']
         default: files
       qemu_disk:
         description: QEMU disk variant (ide, nvme, or none = CD-only like user VMware VM)

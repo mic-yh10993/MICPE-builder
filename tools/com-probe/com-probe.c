@@ -1944,6 +1944,62 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                                 if (hWevt186 != NULL) FreeLibrary(hWevt186);
                                             }
+                                            /* Repair-191: run 336 SPP186 all
+                                             * three EvtQuery null gle=2
+                                             * (FILE_NOT_FOUND) incl. NULL
+                                             * query, while unfiltered
+                                             * wevtutil qe worked (run 332).
+                                             * Separate ReverseDirection
+                                             * (0x200) from ChannelPath:
+                                             * forward queries + channel
+                                             * enum + System channel. */
+                                            {
+                                                typedef void *(WINAPI *PFN_EvtQuery191)(void *, const WCHAR *, const WCHAR *, DWORD);
+                                                typedef void *(WINAPI *PFN_EvtEnum191)(void *, DWORD);
+                                                typedef BOOL (WINAPI *PFN_EvtNextChan191)(void *, DWORD, WCHAR *, DWORD *);
+                                                typedef BOOL (WINAPI *PFN_EvtClose191)(void *);
+                                                HMODULE hWevt191 = LoadLibraryW(L"wevtapi.dll");
+                                                PFN_EvtQuery191 pQ191 = hWevt191 != NULL ? (PFN_EvtQuery191)GetProcAddress(hWevt191, "EvtQuery") : NULL;
+                                                PFN_EvtEnum191 pE191 = hWevt191 != NULL ? (PFN_EvtEnum191)GetProcAddress(hWevt191, "EvtOpenChannelEnum") : NULL;
+                                                PFN_EvtNextChan191 pNC191 = hWevt191 != NULL ? (PFN_EvtNextChan191)GetProcAddress(hWevt191, "EvtNextChannelPath") : NULL;
+                                                PFN_EvtClose191 pC191 = hWevt191 != NULL ? (PFN_EvtClose191)GetProcAddress(hWevt191, "EvtClose") : NULL;
+                                                struct { const WCHAR *chan; const WCHAR *q; DWORD flags; const char *tag; } cases191[4];
+                                                int ci191;
+                                                cases191[0].chan = L"Application"; cases191[0].q = NULL; cases191[0].flags = 0x1; cases191[0].tag = "app-fwd-null";
+                                                cases191[1].chan = L"Application"; cases191[1].q = L"*[System[Provider[@Name='Microsoft-Windows-Security-SPP']]]"; cases191[1].flags = 0x1; cases191[1].tag = "app-fwd-spp";
+                                                cases191[2].chan = L"System"; cases191[2].q = NULL; cases191[2].flags = 0x201; cases191[2].tag = "sys-rev-null";
+                                                cases191[3].chan = L"System"; cases191[3].q = NULL; cases191[3].flags = 0x1; cases191[3].tag = "sys-fwd-null";
+                                                for (ci191 = 0; ci191 < 4; ci191++) {
+                                                    void *hq191 = NULL;
+                                                    DWORD gle191 = 0;
+                                                    if (pQ191 != NULL) {
+                                                        hq191 = pQ191(NULL, cases191[ci191].chan, cases191[ci191].q, cases191[ci191].flags);
+                                                        gle191 = GetLastError();
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-SPP191 %s query=%s gle=%lu",
+                                                             cases191[ci191].tag, hq191 != NULL ? "ok" : "null",
+                                                             (unsigned long)gle191);
+                                                    if (hq191 != NULL && pC191 != NULL) pC191(hq191);
+                                                }
+                                                if (pE191 != NULL) {
+                                                    void *he191 = pE191(NULL, 0);
+                                                    DWORD gle191 = GetLastError();
+                                                    EmitLang(f, "COM-PROBE-TF-SPP191 chanenum=%s gle=%lu",
+                                                             he191 != NULL ? "ok" : "null", (unsigned long)gle191);
+                                                    if (he191 != NULL && pNC191 != NULL) {
+                                                        WCHAR ch191[128];
+                                                        DWORD used191 = 0;
+                                                        int n191 = 0;
+                                                        while (n191 < 6 && pNC191(he191, 128, ch191, &used191)) {
+                                                            EmitLang(f, "COM-PROBE-TF-SPP191 chan %ls", ch191);
+                                                            n191++;
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-SPP191 chanenum-count=%d gle=%lu", n191, (unsigned long)GetLastError());
+                                                    }
+                                                    if (he191 != NULL && pC191 != NULL) pC191(he191);
+                                                }
+                                                if (hWevt191 != NULL) FreeLibrary(hWevt191);
+                                            }
                                             /* Repair-190 (DWM round): composition
                                              * state straight from dwmapi.
                                              * DWM190-COMP=1 is the Start-tier

@@ -130,6 +130,21 @@ class Qmp:
         ]})
         time.sleep(0.4)
 
+    def mouse_drag(self, x1, y1, x2, y2, steps=12, step_s=0.12):
+        # Repair-191: press-drag for the v0.7.7 window-drag redraw
+        # frame. Button stays DOWN at return; caller screenshots
+        # mid-drag then calls mouse_release.
+        self.mouse_move(x1, y1)
+        self.execute("input-send-event", {"events": [{"type": "btn", "data": {"down": True, "button": "left"}}]})
+        time.sleep(0.3)
+        for i in range(1, steps + 1):
+            self.mouse_move(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)
+            time.sleep(step_s)
+
+    def mouse_release(self):
+        self.execute("input-send-event", {"events": [{"type": "btn", "data": {"down": False, "button": "left"}}]})
+        time.sleep(0.3)
+
     def mouse_click(self, x_frac, y_frac, double=False, press_s=0.15, gap_s=0.25,
                     button="left"):
         # Content-gates-repair-45: `button` added for the shell
@@ -5333,7 +5348,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # in this console instead of depending on the
                 # probe's timing: provider-Name query (1 event),
                 # numeric EventID query (1 event), EVTLOG lines.
-                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "SPP186" %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
+                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
                 qmp.key_combo(["ret"])
                 # Repair-189: com-probe takes ~15-25s under TCG;
                 # run 335's frame caught it still running.
@@ -5564,6 +5579,25 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     shell_actions["clock_shot"] = True
                 qmp.key_combo(["esc"])
                 time.sleep(1)
+                # Repair-191 (MICPE-Shell v0.7.7 PE acceptance): tray
+                # overflow popup + taskbar group popup frames for the
+                # AA亲看 verdict (Claude AA rounded-corner drawing).
+                qmp.mouse_click(0.885, 0.965)
+                time.sleep(3)
+                to_shot = qmp.screendump(attempt_dir / "shell-tray-overflow.png")
+                if to_shot:
+                    _save_frame(to_shot, "shell-tray-overflow.png", name, summary)
+                    shell_actions["tray_overflow_shot"] = True
+                qmp.key_combo(["esc"])
+                time.sleep(1)
+                qmp.mouse_click(0.47, 0.965)
+                time.sleep(3)
+                tg_shot = qmp.screendump(attempt_dir / "shell-taskbar-group.png")
+                if tg_shot:
+                    _save_frame(tg_shot, "shell-taskbar-group.png", name, summary)
+                    shell_actions["taskbar_group_shot"] = True
+                qmp.key_combo(["esc"])
+                time.sleep(1)
                 qmp.key_combo(["meta_l"])
                 time.sleep(3)
                 type_text(qmp, "notepad")
@@ -5593,6 +5627,27 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if tm_shot:
                     _save_frame(tm_shot, "shell-taskmgr.png", name, summary)
                     shell_actions["taskmgr_shot"] = True
+                # Repair-191 (v0.7.7): window-drag redraw frames --
+                # mid-drag tearing/ghosting is the high-frequency
+                # redraw evidence (TCG numbers are meaningless; the
+                # verdict is visual integrity,亲看).
+                try:
+                    qmp.mouse_drag(0.50, 0.09, 0.68, 0.30)
+                    wd_shot = qmp.screendump(attempt_dir / "shell-window-drag.png")
+                    if wd_shot:
+                        _save_frame(wd_shot, "shell-window-drag.png", name, summary)
+                        shell_actions["window_drag_shot"] = True
+                    qmp.mouse_release()
+                    time.sleep(2)
+                    wa_shot = qmp.screendump(attempt_dir / "shell-window-drag-after.png")
+                    if wa_shot:
+                        _save_frame(wa_shot, "shell-window-drag-after.png", name, summary)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"window-drag frame failed: {exc!r}")
+                    try:
+                        qmp.mouse_release()
+                    except Exception:
+                        pass
                 _check_shell_deadline(shell_deadline)
                 # Repair-47: Alt+F4 is the taskmgr-close gate, but
                 # only with the taskmgr window OCR-confirmed and
