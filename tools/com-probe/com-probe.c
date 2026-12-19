@@ -1883,6 +1883,67 @@ static void ReportTfThreadMgr(FILE *f)
                                                 if (hCfg178 != NULL) FreeLibrary(hCfg178);
                                             }
                                             if (hSetup174 != NULL) FreeLibrary(hSetup174);
+                                            /* Repair-186: wevtutil /q: XPath
+                                             * queries fail file-not-found
+                                             * while unfiltered qe works
+                                             * (run 332 SPP185-NAMEQ/NUMQ).
+                                             * Query via wevtapi EvtQuery
+                                             * directly: separates CLI
+                                             * parsing from the query
+                                             * engine, and renders the
+                                             * newest SPP event if any. */
+                                            {
+                                                typedef void *(WINAPI *PFN_EvtQuery186)(void *, const WCHAR *, const WCHAR *, DWORD);
+                                                typedef BOOL (WINAPI *PFN_EvtNext186)(void *, DWORD, void **, DWORD, DWORD, DWORD *);
+                                                typedef BOOL (WINAPI *PFN_EvtRender186)(void *, void *, DWORD, DWORD, void *, DWORD *, DWORD *);
+                                                typedef BOOL (WINAPI *PFN_EvtClose186)(void *);
+                                                HMODULE hWevt186 = LoadLibraryW(L"wevtapi.dll");
+                                                PFN_EvtQuery186 pQ186 = hWevt186 != NULL ? (PFN_EvtQuery186)GetProcAddress(hWevt186, "EvtQuery") : NULL;
+                                                PFN_EvtNext186 pN186 = hWevt186 != NULL ? (PFN_EvtNext186)GetProcAddress(hWevt186, "EvtNext") : NULL;
+                                                PFN_EvtRender186 pR186 = hWevt186 != NULL ? (PFN_EvtRender186)GetProcAddress(hWevt186, "EvtRender") : NULL;
+                                                PFN_EvtClose186 pC186 = hWevt186 != NULL ? (PFN_EvtClose186)GetProcAddress(hWevt186, "EvtClose") : NULL;
+                                                const WCHAR *queries186[3];
+                                                const char *tags186[3];
+                                                int qi186;
+                                                queries186[0] = L"*[System[Provider[@Name='Microsoft-Windows-Security-SPP']]]";
+                                                tags186[0] = "sppname";
+                                                queries186[1] = L"*[System[EventID=1000]]";
+                                                tags186[1] = "num1000";
+                                                queries186[2] = NULL;
+                                                tags186[2] = "nullq";
+                                                for (qi186 = 0; qi186 < 3; qi186++) {
+                                                    void *hq186 = NULL;
+                                                    void *hev186 = NULL;
+                                                    DWORD ret186 = 0;
+                                                    DWORD gle186 = 0;
+                                                    if (pQ186 != NULL) {
+                                                        hq186 = pQ186(NULL, L"Application", queries186[qi186], 0x3 /*EvtQueryChannelPath|EvtQueryReverseDirection*/);
+                                                        gle186 = GetLastError();
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-SPP186 %s query=%s gle=%lu",
+                                                             tags186[qi186], hq186 != NULL ? "ok" : "null",
+                                                             (unsigned long)gle186);
+                                                    if (hq186 != NULL && pN186 != NULL) {
+                                                        if (pN186(hq186, 1, &hev186, 3000, 0, &ret186) && ret186 == 1 && hev186 != NULL) {
+                                                            WCHAR buf186[512];
+                                                            DWORD used186 = 0, props186 = 0;
+                                                            buf186[0] = 0;
+                                                            if (pR186 != NULL)
+                                                                pR186(NULL, hev186, 1 /*EvtRenderEventXml*/, sizeof(buf186), buf186, &used186, &props186);
+                                                            buf186[511] = 0;
+                                                            EmitLang(f, "COM-PROBE-TF-SPP186 %s event xml=%.200ls",
+                                                                     tags186[qi186], buf186);
+                                                            if (pC186 != NULL) pC186(hev186);
+                                                        } else {
+                                                            EmitLang(f, "COM-PROBE-TF-SPP186 %s noevent gle=%lu ret=%lu",
+                                                                     tags186[qi186], (unsigned long)GetLastError(),
+                                                                     (unsigned long)ret186);
+                                                        }
+                                                        if (pC186 != NULL) pC186(hq186);
+                                                    }
+                                                }
+                                                if (hWevt186 != NULL) FreeLibrary(hWevt186);
+                                            }
                                         }
                                     }
                                 }

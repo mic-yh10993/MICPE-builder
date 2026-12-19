@@ -964,7 +964,19 @@ def gate_shell(frames_dir):
         import re as _re178
         _m178a = _re178.search(r"BEGIN prep-verdict.*?(\d{1,2}):(\d{2}):(\d{2})", ev_text167)
         _m178b = _re178.search(r"CMREG-HOSTED[^0-9]*(\d+):(\d+):(\d+)", ev_text167)
-        if _m178a and _m178b:
+        # Repair-186: run 332 BIOS crop OCR captured the BEGIN
+        # line but garbled CMREG-HOSTED. Fall back to the
+        # second clock time after BEGIN (CMREG is the next
+        # timestamped line in the deciding-lines frame).
+        if _m178a and not _m178b:
+            _times186 = _re178.findall(r"(\d{1,2}):(\d{2}):(\d{2})", ev_text167[_m178a.start():])
+            if len(_times186) >= 2:
+                _t178a = int(_times186[0][0]) * 3600 + int(_times186[0][1]) * 60 + int(_times186[0][2])
+                _t178b = int(_times186[1][0]) * 3600 + int(_times186[1][1]) * 60 + int(_times186[1][2])
+                gates["prep_fg_s"] = _t178b - _t178a
+                gates["prep_fg_ok"] = gates["prep_fg_s"] <= 90
+                _m178b = True
+        if _m178a and _m178b and gates["prep_fg_s"] is None:
             _t178a = int(_m178a.group(1)) * 3600 + int(_m178a.group(2)) * 60 + int(_m178a.group(3))
             _t178b = int(_m178b.group(1)) * 3600 + int(_m178b.group(2)) * 60 + int(_m178b.group(3))
             gates["prep_fg_s"] = _t178b - _t178a

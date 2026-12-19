@@ -10727,6 +10727,12 @@ class TestRepair178Run323(unittest.TestCase):
         self.assertIn("SPP185-NAMEQ", self.verify)
         self.assertIn("_h183 * 0.04", self.verify)
 
+    def test_repair186(self):
+        self.assertIn("_times186", self.verify)
+        probe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        self.assertIn("SPP186", probe)
+        self.assertIn("EvtQuery", probe)
+
     def test_boot_budget_and_frames(self):
         self.assertIn("prep_fg_ok", self.verify)
         self.assertIn("shell-allapps-rclick.png", self.verify)
