@@ -821,6 +821,46 @@ def _dismiss_switcher(qmp):
         pass
 
 
+def _ensure_console(qmp, attempt_dir):
+    """Repair-188: run 334 BIOS -- the maximized Explorer
+    window (search box focused) swallowed every Win+R/cmd
+    keystroke; the whole diagnostics block typed into
+    Explorer. Verify a console prompt is really foreground
+    (OCR) before typing evidence commands; retry with
+    Win+D (show desktop) + explorer terminate between
+    attempts. Returns True when a console prompt is seen."""
+    for _try188 in range(3):
+        try:
+            qmp.key_combo(["esc"])
+            time.sleep(0.5)
+            qmp.key_combo(["meta_l", "d"])
+            time.sleep(2)
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(3)
+            for ch in "cmd":
+                qmp.key_combo([ch])
+                time.sleep(0.4)
+            qmp.key_combo(["ret"])
+            time.sleep(5)
+            _shot188 = qmp.screendump(attempt_dir / "console-ensure.png")
+            if _shot188:
+                _txt188 = ocr_text(_shot188, "chi_sim+eng") or ""
+                if "System32" in _txt188 or "Microsoft Windows" in _txt188:
+                    log(f"console ensured on try {_try188}")
+                    return True
+            log(f"console ensure try {_try188}: no prompt seen")
+            # Kill Explorer from wherever focus is: Win+R may
+            # have opened Run even if cmd did not foreground.
+            qmp.key_combo(["meta_l", "r"])
+            time.sleep(3)
+            type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-Explorer.exe' call terminate")
+            qmp.key_combo(["ret"])
+            time.sleep(4)
+        except Exception as exc:  # noqa: BLE001
+            log(f"console ensure failed: {exc!r}")
+    return False
+
+
 def gate_shell(frames_dir):
     """MICPE-Shell v0.5.0 PE acceptance gates (repair-45).
 
@@ -5177,32 +5217,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # it foreground deterministically.
                 qmp.key_combo(["ret"])  # dismiss any modal dialog
                 time.sleep(1)
-                # Repair-182: run 328 BIOS -- the maximized This
-                # PC window held the foreground through the
-                # whole diagnostics block (Win+R lost the race,
-                # repair-101 pattern). Close it first.
-                _dismiss_switcher(qmp)
-                # Repair-184: X clicks missed in run 330 BIOS
-                # (window still maximized at the 128 retest).
-                # Terminate the Rust Explorer outright (IME
-                # stage repair-88 pattern) via a fresh console.
-                qmp.key_combo(["meta_l", "r"])
-                time.sleep(3)
-                for ch in "cmd":
-                    qmp.key_combo([ch])
-                    time.sleep(0.4)
-                qmp.key_combo(["ret"])
-                time.sleep(5)
-                type_text(qmp, "%windir%\\System32\\wbem\\wmic.exe process where name='MICPE-Explorer.exe' call terminate")
-                qmp.key_combo(["ret"])
-                time.sleep(4)
-                qmp.key_combo(["meta_l", "r"])
-                time.sleep(3)
-                for ch in "cmd":
-                    qmp.key_combo([ch])
-                    time.sleep(0.4)
-                qmp.key_combo(["ret"])
-                time.sleep(5)
+                # Repair-188: verified console foreground
+                # (run 334 BIOS typed everything into the
+                # Explorer search box).
+                _ensure_console(qmp, attempt_dir)
                 # Repair-126: clear first and wait longer; run
                 # 260 captured the typed command but not its
                 # output.
@@ -5236,7 +5254,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # in this console instead of depending on the
                 # probe's timing: provider-Name query (1 event),
                 # numeric EventID query (1 event), EVTLOG lines.
-                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & findstr /I "EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
+                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "SPP186" %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")

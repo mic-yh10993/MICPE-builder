@@ -10708,7 +10708,9 @@ class TestRepair178Run323(unittest.TestCase):
     def test_repair182(self):
         self.assertIn("sndvol-qs.png", self.verify)
         # repair-184 superseded X clicks with wmic terminate
-        self.assertIn("Repair-184: X clicks missed", self.verify)
+        # repair-188 superseded X clicks/terminate with
+        # verified console foreground
+        self.assertIn("console ensured on try", self.verify)
         iprobe = (REPO / "config" / "input-probe.cmd").read_text()
         self.assertIn("SPP181-XML-EXIT", iprobe)
 
@@ -10736,6 +10738,10 @@ class TestRepair178Run323(unittest.TestCase):
     def test_repair187(self):
         probe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
         self.assertIn("0x201", probe)
+
+    def test_repair188(self):
+        self.assertIn("_ensure_console", self.verify)
+        self.assertIn("com-probe-spp186.txt", self.verify)
 
     def test_boot_budget_and_frames(self):
         self.assertIn("prep_fg_ok", self.verify)
