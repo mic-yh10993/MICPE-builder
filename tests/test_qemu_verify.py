@@ -10720,7 +10720,12 @@ class TestRepair178Run323(unittest.TestCase):
     def test_repair184(self):
         self.assertIn("sndvol_qs_ocr_text", self.verify)
         self.assertIn("MICPE-Explorer.exe' call terminate", self.verify)
-        self.assertIn('spp-match179.txt" & findstr', self.verify)
+        # repair-185: SPP queries run directly in-frame
+        self.assertIn("SPP185-NUMQ", self.verify)
+
+    def test_repair185(self):
+        self.assertIn("SPP185-NAMEQ", self.verify)
+        self.assertIn("_h183 * 0.04", self.verify)
 
     def test_boot_budget_and_frames(self):
         self.assertIn("prep_fg_ok", self.verify)

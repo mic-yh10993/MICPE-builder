@@ -946,7 +946,9 @@ def gate_shell(frames_dir):
         if _pt183.exists():
             with _Img183.open(_pt183) as _im183:
                 _w183, _h183 = _im183.size
-            _crop183 = (int(_w183 * 0.02), int(_h183 * 0.12),
+            # Repair-185: run 331's BEGIN line sits at ~9% of
+            # frame height; the 12% crop top cut it off.
+            _crop183 = (int(_w183 * 0.02), int(_h183 * 0.04),
                         int(_w183 * 0.98), int(_h183 * 0.45))
             ev_text167 += " " + (ocr_text(_pt183, "eng", crop=_crop183) or "")
     except Exception as exc:  # noqa: BLE001
@@ -5214,13 +5216,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Run 296: a notepad window covered the console
                 # and swallowed the typing. Raise the console via
                 # its taskbar button first, then click its body.
-                # Repair-184: run 330's findstr matched nothing
-                # -- the probe's SPP section (wevtutil /c:200
-                # under TCG) may still be running when the
-                # shell stage types. Wait, then show the match
-                # file's existence before its deciding lines.
-                time.sleep(15)
-                type_text(qmp, 'cls & dir "%WinDir%\\Temp\\spp-match179.txt" & findstr /I "SPP-MATCH SPP181 messageFile Security-SPP Software" "%WinDir%\\Temp\\spp-match179.txt" & findstr /I "EVTLOG164 EVTLOG166 SPP-EVENTS179" "%TEMP%\\input-probe-verdicts.log"')
+                # Repair-185: run 331 dir proved spp-match179.txt
+                # absent at typing time -- the probe's SPP
+                # section had not run yet (probe-pages carry no
+                # SPP lines; the probe is still paging/running
+                # under TCG). Run the deciding queries directly
+                # in this console instead of depending on the
+                # probe's timing: provider-Name query (1 event),
+                # numeric EventID query (1 event), EVTLOG lines.
+                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & findstr /I "EVTLOG164 EVTLOG166" "%TEMP%\\input-probe-verdicts.log"')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
                 ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
