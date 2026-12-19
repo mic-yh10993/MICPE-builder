@@ -1917,7 +1917,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                     DWORD ret186 = 0;
                                                     DWORD gle186 = 0;
                                                     if (pQ186 != NULL) {
-                                                        hq186 = pQ186(NULL, L"Application", queries186[qi186], 0x3 /*EvtQueryChannelPath|EvtQueryReverseDirection*/);
+                                                        hq186 = pQ186(NULL, L"Application", queries186[qi186], 0x201 /*EvtQueryChannelPath(1)|EvtQueryReverseDirection(0x200); repair-187: 0x3 was ChannelPath|FilePath -> ERROR_INVALID_PARAMETER(87) on all three queries (run 333)*/);
                                                         gle186 = GetLastError();
                                                     }
                                                     EmitLang(f, "COM-PROBE-TF-SPP186 %s query=%s gle=%lu",

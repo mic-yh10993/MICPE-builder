@@ -10733,6 +10733,10 @@ class TestRepair178Run323(unittest.TestCase):
         self.assertIn("SPP186", probe)
         self.assertIn("EvtQuery", probe)
 
+    def test_repair187(self):
+        probe = (REPO / "tools" / "com-probe" / "com-probe.c").read_text()
+        self.assertIn("0x201", probe)
+
     def test_boot_budget_and_frames(self):
         self.assertIn("prep_fg_ok", self.verify)
         self.assertIn("shell-allapps-rclick.png", self.verify)
