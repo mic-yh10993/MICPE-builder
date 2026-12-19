@@ -2049,6 +2049,45 @@ static void ReportTfThreadMgr(FILE *f)
                                                         DeleteFileW(p197);
                                                     }
                                                 }
+                                                /* Repair-199: same create
+                                                 * as LocalService (the
+                                                 * EventLog service token,
+                                                 * write-restricted). SYSTEM
+                                                 * create ok (run 346) but
+                                                 * channel open gle=2. */
+                                                {
+                                                    typedef BOOL (WINAPI *PFN_Logon199)(const WCHAR *, const WCHAR *, const WCHAR *, DWORD, DWORD, HANDLE *);
+                                                    typedef BOOL (WINAPI *PFN_Imp199)(HANDLE);
+                                                    typedef BOOL (WINAPI *PFN_Rev199)(void);
+                                                    HMODULE hAdv199 = LoadLibraryW(L"advapi32.dll");
+                                                    PFN_Logon199 pLogon199 = hAdv199 != NULL ? (PFN_Logon199)GetProcAddress(hAdv199, "LogonUserW") : NULL;
+                                                    PFN_Imp199 pImp199 = hAdv199 != NULL ? (PFN_Imp199)GetProcAddress(hAdv199, "ImpersonateLoggedOnUser") : NULL;
+                                                    PFN_Rev199 pRev199 = hAdv199 != NULL ? (PFN_Rev199)GetProcAddress(hAdv199, "RevertToSelf") : NULL;
+                                                    HANDLE tok199 = NULL;
+                                                    BOOL ok199 = FALSE;
+                                                    DWORD gle199 = 0;
+                                                    if (pLogon199 != NULL) {
+                                                        ok199 = pLogon199(L"LOCAL SERVICE", L"NT AUTHORITY", NULL, 5, 0, &tok199);
+                                                        gle199 = GetLastError();
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-EVT199 EVT199-LOGON ok=%d gle=%lu", ok199, (unsigned long)gle199);
+                                                    if (ok199 && pImp199 != NULL && pImp199(tok199)) {
+                                                        WCHAR p199[MAX_PATH];
+                                                        HANDLE hf199;
+                                                        GetSystemDirectoryW(p199, MAX_PATH);
+                                                        lstrcatW(p199, L"\\winevt\\Logs\\probe199.tmp");
+                                                        SetLastError(0);
+                                                        hf199 = CreateFileW(p199, 0x40000000, 0, NULL, 2, 0x80, NULL);
+                                                        EmitLang(f, "COM-PROBE-TF-EVT199 EVT199-CREATE-AS-LS ok=%d gle=%lu", hf199 != INVALID_HANDLE_VALUE, (unsigned long)GetLastError());
+                                                        if (hf199 != INVALID_HANDLE_VALUE) {
+                                                            CloseHandle(hf199);
+                                                            DeleteFileW(p199);
+                                                        }
+                                                        if (pRev199 != NULL) pRev199();
+                                                    }
+                                                    if (tok199 != NULL) CloseHandle(tok199);
+                                                    if (hAdv199 != NULL) FreeLibrary(hAdv199);
+                                                }
                                                 if (hWevt191 != NULL) FreeLibrary(hWevt191);
                                             }
                                             /* Repair-190 (DWM round): composition
