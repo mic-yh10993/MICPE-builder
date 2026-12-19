@@ -34,7 +34,8 @@ rem repair-193: SID-form grants (localized account names may not
 rem resolve under icacls on a zh-CN PE; run 339 Logs stayed empty
 rem and every EvtQuery failed gle=2). *S-1-5-19 = LocalService
 rem (the EventLog service account), *S-1-5-18 = SYSTEM.
-if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" /grant "*S-1-5-19:(OI)(CI)F" /grant "*S-1-5-18:(OI)(CI)F" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" /grant "*S-1-5-19:(OI)(CI)F" /grant "*S-1-5-18:(OI)(CI)F" /grant "*S-1-5-6:(OI)(CI)F" /grant "*S-1-1-0:(OI)(CI)F" /T >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt" /grant "*S-1-5-6:(OI)(CI)F" /grant "*S-1-1-0:(OI)(CI)F" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 echo EVTLOG193-ICACLS-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 sc qc EventLog >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
@@ -49,6 +50,21 @@ wevtutil sl Application /e:true >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 echo EVTLOG194-SL-APP-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 wevtutil gli System >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 echo EVTLOG194-GLI-SYSTEM-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+rem repair-195: write-restricted service token needs restricted-SID
+rem grants (applied above); restart EventLog after the grant and
+rem capture STATE + channel-open verdicts.
+sc stop EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query EventLog | find "STOPPED" >nul && goto evl195stop & ping -n 2 127.0.0.1 >nul )
+:evl195stop
+sc start EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query EventLog | find "RUNNING" >nul && goto evl195run & ping -n 2 127.0.0.1 >nul )
+:evl195run
+sc query EventLog | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo EVTLOG195-RESTART-DONE >> "%WinDir%\Temp\prep-verdict.txt"
+wevtutil gli System >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo EVTLOG195-GLI-AFTER-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
+dir "%WinDir%\System32\winevt\Logs" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo PB195-EVTLOG-DONE >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" | findstr /I "S-1-5" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 start /b sc stop EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 for /L %%i in (1,1,10) do ( sc query EventLog | find "STOPPED" >nul && goto evlstop166done & ping -n 2 127.0.0.1 >nul )
@@ -183,6 +199,7 @@ for /L %%i in (1,1,15) do ( sc query TextInputManagementService | find "RUNNING"
 :tims172run
 sc query TextInputManagementService | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 echo TIMS172-RESTART-DONE >> "%WinDir%\Temp\prep-verdict.txt"
+echo PB195-TIMS-DONE >> "%WinDir%\Temp\prep-verdict.txt"
 rem repair-190: event-log rescue loop (detached, unbounded by
 rem design; each pass is bounded copies). Started before the
 rem Manual DWM start so a dwm/winlogon hang still leaves logs.

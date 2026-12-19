@@ -389,7 +389,14 @@ if (-not (Test-Path -LiteralPath $winevtLogs)) { throw 'repair-165 winevt Logs d
 # repair-166: grant the EventLog service account write on the
 # Logs dir at build time as well (runtime prep-bg re-grants
 # and restarts the service; user VMware: zero .evtx files).
-& icacls.exe $winevtLogs /grant 'NT AUTHORITY\LOCAL SERVICE:(OI)(CI)F' /grant 'NT AUTHORITY\SYSTEM:(OI)(CI)F' /T | Out-Null
+# repair-195: EventLog runs write-restricted
+# (LocalServiceNetworkRestricted); write access must also be
+# granted to restricted SIDs (SERVICE/Everyone) or file
+# creation fails and every channel query returns gle=2
+# (runs 339-342: sl/gli exit 2, Logs empty despite the
+# LocalService grant). Grant winevt + Logs.
+& icacls.exe $winevtLogs /grant 'NT AUTHORITY\LOCAL SERVICE:(OI)(CI)F' /grant 'NT AUTHORITY\SYSTEM:(OI)(CI)F' /grant '*S-1-5-6:(OI)(CI)F' /grant '*S-1-1-0:(OI)(CI)F' /T | Out-Null
+& icacls.exe (Join-Path $system32 'winevt') /grant '*S-1-5-6:(OI)(CI)F' /grant '*S-1-1-0:(OI)(CI)F' | Out-Null
 if ($prepBgText -notmatch 'sc start AudioEndpointBuilder' -or $prepBgText -notmatch 'sc start Audiosrv') { throw 'prep-bg.cmd assertion failed: audio services must be started explicitly, detached and bounded (diag-audio-probe.md §1.8 R-A1; repair-161)' }
 if ($prepText -notmatch 'prep-done\.flag') { throw 'prep.cmd assertion failed: prep-done.flag touch missing (repair-67 probe trigger waits on it)' }
 if ($prepBgText -notmatch '/inslic:' -or $prepBgText -notmatch 'sppsvc-restart155' -or $prepBgText -notmatch 'prep-bg-done\.flag') { throw 'prep-bg.cmd assertion failed: detached licensing prep incomplete (repair-156)' }
@@ -1589,7 +1596,9 @@ if ($DwmTier -ne 'Off') {
     # Repair-193: dwm.exe/dwminit are bisect-commented in
     # dwm-files.txt; assert the still-listed closure members.
     # Repair-194: dwm.exe back in, dwminit still out.
+    # Repair-195: dwminit restored (Reg-tier test).
     $required += '\Windows\System32\dwm.exe'
+    $required += '\Windows\System32\dwminit.dll'
     $required += '\Windows\System32\dwmcore.dll'
     $required += '\Windows\System32\uDWM.dll'
     $required += '\Windows\System32\dcomp.dll'

@@ -5118,20 +5118,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # popup, This PC window drag -- AA/ClearType/redraw
                 #亲看 frames on a clean desktop.
                 try:
-                    qmp.mouse_click(0.885, 0.965)
+                    qmp.mouse_click(0.905, 0.965)
                     time.sleep(3)
                     to_shot = qmp.screendump(attempt_dir / "shell-tray-overflow.png")
                     if to_shot:
                         _save_frame(to_shot, "shell-tray-overflow.png", name, summary)
                         shell_actions["tray_overflow_shot"] = True
-                    qmp.key_combo(["esc"])
-                    time.sleep(1)
-                    qmp.mouse_click(0.47, 0.965)
-                    time.sleep(3)
-                    tg_shot = qmp.screendump(attempt_dir / "shell-taskbar-group.png")
-                    if tg_shot:
-                        _save_frame(tg_shot, "shell-taskbar-group.png", name, summary)
-                        shell_actions["taskbar_group_shot"] = True
                     qmp.key_combo(["esc"])
                     time.sleep(1)
                     if desktop_png:
@@ -5147,6 +5139,25 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         wa_shot = qmp.screendump(attempt_dir / "shell-window-drag-after.png")
                         if wa_shot:
                             _save_frame(wa_shot, "shell-window-drag-after.png", name, summary)
+                        # Second window so the taskbar group popup
+                        # has two thumbnails (repair-195: run 342
+                        # group click just focused the one window).
+                        qmp.mouse_click(0.985, 0.018)
+                        time.sleep(2)
+                        qmp.mouse_click(*locate_thispc(desktop_png), double=True)
+                        time.sleep(3)
+                        qmp.mouse_click(*locate_thispc(desktop_png), double=True)
+                        time.sleep(3)
+                        qmp.mouse_click(0.50, 0.965)
+                        time.sleep(3)
+                        tg_shot = qmp.screendump(attempt_dir / "shell-taskbar-group.png")
+                        if tg_shot:
+                            _save_frame(tg_shot, "shell-taskbar-group.png", name, summary)
+                            shell_actions["taskbar_group_shot"] = True
+                        qmp.key_combo(["esc"])
+                        time.sleep(1)
+                        qmp.mouse_click(0.985, 0.018)
+                        time.sleep(2)
                         qmp.mouse_click(0.985, 0.018)
                         time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
@@ -5427,7 +5438,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # in this console instead of depending on the
                 # probe's timing: provider-Name query (1 event),
                 # numeric EventID query (1 event), EVTLOG lines.
-                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG194 EVTLOG193 EVTLOG166 RESCUE194 RESCUE193" "%WinDir%\\Temp\\prep-verdict.txt"')
+                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG195 PB195 DWM190 RESCUE194" "%WinDir%\\Temp\\prep-verdict.txt" & dir "%WinDir%\\Temp\\prep-bg-done.flag"')
                 qmp.key_combo(["ret"])
                 # Repair-189: com-probe takes ~15-25s under TCG;
                 # run 335's frame caught it still running.
@@ -5476,7 +5487,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 dwm_m_shot = qmp.screendump(attempt_dir / "dwm-manual.png")
                 if dwm_m_shot:
                     _save_frame(dwm_m_shot, "dwm-manual.png", name, summary)
-                type_text(qmp, 'cls & echo DWM190-SYSEVENTS & wevtutil qe System /c:120 /rd:true /f:text > %WinDir%\\Temp\\sys190.txt & findstr /I /C:"winlogon" /C:"dwm" /C:"themes" /C:"7000" /C:"7009" /C:"7023" /C:"7024" /C:"7036" %WinDir%\\Temp\\sys190.txt & echo DWM190-APPEVENTS & wevtutil qe Application /c:60 /rd:true /f:text > %WinDir%\\Temp\\app190.txt & findstr /I /C:"dwm" /C:"1000" /C:"1001" %WinDir%\\Temp\\app190.txt & findstr /I "DWM190" "%WinDir%\\Temp\\prep-verdict.txt"')
+                type_text(qmp, 'cls & echo DWM190-SYSEVENTS & wevtutil qe System /c:120 /rd:true /f:text > %WinDir%\\Temp\\sys190.txt & findstr /I /C:"winlogon" /C:"dwm" /C:"themes" /C:"7000" /C:"7009" /C:"7023" /C:"7024" /C:"7036" %WinDir%\\Temp\\sys190.txt & echo DWM190-APPEVENTS & wevtutil qe Application /c:60 /rd:true /f:text > %WinDir%\\Temp\\app190.txt & findstr /I /C:"dwm" /C:"1000" /C:"1001" %WinDir%\\Temp\\app190.txt & findstr /I "DWM190" "%WinDir%\\Temp\\prep-verdict.txt" & echo RESCUE195-VOLUMES & mountvol')
                 qmp.key_combo(["ret"])
                 time.sleep(8)
                 dwm_e_shot = qmp.screendump(attempt_dir / "dwm-sysevents.png")
