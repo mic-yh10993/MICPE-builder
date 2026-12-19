@@ -650,7 +650,10 @@ def _format_rescue_hdd(hdd_path):
             log("rescue hdd: mkfs.vfat absent, disk left raw")
             return
         r = subprocess.run([mkfs, "-F", "32", "-n", "MICPELOGS",
-                            f"--offset={_RESCUE_PART_OFFSET}", str(hdd_path)],
+                            # mkfs.vfat --offset is in SECTORS
+                            # (repair-197: bytes put the FS past
+                            # the 64MB disk end, runs 339-344).
+                            "--offset=2048", str(hdd_path)],
                            capture_output=True, text=True, timeout=60)
         log(f"rescue hdd formatted: rc={r.returncode} {r.stderr.strip()[:200]}")
     except Exception as exc:  # noqa: BLE001
@@ -5438,7 +5441,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # in this console instead of depending on the
                 # probe's timing: provider-Name query (1 event),
                 # numeric EventID query (1 event), EVTLOG lines.
-                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG195 PB195 DWM190 RESCUE194" "%WinDir%\\Temp\\prep-verdict.txt" & dir "%WinDir%\\Temp\\prep-bg-done.flag"')
+                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & findstr /I "SPP186 SPP191 EVT197" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG195 PB195 DWM190 RESCUE193 RESCUE194" "%WinDir%\\Temp\\prep-verdict.txt" & dir "%WinDir%\\Temp\\prep-bg-done.flag"')
                 qmp.key_combo(["ret"])
                 # Repair-189: com-probe takes ~15-25s under TCG;
                 # run 335's frame caught it still running.
@@ -5472,7 +5475,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # DWM_START tier's "launch dwm.exe after shell" step;
                 # System events localize a logon-init failure now that
                 # the EventLog channels are healthy.
-                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & findstr /I "DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt')
+                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & findstr /I "DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(30)
                 dwm_shot = qmp.screendump(attempt_dir / "dwm-status.png")

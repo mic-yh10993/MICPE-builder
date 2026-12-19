@@ -755,6 +755,7 @@ static void EmitLang(FILE *f, const char *fmt, ...)
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     printf("%s\n", buf);
+    fflush(stdout);
     if (f != NULL) {
         fprintf(f, "%s\n", buf);
         /* Repair-74: flush per line -- run 208's com-probe.txt
@@ -1998,6 +1999,56 @@ static void ReportTfThreadMgr(FILE *f)
                                                     }
                                                     if (he191 != NULL && pC191 != NULL) pC191(he191);
                                                 }
+                                                /* Repair-197: channel-config
+                                                 * probe. gle=2 on every query
+                                                 * + Logs empty after service
+                                                 * restart and restricted-SID
+                                                 * grants (run 344). Read the
+                                                 * System channel config the
+                                                 * service sees (Enabled /
+                                                 * LogFilePath / MaxSize) and
+                                                 * test raw file creation in
+                                                 * Logs as SYSTEM. */
+                                                {
+                                                    typedef void *(WINAPI *PFN_EvtOpenCfg197)(void *, const WCHAR *, DWORD);
+                                                    typedef BOOL (WINAPI *PFN_EvtGetCfg197)(void *, DWORD, DWORD, void *, DWORD *);
+                                                    PFN_EvtOpenCfg197 pCfg197 = hWevt191 != NULL ? (PFN_EvtOpenCfg197)GetProcAddress(hWevt191, "EvtOpenChannelConfig") : NULL;
+                                                    PFN_EvtGetCfg197 pGet197 = hWevt191 != NULL ? (PFN_EvtGetCfg197)GetProcAddress(hWevt191, "EvtGetChannelConfigProperty") : NULL;
+                                                    void *hc197 = NULL;
+                                                    DWORD gle197 = 0;
+                                                    if (pCfg197 != NULL) {
+                                                        hc197 = pCfg197(NULL, L"System", 0);
+                                                        gle197 = GetLastError();
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-EVT197 EVT197-CFGOPEN h=%s gle=%lu", hc197 != NULL ? "ok" : "null", (unsigned long)gle197);
+                                                    if (hc197 != NULL && pGet197 != NULL) {
+                                                        DWORD buf197[256];
+                                                        DWORD used197 = 0;
+                                                        BOOL ok197;
+                                                        ok197 = pGet197(hc197, 0, sizeof(buf197), buf197, &used197);
+                                                        EmitLang(f, "COM-PROBE-TF-EVT197 EVT197-ENABLED ok=%d val=%lu type=%lu gle=%lu", ok197, (unsigned long)buf197[0], (unsigned long)buf197[3], (unsigned long)GetLastError());
+                                                        used197 = 0;
+                                                        ok197 = pGet197(hc197, 9, sizeof(buf197), buf197, &used197);
+                                                        EmitLang(f, "COM-PROBE-TF-EVT197 EVT197-FILEPATH ok=%d gle=%lu path=%ls", ok197, (unsigned long)GetLastError(), ok197 ? *(WCHAR **)buf197 : L"");
+                                                        used197 = 0;
+                                                        ok197 = pGet197(hc197, 8, sizeof(buf197), buf197, &used197);
+                                                        EmitLang(f, "COM-PROBE-TF-EVT197 EVT197-MAXSIZE ok=%d lo=%lu gle=%lu", ok197, (unsigned long)buf197[0], (unsigned long)GetLastError());
+                                                    }
+                                                    if (hc197 != NULL && pC191 != NULL) pC191(hc197);
+                                                }
+                                                {
+                                                    WCHAR p197[MAX_PATH];
+                                                    HANDLE hf197;
+                                                    GetSystemDirectoryW(p197, MAX_PATH);
+                                                    lstrcatW(p197, L"\\winevt\\Logs\\probe197.tmp");
+                                                    SetLastError(0);
+                                                    hf197 = CreateFileW(p197, 0x40000000, 0, NULL, 2, 0x80, NULL);
+                                                    EmitLang(f, "COM-PROBE-TF-EVT197 EVT197-CREATEFILE ok=%d gle=%lu", hf197 != INVALID_HANDLE_VALUE, (unsigned long)GetLastError());
+                                                    if (hf197 != INVALID_HANDLE_VALUE) {
+                                                        CloseHandle(hf197);
+                                                        DeleteFileW(p197);
+                                                    }
+                                                }
                                                 if (hWevt191 != NULL) FreeLibrary(hWevt191);
                                             }
                                             /* Repair-190 (DWM round): composition
@@ -2131,6 +2182,102 @@ static void ReportTfThreadMgr(FILE *f)
                                                         EmitLang(f, "COM-PROBE-TF-DWM196 DWM196-DWMEXE create-failed gle=%lu", (unsigned long)GetLastError());
                                                     }
                                                 }
+                                            }
+                                            /* Repair-197: DwmpNotifyUserLogon
+                                             * prerequisite probes. DWM196:
+                                             * dwminit loads clean, dwm.exe
+                                             * manual start exits 0x80070005.
+                                             * winlogon's failure is inside
+                                             * DwmpNotifyUserLogon (account /
+                                             * session-object / dwm start).
+                                             * Probe SAM account+group
+                                             * creation, the session event
+                                             * object, then call the export
+                                             * itself LAST (signature is
+                                             * winlogon-internal; a crash
+                                             * here still leaves prior lines
+                                             * flushed). */
+                                            {
+                                                typedef long (WINAPI *PFN_NetUserAdd197)(const WCHAR *, DWORD, BYTE *, DWORD *);
+                                                typedef long (WINAPI *PFN_NetUserDel197)(const WCHAR *, const WCHAR *);
+                                                typedef long (WINAPI *PFN_NetGroupAdd197)(const WCHAR *, DWORD, BYTE *, DWORD *);
+                                                typedef long (WINAPI *PFN_NetGroupDel197)(const WCHAR *, const WCHAR *);
+                                                HMODULE hNet197 = LoadLibraryW(L"netapi32.dll");
+                                                PFN_NetUserAdd197 pUserAdd197 = hNet197 != NULL ? (PFN_NetUserAdd197)GetProcAddress(hNet197, "NetUserAdd") : NULL;
+                                                PFN_NetUserDel197 pUserDel197 = hNet197 != NULL ? (PFN_NetUserDel197)GetProcAddress(hNet197, "NetUserDel") : NULL;
+                                                PFN_NetGroupAdd197 pGroupAdd197 = hNet197 != NULL ? (PFN_NetGroupAdd197)GetProcAddress(hNet197, "NetLocalGroupAdd") : NULL;
+                                                PFN_NetGroupDel197 pGroupDel197 = hNet197 != NULL ? (PFN_NetGroupDel197)GetProcAddress(hNet197, "NetLocalGroupDel") : NULL;
+                                                if (pUserAdd197 != NULL) {
+                                                    struct { WCHAR *name; WCHAR *password; DWORD age; DWORD priv; WCHAR *home; WCHAR *comment; DWORD flags; WCHAR *script; } ui197;
+                                                    DWORD err197 = 0;
+                                                    long rc197;
+                                                    ZeroMemory(&ui197, sizeof(ui197));
+                                                    ui197.name = (WCHAR *)L"DWM-0";
+                                                    ui197.password = (WCHAR *)L"Micpe!2345";
+                                                    ui197.priv = 1;
+                                                    ui197.flags = 0x0201;
+                                                    rc197 = pUserAdd197(NULL, 1, (BYTE *)&ui197, &err197);
+                                                    EmitLang(f, "COM-PROBE-TF-DWM197 DWM197-USERADD rc=%ld parmerr=%lu", rc197, (unsigned long)err197);
+                                                    if (rc197 == 0 && pUserDel197 != NULL) {
+                                                        EmitLang(f, "COM-PROBE-TF-DWM197 DWM197-USERDEL rc=%ld", pUserDel197(NULL, L"DWM-0"));
+                                                    }
+                                                }
+                                                if (pGroupAdd197 != NULL) {
+                                                    struct { WCHAR *name; WCHAR *comment; } gi197;
+                                                    DWORD err197 = 0;
+                                                    long rc197;
+                                                    gi197.name = (WCHAR *)L"Window Manager";
+                                                    gi197.comment = (WCHAR *)L"probe";
+                                                    rc197 = pGroupAdd197(NULL, 1, (BYTE *)&gi197, &err197);
+                                                    EmitLang(f, "COM-PROBE-TF-DWM197 DWM197-GROUPADD rc=%ld parmerr=%lu", rc197, (unsigned long)err197);
+                                                    if (rc197 == 0 && pGroupDel197 != NULL) {
+                                                        EmitLang(f, "COM-PROBE-TF-DWM197 DWM197-GROUPDEL rc=%ld", pGroupDel197(NULL, L"Window Manager"));
+                                                    }
+                                                }
+                                                if (hNet197 != NULL) FreeLibrary(hNet197);
+                                            }
+                                            {
+                                                typedef long (WINAPI *PFN_NtCreateEvent197)(HANDLE *, DWORD, void *, DWORD, int);
+                                                typedef long (WINAPI *PFN_RtlInitUS197)(void *, const WCHAR *);
+                                                HMODULE hNt197 = LoadLibraryW(L"ntdll.dll");
+                                                PFN_NtCreateEvent197 pNtEv197 = hNt197 != NULL ? (PFN_NtCreateEvent197)GetProcAddress(hNt197, "NtCreateEvent") : NULL;
+                                                PFN_RtlInitUS197 pInit197 = hNt197 != NULL ? (PFN_RtlInitUS197)GetProcAddress(hNt197, "RtlInitUnicodeString") : NULL;
+                                                if (pNtEv197 != NULL && pInit197 != NULL) {
+                                                    struct { USHORT Length; USHORT MaximumLength; WCHAR *Buffer; } us197;
+                                                    struct { ULONG Length; HANDLE RootDirectory; void *ObjectName; ULONG Attributes; void *SecurityDescriptor; void *SecurityQualityOfService; } oa197;
+                                                    HANDLE hEv197 = NULL;
+                                                    long st197;
+                                                    pInit197(&us197, L"\\Sessions\\0\\Windows\\DwmCatastrophicShutdown");
+                                                    ZeroMemory(&oa197, sizeof(oa197));
+                                                    oa197.Length = sizeof(oa197);
+                                                    oa197.ObjectName = &us197;
+                                                    oa197.Attributes = 0x40;
+                                                    st197 = pNtEv197(&hEv197, 0x1F0003, &oa197, 1, 0);
+                                                    EmitLang(f, "COM-PROBE-TF-DWM197 DWM197-EVENT status=0x%08X h=%p", (unsigned int)st197, hEv197);
+                                                    if (hEv197 != NULL) CloseHandle(hEv197);
+                                                }
+                                                if (hNt197 != NULL) FreeLibrary(hNt197);
+                                            }
+                                            {
+                                                typedef int (WINAPI *PFN_DwmNotify197)(HANDLE);
+                                                WCHAR path197[MAX_PATH];
+                                                HMODULE hInit197;
+                                                PFN_DwmNotify197 pNotify197;
+                                                HANDLE tok197 = NULL;
+                                                GetSystemDirectoryW(path197, MAX_PATH);
+                                                lstrcatW(path197, L"\\MICPE\\dwminit-probe.dll");
+                                                hInit197 = LoadLibraryW(path197);
+                                                pNotify197 = hInit197 != NULL ? (PFN_DwmNotify197)GetProcAddress(hInit197, "DwmpNotifyUserLogon") : NULL;
+                                                OpenProcessToken(GetCurrentProcess(), 0x0008, &tok197);
+                                                EmitLang(f, "COM-PROBE-TF-DWM197 DWM197-NOTIFY-CALL h=%p fn=%p tok=%p", hInit197, (void *)pNotify197, tok197);
+                                                if (pNotify197 != NULL) {
+                                                    int r197;
+                                                    SetLastError(0);
+                                                    r197 = pNotify197(tok197);
+                                                    EmitLang(f, "COM-PROBE-TF-DWM197 DWM197-NOTIFY ret=%d gle=%lu", r197, (unsigned long)GetLastError());
+                                                }
+                                                if (tok197 != NULL) CloseHandle(tok197);
+                                                if (hInit197 != NULL) FreeLibrary(hInit197);
                                             }
                                         }
                                     }
