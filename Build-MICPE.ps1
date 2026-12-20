@@ -680,8 +680,16 @@ $winsxsPaths = @($sourcePaths | Where-Object { $_ -match 'WinSxS' })
 Log "WinSxS entries in extraction list ($($winsxsPaths.Count)):"
 foreach ($p in $winsxsPaths) { Log "  WinSxS extract: $p" }
 if ($sourcePaths.Count -gt 0) {
-    Invoke-BuildTool $wimlib (@('extract', $InstallWim, "$installIndex") + $sourcePaths +
-        @("--dest-dir=$overlay", '--no-acls', '--preserve-dir-structure', '--quiet'))
+    # Repair-208: chunk the extract. The WMP/PhotoViewer lists
+    # pushed the single command line past the Windows limit
+    # (run 358: wimlib-imagex "filename or extension is too
+    # long"). 80 paths per call stays far below the cap.
+    for ($ci = 0; $ci -lt $sourcePaths.Count; $ci += 80) {
+        $chunk = @($sourcePaths[$ci..([Math]::Min($ci + 79, $sourcePaths.Count - 1))])
+        Invoke-BuildTool $wimlib (@('extract', $InstallWim, "$installIndex") + $chunk +
+            @("--dest-dir=$overlay", '--no-acls', '--preserve-dir-structure', '--quiet'))
+    }
+    Log "install.wim extraction done in chunks of 80 ($($sourcePaths.Count) paths, repair-208)"
 }
 # Repair-196: relocate dwminit.dll to the probe path (see above).
 if ($DwmTier -ne 'Off') {
