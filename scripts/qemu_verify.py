@@ -678,7 +678,8 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      "micpe-watchdog.log", "input-probe.log",
                      "com-probe.txt", "com-probe-dwm190.txt",
                      "com-probe-dwm190b.txt", "com-probe-spp186.txt",
-                     "shell-watch.log", "evtx-rescue.log"):
+                     "shell-watch.log", "evtx-rescue.log",
+                     "pecmd208.log"):
             r = subprocess.run([mcopy, "-i", src, f"::MICPE-LOGS/{name}",
                                 str(dest / name)],
                                capture_output=True, text=True, timeout=60)

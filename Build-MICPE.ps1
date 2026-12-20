@@ -333,7 +333,7 @@ $pecmdSrc = Join-Path $toolsDst 'GhostCGI\pecmd.exe'
 $pecmdHash = Get-Sha256 $pecmdSrc
 if ($pecmdHash -ne '79d8da20850b7c1d3e7c1dbae3e90d4470685a7d6d375d09007f3e25eff3e4e0') { throw "PECMD.exe SHA256 mismatch: $pecmdHash" }
 Copy-Item -LiteralPath $pecmdSrc -Destination (Join-Path $system32 'PECMD.exe') -Force
-$pecmdIniText = Get-Content -LiteralPath (Join-Path $config 'PECMD.ini') -Raw
+$pecmdIniText = Get-Content -LiteralPath (Join-Path $config 'PECMD.ini') -Raw -Encoding UTF8
 [IO.File]::WriteAllText((Join-Path $system32 'PECMD.ini'), $pecmdIniText, [Text.Encoding]::GetEncoding(936))
 Log 'PECMD staged: System32\PECMD.exe (4.0 x64, hash pinned) + PECMD.ini GBK (repair-208)'
 # --- content-gates-repair-13 B: native COM activation probe. The exe is
