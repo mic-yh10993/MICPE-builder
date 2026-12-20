@@ -2547,20 +2547,43 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                                 wchar_t tmp210[MAX_PATH];
                                                 if (GetEnvironmentVariableW(L"TEMP", tmp210, MAX_PATH) > 0) {
+                                                    /* SHELLEXECUTEINFOW hand-written
+                                                     * (shellapi.h not included in
+                                                     * this probe; dynamic resolve). */
+                                                    typedef struct {
+                                                        DWORD cbSize;
+                                                        unsigned long fMask;
+                                                        void *hwnd;
+                                                        const wchar_t *lpVerb;
+                                                        const wchar_t *lpFile;
+                                                        const wchar_t *lpParameters;
+                                                        const wchar_t *lpDirectory;
+                                                        int nShow;
+                                                        void *hInstApp;
+                                                        void *lpIDList;
+                                                        const wchar_t *lpClass;
+                                                        void *hkeyClass;
+                                                        unsigned long dwHotKey;
+                                                        void *hIcon;
+                                                        void *hProcess;
+                                                    } SEI210;
+                                                    typedef int (WINAPI *PFN_ShellExecEx210)(SEI210 *);
+                                                    HMODULE hShell210 = LoadLibraryW(L"shell32.dll");
+                                                    PFN_ShellExecEx210 pSE210 = hShell210 ? (PFN_ShellExecEx210)GetProcAddress(hShell210, "ShellExecuteExW") : NULL;
                                                     const wchar_t *names210[3] = { L"assoc210.txt", L"assoc210.jpg", L"assoc210.wav" };
                                                     for (int ti210 = 0; ti210 < 3; ti210++) {
                                                         wchar_t path210[MAX_PATH];
                                                         wsprintfW(path210, L"%ls\\%ls", tmp210, names210[ti210]);
                                                         HANDLE hf210 = CreateFileW(path210, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
                                                         if (hf210 != INVALID_HANDLE_VALUE) CloseHandle(hf210);
-                                                        SHELLEXECUTEINFOW sei210;
+                                                        SEI210 sei210;
                                                         ZeroMemory(&sei210, sizeof(sei210));
                                                         sei210.cbSize = sizeof(sei210);
-                                                        sei210.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
+                                                        sei210.fMask = 0x00000400 /*SEE_MASK_FLAG_NO_UI*/ | 0x00000040 /*SEE_MASK_NOCLOSEPROCESS*/;
                                                         sei210.lpVerb = L"open";
                                                         sei210.lpFile = path210;
                                                         sei210.nShow = SW_HIDE;
-                                                        BOOL ok210 = ShellExecuteExW(&sei210);
+                                                        BOOL ok210 = pSE210 ? pSE210(&sei210) : FALSE;
                                                         unsigned long gle210 = (unsigned long)GetLastError();
                                                         EmitLang(f, "COM-PROBE-TF-ASSOC210 ASSOC210-EXEC %ls ok=%d hinst=%ld gle=%lu",
                                                                  names210[ti210], ok210 ? 1 : 0, (long)(INT_PTR)sei210.hInstApp, gle210);
@@ -2569,6 +2592,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                             CloseHandle(sei210.hProcess);
                                                         }
                                                     }
+                                                    if (hShell210 != NULL) FreeLibrary(hShell210);
                                                 }
                                                 if (hSh210 != NULL) FreeLibrary(hSh210);
                                             }
