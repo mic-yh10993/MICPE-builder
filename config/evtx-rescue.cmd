@@ -16,6 +16,17 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     copy /y "%WinDir%\Temp\MICPE-startnet.log" %%D:\MICPE-LOGS\MICPE-startnet.log >nul 2>&1
     copy /y "%WinDir%\Temp\com-probe-dwm190.txt" %%D:\MICPE-LOGS\com-probe-dwm190.txt >nul 2>&1
     copy /y "%WinDir%\Temp\com-probe-spp186.txt" %%D:\MICPE-LOGS\com-probe-spp186.txt >nul 2>&1
+    rem repair-207: shell diagnostics (user VMware run 350: the
+    rem shell hang's key evidence, micpe-open.log tail, never
+    rem reached the rescue volume). The shell writes to its
+    rem %TEMP% (profile Temp); copy from both Temp locations.
+    copy /y "%WinDir%\Temp\micpe-open.log" %%D:\MICPE-LOGS\micpe-open.log >nul 2>&1
+    copy /y "%WinDir%\Temp\micpe-crash.log" %%D:\MICPE-LOGS\micpe-crash.log >nul 2>&1
+    copy /y "%WinDir%\Temp\micpe-watchdog.log" %%D:\MICPE-LOGS\micpe-watchdog.log >nul 2>&1
+    copy /y "%USERPROFILE%\AppData\Local\Temp\micpe-open.log" %%D:\MICPE-LOGS\micpe-open.log >nul 2>&1
+    copy /y "%USERPROFILE%\AppData\Local\Temp\micpe-crash.log" %%D:\MICPE-LOGS\micpe-crash.log >nul 2>&1
+    copy /y "%USERPROFILE%\AppData\Local\Temp\micpe-watchdog.log" %%D:\MICPE-LOGS\micpe-watchdog.log >nul 2>&1
+    copy /y "%WinDir%\Temp\input-probe.log" %%D:\MICPE-LOGS\input-probe.log >nul 2>&1
   )
 )
 ping -n 61 127.0.0.1 >nul

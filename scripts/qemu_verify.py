@@ -1205,6 +1205,18 @@ def gate_shell(frames_dir):
         log(f"nav icons gate failed: {exc!r}")
     wd_text = ocr_text(frames_dir / "shell-watchdog-taskmgr.png", "chi_sim+eng") or ""
     gates["watchdog_escape_ok"] = ("任务管理器" in wd_text or "运行新任务" in wd_text)
+    # Repair-207: rescue must carry the shell diagnostics (user
+    # VMware: only startnet+verdict reached the USB stick; the
+    # hang's key evidence micpe-open.log was not in the copy
+    # list). The rescued-logs dir is extracted from the harness
+    # disk into the attempt dir.
+    _rescue207 = frames_dir / "rescued-logs"
+    gates["rescue_shell_logs_ok"] = bool(
+        (_rescue207 / "micpe-open.log").exists()
+        and (_rescue207 / "prep-verdict.txt").exists())
+    gates["rescue_logs_list"] = (
+        ",".join(sorted(p.name for p in _rescue207.iterdir()))[:300]
+        if _rescue207.exists() else "")
     # Repair-204: .txt association open in the SYSTEM session
     # (user VMware: ERROR_NO_TOKEN on double-click). The frame
     # must show the marker text inside an editor window.
