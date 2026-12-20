@@ -5563,8 +5563,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         _save_frame(_sas2, "shell-sas-after.png", name, summary)
                     qmp.key_combo(["esc"])
                     time.sleep(2)
-                    qmp.key_combo(["alt", "f4"])
-                    time.sleep(2)
+                    # Repair-208o: Alt+F4 only when the SAS
+                    # shot proves a task manager window holds
+                    # focus; on a bare desktop Alt+F4 opens
+                    # the shutdown dialog (run 374).
+                    _sas2_text208 = ocr_text(_sas2, "chi_sim+eng") or "" if _sas2 else ""
+                    if "任务管理器" in _sas2_text208 or "进程" in _sas2_text208:
+                        qmp.key_combo(["alt", "f4"])
+                        time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 sas stage failed: {exc!r}")
                 try:
@@ -5942,16 +5948,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # the This PC/cmd windows left covering the
                 # desktop; clear them first.
                 close_covering_window(qmp, attempt_dir, desktop_png, "shell-menu-preclose.png")
-                # Repair-208l: windowed (non-maximized) windows
-                # survive the corner X click (run 368: This PC
-                # window stayed, its command-bar 新建 was
-                # mistaken for the desktop menu). Alt+F4 the
-                # focused window a few times instead.
-                for _cf208 in range(3):
-                    qmp.mouse_click(0.5, 0.5)
-                    time.sleep(1)
-                    qmp.key_combo(["alt", "f4"])
-                    time.sleep(2)
+                # Repair-208o: run 374 guest-shutdown -- the
+                # 208l Alt+F4 loop hit the bare desktop and
+                # opened the shutdown dialog (the exact
+                # repair-47 failure close_covering_window
+                # exists to avoid). Close via diff-bbox X
+                # clicks only, repeated until clean.
+                for _cf208 in range(4):
+                    if close_covering_window(qmp, attempt_dir, desktop_png, "shell-menu-preclose.png"):
+                        break
                 qmp.mouse_click(0.5, 0.5)
                 time.sleep(1)
                 qmp.mouse_click(0.85, 0.88, button="right")

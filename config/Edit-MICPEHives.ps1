@@ -1397,18 +1397,24 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     )
     foreach ($ah in $assocHardening) {
         $shellPath = "Registry::$m\Classes\$($ah.Prog)\shell"
-        New-Item -Path $shellPath -Force | Out-Null
+        # Repair-208o: New-Item -Force on an existing registry
+        # key DELETES and recreates it (run 374: hardening
+        # wiped shell\open, final hive shell had zero
+        # subkeys). Create only when missing.
+        if (-not (Test-Path $shellPath)) { New-Item -Path $shellPath | Out-Null }
         New-ItemProperty -Path $shellPath -Name '(Default)' -Value 'open' -PropertyType String -Force | Out-Null
         foreach ($verb in @('open', 'play')) {
             $verbCmdPath = "$shellPath\$verb\command"
             if (Test-Path "$shellPath\$verb") {
-                New-Item -Path $verbCmdPath -Force | Out-Null
+                if (-not (Test-Path $verbCmdPath)) { New-Item -Path $verbCmdPath | Out-Null }
                 New-ItemProperty -Path $verbCmdPath -Name '(Default)' -Value $ah.Cmd -PropertyType ExpandString -Force | Out-Null
                 Remove-ItemProperty -Path $verbCmdPath -Name 'DelegateExecute' -ErrorAction SilentlyContinue
                 Remove-Item -Path "$shellPath\$verb\DropTarget" -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
         Remove-Item -Path "Registry::$m\Classes\$($ah.Prog)\shellex\DropHandler" -Recurse -Force -ErrorAction SilentlyContinue
+        $ahRead = (Get-ItemProperty -Path "$shellPath\open\command" -Name '(Default)' -ErrorAction SilentlyContinue).'(Default)'
+        if (-not $ahRead) { throw "repair-208o hardening readback failed: $($ah.Prog) shell\open\command missing" }
     }
     Write-Host 'repair-208l media ProgId verbs hardened (open default, direct commands, no DelegateExecute/DropTarget)'
     Write-Host 'repair-208 WMP AssocFile ProgIds copied; media extensions default to WMP'
@@ -1607,30 +1613,53 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # a full Win11 install carries (wevtutil gl shape:
     # classic channels have no OwningPublisher; Security
     # isolation=Custom with its restricted ChannelAccess).
+    # Repair-208o: ground truth from the base hive itself
+    # (offline regipy nav, run 374): the base SOFTWARE DOES
+    # carry WINEVT with hundreds of operational channels and
+    # the Microsoft-Windows-Eventlog publisher
+    # {fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148} (wevtsvc.dll,
+    # ChannelReferences System Id8/Security Id10/Setup Id16)
+    # -- only the classic System/Application/Security
+    # channel keys are absent. Real channel keys carry ONLY
+    # OwningPublisher/Enabled/Isolation/ChannelAccess/Type
+    # (Setup channel shape); logging config derives from
+    # the channel name + classic Services\EventLog config.
+    # Synthesize exactly that shape with the real publisher
+    # GUID (EVT205's {9e76b318...} guess was wrong), and add
+    # the missing Application ChannelReference (Id 9).
     $chanDefs = @(
-        @{ Name = 'System';      Isolation = 1; MaxSize = 20971520
+        @{ Name = 'System';      Isolation = 1
            Access = 'O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)(A;;0x3;;;BO)(A;;0x5;;;SO)(A;;0x1;;;IU)(A;;0x3;;;SU)(A;;0x1;;;S-1-5-3)(A;;0x2;;;S-1-5-33)(A;;0x1;;;S-1-5-32-573)' },
-        @{ Name = 'Application'; Isolation = 0; MaxSize = 20971520
+        @{ Name = 'Application'; Isolation = 0
            Access = 'O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)(A;;0x3;;;BO)(A;;0x5;;;SO)(A;;0x1;;;IU)(A;;0x3;;;SU)(A;;0x1;;;S-1-5-3)(A;;0x2;;;S-1-5-33)(A;;0x1;;;S-1-5-32-573)' },
-        @{ Name = 'Security';    Isolation = 2; MaxSize = 104857600
+        @{ Name = 'Security';    Isolation = 2
            Access = 'O:BAG:SYD:(A;;0xf0005;;;SY)(A;;0x5;;;BA)(A;;0x1;;;S-1-5-32-573)' }
     )
     foreach ($chanDef in $chanDefs) {
         $chanName = $chanDef.Name
         $chanPath = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Channels\$chanName"
-        New-Item -Path $chanPath -Force | Out-Null
+        if (-not (Test-Path $chanPath)) { New-Item -Path $chanPath | Out-Null }
+        New-ItemProperty -Path $chanPath -Name 'OwningPublisher' -Value '{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}' -PropertyType String -Force | Out-Null
         New-ItemProperty -Path $chanPath -Name 'Enabled' -Value 1 -PropertyType DWord -Force | Out-Null
         New-ItemProperty -Path $chanPath -Name 'Type' -Value 0 -PropertyType DWord -Force | Out-Null
         New-ItemProperty -Path $chanPath -Name 'Isolation' -Value ([int]$chanDef.Isolation) -PropertyType DWord -Force | Out-Null
         New-ItemProperty -Path $chanPath -Name 'ChannelAccess' -Value $chanDef.Access -PropertyType String -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'LogFilePath' -Value "%SystemRoot%\System32\Winevt\Logs\$chanName.evtx" -PropertyType ExpandString -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'MaxSize' -Value ([int]$chanDef.MaxSize) -PropertyType DWord -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'Retention' -Value 0 -PropertyType DWord -Force | Out-Null
+        Remove-ItemProperty -Path $chanPath -Name 'LogFilePath' -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $chanPath -Name 'MaxSize' -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $chanPath -Name 'Retention' -ErrorAction SilentlyContinue
         $chanEnabled = (Get-ItemProperty -Path $chanPath -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
-        $chanFile = (Get-ItemProperty -Path $chanPath -Name 'LogFilePath' -ErrorAction SilentlyContinue).LogFilePath
-        if ($chanEnabled -ne 1) { throw "repair-208j WINEVT channel $chanName Enabled readback failed: '$chanEnabled'" }
-        if (-not $chanFile -or $chanFile -notmatch 'Winevt') { throw "repair-208j WINEVT channel $chanName LogFilePath readback failed: '$chanFile'" }
-        Write-Host "repair-208j WINEVT channel $chanName synthesized Enabled=1 LogFilePath=$chanFile"
+        $chanPub = (Get-ItemProperty -Path $chanPath -Name 'OwningPublisher' -ErrorAction SilentlyContinue).OwningPublisher
+        if ($chanEnabled -ne 1) { throw "repair-208o WINEVT channel $chanName Enabled readback failed: '$chanEnabled'" }
+        if ($chanPub -ne '{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}') { throw "repair-208o WINEVT channel $chanName OwningPublisher readback failed: '$chanPub'" }
+        Write-Host "repair-208o WINEVT channel $chanName synthesized (Eventlog publisher)"
+    }
+    $appRefPath = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}\ChannelReferences\5"
+    if (-not (Test-Path $appRefPath)) {
+        New-Item -Path $appRefPath | Out-Null
+        New-ItemProperty -Path $appRefPath -Name '(Default)' -Value 'Application' -PropertyType String -Force | Out-Null
+        New-ItemProperty -Path $appRefPath -Name 'Id' -Value 9 -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $appRefPath -Name 'Flags' -Value 1 -PropertyType DWord -Force | Out-Null
+        Write-Host 'repair-208o Application ChannelReference added (Id 9)'
     }
     # Repair-115: sppsvc binds licenses by EditionId
     # (SppPkeyBindingEditionId in sppsvc strings). The WinPE

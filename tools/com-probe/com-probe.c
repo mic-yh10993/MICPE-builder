@@ -2633,7 +2633,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                          rcEn205, (unsigned long)en205, rcPub205, pub205, hc205 != NULL ? "ok" : "null", (unsigned long)GetLastError());
                                                 if (hc205 != NULL && pC205) pC205(hc205);
                                                 for (int var205 = 0; var205 < 2; var205++) {
-                                                    const wchar_t *pubVal205 = (var205 == 0) ? L"" : L"{9e76b318-63fa-4b81-84a7-57a728c03c0d}";
+                                                    const wchar_t *pubVal205 = (var205 == 0) ? L"" : L"{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}";
                                                     const wchar_t *chans205[3] = { L"System", L"Application", L"Security" };
                                                     for (int ci205 = 0; ci205 < 3; ci205++) {
                                                         wchar_t k205[256];
@@ -2646,7 +2646,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                     }
                                                     if (var205 == 1) {
                                                         HKEY hp205 = NULL;
-                                                        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Publishers\\{9e76b318-63fa-4b81-84a7-57a728c03c0d}", 0, NULL, 0, KEY_SET_VALUE, NULL, &hp205, NULL) == 0) {
+                                                        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Publishers\\{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}", 0, NULL, 0, KEY_SET_VALUE, NULL, &hp205, NULL) == 0) {
                                                             DWORD one205 = 1;
                                                             const wchar_t *nm205 = L"Microsoft-Windows-EventLog";
                                                             RegSetValueExW(hp205, NULL, 0, REG_SZ, (const BYTE *)nm205, (DWORD)((wcslen(nm205) + 1) * sizeof(wchar_t)));
@@ -2726,7 +2726,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                     EmitLang(f, "COM-PROBE-TF-EVT206 EVT206-COUNT n=%d", n206);
                                                     if (pC206) pC206(he206);
                                                 }
-                                                void *hp206 = pPub206 ? pPub206(NULL, L"{9e76b318-63fa-4b81-84a7-57a728c03c0d}", NULL, 0, 0) : NULL;
+                                                void *hp206 = pPub206 ? pPub206(NULL, L"{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}", NULL, 0, 0) : NULL;
                                                 EmitLang(f, "COM-PROBE-TF-EVT206 EVT206-PUBMETA h=%s gle=%lu", hp206 != NULL ? "ok" : "null", (unsigned long)GetLastError());
                                                 if (hp206 != NULL && pC206) pC206(hp206);
                                                 if (hWevt206 != NULL) FreeLibrary(hWevt206);
