@@ -4289,7 +4289,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         probe_pages = []
         seen_probe_pages = set()
         probe_seen = False
-        boot_deadline = min(attempt_deadline, time.time() + 12 * 60)
+        # repair-208g: 12->18min. Run 361's desktop (wallpaper +
+        # taskbar + icons) first appears in frame-044, captured
+        # right at the old 12-min deadline, so the candidate
+        # check never saw it; run 363 was still in the shell's
+        # first-frame icon-parse block at 12 min (console window
+        # up from frame-031). The PECMD chain + TCG first frame
+        # legitimately needs longer than the pre-PECMD 458s boot.
+        boot_deadline = min(attempt_deadline, time.time() + 18 * 60)
         while time.time() < boot_deadline:
             if proc.poll() is not None:
                 result["error"] = f"QEMU exited during boot with code {proc.returncode}"
