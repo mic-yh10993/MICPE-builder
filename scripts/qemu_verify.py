@@ -5441,7 +5441,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # in this console instead of depending on the
                 # probe's timing: provider-Name query (1 event),
                 # numeric EventID query (1 event), EVTLOG lines.
-                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & copy /y %WinDir%\\Temp\\com-probe-spp186.txt C:\\MICPE-LOGS\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG195 PB195 DWM190 RESCUE193 RESCUE194" "%WinDir%\\Temp\\prep-verdict.txt" & findstr /I "EVT200 EVT199 EVT197" %WinDir%\\Temp\\com-probe-spp186.txt')
+                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & copy /y %WinDir%\\Temp\\com-probe-spp186.txt C:\\MICPE-LOGS\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG195 PB195 DWM190 RESCUE193 RESCUE194" "%WinDir%\\Temp\\prep-verdict.txt" & findstr /I "EVT201 EVT200 EVT199 EVT197" %WinDir%\\Temp\\com-probe-spp186.txt')
                 qmp.key_combo(["ret"])
                 # Repair-189: com-probe takes ~15-25s under TCG;
                 # run 335's frame caught it still running.
@@ -5479,7 +5479,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # raised Explorer search box (console lost between
                 # prep-timing and dwm typing). Re-ensure console.
                 _ensure_console(qmp, attempt_dir)
-                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt')
+                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(30)
                 dwm_shot = qmp.screendump(attempt_dir / "dwm-status.png")

@@ -2152,6 +2152,63 @@ static void ReportTfThreadMgr(FILE *f)
                                                         EmitLang(f, "COM-PROBE-TF-EVT200 EVT200-SYSTEMEVTX attr=0x%08X gle=%lu", (unsigned int)attr200, (unsigned long)GetLastError());
                                                     }
                                                 }
+                                                /* Repair-201: replicate the
+                                                 * service's .evtx creation
+                                                 * pattern as LocalService:
+                                                 * create with an explicit SD
+                                                 * (owner SYSTEM), preallocate
+                                                 * 20MB, memory-map. Run 350:
+                                                 * service renamed our empty
+                                                 * files to .corrupt (open path
+                                                 * works) but could not create
+                                                 * fresh .evtx. */
+                                                {
+                                                    typedef BOOL (WINAPI *PFN_Logon201)(const WCHAR *, const WCHAR *, const WCHAR *, DWORD, DWORD, HANDLE *);
+                                                    typedef BOOL (WINAPI *PFN_Imp201)(HANDLE);
+                                                    typedef BOOL (WINAPI *PFN_Rev201)(void);
+                                                    typedef BOOL (WINAPI *PFN_ConvSD201)(const WCHAR *, DWORD, void **, DWORD *);
+                                                    HMODULE hAdv201 = LoadLibraryW(L"advapi32.dll");
+                                                    PFN_Logon201 pLogon201 = hAdv201 != NULL ? (PFN_Logon201)GetProcAddress(hAdv201, "LogonUserW") : NULL;
+                                                    PFN_Imp201 pImp201 = hAdv201 != NULL ? (PFN_Imp201)GetProcAddress(hAdv201, "ImpersonateLoggedOnUser") : NULL;
+                                                    PFN_Rev201 pRev201 = hAdv201 != NULL ? (PFN_Rev201)GetProcAddress(hAdv201, "RevertToSelf") : NULL;
+                                                    PFN_ConvSD201 pConv201 = hAdv201 != NULL ? (PFN_ConvSD201)GetProcAddress(hAdv201, "ConvertStringSecurityDescriptorToSecurityDescriptorW") : NULL;
+                                                    HANDLE tok201 = NULL;
+                                                    if (pLogon201 != NULL && pLogon201(L"LOCAL SERVICE", L"NT AUTHORITY", NULL, 5, 0, &tok201) && pImp201 != NULL && pImp201(tok201)) {
+                                                        WCHAR p201[MAX_PATH];
+                                                        HANDLE hf201;
+                                                        void *sd201 = NULL;
+                                                        DWORD sdsz201 = 0;
+                                                        struct { DWORD nLength; void *lpSecurityDescriptor; int bInheritHandle; } sa201;
+                                                        GetSystemDirectoryW(p201, MAX_PATH);
+                                                        lstrcatW(p201, L"\\winevt\\Logs\\probe201.tmp");
+                                                        if (pConv201 != NULL) pConv201(L"O:SYD:(A;;FA;;;SY)(A;;FA;;;LS)", 1, &sd201, &sdsz201);
+                                                        sa201.nLength = sizeof(sa201);
+                                                        sa201.lpSecurityDescriptor = sd201;
+                                                        sa201.bInheritHandle = 0;
+                                                        SetLastError(0);
+                                                        hf201 = CreateFileW(p201, 0xC0000000, 0, sd201 != NULL ? &sa201 : NULL, 2, 0x80000000, NULL);
+                                                        EmitLang(f, "COM-PROBE-TF-EVT201 EVT201-CREATE-SD ok=%d gle=%lu", hf201 != INVALID_HANDLE_VALUE, (unsigned long)GetLastError());
+                                                        if (hf201 != INVALID_HANDLE_VALUE) {
+                                                            struct { LARGE_INTEGER AllocationSize; } ai201;
+                                                            HANDLE hm201;
+                                                            ai201.AllocationSize.QuadPart = 20971520;
+                                                            SetLastError(0);
+                                                            EmitLang(f, "COM-PROBE-TF-EVT201 EVT201-ALLOC ok=%d gle=%lu",
+                                                                     SetFileInformationByHandle(hf201, 5, &ai201, sizeof(ai201)), (unsigned long)GetLastError());
+                                                            SetLastError(0);
+                                                            hm201 = CreateFileMappingW(hf201, NULL, 0x04, 0, 20971520, NULL);
+                                                            EmitLang(f, "COM-PROBE-TF-EVT201 EVT201-MAP ok=%d gle=%lu", hm201 != NULL, (unsigned long)GetLastError());
+                                                            if (hm201 != NULL) CloseHandle(hm201);
+                                                            CloseHandle(hf201);
+                                                            DeleteFileW(p201);
+                                                        }
+                                                        if (pRev201 != NULL) pRev201();
+                                                    } else {
+                                                        EmitLang(f, "COM-PROBE-TF-EVT201 EVT201-LOGON failed gle=%lu", (unsigned long)GetLastError());
+                                                    }
+                                                    if (tok201 != NULL) CloseHandle(tok201);
+                                                    if (hAdv201 != NULL) FreeLibrary(hAdv201);
+                                                }
                                                 if (hWevt191 != NULL) FreeLibrary(hWevt191);
                                             }
                                             /* Repair-190 (DWM round): composition
@@ -2405,6 +2462,47 @@ static void ReportTfThreadMgr(FILE *f)
                                                              rc198, (unsigned long)pid198,
                                                              pInit198 != NULL ? pInit198() : -1);
                                                     if (hNet198 != NULL) FreeLibrary(hNet198);
+                                                }
+                                                /* Repair-201: dwm.exe init
+                                                 * prerequisites: D3D11 device
+                                                 * creation (WARP + hardware)
+                                                 * and win32k DWM registration
+                                                 * entry (NtUserDwmKernelStartup
+                                                 * is what dwm.exe calls to
+                                                 * become the session DWM). */
+                                                {
+                                                    typedef long (WINAPI *PFN_D3D11Create201)(void *, DWORD, void *, DWORD, const DWORD *, DWORD, DWORD, void **, DWORD *, void **);
+                                                    HMODULE hD3d201 = LoadLibraryW(L"d3d11.dll");
+                                                    PFN_D3D11Create201 pD3d201 = hD3d201 != NULL ? (PFN_D3D11Create201)GetProcAddress(hD3d201, "D3D11CreateDevice") : NULL;
+                                                    if (pD3d201 != NULL) {
+                                                        void *dev201 = NULL, *ctx201 = NULL;
+                                                        DWORD fl201 = 0;
+                                                        long hr201;
+                                                        hr201 = pD3d201(NULL, 5, NULL, 0, NULL, 0, 7, &dev201, &fl201, &ctx201);
+                                                        EmitLang(f, "COM-PROBE-TF-DWM201 DWM201-D3D-WARP hr=0x%08X fl=0x%X", (unsigned int)hr201, fl201);
+                                                        if (ctx201 != NULL) ((void (__stdcall *)(void *))(*(void ***)ctx201)[2])(ctx201);
+                                                        if (dev201 != NULL) ((void (__stdcall *)(void *))(*(void ***)dev201)[2])(dev201);
+                                                        dev201 = NULL; ctx201 = NULL; fl201 = 0;
+                                                        hr201 = pD3d201(NULL, 1, NULL, 0, NULL, 0, 7, &dev201, &fl201, &ctx201);
+                                                        EmitLang(f, "COM-PROBE-TF-DWM201 DWM201-D3D-HW hr=0x%08X fl=0x%X", (unsigned int)hr201, fl201);
+                                                        if (ctx201 != NULL) ((void (__stdcall *)(void *))(*(void ***)ctx201)[2])(ctx201);
+                                                        if (dev201 != NULL) ((void (__stdcall *)(void *))(*(void ***)dev201)[2])(dev201);
+                                                    } else {
+                                                        EmitLang(f, "COM-PROBE-TF-DWM201 DWM201-D3D-WARP d3d11-load-failed gle=%lu", (unsigned long)GetLastError());
+                                                    }
+                                                    if (hD3d201 != NULL) FreeLibrary(hD3d201);
+                                                }
+                                                {
+                                                    typedef long (WINAPI *PFN_DwmKStart201)(void);
+                                                    HMODULE hU201 = LoadLibraryW(L"win32u.dll");
+                                                    PFN_DwmKStart201 pKs201 = hU201 != NULL ? (PFN_DwmKStart201)GetProcAddress(hU201, "NtUserDwmKernelStartup") : NULL;
+                                                    if (pKs201 != NULL) {
+                                                        long st201 = pKs201();
+                                                        EmitLang(f, "COM-PROBE-TF-DWM201 DWM201-KSTART status=0x%08X", (unsigned int)st201);
+                                                    } else {
+                                                        EmitLang(f, "COM-PROBE-TF-DWM201 DWM201-KSTART fn-missing gle=%lu", (unsigned long)GetLastError());
+                                                    }
+                                                    if (hU201 != NULL) FreeLibrary(hU201);
                                                 }
                                                 if (tok197 != NULL) CloseHandle(tok197);
                                                 if (hInit197 != NULL) FreeLibrary(hInit197);
