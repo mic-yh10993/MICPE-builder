@@ -2206,6 +2206,78 @@ static void ReportTfThreadMgr(FILE *f)
                                                     } else {
                                                         EmitLang(f, "COM-PROBE-TF-EVT201 EVT201-LOGON failed gle=%lu", (unsigned long)GetLastError());
                                                     }
+                                                    /* Repair-203: EVT201 CREATE-SD
+                                                     * failed gle=1307 (invalid
+                                                     * owner) for owner=SY under LS.
+                                                     * Discriminate: LS token
+                                                     * privileges, create variants
+                                                     * (no SD / owner LS / owner BA),
+                                                     * and post-create owner set. */
+                                                    if (tok201 != NULL && pImp201 != NULL && pImp201(tok201)) {
+                                                        WCHAR p203[MAX_PATH];
+                                                        HANDLE hf203;
+                                                        DWORD need203 = 0;
+                                                        GetSystemDirectoryW(p203, MAX_PATH);
+                                                        lstrcatW(p203, L"\\winevt\\Logs\\probe203.tmp");
+                                                        {
+                                                            typedef BOOL (WINAPI *PFN_GTI203)(HANDLE, int, void *, DWORD, DWORD *);
+                                                            typedef BOOL (WINAPI *PFN_LPN203)(const WCHAR *, void *, WCHAR *, DWORD *);
+                                                            PFN_GTI203 pGti203 = hAdv201 != NULL ? (PFN_GTI203)GetProcAddress(hAdv201, "GetTokenInformation") : NULL;
+                                                            PFN_LPN203 pLpn203 = hAdv201 != NULL ? (PFN_LPN203)GetProcAddress(hAdv201, "LookupPrivilegeNameW") : NULL;
+                                                            if (pGti203 != NULL) {
+                                                                pGti203(tok201, 3, NULL, 0, &need203);
+                                                                if (need203 > 0 && need203 < 8192) {
+                                                                    BYTE *tb203 = (BYTE *)HeapAlloc(GetProcessHeap(), 0, need203);
+                                                                    if (tb203 != NULL && pGti203(tok201, 3, tb203, need203, &need203)) {
+                                                                        DWORD cnt203 = *(DWORD *)tb203;
+                                                                        DWORD i203;
+                                                                        for (i203 = 0; i203 < cnt203 && i203 < 24; i203++) {
+                                                                            LUID *lu203 = (LUID *)(tb203 + 4 + i203 * 12);
+                                                                            DWORD at203 = *(DWORD *)(tb203 + 4 + i203 * 12 + 8);
+                                                                            WCHAR nm203[64];
+                                                                            DWORD nml203 = 64;
+                                                                            nm203[0] = 0;
+                                                                            if (pLpn203 != NULL) pLpn203(NULL, lu203, nm203, &nml203);
+                                                                            EmitLang(f, "COM-PROBE-TF-EVT203 EVT203-PRIV %ls attr=0x%X", nm203, (unsigned int)at203);
+                                                                        }
+                                                                    }
+                                                                    if (tb203 != NULL) HeapFree(GetProcessHeap(), 0, tb203);
+                                                                }
+                                                            }
+                                                        }
+                                                        SetLastError(0);
+                                                        hf203 = CreateFileW(p203, 0xC0000000, 0, NULL, 2, 0x80000000, NULL);
+                                                        EmitLang(f, "COM-PROBE-TF-EVT203 EVT203-CREATE-NOSD ok=%d gle=%lu", hf203 != INVALID_HANDLE_VALUE, (unsigned long)GetLastError());
+                                                        if (hf203 != INVALID_HANDLE_VALUE) CloseHandle(hf203);
+                                                        {
+                                                            void *sd203 = NULL;
+                                                            DWORD sdsz203 = 0;
+                                                            struct { DWORD nLength; void *lpSecurityDescriptor; int bInheritHandle; } sa203;
+                                                            if (pConv201 != NULL) pConv201(L"O:LSD:(A;;FA;;;SY)(A;;FA;;;LS)", 1, &sd203, &sdsz203);
+                                                            sa203.nLength = sizeof(sa203);
+                                                            sa203.lpSecurityDescriptor = sd203;
+                                                            sa203.bInheritHandle = 0;
+                                                            SetLastError(0);
+                                                            hf203 = CreateFileW(p203, 0xC0000000, 0, sd203 != NULL ? &sa203 : NULL, 2, 0x80000000, NULL);
+                                                            EmitLang(f, "COM-PROBE-TF-EVT203 EVT203-CREATE-OWNERLS ok=%d gle=%lu", hf203 != INVALID_HANDLE_VALUE, (unsigned long)GetLastError());
+                                                            if (hf203 != INVALID_HANDLE_VALUE) CloseHandle(hf203);
+                                                            if (sd203 != NULL) LocalFree(sd203);
+                                                        }
+                                                        {
+                                                            typedef DWORD (WINAPI *PFN_SNSI203)(const WCHAR *, int, DWORD, void *, void *, void *, void *);
+                                                            typedef BOOL (WINAPI *PFN_CWS203)(const WCHAR *, void **);
+                                                            PFN_SNSI203 pSnsi203 = hAdv201 != NULL ? (PFN_SNSI203)GetProcAddress(hAdv201, "SetNamedSecurityInfoW") : NULL;
+                                                            PFN_CWS203 pCws203 = hAdv201 != NULL ? (PFN_CWS203)GetProcAddress(hAdv201, "ConvertStringSidToSidW") : NULL;
+                                                            void *sid203 = NULL;
+                                                            DWORD rc203 = 0xFFFFFFFF;
+                                                            if (pCws203 != NULL) pCws203(L"S-1-5-18", &sid203);
+                                                            if (pSnsi203 != NULL && sid203 != NULL) rc203 = pSnsi203(p203, 1, 0x00000001, sid203, NULL, NULL, NULL);
+                                                            EmitLang(f, "COM-PROBE-TF-EVT203 EVT203-SETOWNER-SY rc=%lu", (unsigned long)rc203);
+                                                            if (sid203 != NULL) LocalFree(sid203);
+                                                        }
+                                                        DeleteFileW(p203);
+                                                        if (pRev201 != NULL) pRev201();
+                                                    }
                                                     if (tok201 != NULL) CloseHandle(tok201);
                                                     if (hAdv201 != NULL) FreeLibrary(hAdv201);
                                                 }
@@ -2503,6 +2575,115 @@ static void ReportTfThreadMgr(FILE *f)
                                                         EmitLang(f, "COM-PROBE-TF-DWM201 DWM201-KSTART fn-missing gle=%lu", (unsigned long)GetLastError());
                                                     }
                                                     if (hU201 != NULL) FreeLibrary(hU201);
+                                                }
+                                                /* Repair-203: DWM201 proved
+                                                 * D3D (WARP+HW) and kernel
+                                                 * DWM startup healthy, yet
+                                                 * dwm.exe exits 0x80070005.
+                                                 * List the session object
+                                                 * directory (dwminit creates
+                                                 * the DWM API port there)
+                                                 * and launch dwm.exe under
+                                                 * the debugger to capture
+                                                 * its first-chance
+                                                 * exceptions / debug
+                                                 * strings on the failure
+                                                 * path. */
+                                                {
+                                                    typedef long (WINAPI *PFN_NtOpenDir203)(HANDLE *, DWORD, void *);
+                                                    typedef long (WINAPI *PFN_NtQDir203)(HANDLE, void *, DWORD, int, int, DWORD *, DWORD *);
+                                                    typedef void (WINAPI *PFN_RtlInit203)(void *, const WCHAR *);
+                                                    HMODULE hNt203 = LoadLibraryW(L"ntdll.dll");
+                                                    PFN_NtOpenDir203 pOpen203 = hNt203 != NULL ? (PFN_NtOpenDir203)GetProcAddress(hNt203, "NtOpenDirectoryObject") : NULL;
+                                                    PFN_NtQDir203 pQ203 = hNt203 != NULL ? (PFN_NtQDir203)GetProcAddress(hNt203, "NtQueryDirectoryObject") : NULL;
+                                                    PFN_RtlInit203 pInit203 = hNt203 != NULL ? (PFN_RtlInit203)GetProcAddress(hNt203, "RtlInitUnicodeString") : NULL;
+                                                    if (pOpen203 != NULL && pQ203 != NULL && pInit203 != NULL) {
+                                                        struct { unsigned short Length; unsigned short MaximumLength; const WCHAR *Buffer; } us203;
+                                                        struct { DWORD Length; HANDLE RootDirectory; void *ObjectName; DWORD Attributes; void *SD; void *SQoS; } oa203;
+                                                        HANDLE hd203 = NULL;
+                                                        pInit203(&us203, L"\\Sessions\\0\\Windows");
+                                                        oa203.Length = sizeof(oa203);
+                                                        oa203.RootDirectory = NULL;
+                                                        oa203.ObjectName = &us203;
+                                                        oa203.Attributes = 0x40;
+                                                        oa203.SD = NULL;
+                                                        oa203.SQoS = NULL;
+                                                        long st203 = pOpen203(&hd203, 0x0001 | 0x0002, &oa203);
+                                                        EmitLang(f, "COM-PROBE-TF-DWM203 DWM203-DIR status=0x%08X", (unsigned int)st203);
+                                                        if (st203 == 0 && hd203 != NULL) {
+                                                            BYTE buf203[4096];
+                                                            DWORD ctx203 = 0;
+                                                            DWORD ret203 = 0;
+                                                            int guard203 = 0;
+                                                            while (guard203++ < 8) {
+                                                                long qs203 = pQ203(hd203, buf203, sizeof(buf203), 0, 0, &ctx203, &ret203);
+                                                                if (qs203 != 0) break;
+                                                                {
+                                                                    BYTE *e203 = buf203;
+                                                                    while (e203 < buf203 + sizeof(buf203)) {
+                                                                        unsigned short nl203 = *(unsigned short *)e203;
+                                                                        const WCHAR *nb203 = *(const WCHAR **)(e203 + 8);
+                                                                        unsigned short tl203 = *(unsigned short *)(e203 + 16);
+                                                                        const WCHAR *tb203 = *(const WCHAR **)(e203 + 24);
+                                                                        if (nl203 == 0) break;
+                                                                        EmitLang(f, "COM-PROBE-TF-DWM203 DWM203-DIR-ENTRY %.*ls %.*ls",
+                                                                                 (int)(nl203 / 2), nb203 != NULL ? nb203 : L"?",
+                                                                                 (int)(tl203 / 2), tb203 != NULL ? tb203 : L"?");
+                                                                        e203 += 32;
+                                                                    }
+                                                                }
+                                                            }
+                                                            CloseHandle(hd203);
+                                                        }
+                                                    }
+                                                    {
+                                                        STARTUPINFOW si203;
+                                                        PROCESS_INFORMATION pi203;
+                                                        WCHAR dwm203[MAX_PATH];
+                                                        GetSystemDirectoryW(dwm203, MAX_PATH);
+                                                        lstrcatW(dwm203, L"\\dwm.exe");
+                                                        memset(&si203, 0, sizeof(si203));
+                                                        si203.cb = sizeof(si203);
+                                                        memset(&pi203, 0, sizeof(pi203));
+                                                        if (CreateProcessW(dwm203, NULL, NULL, NULL, FALSE, 0x00000001 /*DEBUG_PROCESS*/, NULL, NULL, &si203, &pi203)) {
+                                                            DWORD t203 = GetTickCount();
+                                                            int ev203 = 0;
+                                                            DWORD exit203 = 0;
+                                                            while (GetTickCount() - t203 < 12000 && ev203 < 60) {
+                                                                DEBUG_EVENT de203;
+                                                                if (!WaitForDebugEvent(&de203, 1000)) continue;
+                                                                ev203++;
+                                                                if (de203.dwDebugEventCode == 1 /*EXCEPTION*/) {
+                                                                    EmitLang(f, "COM-PROBE-TF-DWM203 DWM203-DBG-EXC code=0x%08X addr=%p first=%d",
+                                                                             (unsigned int)de203.u.Exception.ExceptionRecord.ExceptionCode,
+                                                                             de203.u.Exception.ExceptionRecord.ExceptionAddress,
+                                                                             de203.u.Exception.dwFirstChance);
+                                                                } else if (de203.dwDebugEventCode == 8 /*OUTPUT_DEBUG_STRING*/) {
+                                                                    char s203[256];
+                                                                    DWORD rd203 = 0;
+                                                                    WORD ln203 = de203.u.DebugString.nDebugStringLength;
+                                                                    if (ln203 > 240) ln203 = 240;
+                                                                    s203[0] = 0;
+                                                                    if (ReadProcessMemory(pi203.hProcess, de203.u.DebugString.lpDebugStringData, s203, ln203, &rd203)) {
+                                                                        s203[rd203 < 255 ? rd203 : 255] = 0;
+                                                                        EmitLang(f, "COM-PROBE-TF-DWM203 DWM203-DBG-STR %s", s203);
+                                                                    }
+                                                                } else if (de203.dwDebugEventCode == 5 /*EXIT_PROCESS*/) {
+                                                                    exit203 = de203.u.ExitProcess.dwExitCode;
+                                                                    EmitLang(f, "COM-PROBE-TF-DWM203 DWM203-DBG-EXIT code=0x%08X", (unsigned int)exit203);
+                                                                }
+                                                                ContinueDebugEvent(de203.dwProcessId, de203.dwThreadId, 0x00010002 /*DBG_CONTINUE*/);
+                                                                if (de203.dwDebugEventCode == 5) break;
+                                                            }
+                                                            EmitLang(f, "COM-PROBE-TF-DWM203 DWM203-DBG-DONE events=%d exit=0x%08X", ev203, (unsigned int)exit203);
+                                                            TerminateProcess(pi203.hProcess, 1);
+                                                            CloseHandle(pi203.hThread);
+                                                            CloseHandle(pi203.hProcess);
+                                                        } else {
+                                                            EmitLang(f, "COM-PROBE-TF-DWM203 DWM203-DBG-LAUNCH failed gle=%lu", (unsigned long)GetLastError());
+                                                        }
+                                                    }
+                                                    if (hNt203 != NULL) FreeLibrary(hNt203);
                                                 }
                                                 if (tok197 != NULL) CloseHandle(tok197);
                                                 if (hInit197 != NULL) FreeLibrary(hInit197);

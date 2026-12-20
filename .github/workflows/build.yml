@@ -21,6 +21,11 @@ on:
       qemu_audio:
         description: QEMU HD-audio codec variant (duplex or micro)
         default: duplex
+      qemu_variant:
+        description: QEMU hardware variant (std = standard VGA, vmware = vmware-svga + empty CD/DVD + empty floppy, user VMware equivalence)
+        type: choice
+        options: [std, vmware]
+        default: std
   push:
     branches: [main]
 
@@ -191,6 +196,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE) -- COM probe did not compile, build stops here" }
           if (-not (Test-Path $out)) { throw "COM probe exe missing after cl.exe exit 0: $out" }
           Write-Host "com-probe.exe: $((Get-Item $out).Length) bytes"
+
+      - name: Compile micpe-watchdog (repair-202)
+        shell: pwsh
+        run: |
+          # repair-202: independent shell watchdog + Ctrl+Alt+End
+          # escape channel. Build-MICPE.ps1 stages the exe and
+          # throws if missing, so a compile failure must fail here.
+          $src = 'tools\micpe-watchdog\micpe-watchdog.c'
+          $out = 'tools\micpe-watchdog\micpe-watchdog.exe'
+          if (-not (Test-Path $src)) { throw "watchdog source missing: $src" }
+          $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found: $vswhere" }
+          $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $install) { throw 'No Visual Studio install with C++ tools found' }
+          $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvarsall.bat'
+          if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat not found: $vcvars" }
+          cmd /c "`"$vcvars`" x64 && cl.exe /nologo /O2 /W4 /EHsc $src /link /OUT:$out user32.lib"
+          if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE)" }
+          if (-not (Test-Path $out)) { throw "watchdog exe missing after cl.exe exit 0: $out" }
+          Write-Host "micpe-watchdog.exe: $((Get-Item $out).Length) bytes"
 
       - name: Compile GDI+ shim (repair-14 A, H1)
         shell: pwsh
@@ -573,7 +598,7 @@ jobs:
       - name: QEMU boot screenshot verification
         timeout-minutes: 80
         run: |
-          MICPE_QEMU_DISK=${{ inputs.qemu_disk }} MICPE_QEMU_AUDIO=${{ inputs.qemu_audio }} python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 70 --firmware ${{ matrix.firmware }}
+          MICPE_QEMU_DISK=${{ inputs.qemu_disk }} MICPE_QEMU_AUDIO=${{ inputs.qemu_audio }} MICPE_QEMU_VARIANT=${{ inputs.qemu_variant }} python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 70 --firmware ${{ matrix.firmware }}
 
       - name: Upload QEMU verification evidence
         if: always()

@@ -1125,6 +1125,73 @@ def gate_shell(frames_dir):
         and not popup_present
         and tasklist_text is not None
         and "micpe-taskmgr" not in tasklist_text.lower())
+    # Repair-202 (user VMware run 350): Explorer enumeration hang
+    # + whole-shell freeze + taskbar icons turning generic after
+    # click + no escape channel. Gates:
+    # - explorer_enum_ok: the enum frame OCRs a drive label
+    #   (enumeration completed, not the blank "0 items" hang).
+    # - explorer_responsive: after clicking the Desktop nav
+    #   item the view changed (nav frame OCRs desktop content
+    #   or differs materially from the enum frame).
+    # - taskicon_stable: taskbar icon band pixels unchanged
+    #   (best-shift) between pre-click and post-click frames.
+    # - watchdog_escape_ok: Ctrl+Alt+End frame OCRs the task
+    #   manager.
+    enum_text = ocr_text(frames_dir / "explorer-enum.png", "chi_sim+eng") or ""
+    gates["explorer_enum_ocr_text"] = enum_text[:300]
+    gates["explorer_enum_ok"] = (
+        "本地磁盘" in enum_text or "(X:)" in enum_text
+        or "(C:)" in enum_text or "CD 驱动器" in enum_text
+        or "DVD" in enum_text)
+    nav_text = ocr_text(frames_dir / "explorer-enum-nav.png", "chi_sim+eng") or ""
+    gates["explorer_responsive"] = bool(
+        nav_text and ("桌面" in nav_text or "新建文件夹" in nav_text
+                      or "此电脑" in nav_text)
+        and gates["explorer_enum_ok"])
+    wd_text = ocr_text(frames_dir / "shell-watchdog-taskmgr.png", "chi_sim+eng") or ""
+    gates["watchdog_escape_ok"] = ("任务管理器" in wd_text or "运行新任务" in wd_text)
+    gates["taskicon_stable"] = False
+    gates["taskicon_diff_pct"] = None
+    try:
+        from PIL import Image as _Img202
+        _b202 = frames_dir / "shell-taskicon-before.png"
+        _a202 = frames_dir / "shell-taskicon-after.png"
+        if _b202.exists() and _a202.exists():
+            with _Img202.open(_b202) as _im_b, _Img202.open(_a202) as _im_a:
+                _w202, _h202 = _im_b.size
+                # Icon band: bottom strip's upper 55% (icons),
+                # excluding the running-indicator underline rows.
+                _band_b = _im_b.crop((int(_w202 * 0.30), int(_h202 * 0.955),
+                                      int(_w202 * 0.70), int(_h202 * 0.985))).convert("RGB")
+                _band_a = _im_a.crop((int(_w202 * 0.30), int(_h202 * 0.955),
+                                      int(_w202 * 0.70), int(_h202 * 0.985))).convert("RGB")
+                _pb = list(_band_b.getdata())
+                _pa = list(_band_a.getdata())
+                _bw = _band_b.width
+                _best = None
+                for _shift in range(-8, 9):
+                    _diff = 0
+                    _n = 0
+                    for _y in range(_band_b.height):
+                        for _x in range(_bw):
+                            _xa = _x + _shift
+                            if _xa < 0 or _xa >= _bw:
+                                continue
+                            _n += 1
+                            _cb = _pb[_y * _bw + _x]
+                            _ca = _pa[_y * _bw + _xa]
+                            if (abs(_cb[0] - _ca[0]) > 24
+                                    or abs(_cb[1] - _ca[1]) > 24
+                                    or abs(_cb[2] - _ca[2]) > 24):
+                                _diff += 1
+                    if _n:
+                        _pct = 100.0 * _diff / _n
+                        if _best is None or _pct < _best:
+                            _best = _pct
+                gates["taskicon_diff_pct"] = round(_best, 2) if _best is not None else None
+                gates["taskicon_stable"] = bool(_best is not None and _best < 3.0)
+    except Exception as exc:  # noqa: BLE001
+        log(f"taskicon stability gate failed: {exc!r}")
     return gates
 
 
@@ -3953,12 +4020,27 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             "-drive", f"file={hdd_path},format=raw,if=none,id=hdd0",
             "-device", ("nvme,drive=hdd0,serial=MICPE-DISK-0001" if _disk_variant == "nvme" else "ide-hd,drive=hdd0,serial=MICPE-DISK-0001"),
         ]
+    # Repair-202: VMware-equivalent variant (user run 350 VMware:
+    # Explorer enumeration hang, file area blank). vmware-svga
+    # display + AHCI empty CD/DVD (no media) + empty floppy --
+    # the drive set whose volume queries block shell32 drive
+    # enumeration/icon extraction in the user's VM.
+    _vmware_variant = os.environ.get("MICPE_QEMU_VARIANT", "") == "vmware"
+    _vga_args = ["-vga", "std"]
+    if _vmware_variant:
+        _vga_args = [
+            "-device", "vmware-svga,vgamem_mb=64",
+            "-device", "ahci,id=ahci202",
+            "-drive", "id=cd202,if=none,media=cdrom",
+            "-device", "ide-cd,drive=cd202,bus=ahci202.0",
+            "-device", "floppy,drive=fl202",
+            "-drive", "id=fl202,if=none,format=raw,file=/dev/null",
+        ]
     args = [
         qemu, "-m", "4096", "-smp", "2",
         "-boot", "order=d",
         "-drive", f"file={iso},format=raw,media=cdrom,readonly=on",
-    ] + _disk_args + [
-        "-vga", "std",
+    ] + _disk_args + _vga_args + [
         "-display", "vnc=127.0.0.1:1",
         "-qmp", "tcp:127.0.0.1:4444,server,nowait",
         "-serial", f"file:{attempt_dir / 'serial.log'}",
@@ -4749,6 +4831,45 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             _save_frame(eshot, "explorer.png", name, summary)
         result["explorer_changed"] = accepted
         result["explorer_diff_pct"] = ediff
+        # Repair-202 (user VMware run 350): the Explorer window
+        # opened but enumeration hung (blank file area, hourglass,
+        # "0 items") and froze the whole shell. Poll the accepted
+        # This PC window for drive labels for up to 60s and record
+        # how long enumeration took; then click the Desktop nav
+        # item and frame whether the view responded. gate_shell
+        # judges explorer_enum_ok / explorer_responsive from
+        # these frames.
+        try:
+            if accepted and eshot:
+                _enum_t0 = time.time()
+                _enum_shot = None
+                _enum_wait = None
+                for _i in range(7):
+                    _cand = qmp.screendump(attempt_dir / "explorer-enum-poll.png")
+                    if _cand:
+                        _txt = ocr_text(_cand, "chi_sim+eng") or ""
+                        if ("本地磁盘" in _txt or "(X:)" in _txt
+                                or "(C:)" in _txt or "CD 驱动器" in _txt
+                                or "DVD" in _txt):
+                            _enum_shot = _cand
+                            _enum_wait = round(time.time() - _enum_t0, 1)
+                            break
+                    time.sleep(9)
+                if _enum_shot is None:
+                    _enum_shot = qmp.screendump(attempt_dir / "explorer-enum-poll.png")
+                if _enum_shot:
+                    _save_frame(_enum_shot, "explorer-enum.png", name, summary)
+                result["explorer_enum_wait_s"] = _enum_wait
+                log(f"explorer enum poll wait_s={_enum_wait}")
+                # Responsiveness: click the Desktop nav entry; a
+                # live view switches content within seconds.
+                qmp.mouse_click(0.060, 0.220)
+                time.sleep(5)
+                _nav = qmp.screendump(attempt_dir / "explorer-enum-nav.png")
+                if _nav:
+                    _save_frame(_nav, "explorer-enum-nav.png", name, summary)
+        except Exception as exc:  # noqa: BLE001
+            log(f"explorer enum gate capture failed: {exc!r}")
         # Repair-82: create a folder on the Desktop through the
         # Rust Explorer command bar (desktop-menu interaction
         # failed three runs running). Window is open here;
@@ -5441,7 +5562,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # in this console instead of depending on the
                 # probe's timing: provider-Name query (1 event),
                 # numeric EventID query (1 event), EVTLOG lines.
-                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & copy /y %WinDir%\\Temp\\com-probe-spp186.txt C:\\MICPE-LOGS\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG195 PB195 DWM190 RESCUE193 RESCUE194" "%WinDir%\\Temp\\prep-verdict.txt" & findstr /I "EVT201 EVT200 EVT199 EVT197" %WinDir%\\Temp\\com-probe-spp186.txt')
+                type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & copy /y %WinDir%\\Temp\\com-probe-spp186.txt C:\\MICPE-LOGS\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG195 PB195 DWM190 RESCUE193 RESCUE194" "%WinDir%\\Temp\\prep-verdict.txt" & findstr /I "EVT203 EVT201 EVT200 EVT199 EVT197" %WinDir%\\Temp\\com-probe-spp186.txt')
                 qmp.key_combo(["ret"])
                 # Repair-189: com-probe takes ~15-25s under TCG;
                 # run 335's frame caught it still running.
@@ -5479,7 +5600,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # raised Explorer search box (console lost between
                 # prep-timing and dwm typing). Re-ensure console.
                 _ensure_console(qmp, attempt_dir)
-                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt')
+                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(30)
                 dwm_shot = qmp.screendump(attempt_dir / "dwm-status.png")
@@ -5772,6 +5893,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Settings from the Start menu and frame it
                 # (WinRust branding gone, Win11 caption, icons).
                 try:
+                    # Repair-202: taskbar icon stability baseline
+                    # (user VMware: pinned icons correct, turn
+                    # generic after click). Frame the desktop
+                    # before opening Settings; gate_shell compares
+                    # the taskbar icon band against the post-click
+                    # frame.
+                    _ti_before = qmp.screendump(attempt_dir / "shell-taskicon-before.png")
+                    if _ti_before:
+                        _save_frame(_ti_before, "shell-taskicon-before.png", name, summary)
                     qmp.key_combo(["meta_l"])
                     time.sleep(3)
                     menu_shot = qmp.screendump(attempt_dir / "shell-settings-menu.png")
@@ -5814,12 +5944,29 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 set_shot = qmp.screendump(attempt_dir / "shell-settings.png")
                         if set_shot:
                             _save_frame(set_shot, "shell-settings.png", name, summary)
+                            _save_frame(set_shot, "shell-taskicon-after.png", name, summary)
                             shell_actions["settings_shot"] = True
                         close_covering_window(qmp, attempt_dir, desktop_png, "shell-settings-close.png")
                     else:
                         qmp.key_combo(["esc"])
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions settings frame failed: {exc!r}")
+                # Repair-202: watchdog escape channel. Ctrl+Alt+End
+                # must bring up the task manager even though the
+                # shell's own Ctrl+Alt+Del capture depends on the
+                # shell message loop. gate_shell judges
+                # watchdog_escape_ok from this frame.
+                try:
+                    qmp.key_combo(["ctrl", "alt", "end"])
+                    time.sleep(6)
+                    _wd = qmp.screendump(attempt_dir / "shell-watchdog-taskmgr.png")
+                    if _wd:
+                        _save_frame(_wd, "shell-watchdog-taskmgr.png", name, summary)
+                        shell_actions["watchdog_shot"] = True
+                    qmp.key_combo(["alt", "f4"])
+                    time.sleep(2)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions watchdog frame failed: {exc!r}")
             except _ShellStageBail:
                 log("shell-actions stage bailed at its soft deadline; "
                     "frames shot so far kept as evidence")

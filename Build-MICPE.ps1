@@ -269,6 +269,15 @@ $comProbeExe = Join-Path $root 'tools\com-probe\com-probe.exe'
 if (-not (Test-Path $comProbeExe)) { throw 'com-probe.exe missing: compile tools/com-probe/com-probe.c first (CI does this in build.yml "Compile COM probe"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/com-probe/com-probe.c)' }
 Copy-Item -LiteralPath $comProbeExe -Destination $system32
 Log 'COM probe staged: System32\com-probe.exe (repair-13 B, raw-HRESULT source)'
+# --- repair-202: independent shell watchdog + Ctrl+Alt+End escape
+# channel. Compiled in CI (build.yml "Compile micpe-watchdog") and
+# MUST be present: user VMware run 350 showed a shell UI hang kills
+# the shell-hosted Ctrl+Alt+Del capture with it, leaving no escape;
+# the watchdog is a separate process with its own message loop.
+$watchdogExe = Join-Path $root 'tools\micpe-watchdog\micpe-watchdog.exe'
+if (-not (Test-Path $watchdogExe)) { throw 'micpe-watchdog.exe missing: compile tools/micpe-watchdog/micpe-watchdog.c first (CI does this in build.yml "Compile micpe-watchdog"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/micpe-watchdog/micpe-watchdog.c)' }
+Copy-Item -LiteralPath $watchdogExe -Destination $system32
+Log 'micpe-watchdog staged: System32\micpe-watchdog.exe (repair-202, shell watchdog + escape hotkey)'
 # --- content-gates-repair-14 C: native ctfmon early-death watch. The
 # exe is compiled in CI before this script runs (build.yml "Compile
 # ctfmon watch": cl.exe on tools/ctfmon-watch/ctfmon-watch.c) and MUST

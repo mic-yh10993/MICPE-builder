@@ -290,6 +290,12 @@ rem slow boot). CI triggers micpe-probe-run.cmd after the
 rem desktop appears; normal boots never show a probe window.
 echo [STEP156] launch prep-bg %TIME%
 start /min cmd /c "%WinDir%\System32\prep-bg.cmd"
+rem repair-202: independent shell watchdog + Ctrl+Alt+End escape
+rem channel (user VMware run 350: shell UI hang killed the
+rem shell-hosted Ctrl+Alt+Del capture too). Started before the
+rem shell so the escape exists even if the shell hangs at startup.
+start "" "%WinDir%\System32\micpe-watchdog.exe"
+echo WD202-STARTED %TIME% >> "%WinDir%\Temp\prep-verdict.txt"
 ping -n 4 127.0.0.1 >nul
 findstr /C:"PREPBG-BEGIN" "%WinDir%\Temp\prep-verdict.txt" >nul && echo PREPBG-LAUNCH-OK %TIME% >> "%WinDir%\Temp\MICPE-startnet.log" || echo PREPBG-LAUNCH-FAIL %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 echo prep-done %DATE% %TIME% > "%WinDir%\Temp\prep-done.flag"
