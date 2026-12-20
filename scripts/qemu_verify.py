@@ -1150,6 +1150,13 @@ def gate_shell(frames_dir):
         and gates["explorer_enum_ok"])
     wd_text = ocr_text(frames_dir / "shell-watchdog-taskmgr.png", "chi_sim+eng") or ""
     gates["watchdog_escape_ok"] = ("任务管理器" in wd_text or "运行新任务" in wd_text)
+    # Repair-204: .txt association open in the SYSTEM session
+    # (user VMware: ERROR_NO_TOKEN on double-click). The frame
+    # must show the marker text inside an editor window.
+    txt_text = ocr_text(frames_dir / "shell-txt-open.png", "chi_sim+eng") or ""
+    gates["txt_assoc_ocr_text"] = txt_text[:300]
+    gates["txt_assoc_open_ok"] = ("micpe-txt-marker-204" in txt_text
+                                  or ("记事本" in txt_text and "1.txt" in txt_text))
     gates["taskicon_stable"] = False
     gates["taskicon_diff_pct"] = None
     try:
@@ -5967,6 +5974,45 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions watchdog frame failed: {exc!r}")
+                # Repair-204 (user VMware run 350): double-clicking
+                # a .txt on the desktop failed with ERROR_NO_TOKEN
+                # in the PE SYSTEM session (association open chain
+                # token path; CI runner's admin session never
+                # exposes it). Create a marker .txt on the desktop,
+                # double-click its icon, frame the result.
+                # gate_shell judges txt_assoc_open_ok.
+                try:
+                    qmp.key_combo(["esc"])
+                    time.sleep(2)
+                    _txt_xy = ocr_find_word(desktop_png, "chi_sim+eng", ("1.txt",)) if desktop_png else None
+                    # Create the file through the console first.
+                    qmp.key_combo(["meta_l", "r"])
+                    time.sleep(2)
+                    type_text(qmp, "cmd")
+                    qmp.key_combo(["ret"])
+                    time.sleep(4)
+                    type_text(qmp, "echo micpe-txt-marker-204> %USERPROFILE%\\Desktop\\1.txt")
+                    qmp.key_combo(["ret"])
+                    time.sleep(2)
+                    type_text(qmp, "exit")
+                    qmp.key_combo(["ret"])
+                    time.sleep(3)
+                    _desk204 = qmp.screendump(attempt_dir / "shell-txt-desktop.png")
+                    if _desk204:
+                        _save_frame(_desk204, "shell-txt-desktop.png", name, summary)
+                        _txt_xy = ocr_find_word(_desk204, "chi_sim+eng", ("1.txt",))
+                    log(f"shell-actions txt icon at {_txt_xy}")
+                    if _txt_xy:
+                        qmp.mouse_click(_txt_xy[0], _txt_xy[1], double=True)
+                        time.sleep(8)
+                        _txt_shot = qmp.screendump(attempt_dir / "shell-txt-open.png")
+                        if _txt_shot:
+                            _save_frame(_txt_shot, "shell-txt-open.png", name, summary)
+                            shell_actions["txt_shot"] = True
+                        qmp.key_combo(["alt", "f4"])
+                        time.sleep(2)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions txt assoc frame failed: {exc!r}")
             except _ShellStageBail:
                 log("shell-actions stage bailed at its soft deadline; "
                     "frames shot so far kept as evidence")
