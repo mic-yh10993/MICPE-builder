@@ -501,7 +501,7 @@ if ($winpeshlText -match 'startnet\.cmd') { throw 'winpeshl.ini assertion failed
 if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'PECMD\.exe MAIN') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + PECMD MAIN LaunchApps entries (repair-208)' }
 if ($winpeshlText -match 'prep\.cmd') { throw 'winpeshl.ini assertion failed: prep.cmd must not gate the shell (repair-67: shell-launch spawns it hidden post-shell)' }
 $pecmdIniStaged = Get-Content -LiteralPath (Join-Path $system32 'PECMD.ini') -Raw -Encoding Default
-if ($pecmdIniStaged -notmatch 'HOTK Ctrl\+Alt\+Del' -or $pecmdIniStaged -notmatch 'shell-launch\.exe' -or $pecmdIniStaged -notmatch 'SHORTCUTS208') { throw 'PECMD.ini assertion failed: HOTK SAS / shell-launch / shortcuts sections missing (repair-208)' }
+if ($pecmdIniStaged -notmatch 'HOTK Ctrl\+Alt\+Del' -or $pecmdIniStaged -notmatch 'shell-launch\.exe' -or $pecmdIniStaged -notmatch 'PECMD208 SHORTCUTS' -or $pecmdIniStaged -notmatch 'SUBPROG') { throw 'PECMD.ini assertion failed: HOTK SAS / shell-launch / shortcuts sections missing (repair-208; shortcuts inlined in main flow since repair-208n)' }
 Log 'Startup chain staged: winpeshl.ini (wpeinit + PECMD MAIN; PECMD launches shell-launch, prep post-shell hidden, repair-208)'
 
 # --- content-gates-repair-8 (worker-c): native-beep BEL file. This PE
