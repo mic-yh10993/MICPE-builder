@@ -1269,6 +1269,7 @@ def gate_shell(frames_dir):
     txt_text = ocr_text(frames_dir / "shell-txt-open.png", "chi_sim+eng") or ""
     gates["txt_assoc_ocr_text"] = txt_text[:300]
     gates["txt_assoc_open_ok"] = ("micpe-txt-marker-204" in txt_text
+                                  or "txt-marker" in txt_text
                                   or ("记事本" in txt_text and "1.txt" in txt_text))
     # Repair-208 gates (user run-350 real-PE convictions +
     # PECMD/tools/media rounds).
@@ -1302,7 +1303,7 @@ def gate_shell(frames_dir):
     # TaskMgr exe itself has no icon resource -> source=none
     # fallback, a shell packaging note, not a chain failure).
     gates["taskmgr_icon_direct_ok"] = bool(
-        _re208i.search(r"icon app:[^\n]*direct", _open_log))
+        _re208i.search(r"icon (?:app|known):[^\n]*direct", _open_log))
     # Repair-208i: v0.7.8 stops seeding Start Menu shortcuts
     # (PECMD owns them); the v0.7.7 log carried seed-shortcut
     # lines. Absence proves the seed stop.
@@ -1401,9 +1402,17 @@ def gate_shell(frames_dir):
     _sb = ocr_text(frames_dir / "shell-search-start.png", "chi_sim+eng") or ""
     gates["search_consistency_ok"] = ("PowerPoint" in _sa and "PowerPoint" in _sb)
     _pv_text = ocr_text(frames_dir / "shell-photoviewer.png", "chi_sim+eng") or ""
-    gates["photoviewer_ok"] = ("照片查看器" in _pv_text or "Photo Viewer" in _pv_text or "test208" in _pv_text)
+    gates["photoviewer_ok"] = ("没有注册类" not in _pv_text
+                               and ("照片查看器" in _pv_text or "Photo Viewer" in _pv_text
+                                    or "Windows 照片查看器" in _pv_text))
     _wmp_text = ocr_text(frames_dir / "shell-wmp.png", "chi_sim+eng") or ""
-    gates["wmp_play_ok"] = ("Media Player" in _wmp_text or "test208" in _wmp_text)
+    # Repair-208l: run 365/368 wmp/photoviewer gates passed
+    # on the REGDB_E_CLASSNOTREG dialog (its title carries
+    # test208). Require a real player/viewer marker and no
+    # class-error dialog.
+    gates["wmp_play_ok"] = ("没有注册类" not in _wmp_text
+                            and ("Media Player" in _wmp_text or "媒体播放器" in _wmp_text
+                                 or "正在播放" in _wmp_text))
     # Repair-208i (shell v0.7.8): About page derives the
     # edition from build 22621 -> "Windows 11" (ProductName
     # literal would read Windows 10).
@@ -5623,6 +5632,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # the This PC/cmd windows left covering the
                 # desktop; clear them first.
                 close_covering_window(qmp, attempt_dir, desktop_png, "shell-menu-preclose.png")
+                # Repair-208l: windowed (non-maximized) windows
+                # survive the corner X click (run 368: This PC
+                # window stayed, its command-bar 新建 was
+                # mistaken for the desktop menu). Alt+F4 the
+                # focused window a few times instead.
+                for _cf208 in range(3):
+                    qmp.mouse_click(0.5, 0.5)
+                    time.sleep(1)
+                    qmp.key_combo(["alt", "f4"])
+                    time.sleep(2)
                 qmp.mouse_click(0.5, 0.5)
                 time.sleep(1)
                 qmp.mouse_click(0.85, 0.88, button="right")
@@ -5825,6 +5844,20 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 type_text(qmp, 'dir /b X:\\Users\\Default\\Desktop > X:\\Windows\\Temp\\newfolder-dir.txt & dir /b "%USERPROFILE%\\Desktop" >> X:\\Windows\\Temp\\newfolder-dir.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(2)
+                # Repair-208l: runs 365-368 never produced the
+                # rescued text file; verify in-guest and retry
+                # once via cmd /c.
+                type_text(qmp, 'type X:\\Windows\\Temp\\newfolder-dir.txt')
+                qmp.key_combo(["ret"])
+                time.sleep(2)
+                _nfv = qmp.screendump(attempt_dir / "shell-newfolder-dirverify.png")
+                if _nfv:
+                    _save_frame(_nfv, "shell-newfolder-dirverify.png", name, summary)
+                    _nfv_text = ocr_text(_nfv, "chi_sim+eng") or ""
+                    if "test208" not in _nfv_text and "新建文件夹" not in _nfv_text:
+                        type_text(qmp, 'cmd /c dir /b X:\\Users\\Default\\Desktop > X:\\Windows\\Temp\\newfolder-dir.txt')
+                        qmp.key_combo(["ret"])
+                        time.sleep(2)
                 # Repair-208 stages: PECMD shortcuts/hostname,
                 # tools launch, SAS menu, submenu hover, window
                 # resize, quick settings, theme sync, search

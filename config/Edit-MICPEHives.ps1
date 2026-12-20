@@ -1109,45 +1109,6 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
         if (-not $fileVal -or $fileVal -notmatch 'winevt') { throw "repair-165 EventLog $logName File readback failed: '$fileVal'" }
     }
     Write-Host 'EventLog classic log configs pinned (repair-165)'
-    # Repair-208j (EVT205): EVT197-CFGOPEN gle=2 across runs
-    # 357-365 -- EvtOpenChannelConfig cannot open the System
-    # channel at all, so the service never creates the .evtx
-    # file (EVT204's rights grant + restart changed nothing:
-    # the failure is upstream, at channel config). Offline
-    # hive facts (coordinator, regipy on the extracted
-    # hives): neither install.wim's SOFTWARE nor the PE
-    # base boot.wim's SOFTWARE carries a WINEVT key at all
-    # -- on a full install the channel keys are created by
-    # setup's manifest import, which never runs here.
-    # Synthesize the three classic channels with the values
-    # a full Win11 install carries (wevtutil gl shape:
-    # classic channels have no OwningPublisher; Security
-    # isolation=Custom with its restricted ChannelAccess).
-    $chanDefs = @(
-        @{ Name = 'System';      Isolation = 1; MaxSize = 20971520
-           Access = 'O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)(A;;0x3;;;BO)(A;;0x5;;;SO)(A;;0x1;;;IU)(A;;0x3;;;SU)(A;;0x1;;;S-1-5-3)(A;;0x2;;;S-1-5-33)(A;;0x1;;;S-1-5-32-573)' },
-        @{ Name = 'Application'; Isolation = 0; MaxSize = 20971520
-           Access = 'O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)(A;;0x3;;;BO)(A;;0x5;;;SO)(A;;0x1;;;IU)(A;;0x3;;;SU)(A;;0x1;;;S-1-5-3)(A;;0x2;;;S-1-5-33)(A;;0x1;;;S-1-5-32-573)' },
-        @{ Name = 'Security';    Isolation = 2; MaxSize = 104857600
-           Access = 'O:BAG:SYD:(A;;0xf0005;;;SY)(A;;0x5;;;BA)(A;;0x1;;;S-1-5-32-573)' }
-    )
-    foreach ($chanDef in $chanDefs) {
-        $chanName = $chanDef.Name
-        $chanPath = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Channels\$chanName"
-        New-Item -Path $chanPath -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'Enabled' -Value 1 -PropertyType DWord -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'Type' -Value 0 -PropertyType DWord -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'Isolation' -Value ([int]$chanDef.Isolation) -PropertyType DWord -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'ChannelAccess' -Value $chanDef.Access -PropertyType String -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'LogFilePath' -Value "%SystemRoot%\System32\Winevt\Logs\$chanName.evtx" -PropertyType ExpandString -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'MaxSize' -Value ([int]$chanDef.MaxSize) -PropertyType DWord -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'Retention' -Value 0 -PropertyType DWord -Force | Out-Null
-        $chanEnabled = (Get-ItemProperty -Path $chanPath -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
-        $chanFile = (Get-ItemProperty -Path $chanPath -Name 'LogFilePath' -ErrorAction SilentlyContinue).LogFilePath
-        if ($chanEnabled -ne 1) { throw "repair-208j WINEVT channel $chanName Enabled readback failed: '$chanEnabled'" }
-        if (-not $chanFile -or $chanFile -notmatch 'Winevt') { throw "repair-208j WINEVT channel $chanName LogFilePath readback failed: '$chanFile'" }
-        Write-Host "repair-208j WINEVT channel $chanName synthesized Enabled=1 LogFilePath=$chanFile"
-    }
     # Repair-75: sppsvc still dies WIN32_EXIT_CODE=5 after the
     # token-store dir grants (63/72), the SPP registry-key
     # grant (67) and the service-key grants (74). The
@@ -1412,6 +1373,44 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     New-ItemProperty -Path $txtCmdPath -Name '(Default)' -Value '"%SystemRoot%\System32\notepad.exe" "%1"' -PropertyType ExpandString -Force | Out-Null
     Remove-ItemProperty -Path $txtCmdPath -Name 'DelegateExecute' -ErrorAction SilentlyContinue
     Write-Host 'repair-208k txtfile direct verb pinned'
+    # Repair-208l: ASSOC208 proved the resolved ProgIds and
+    # their open verbs are direct, yet ShellExecute still
+    # raises REGDB_E_CLASSNOTREG for .jpg/.wav (run 368
+    # frames) while .txt opens fine. The copied ProgIds
+    # carry more than the open verb: extra verbs (play),
+    # DropTarget CLSIDs and shellex handlers from the
+    # install hive. Harden every verb of the media ProgIds:
+    # default verb open, every verb command direct, no
+    # DelegateExecute, no DropTarget/DropHandler. ASSOC209
+    # dumps the full chain + a real ShellExecuteEx result
+    # so any remaining class reference is named, not guessed.
+    $assocHardening = @(
+        @{ Prog = 'PhotoViewer.FileAssoc.Tiff'; Cmd = $pvCmd },
+        @{ Prog = 'WMP11.AssocFile.WAV'; Cmd = '"%ProgramFiles%\Windows Media Player\wmplayer.exe" /prefetch:1 /Open "%L"' },
+        @{ Prog = 'WMP11.AssocFile.MP3'; Cmd = '"%ProgramFiles%\Windows Media Player\wmplayer.exe" /prefetch:1 /Open "%L"' },
+        @{ Prog = 'WMP11.AssocFile.AVI'; Cmd = '"%ProgramFiles%\Windows Media Player\wmplayer.exe" /prefetch:1 /Open "%L"' },
+        @{ Prog = 'WMP11.AssocFile.MOV'; Cmd = '"%ProgramFiles%\Windows Media Player\wmplayer.exe" /prefetch:1 /Open "%L"' },
+        @{ Prog = 'WMP11.AssocFile.MP4'; Cmd = '"%ProgramFiles%\Windows Media Player\wmplayer.exe" /prefetch:1 /Open "%L"' },
+        @{ Prog = 'WMP11.AssocFile.MKV'; Cmd = '"%ProgramFiles%\Windows Media Player\wmplayer.exe" /prefetch:1 /Open "%L"' },
+        @{ Prog = 'WMP11.AssocFile.WMA'; Cmd = '"%ProgramFiles%\Windows Media Player\wmplayer.exe" /prefetch:1 /Open "%L"' },
+        @{ Prog = 'WMP11.AssocFile.WMV'; Cmd = '"%ProgramFiles%\Windows Media Player\wmplayer.exe" /prefetch:1 /Open "%L"' }
+    )
+    foreach ($ah in $assocHardening) {
+        $shellPath = "Registry::$m\Classes\$($ah.Prog)\shell"
+        New-Item -Path $shellPath -Force | Out-Null
+        New-ItemProperty -Path $shellPath -Name '(Default)' -Value 'open' -PropertyType String -Force | Out-Null
+        foreach ($verb in @('open', 'play')) {
+            $verbCmdPath = "$shellPath\$verb\command"
+            if (Test-Path "$shellPath\$verb") {
+                New-Item -Path $verbCmdPath -Force | Out-Null
+                New-ItemProperty -Path $verbCmdPath -Name '(Default)' -Value $ah.Cmd -PropertyType ExpandString -Force | Out-Null
+                Remove-ItemProperty -Path $verbCmdPath -Name 'DelegateExecute' -ErrorAction SilentlyContinue
+                Remove-Item -Path "$shellPath\$verb\DropTarget" -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Remove-Item -Path "Registry::$m\Classes\$($ah.Prog)\shellex\DropHandler" -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host 'repair-208l media ProgId verbs hardened (open default, direct commands, no DelegateExecute/DropTarget)'
     Write-Host 'repair-208 WMP AssocFile ProgIds copied; media extensions default to WMP'
     if ($DwmTier -eq 'Boot') {
         # Appearance values belong to the Boot tier only (Reg/Manual
@@ -1590,6 +1589,49 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # pairs with the SYSTEM EventLog source copy above.
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{e23b33b0-c8c9-472c-a5f9-f2bdfea0f156}' $m 'Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{e23b33b0-c8c9-472c-a5f9-f2bdfea0f156}' -Critical
     Write-Host 'SPP WINEVT publisher copied (repair-154)'
+    # Repair-208l: channel synthesis lives in the SOFTWARE
+    # block (208j wrote it inside the SYSTEM Edit-Hive block,
+    # so the keys landed in the wrong hive and EVT205 read
+    # rc=2 in-PE).
+    # Repair-208j (EVT205): EVT197-CFGOPEN gle=2 across runs
+    # 357-365 -- EvtOpenChannelConfig cannot open the System
+    # channel at all, so the service never creates the .evtx
+    # file (EVT204's rights grant + restart changed nothing:
+    # the failure is upstream, at channel config). Offline
+    # hive facts (coordinator, regipy on the extracted
+    # hives): neither install.wim's SOFTWARE nor the PE
+    # base boot.wim's SOFTWARE carries a WINEVT key at all
+    # -- on a full install the channel keys are created by
+    # setup's manifest import, which never runs here.
+    # Synthesize the three classic channels with the values
+    # a full Win11 install carries (wevtutil gl shape:
+    # classic channels have no OwningPublisher; Security
+    # isolation=Custom with its restricted ChannelAccess).
+    $chanDefs = @(
+        @{ Name = 'System';      Isolation = 1; MaxSize = 20971520
+           Access = 'O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)(A;;0x3;;;BO)(A;;0x5;;;SO)(A;;0x1;;;IU)(A;;0x3;;;SU)(A;;0x1;;;S-1-5-3)(A;;0x2;;;S-1-5-33)(A;;0x1;;;S-1-5-32-573)' },
+        @{ Name = 'Application'; Isolation = 0; MaxSize = 20971520
+           Access = 'O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)(A;;0x3;;;BO)(A;;0x5;;;SO)(A;;0x1;;;IU)(A;;0x3;;;SU)(A;;0x1;;;S-1-5-3)(A;;0x2;;;S-1-5-33)(A;;0x1;;;S-1-5-32-573)' },
+        @{ Name = 'Security';    Isolation = 2; MaxSize = 104857600
+           Access = 'O:BAG:SYD:(A;;0xf0005;;;SY)(A;;0x5;;;BA)(A;;0x1;;;S-1-5-32-573)' }
+    )
+    foreach ($chanDef in $chanDefs) {
+        $chanName = $chanDef.Name
+        $chanPath = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Channels\$chanName"
+        New-Item -Path $chanPath -Force | Out-Null
+        New-ItemProperty -Path $chanPath -Name 'Enabled' -Value 1 -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $chanPath -Name 'Type' -Value 0 -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $chanPath -Name 'Isolation' -Value ([int]$chanDef.Isolation) -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $chanPath -Name 'ChannelAccess' -Value $chanDef.Access -PropertyType String -Force | Out-Null
+        New-ItemProperty -Path $chanPath -Name 'LogFilePath' -Value "%SystemRoot%\System32\Winevt\Logs\$chanName.evtx" -PropertyType ExpandString -Force | Out-Null
+        New-ItemProperty -Path $chanPath -Name 'MaxSize' -Value ([int]$chanDef.MaxSize) -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $chanPath -Name 'Retention' -Value 0 -PropertyType DWord -Force | Out-Null
+        $chanEnabled = (Get-ItemProperty -Path $chanPath -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
+        $chanFile = (Get-ItemProperty -Path $chanPath -Name 'LogFilePath' -ErrorAction SilentlyContinue).LogFilePath
+        if ($chanEnabled -ne 1) { throw "repair-208j WINEVT channel $chanName Enabled readback failed: '$chanEnabled'" }
+        if (-not $chanFile -or $chanFile -notmatch 'Winevt') { throw "repair-208j WINEVT channel $chanName LogFilePath readback failed: '$chanFile'" }
+        Write-Host "repair-208j WINEVT channel $chanName synthesized Enabled=1 LogFilePath=$chanFile"
+    }
     # Repair-115: sppsvc binds licenses by EditionId
     # (SppPkeyBindingEditionId in sppsvc strings). The WinPE
     # base carries EditionID=WindowsPE, which has no SKU
@@ -1888,7 +1930,16 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     foreach ($pvExt in @('.bmp','.jpg','.jpeg','.png','.gif','.jfif','.tif','.tiff','.mp3','.wav','.wma','.avi','.mov','.mp4','.mkv','.wmv')) {
         $uc = "Registry::$m\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$pvExt\UserChoice"
         Remove-Item -Path $uc -Recurse -Force -ErrorAction SilentlyContinue
+        # Repair-208l: stale OpenWithProgids entries can steer
+        # ShellExecute to AppX-era ProgIds with delegate
+        # classes; HKLM defaults govern instead.
+        $owp = "Registry::$m\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$pvExt\OpenWithProgids"
+        Remove-Item -Path $owp -Recurse -Force -ErrorAction SilentlyContinue
     }
+    foreach ($ovProg in @('PhotoViewer.FileAssoc.Tiff','WMP11.AssocFile.WAV','WMP11.AssocFile.MP3','WMP11.AssocFile.AVI','WMP11.AssocFile.MOV','WMP11.AssocFile.MP4','WMP11.AssocFile.MKV','WMP11.AssocFile.WMA','WMP11.AssocFile.WMV','jpegfile','pngfile','giffile','bmpfile','tifffile','txtfile')) {
+        Remove-Item -Path "Registry::$m\Software\Classes\$ovProg\shell" -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host 'repair-208l FileExts OpenWithProgids + HKCU ProgId shell overrides cleared'
     Write-Host 'repair-208j FileExts UserChoice removed for image+media extensions'
     # WMP first-run preferences (skip setup dialogs in PE).
     $wmpPref = "Registry::$m\Software\Microsoft\MediaPlayer\Preferences"

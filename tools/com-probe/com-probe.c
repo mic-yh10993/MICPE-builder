@@ -2432,6 +2432,77 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                                 EmitLang(f, "COM-PROBE-TF-ASSOC208 ASSOC208-VERDICT %ls", direct208 ? L"direct-ok" : L"delegate-present");
                                             }
+                                            /* Repair-208l (ASSOC209):
+                                             * run 368 still raised
+                                             * REGDB_E_CLASSNOTREG on
+                                             * .jpg/.wav ShellExecute
+                                             * with ASSOC208 direct-ok.
+                                             * Dump the whole chain
+                                             * ShellExecute walks:
+                                             * ProgId shell default verb,
+                                             * every verb's command +
+                                             * DelegateExecute +
+                                             * DropTarget, shellex
+                                             * subkeys, FileExts
+                                             * OpenWithProgids, and the
+                                             * AssocQueryString command
+                                             * for verb open and NULL. */
+                                            {
+                                                typedef long (WINAPI *PFN_AssocQS209)(unsigned long, int, const wchar_t *, const wchar_t *, wchar_t *, unsigned long *);
+                                                HMODULE hSh209 = LoadLibraryW(L"shlwapi.dll");
+                                                PFN_AssocQS209 pQS209 = hSh209 ? (PFN_AssocQS209)GetProcAddress(hSh209, "AssocQueryStringW") : NULL;
+                                                const wchar_t *exts209[2] = { L".jpg", L".wav" };
+                                                for (int ei209 = 0; ei209 < 2; ei209++) {
+                                                    wchar_t prog209[256];
+                                                    DWORD cb209 = sizeof(prog209);
+                                                    prog209[0] = 0;
+                                                    RegGetValueW(HKEY_CLASSES_ROOT, exts209[ei209], NULL, RRF_RT_REG_SZ, NULL, prog209, &cb209);
+                                                    wchar_t shellKey209[512];
+                                                    wsprintfW(shellKey209, L"%ls\\shell", prog209);
+                                                    wchar_t defVerb209[128];
+                                                    DWORD cbDV209 = sizeof(defVerb209);
+                                                    defVerb209[0] = 0;
+                                                    RegGetValueW(HKEY_CLASSES_ROOT, shellKey209, NULL, RRF_RT_REG_SZ, NULL, defVerb209, &cbDV209);
+                                                    EmitLang(f, "COM-PROBE-TF-ASSOC209 ASSOC209-EXT %ls progid=%ls defverb=%ls", exts209[ei209], prog209, defVerb209);
+                                                    HKEY hk209 = NULL;
+                                                    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, shellKey209, 0, KEY_READ, &hk209) == 0) {
+                                                        for (DWORD vi209 = 0; vi209 < 8; vi209++) {
+                                                            wchar_t verb209[128];
+                                                            DWORD cbV209 = sizeof(verb209) / sizeof(wchar_t);
+                                                            if (RegEnumKeyExW(hk209, vi209, verb209, &cbV209, NULL, NULL, NULL, NULL) != 0) break;
+                                                            wchar_t ck209[512];
+                                                            wsprintfW(ck209, L"%ls\\%ls\\command", shellKey209, verb209);
+                                                            wchar_t del209[256];
+                                                            DWORD cbDel209 = sizeof(del209);
+                                                            del209[0] = 0;
+                                                            long rcDel209 = RegGetValueW(HKEY_CLASSES_ROOT, ck209, L"DelegateExecute", RRF_RT_REG_SZ, NULL, del209, &cbDel209);
+                                                            wchar_t dk209[512];
+                                                            wsprintfW(dk209, L"%ls\\%ls\\DropTarget", shellKey209, verb209);
+                                                            wchar_t drop209[256];
+                                                            DWORD cbDrop209 = sizeof(drop209);
+                                                            drop209[0] = 0;
+                                                            long rcDrop209 = RegGetValueW(HKEY_CLASSES_ROOT, dk209, NULL, RRF_RT_REG_SZ, NULL, drop209, &cbDrop209);
+                                                            EmitLang(f, "COM-PROBE-TF-ASSOC209 ASSOC209-VERB %ls verb=%ls delegate=%ls droptarget=%ls",
+                                                                     exts209[ei209], verb209, rcDel209 == 0 ? del209 : L"-", rcDrop209 == 0 ? drop209 : L"-");
+                                                        }
+                                                        RegCloseKey(hk209);
+                                                    }
+                                                    wchar_t cmd209[512];
+                                                    unsigned long cbCmd209 = sizeof(cmd209) / sizeof(wchar_t);
+                                                    long rcQS209 = pQS209 ? pQS209(0, 1 /*ASSOCSTR_COMMAND*/, exts209[ei209], L"open", cmd209, &cbCmd209) : -1;
+                                                    EmitLang(f, "COM-PROBE-TF-ASSOC209 ASSOC209-QS %ls open rc=%ld cmd=%.160ls", exts209[ei209], rcQS209, rcQS209 == 0 ? cmd209 : L"-");
+                                                    cbCmd209 = sizeof(cmd209) / sizeof(wchar_t);
+                                                    rcQS209 = pQS209 ? pQS209(0, 1, exts209[ei209], NULL, cmd209, &cbCmd209) : -1;
+                                                    EmitLang(f, "COM-PROBE-TF-ASSOC209 ASSOC209-QS %ls nullverb rc=%ld cmd=%.160ls", exts209[ei209], rcQS209, rcQS209 == 0 ? cmd209 : L"-");
+                                                    wchar_t fe209[512];
+                                                    wsprintfW(fe209, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\%ls\\OpenWithProgids", exts209[ei209]);
+                                                    HKEY hfe209 = NULL;
+                                                    long rcFE209 = RegOpenKeyExW(HKEY_CURRENT_USER, fe209, 0, KEY_READ, &hfe209);
+                                                    EmitLang(f, "COM-PROBE-TF-ASSOC209 ASSOC209-FILEEXTS %ls openwithprogids rc=%ld", exts209[ei209], rcFE209);
+                                                    if (hfe209 != NULL) RegCloseKey(hfe209);
+                                                }
+                                                if (hSh209 != NULL) FreeLibrary(hSh209);
+                                            }
                                             /* Repair-208k (EVT205):
                                              * run 367 synthesized the
                                              * WINEVT classic channels
