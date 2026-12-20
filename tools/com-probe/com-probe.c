@@ -2729,6 +2729,42 @@ static void ReportTfThreadMgr(FILE *f)
                                                 void *hp206 = pPub206 ? pPub206(NULL, L"{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}", NULL, 0, 0) : NULL;
                                                 EmitLang(f, "COM-PROBE-TF-EVT206 EVT206-PUBMETA h=%s gle=%lu", hp206 != NULL ? "ok" : "null", (unsigned long)GetLastError());
                                                 if (hp206 != NULL && pC206) pC206(hp206);
+                                                /* Repair-208p (EVT207):
+                                                 * publisher registration is
+                                                 * intact offline yet PUBMETA
+                                                 * gle=2. Discriminate
+                                                 * classic-specific vs
+                                                 * service-wide: CFGOPEN +
+                                                 * Query for Setup (base
+                                                 * channel, same publisher),
+                                                 * Application, Security, a
+                                                 * Kernel-Boot operational
+                                                 * channel (other
+                                                 * publisher), PUBMETA by
+                                                 * name + SPP GUID control. */
+                                                {
+                                                    typedef void *(WINAPI *PFN_EvtOpenChanCfg207)(void *, const wchar_t *, unsigned long);
+                                                    typedef void *(WINAPI *PFN_EvtQuery207)(void *, const wchar_t *, const wchar_t *, unsigned long);
+                                                    PFN_EvtOpenChanCfg207 pCfg207 = hWevt206 ? (PFN_EvtOpenChanCfg207)GetProcAddress(hWevt206, "EvtOpenChannelConfig") : NULL;
+                                                    PFN_EvtQuery207 pQ207 = hWevt206 ? (PFN_EvtQuery207)GetProcAddress(hWevt206, "EvtQuery") : NULL;
+                                                    const wchar_t *chans207[5] = { L"Setup", L"Application", L"Security", L"Microsoft-Windows-Kernel-Boot/Operational", L"System" };
+                                                    for (int ci207 = 0; ci207 < 5; ci207++) {
+                                                        void *hc207 = pCfg207 ? pCfg207(NULL, chans207[ci207], 0) : NULL;
+                                                        unsigned long gleC207 = (unsigned long)GetLastError();
+                                                        void *hq207 = pQ207 ? pQ207(NULL, chans207[ci207], L"*", 1) : NULL;
+                                                        unsigned long gleQ207 = (unsigned long)GetLastError();
+                                                        EmitLang(f, "COM-PROBE-TF-EVT207 EVT207-CHAN %ls cfg=%s cfgle=%lu query=%s gle=%lu",
+                                                                 chans207[ci207], hc207 != NULL ? "ok" : "null", gleC207, hq207 != NULL ? "ok" : "null", gleQ207);
+                                                        if (hc207 != NULL && pC206) pC206(hc207);
+                                                        if (hq207 != NULL && pC206) pC206(hq207);
+                                                    }
+                                                    void *hn207 = pPub206 ? pPub206(NULL, L"Microsoft-Windows-Eventlog", NULL, 0, 0) : NULL;
+                                                    EmitLang(f, "COM-PROBE-TF-EVT207 EVT207-PUBNAME h=%s gle=%lu", hn207 != NULL ? "ok" : "null", (unsigned long)GetLastError());
+                                                    if (hn207 != NULL && pC206) pC206(hn207);
+                                                    void *hs207 = pPub206 ? pPub206(NULL, L"{e23b33b0-c8c9-472c-a5f9-f2bdfea0f156}", NULL, 0, 0) : NULL;
+                                                    EmitLang(f, "COM-PROBE-TF-EVT207 EVT207-PUBSPP h=%s gle=%lu", hs207 != NULL ? "ok" : "null", (unsigned long)GetLastError());
+                                                    if (hs207 != NULL && pC206) pC206(hs207);
+                                                }
                                                 if (hWevt206 != NULL) FreeLibrary(hWevt206);
                                             }
                                             /* Repair-190 (DWM round): composition

@@ -679,7 +679,9 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      "com-probe.txt", "com-probe-dwm190.txt",
                      "com-probe-dwm190b.txt", "com-probe-spp186.txt",
                      "shell-watch.log", "evtx-rescue.log",
-                     "pecmd208.log"):
+                     "pecmd208.log", "newfolder-dir.txt",
+                     "shortcuts-list.txt", "wevtutil-el.txt",
+                     "wevtutil-gl-system.txt", "wevtutil-ep.txt"):
             r = subprocess.run([mcopy, "-i", src, f"::MICPE-LOGS/{name}",
                                 str(dest / name)],
                                capture_output=True, text=True, timeout=60)
@@ -921,18 +923,28 @@ def _dismiss_switcher(qmp):
         pass
 
 
-def _ensure_console(qmp, attempt_dir):
+def _ensure_console(qmp, attempt_dir, desktop_png=None):
     """Repair-188: run 334 BIOS -- the maximized Explorer
     window (search box focused) swallowed every Win+R/cmd
     keystroke; the whole diagnostics block typed into
     Explorer. Verify a console prompt is really foreground
     (OCR) before typing evidence commands; retry with
     Win+D (show desktop) + explorer terminate between
-    attempts. Returns True when a console prompt is seen."""
-    for _try188 in range(3):
+    attempts. Returns True when a console prompt is seen.
+
+    Repair-208p: run 375 -- Win+D does not minimize the
+    shell's Explorer window and the console opened behind
+    it, so every 208 console stage starved. Close covering
+    windows via diff-bbox X clicks (close_covering_window,
+    never Alt+F4) before each Win+R attempt."""
+    for _try188 in range(4):
         try:
             qmp.key_combo(["esc"])
             time.sleep(0.5)
+            if desktop_png:
+                for _cc208 in range(3):
+                    if close_covering_window(qmp, attempt_dir, desktop_png, "console-ensure-preclose.png"):
+                        break
             qmp.key_combo(["meta_l", "d"])
             time.sleep(2)
             qmp.key_combo(["meta_l", "r"])
@@ -5481,7 +5493,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         # ShellExecute association chain via
                         # start; the gate still requires the
                         # marker text inside an editor window.
-                        if _ensure_console(qmp, attempt_dir):
+                        if _ensure_console(qmp, attempt_dir, desktop_png):
                             type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\1.txt"')
                             qmp.key_combo(["ret"])
                             time.sleep(8)
@@ -5498,7 +5510,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # resize, quick settings, theme sync, search
                 # consistency, Photo Viewer, WMP.
                 try:
-                    if _ensure_console(qmp, attempt_dir):
+                    if _ensure_console(qmp, attempt_dir, desktop_png):
                         type_text(qmp, 'cls & dir /b /s "%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs" & dir /b /s "%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs" & dir /b "%USERPROFILE%\\Desktop"')
                         qmp.key_combo(["ret"])
                         time.sleep(4)
@@ -5531,7 +5543,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         ("shell-tool-keyboard.png", '%ProgramFiles%\\MICPE-Tools\\KeyBoard\\KeyBoard.exe'),
                     ]
                     for _tframe, _tpath in _tools208:
-                        if not _ensure_console(qmp, attempt_dir):
+                        if not _ensure_console(qmp, attempt_dir, desktop_png):
                             break
                         type_text(qmp, f'start "" "{_tpath}"')
                         qmp.key_combo(["ret"])
@@ -5657,7 +5669,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     log(f"shell-actions 208 search stage failed: {exc!r}")
                 try:
                     # Photo Viewer + WMP on build-time test media.
-                    if _ensure_console(qmp, attempt_dir):
+                    if _ensure_console(qmp, attempt_dir, desktop_png):
                         type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\test208.jpg"')
                         qmp.key_combo(["ret"])
                         time.sleep(9)
@@ -5666,7 +5678,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             _save_frame(_pv, "shell-photoviewer.png", name, summary)
                         qmp.key_combo(["alt", "f4"])
                         time.sleep(2)
-                    if _ensure_console(qmp, attempt_dir):
+                    if _ensure_console(qmp, attempt_dir, desktop_png):
                         type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\test208.wav"')
                         qmp.key_combo(["ret"])
                         time.sleep(9)
@@ -6215,7 +6227,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-188: verified console foreground
                 # (run 334 BIOS typed everything into the
                 # Explorer search box).
-                _ensure_console(qmp, attempt_dir)
+                _ensure_console(qmp, attempt_dir, desktop_png)
                 # Repair-126: clear first and wait longer; run
                 # 260 captured the typed command but not its
                 # output.
@@ -6249,7 +6261,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # in this console instead of depending on the
                 # probe's timing: provider-Name query (1 event),
                 # numeric EventID query (1 event), EVTLOG lines.
-                _ensure_console(qmp, attempt_dir)
+                _ensure_console(qmp, attempt_dir, desktop_png)
                 type_text(qmp, 'cls & echo SPP185-NAMEQ & wevtutil qe Application /q:"*[System[Provider[@Name=\'Microsoft-Windows-Security-SPP\']]]" /c:1 /f:text /rd:true & echo SPP185-NUMQ & wevtutil qe Application /q:"*[System[EventID=1000]]" /c:1 /f:text /rd:true & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-spp186.txt & copy /y %WinDir%\\Temp\\com-probe-spp186.txt C:\\MICPE-LOGS\\com-probe-spp186.txt & findstr /I "SPP186 SPP191" %WinDir%\\Temp\\com-probe-spp186.txt & dir %WinDir%\\System32\\winevt\\Logs & findstr /I "EVTLOG195 PB195 DWM190 RESCUE193 RESCUE194" "%WinDir%\\Temp\\prep-verdict.txt" & findstr /I "EVT203 EVT201 EVT200 EVT199 EVT197" %WinDir%\\Temp\\com-probe-spp186.txt')
                 qmp.key_combo(["ret"])
                 # Repair-189: com-probe takes ~15-25s under TCG;
@@ -6287,8 +6299,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-200: run 348 Reg dwm frames typed into a
                 # raised Explorer search box (console lost between
                 # prep-timing and dwm typing). Re-ensure console.
-                _ensure_console(qmp, attempt_dir)
-                _ensure_console(qmp, attempt_dir)
+                _ensure_console(qmp, attempt_dir, desktop_png)
+                _ensure_console(qmp, attempt_dir, desktop_png)
                 type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(30)
