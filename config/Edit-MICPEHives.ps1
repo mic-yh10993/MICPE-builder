@@ -1399,6 +1399,19 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         New-ItemProperty -Path "Registry::$m\Classes\$pvExt" -Name '(Default)' -Value 'PhotoViewer.FileAssoc.Tiff' -PropertyType String -Force | Out-Null
     }
     Write-Host 'repair-208j PhotoViewer direct verbs pinned; image extensions default to PhotoViewer'
+    # Repair-208k: ASSOC208 (run 367) found HKCR\.txt has
+    # no default ProgId at all in the PE (progid empty),
+    # so .txt opens cannot resolve. Pin .txt/.log ->
+    # txtfile with a direct notepad verb.
+    foreach ($txtExt in @('.txt', '.log')) {
+        New-Item -Path "Registry::$m\Classes\$txtExt" -Force | Out-Null
+        New-ItemProperty -Path "Registry::$m\Classes\$txtExt" -Name '(Default)' -Value 'txtfile' -PropertyType String -Force | Out-Null
+    }
+    $txtCmdPath = "Registry::$m\Classes\txtfile\shell\open\command"
+    New-Item -Path $txtCmdPath -Force | Out-Null
+    New-ItemProperty -Path $txtCmdPath -Name '(Default)' -Value '"%SystemRoot%\System32\notepad.exe" "%1"' -PropertyType ExpandString -Force | Out-Null
+    Remove-ItemProperty -Path $txtCmdPath -Name 'DelegateExecute' -ErrorAction SilentlyContinue
+    Write-Host 'repair-208k txtfile direct verb pinned'
     Write-Host 'repair-208 WMP AssocFile ProgIds copied; media extensions default to WMP'
     if ($DwmTier -eq 'Boot') {
         # Appearance values belong to the Boot tier only (Reg/Manual

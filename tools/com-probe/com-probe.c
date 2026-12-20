@@ -2432,6 +2432,102 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                                 EmitLang(f, "COM-PROBE-TF-ASSOC208 ASSOC208-VERDICT %ls", direct208 ? L"direct-ok" : L"delegate-present");
                                             }
+                                            /* Repair-208k (EVT205):
+                                             * run 367 synthesized the
+                                             * WINEVT classic channels
+                                             * yet EvtOpenChannelConfig
+                                             * still gle=2. Discriminate
+                                             * in-PE: read the channel
+                                             * key back, then try
+                                             * OwningPublisher variants
+                                             * (absent -> empty ->
+                                             * EventLog publisher GUID
+                                             * + Publishers entry),
+                                             * restarting EventLog and
+                                             * re-querying after each.
+                                             * Whichever variant opens
+                                             * the channel gets baked
+                                             * into the build next. */
+                                            {
+                                                typedef void *(WINAPI *PFN_EvtOpenChanCfg205)(void *, const wchar_t *, unsigned long);
+                                                typedef void *(WINAPI *PFN_EvtQuery205)(void *, const wchar_t *, const wchar_t *, unsigned long);
+                                                typedef int (WINAPI *PFN_EvtClose205)(void *);
+                                                HMODULE hWevt205 = LoadLibraryW(L"wevtapi.dll");
+                                                PFN_EvtOpenChanCfg205 pCfg205 = hWevt205 ? (PFN_EvtOpenChanCfg205)GetProcAddress(hWevt205, "EvtOpenChannelConfig") : NULL;
+                                                PFN_EvtQuery205 pQ205 = hWevt205 ? (PFN_EvtQuery205)GetProcAddress(hWevt205, "EvtQuery") : NULL;
+                                                PFN_EvtClose205 pC205 = hWevt205 ? (PFN_EvtClose205)GetProcAddress(hWevt205, "EvtClose") : NULL;
+                                                const wchar_t *chanKey205 = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\System";
+                                                DWORD en205 = 0xFFFFFFFF;
+                                                DWORD cbEn205 = sizeof(en205);
+                                                long rcEn205 = RegGetValueW(HKEY_LOCAL_MACHINE, chanKey205, L"Enabled", RRF_RT_REG_DWORD, NULL, &en205, &cbEn205);
+                                                wchar_t pub205[128];
+                                                DWORD cbPub205 = sizeof(pub205);
+                                                pub205[0] = 0;
+                                                long rcPub205 = RegGetValueW(HKEY_LOCAL_MACHINE, chanKey205, L"OwningPublisher", RRF_RT_REG_SZ, NULL, pub205, &cbPub205);
+                                                void *hc205 = pCfg205 ? pCfg205(NULL, L"System", 0) : NULL;
+                                                EmitLang(f, "COM-PROBE-TF-EVT205 EVT205-CHAN enabledrc=%ld enabled=%lu pubrc=%ld pub=%ls cfg=%s cfgle=%lu",
+                                                         rcEn205, (unsigned long)en205, rcPub205, pub205, hc205 != NULL ? "ok" : "null", (unsigned long)GetLastError());
+                                                if (hc205 != NULL && pC205) pC205(hc205);
+                                                for (int var205 = 0; var205 < 2; var205++) {
+                                                    const wchar_t *pubVal205 = (var205 == 0) ? L"" : L"{9e76b318-63fa-4b81-84a7-57a728c03c0d}";
+                                                    const wchar_t *chans205[3] = { L"System", L"Application", L"Security" };
+                                                    for (int ci205 = 0; ci205 < 3; ci205++) {
+                                                        wchar_t k205[256];
+                                                        wsprintfW(k205, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\%ls", chans205[ci205]);
+                                                        HKEY hk205 = NULL;
+                                                        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, k205, 0, NULL, 0, KEY_SET_VALUE, NULL, &hk205, NULL) == 0) {
+                                                            RegSetValueExW(hk205, L"OwningPublisher", 0, REG_SZ, (const BYTE *)pubVal205, (DWORD)((wcslen(pubVal205) + 1) * sizeof(wchar_t)));
+                                                            RegCloseKey(hk205);
+                                                        }
+                                                    }
+                                                    if (var205 == 1) {
+                                                        HKEY hp205 = NULL;
+                                                        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Publishers\\{9e76b318-63fa-4b81-84a7-57a728c03c0d}", 0, NULL, 0, KEY_SET_VALUE, NULL, &hp205, NULL) == 0) {
+                                                            DWORD one205 = 1;
+                                                            const wchar_t *nm205 = L"Microsoft-Windows-EventLog";
+                                                            RegSetValueExW(hp205, NULL, 0, REG_SZ, (const BYTE *)nm205, (DWORD)((wcslen(nm205) + 1) * sizeof(wchar_t)));
+                                                            RegSetValueExW(hp205, L"Enabled", 0, REG_DWORD, (const BYTE *)&one205, sizeof(one205));
+                                                            RegCloseKey(hp205);
+                                                        }
+                                                    }
+                                                    SC_HANDLE scm205 = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+                                                    SC_HANDLE svc205 = scm205 ? OpenServiceW(scm205, L"EventLog", SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS) : NULL;
+                                                    if (svc205 != NULL) {
+                                                        SERVICE_STATUS ss205;
+                                                        ControlService(svc205, SERVICE_CONTROL_STOP, &ss205);
+                                                        for (int i205 = 0; i205 < 20; i205++) {
+                                                            if (!QueryServiceStatus(svc205, &ss205)) break;
+                                                            if (ss205.dwCurrentState == SERVICE_STOPPED) break;
+                                                            Sleep(500);
+                                                        }
+                                                        StartServiceW(svc205, 0, NULL);
+                                                        for (int i205 = 0; i205 < 20; i205++) {
+                                                            if (!QueryServiceStatus(svc205, &ss205)) break;
+                                                            if (ss205.dwCurrentState == SERVICE_RUNNING) break;
+                                                            Sleep(500);
+                                                        }
+                                                        CloseServiceHandle(svc205);
+                                                    }
+                                                    if (scm205 != NULL) CloseServiceHandle(scm205);
+                                                    Sleep(5000);
+                                                    void *hc205b = pCfg205 ? pCfg205(NULL, L"System", 0) : NULL;
+                                                    unsigned long gleCfg205 = (unsigned long)GetLastError();
+                                                    void *hq205 = pQ205 ? pQ205(NULL, L"System", L"*", 1) : NULL;
+                                                    unsigned long gleQ205 = (unsigned long)GetLastError();
+                                                    wchar_t evtx205[MAX_PATH];
+                                                    DWORD attr205 = INVALID_FILE_ATTRIBUTES;
+                                                    if (GetEnvironmentVariableW(L"SystemRoot", evtx205, MAX_PATH) > 0) {
+                                                        wcscat(evtx205, L"\\System32\\winevt\\Logs\\System.evtx");
+                                                        attr205 = GetFileAttributesW(evtx205);
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-EVT205 EVT205-VAR%d cfg=%s cfgle=%lu query=%s gle=%lu evtxattr=0x%08X",
+                                                             var205, hc205b != NULL ? "ok" : "null", gleCfg205, hq205 != NULL ? "ok" : "null", gleQ205, (unsigned int)attr205);
+                                                    if (hc205b != NULL && pC205) pC205(hc205b);
+                                                    if (hq205 != NULL && pC205) pC205(hq205);
+                                                    if (hq205 != NULL) break;
+                                                }
+                                                if (hWevt205 != NULL) FreeLibrary(hWevt205);
+                                            }
                                             /* Repair-190 (DWM round): composition
                                              * state straight from dwmapi.
                                              * DWM190-COMP=1 is the Start-tier
