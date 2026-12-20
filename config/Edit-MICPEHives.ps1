@@ -1300,9 +1300,18 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # self-written copies). PhotoViewer.FileAssoc.Tiff is the
     # classic viewer's ProgId; WMP11.AssocFile.* are WMP's.
     Copy-InstallKey 'SOFTWARE' 'Classes\PhotoViewer.FileAssoc.Tiff' $m 'Classes\PhotoViewer.FileAssoc.Tiff' -Critical
-    Copy-InstallKey 'SOFTWARE' 'Classes\Microsoft\Windows Photo Viewer\Capabilities' $m 'Classes\Microsoft\Windows Photo Viewer\Capabilities'
+    # Capabilities lives under SOFTWARE\Microsoft (not Classes)
+    # in install.wim; run 359 proved the Classes copy target
+    # absent. Copy from the real path, then create the
+    # FileAssociations subkey explicitly before writing.
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows Photo Viewer\Capabilities' $m 'Microsoft\Windows Photo Viewer\Capabilities'
+    $pvCaps = "Registry::$m\Microsoft\Windows Photo Viewer\Capabilities"
+    New-Item -Path "$pvCaps\FileAssociations" -Force | Out-Null
+    if (-not (Get-ItemProperty -Path $pvCaps -Name 'ApplicationName' -ErrorAction SilentlyContinue)) {
+        New-ItemProperty -Path $pvCaps -Name 'ApplicationName' -Value 'Windows Photo Viewer' -PropertyType String -Force | Out-Null
+    }
     foreach ($pvExt in @('.bmp','.jpg','.jpeg','.png','.gif','.jfif','.tif','.tiff')) {
-        New-ItemProperty -Path "Registry::$m\Classes\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations" -Name $pvExt -Value 'PhotoViewer.FileAssoc.Tiff' -PropertyType String -Force | Out-Null
+        New-ItemProperty -Path "$pvCaps\FileAssociations" -Name $pvExt -Value 'PhotoViewer.FileAssoc.Tiff' -PropertyType String -Force | Out-Null
     }
     Copy-InstallKey 'SOFTWARE' 'Microsoft\MediaPlayer' $m 'Microsoft\MediaPlayer'
     foreach ($wmpProg in @('WMP11.AssocFile.WAV','WMP11.AssocFile.MP3','WMP11.AssocFile.AVI','WMP11.AssocFile.MOV','WMP11.AssocFile.MP4','WMP11.AssocFile.MKV','WMP11.AssocFile.WMA','WMP11.AssocFile.WMV')) {
