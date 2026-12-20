@@ -134,9 +134,19 @@ echo sppsvc-restart155 done >> "%WinDir%\Temp\MICPE-startnet.log"
 rem repair-58 (moved): install Office licenses; marker per file
 rem so a blocking inslic is identifiable in the log tail.
 echo [STEP156] inslic %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
-for %%F in ("%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\Licenses\*.xrm-ms") do (
-  echo [STEP156] inslic %%~nxF %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
-  cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /inslic:"%%F" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem repair-208: inslic fast-fail. Run 350 verdict: the inslic
+rem block burned 92s while SPP-TOKENS stayed ABSENT (store not
+rem initialized, licenses cannot land). Skip the loop when the
+rem token store is absent; one dstatus below still records SPP
+rem state for the Word conviction chain.
+if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (
+  for %%F in ("%ProgramFiles(x86)%\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\Licenses\*.xrm-ms") do (
+    echo [STEP156] inslic %%~nxF %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+    cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /inslic:"%%F" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+  )
+) else (
+  echo INSLIC208-SKIP-STORE-DOWN %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+  echo INSLIC208-SKIP-STORE-DOWN >> "%WinDir%\Temp\prep-verdict.txt"
 )
 echo [STEP156] dstatus %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1

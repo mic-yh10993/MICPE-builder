@@ -1,0 +1,13 @@
+# Repair-208: classic Windows Photo Viewer closure (user decision
+# 2026-12-20; list derived from WimBuilder2 _winphotoviewer.bat
+# reference, self-written). Base-present files are skipped.
+/Program Files/Windows Photo Viewer
+/Windows/System32/spool/drivers/color
+/Windows/System32/coloradapterclient.dll
+/Windows/System32/efswrt.dll
+/Windows/System32/icm32.dll
+/Windows/System32/mscms.dll
+/Windows/System32/photowiz.dll
+/Windows/System32/shimgvw.dll
+/Windows/System32/zh-CN/shimgvw.dll.mui
+/Windows/System32/zh-CN/photowiz.dll.mui

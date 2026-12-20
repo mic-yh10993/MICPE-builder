@@ -27,6 +27,12 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     copy /y "%USERPROFILE%\AppData\Local\Temp\micpe-crash.log" %%D:\MICPE-LOGS\micpe-crash.log >nul 2>&1
     copy /y "%USERPROFILE%\AppData\Local\Temp\micpe-watchdog.log" %%D:\MICPE-LOGS\micpe-watchdog.log >nul 2>&1
     copy /y "%WinDir%\Temp\input-probe.log" %%D:\MICPE-LOGS\input-probe.log >nul 2>&1
+    rem repair-208: com-probe full text (DWM203/EVT203 verdicts
+    rem live here; run 357 console frames were polluted and the
+    rem text never reached the rescue volume).
+    copy /y "%WinDir%\Temp\com-probe.txt" %%D:\MICPE-LOGS\com-probe.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\com-probe-dwm190b.txt" %%D:\MICPE-LOGS\com-probe-dwm190b.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\shell-watch.log" %%D:\MICPE-LOGS\shell-watch.log >nul 2>&1
   )
 )
 ping -n 61 127.0.0.1 >nul

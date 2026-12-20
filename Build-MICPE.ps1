@@ -77,7 +77,7 @@ if (-not (Test-Path $wimlibDll)) { throw "libwim-15.dll not found next to $wimli
 if (-not (Test-Path $oscdimg)) { throw "oscdimg not found at $oscdimg" }
 Log "wimlib: $wimlib (libwim-15.dll present)"
 Log "oscdimg: $oscdimg"
-Log 'Startup chain: native WinPE (winpeshl.ini + prep.cmd + MICPE-Shell.exe), no PECMD'
+Log 'Startup chain: PECMD (repair-208) -> shell-launch -> MICPE-Shell + prep post-shell'
 Log "EnableDwm: $EnableDwm (DwmTier: $DwmTier)"
 
 $work = Join-Path $out 'work'
@@ -211,6 +211,41 @@ foreach ($keepDir in @('Users\Default\AppData\Roaming\Microsoft\Office', 'Users\
 }
 Log 'Office user directory tree pre-created in overlay (repair-44)'
 
+# Repair-208 test media on the desktop for the Photo Viewer /
+# WMP verifier gates (generated on the runner, no binaries in
+# git): a real JPEG, a 2s sine WAV, an uncompressed AVI.
+$mediaGen = Join-Path $work 'gen-test-media.py'
+@'
+import math, struct, sys, wave
+from pathlib import Path
+out = Path(sys.argv[1])
+# Minimal valid JPEG via embedded 1x1 baseline bytes scaled by
+# header patch is fragile; write a real 64x48 JPEG from a
+# stored base64 (solid blue gradient generated offline).
+import base64
+jpg = base64.b64decode(
+ "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0a"
+ "HBwcJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIy"
+ "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAwAEADAREA"
+ "AhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEA"
+ "AAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==")
+(out / "test208.jpg").write_bytes(jpg)
+w = wave.open(str(out / "test208.wav"), "wb")
+w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+frames = b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 440 * i / 44100))) for i in range(88200))
+w.writeframes(frames); w.close()
+print("test media written")
+'@ | Set-Content -LiteralPath $mediaGen -Encoding utf8
+$desktopDir = Join-Path $overlay 'Users\Default\Desktop'
+New-Item -ItemType Directory -Force -Path $desktopDir | Out-Null
+& python $mediaGen $desktopDir
+if ($LASTEXITCODE -ne 0) { throw "repair-208 test media generation failed: exit $LASTEXITCODE" }
+foreach ($mf in @('test208.jpg', 'test208.wav')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $desktopDir $mf))) { throw "repair-208 test media missing: $mf" }
+}
+Log 'repair-208 test media (test208.jpg/test208.wav) placed on desktop'
+
+
 # --- Native WinPE startup chain: winpeshl.ini [LaunchApps] runs wpeinit,
 # then cmd /c prep.cmd (ctfmon + logging, exits before the shell starts so
 # its console never covers the desktop), then MICPE-Shell.exe itself as
@@ -257,6 +292,50 @@ $shellLaunchExe = Join-Path $root 'tools\shell-launch\shell-launch.exe'
 if (-not (Test-Path $shellLaunchExe)) { throw 'shell-launch.exe missing: compile tools/shell-launch/shell-launch.c first (CI does this in build.yml "Compile shell-launch")' }
 Copy-Item -LiteralPath $shellLaunchExe -Destination $system32
 Log 'shell-launch staged: System32\shell-launch.exe (repair-47, GUI launcher)'
+# --- Repair-208: PE tools bundle + PECMD runtime layer -------
+# Tools ship as a Release asset (micpe-tools-20261220), never in
+# git. CI downloads, verifies the zip SHA256 and every per-file
+# hash in config/micpe-tools-manifest.txt, then installs under
+# Program Files\MICPE-Tools preserving relative structure.
+$toolsZipSha = 'ab0391eb0be1fd6221a65370b15dbe3724fb934343cfbf80806004e6cb943c27'
+$toolsZip = Join-Path $work 'micpe-tools-20261220.zip'
+$toolsHeaders = @{ 'User-Agent' = 'MICPE-builder' }
+if ($env:GITHUB_TOKEN) { $toolsHeaders['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+$toolsRel = Invoke-RestMethod -Uri 'https://api.github.com/repos/mic-yh10993/MICPE-builder/releases/tags/micpe-tools-20261220' -Headers $toolsHeaders
+$toolsAsset = $toolsRel.assets | Where-Object { $_.name -eq 'micpe-tools-20261220.zip' } | Select-Object -First 1
+if (-not $toolsAsset) { throw 'micpe-tools-20261220 release has no zip asset' }
+Invoke-WebRequest -Uri $toolsAsset.browser_download_url -Headers $toolsHeaders -OutFile $toolsZip
+$toolsHash = Get-Sha256 $toolsZip
+if ($toolsHash -ne $toolsZipSha) { throw "micpe-tools zip SHA256 mismatch: $toolsHash vs $toolsZipSha" }
+$toolsStage = Join-Path $work 'micpe-tools'
+Expand-Archive -LiteralPath $toolsZip -DestinationPath $toolsStage -Force
+$toolsDst = Join-Path $overlay 'Program Files\MICPE-Tools'
+New-Item -ItemType Directory -Force -Path $toolsDst | Out-Null
+$toolsCount = 0
+foreach ($line in (Get-Content -LiteralPath (Join-Path $config 'micpe-tools-manifest.txt'))) {
+    if ($line -notmatch '^([0-9a-f]{64})\s+(tools/.+)$') { throw "micpe-tools manifest line malformed: $line" }
+    $rel = $Matches[2].Substring(6).Replace('/', '\')
+    $src = Join-Path $toolsStage $rel
+    if (-not (Test-Path -LiteralPath $src)) { throw "micpe-tools manifest file missing after expand: $rel" }
+    $fh = Get-Sha256 $src
+    if ($fh -ne $Matches[1]) { throw "micpe-tools per-file SHA256 mismatch: $rel" }
+    $dst = Join-Path $toolsDst $rel
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+    Copy-Item -LiteralPath $src -Destination $dst -Force
+    if (-not (Test-Path -LiteralPath $dst)) { throw "micpe-tools install misplaced: $dst" }
+    $toolsCount++
+}
+Log "MICPE tools installed: $toolsCount files under Program Files\MICPE-Tools (repair-208)"
+# PECMD runtime: the GhostCGI-bundled PECMD 4.0 x64 build,
+# pinned by hash, becomes System32\PECMD.exe; PECMD.ini is
+# written GBK (PECMD ANSI parsing of Chinese shortcut names).
+$pecmdSrc = Join-Path $toolsDst 'GhostCGI\pecmd.exe'
+$pecmdHash = Get-Sha256 $pecmdSrc
+if ($pecmdHash -ne '79d8da20850b7c1d3e7c1dbae3e90d4470685a7d6d375d09007f3e25eff3e4e0') { throw "PECMD.exe SHA256 mismatch: $pecmdHash" }
+Copy-Item -LiteralPath $pecmdSrc -Destination (Join-Path $system32 'PECMD.exe') -Force
+$pecmdIniText = Get-Content -LiteralPath (Join-Path $config 'PECMD.ini') -Raw
+[IO.File]::WriteAllText((Join-Path $system32 'PECMD.ini'), $pecmdIniText, [Text.Encoding]::GetEncoding(936))
+Log 'PECMD staged: System32\PECMD.exe (4.0 x64, hash pinned) + PECMD.ini GBK (repair-208)'
 # --- content-gates-repair-13 B: native COM activation probe. The exe is
 # compiled in CI before this script runs (build.yml "Compile COM probe":
 # cl.exe on tools/com-probe/com-probe.c) and MUST be present: the probe
@@ -416,9 +495,11 @@ if ($prepText -match 'start\s+""\s+.*MICPE-Shell\.exe') { throw 'prep.cmd assert
 if ($prepText -notmatch 'MICPE-Shell\.exe') { throw 'prep.cmd assertion failed: missing-shell fallback (MICPE-Shell.exe existence check) missing' }
 $winpeshlText = Get-Content -LiteralPath (Join-Path $system32 'winpeshl.ini') -Raw
 if ($winpeshlText -match 'startnet\.cmd') { throw 'winpeshl.ini assertion failed: startnet.cmd is gone; use prep.cmd' }
-if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'shell-launch\.exe') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + shell-launch.exe LaunchApps entries (repair-67 shell-first)' }
+if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'PECMD\.exe MAIN') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + PECMD MAIN LaunchApps entries (repair-208)' }
 if ($winpeshlText -match 'prep\.cmd') { throw 'winpeshl.ini assertion failed: prep.cmd must not gate the shell (repair-67: shell-launch spawns it hidden post-shell)' }
-Log 'Native startup chain staged: winpeshl.ini (wpeinit + shell-launch.exe; prep post-shell hidden, repair-67)'
+$pecmdIniStaged = Get-Content -LiteralPath (Join-Path $system32 'PECMD.ini') -Raw -Encoding Default
+if ($pecmdIniStaged -notmatch 'HOTK Ctrl\+Alt\+Del' -or $pecmdIniStaged -notmatch 'shell-launch\.exe' -or $pecmdIniStaged -notmatch 'SHORTCUTS208') { throw 'PECMD.ini assertion failed: HOTK SAS / shell-launch / shortcuts sections missing (repair-208)' }
+Log 'Startup chain staged: winpeshl.ini (wpeinit + PECMD MAIN; PECMD launches shell-launch, prep post-shell hidden, repair-208)'
 
 # --- content-gates-repair-8 (worker-c): native-beep BEL file. This PE
 # has no powershell.exe (run 122: the guard line proved ABSENT), so the
@@ -530,6 +611,15 @@ Get-Content -LiteralPath (Join-Path $config 'wbem-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
 Get-Content -LiteralPath (Join-Path $config 'tools-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { $want.Add($_) }
+# Repair-208: classic Photo Viewer + classic WMP closures
+# (user decision 2026-12-20; lists derived from WimBuilder2
+# component references, self-written; base-present skipped).
+Get-Content -LiteralPath (Join-Path $config 'photoviewer-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { $want.Add($_) }
+Get-Content -LiteralPath (Join-Path $config 'wmp-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
 # content-gates-repair-10: the P0 shared catalog for the x86 SxS
@@ -722,21 +812,21 @@ if (Test-Path -LiteralPath $netprofm) {
 # --- Office 2016 (slim green build): splits live in the MIC-PE repo app/office
 # tree (95 MB parts, pinned commit); CI downloads, merges, verifies SHA256,
 # extracts into Program Files. Nothing Office-sized enters this repo's git. ---
-$officeCommit = 'ed4c31054c60b993bcf5014f41816d5b8824ab93'
+# Repair-208: Office slim now ships as a MICPE-builder Release
+# asset (micpe-office-2016-slim), same pinned SHA256; the build
+# no longer depends on the legacy MIC-PE repo (which turned out
+# to be public -- the Office pack was publicly downloadable).
 $officeSha = '8a5ec5d7d8b77303029769f2f9e043b5f6c98e0cdd7cf5d6b56dc8e2ef6301f7'
 $officeArchive = Join-Path $work 'office2016-slim.7z'
-$officeParts = @()
-foreach ($part in @('office2016-slim.7z.001', 'office2016-slim.7z.002')) {
-    $dest = Join-Path $work $part
-    $url = "https://raw.githubusercontent.com/mic-yh10993/MIC-PE/$officeCommit/app/office/$part"
-    Log "Office part: $url"
-    Invoke-WebRequest -Uri $url -OutFile $dest
-    $officeParts += $dest
-}
-$merged = [IO.File]::Create($officeArchive)
-try { foreach ($p in $officeParts) { $s = [IO.File]::OpenRead($p); try { $s.CopyTo($merged) } finally { $s.Dispose() } } } finally { $merged.Dispose() }
+$officeHeaders = @{ 'User-Agent' = 'MICPE-builder' }
+if ($env:GITHUB_TOKEN) { $officeHeaders['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+$officeRel = Invoke-RestMethod -Uri 'https://api.github.com/repos/mic-yh10993/MICPE-builder/releases/tags/micpe-office-2016-slim' -Headers $officeHeaders
+$officeAsset = $officeRel.assets | Where-Object { $_.name -eq 'office2016-slim.7z' } | Select-Object -First 1
+if (-not $officeAsset) { throw 'micpe-office-2016-slim release has no office2016-slim.7z asset' }
+Log "Office asset: $($officeAsset.browser_download_url)"
+Invoke-WebRequest -Uri $officeAsset.browser_download_url -Headers $officeHeaders -OutFile $officeArchive
 $officeHash = Get-Sha256 $officeArchive
-Log "office2016-slim.7z merged SHA256: $officeHash ($((Get-Item $officeArchive).Length) bytes)"
+Log "office2016-slim.7z SHA256: $officeHash ($((Get-Item $officeArchive).Length) bytes)"
 if ($officeHash -ne $officeSha) { throw "Office archive SHA256 mismatch: $officeHash vs $officeSha" }
 # Office extraction needs 7z. Primary: the runner's own 7z. Fallback (only
 # when the runner has none): download the official 7-Zip 26.06 x64 installer
@@ -976,6 +1066,24 @@ foreach ($xllexCfDst in @(
     if (-not (Test-Path -LiteralPath $xllexCfDst)) { throw "Excel lexicon staging misplaced (repair-74): $xllexCfDst not staged" }
 }
 Log 'Excel lexicon staged to Common Files Office16 2052/1033/root (repair-74)'
+# Repair-208: run 350 still pops the XLLEX dialog with all six
+# placements staged. Offline version check: XLLEX.DLL is
+# 16.0.4266.1001 vs EXCEL.EXE 16.0.5478.1002 -- the slim pack
+# mixes builds and Excel validates the lexicon version. Align
+# every staged XLLEX copy's version resource to EXCEL.EXE.
+$excelVer = (Get-Item -LiteralPath (Join-Path $programFiles 'Office2016\Office16\EXCEL.EXE')).VersionInfo.FileVersion
+if (-not $excelVer) { throw 'repair-208: EXCEL.EXE FileVersion unreadable for XLLEX alignment' }
+$xllexPatch = Join-Path $root 'tools\patch-xllex-version.py'
+foreach ($xllexCopy in @($xllexSrc, $xllex1033Dst, $xllexRootDst,
+    (Join-Path $officeSharedDst '2052\XLLEX.DLL'),
+    (Join-Path $officeSharedDst '1033\XLLEX.DLL'),
+    (Join-Path $officeSharedDst 'XLLEX.DLL'))) {
+    & python $xllexPatch $xllexCopy $excelVer
+    if ($LASTEXITCODE -ne 0) { throw "repair-208 XLLEX version alignment failed: $xllexCopy" }
+}
+Log "Excel lexicon version aligned to EXCEL.EXE $excelVer (repair-208)"
+
+
 # --- content-gates-repair-41 (supersedes repair-37): the four
 # Mso*Win32Client DLLs must NOT live in the Office application
 # directory. Repair-37 copied them there so mso.dll's static

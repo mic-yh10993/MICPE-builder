@@ -869,6 +869,20 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     param($m)
     $default = (Get-ItemProperty -Path "Registry::$m\Select").Default
     $cs = 'ControlSet{0:000}' -f $default
+    # Repair-208: computer name MIC-PE (user decision 2026-12-20;
+    # PE base ships MINWINPC). Build-time primary write; PECMD
+    # REGI repeats it at runtime.
+    foreach ($cnKey in @("$cs\Control\ComputerName\ComputerName", "$cs\Control\ComputerName\ActiveComputerName")) {
+        New-Item -Path "Registry::$m\$cnKey" -Force | Out-Null
+        New-ItemProperty -Path "Registry::$m\$cnKey" -Name 'ComputerName' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
+    }
+    $tcpipParams = "Registry::$m\$cs\Services\Tcpip\Parameters"
+    New-Item -Path $tcpipParams -Force | Out-Null
+    New-ItemProperty -Path $tcpipParams -Name 'Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $tcpipParams -Name 'NV Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
+    $cnRead = (Get-ItemProperty -Path "Registry::$m\$cs\Control\ComputerName\ComputerName" -Name 'ComputerName').ComputerName
+    if ($cnRead -ne 'MIC-PE') { throw "repair-208 ComputerName readback failed: $cnRead" }
+    Write-Host 'repair-208 ComputerName=MIC-PE written + read back'
     # content-gates-repair-44 (IME): CoreMessagingRegistrar is NOT a
     # DWM-only service. ctfmon's TextInputFramework creates its text
     # input server through CoreMessaging/CoreUI client objects
@@ -1280,6 +1294,28 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     $ocnbd = (Get-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -ErrorAction SilentlyContinue).OneCoreNoBootDWM
     if ($null -eq $ocnbd) { $ocnbd = 'absent' }
     Write-Host "repair-190 OneCoreNoBootDWM base-original=$ocnbdOrig final=$ocnbd (DwmTier=$DwmTier)"
+
+    # Repair-208: classic Photo Viewer + classic WMP registry
+    # (user decision 2026-12-20; WB2 component references,
+    # self-written copies). PhotoViewer.FileAssoc.Tiff is the
+    # classic viewer's ProgId; WMP11.AssocFile.* are WMP's.
+    Copy-InstallKey 'SOFTWARE' 'Classes\PhotoViewer.FileAssoc.Tiff' $m 'Classes\PhotoViewer.FileAssoc.Tiff' -Critical
+    Copy-InstallKey 'SOFTWARE' 'Classes\Microsoft\Windows Photo Viewer\Capabilities' $m 'Classes\Microsoft\Windows Photo Viewer\Capabilities'
+    foreach ($pvExt in @('.bmp','.jpg','.jpeg','.png','.gif','.jfif','.tif','.tiff')) {
+        New-ItemProperty -Path "Registry::$m\Classes\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations" -Name $pvExt -Value 'PhotoViewer.FileAssoc.Tiff' -PropertyType String -Force | Out-Null
+    }
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\MediaPlayer' $m 'Microsoft\MediaPlayer'
+    foreach ($wmpProg in @('WMP11.AssocFile.WAV','WMP11.AssocFile.MP3','WMP11.AssocFile.AVI','WMP11.AssocFile.MOV','WMP11.AssocFile.MP4','WMP11.AssocFile.MKV','WMP11.AssocFile.WMA','WMP11.AssocFile.WMV')) {
+        Copy-InstallKey 'SOFTWARE' "Classes\$wmpProg" $m "Classes\$wmpProg"
+    }
+    foreach ($wmpExt in @(@('.mp3','WMP11.AssocFile.MP3'),@('.wav','WMP11.AssocFile.WAV'),@('.wma','WMP11.AssocFile.WMA'),@('.avi','WMP11.AssocFile.AVI'),@('.mov','WMP11.AssocFile.MOV'),@('.mp4','WMP11.AssocFile.MP4'),@('.mkv','WMP11.AssocFile.MKV'),@('.wmv','WMP11.AssocFile.WMV'))) {
+        New-Item -Path "Registry::$m\Classes\$($wmpExt[0])" -Force | Out-Null
+        New-ItemProperty -Path "Registry::$m\Classes\$($wmpExt[0])" -Name '(Default)' -Value $wmpExt[1] -PropertyType String -Force | Out-Null
+    }
+    $pvRead = (Get-ItemProperty -Path "Registry::$m\Classes\PhotoViewer.FileAssoc.Tiff\shell\open\command" -Name '(Default)' -ErrorAction SilentlyContinue).'(Default)'
+    if (-not $pvRead) { throw 'repair-208 PhotoViewer open command missing after copy' }
+    Write-Host "repair-208 PhotoViewer open command: $pvRead"
+    Write-Host 'repair-208 WMP AssocFile ProgIds copied; media extensions default to WMP'
     if ($DwmTier -eq 'Boot') {
         # Appearance values belong to the Boot tier only (Reg/Manual
         # carry no appearance state).
@@ -1745,6 +1781,22 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
         New-ItemProperty -Path $dwm -Name 'ColorizationGlassAttribute' -Value 0 -PropertyType DWord -Force | Out-Null
         New-ItemProperty -Path $dwm -Name 'ColorPrevalence' -Value 1 -PropertyType DWord -Force | Out-Null
     }
+    # Repair-208: image extensions default to the classic
+    # Photo Viewer via UserChoice (hash from the WB2 reference
+    # implementation for PhotoViewer.FileAssoc.Tiff).
+    foreach ($pvExt in @('.bmp','.jpg','.jpeg','.png','.gif','.jfif','.tif','.tiff')) {
+        $uc = "Registry::$m\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$pvExt\UserChoice"
+        New-Item -Path $uc -Force | Out-Null
+        New-ItemProperty -Path $uc -Name 'ProgId' -Value 'PhotoViewer.FileAssoc.Tiff' -PropertyType String -Force | Out-Null
+        New-ItemProperty -Path $uc -Name 'Hash' -Value '7vFx3a4+MGg=' -PropertyType String -Force | Out-Null
+    }
+    # WMP first-run preferences (skip setup dialogs in PE).
+    $wmpPref = "Registry::$m\Software\Microsoft\MediaPlayer\Preferences"
+    New-Item -Path $wmpPref -Force | Out-Null
+    New-ItemProperty -Path $wmpPref -Name 'AcceptedPrivacyStatement' -Value 1 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $wmpPref -Name 'FirstRun' -Value 0 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $wmpPref -Name 'MetadataRetrieval' -Value 0 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $wmpPref -Name 'SilentAcquisition' -Value 0 -PropertyType DWord -Force | Out-Null
     $desktop = "Registry::$m\Control Panel\Desktop"
     New-Item -Path $desktop -Force | Out-Null
     New-ItemProperty -Path $desktop -Name 'WallPaper' -Value 'X:\Windows\System32\MICPE\Branding\wallpaper.jpg' -PropertyType String -Force | Out-Null

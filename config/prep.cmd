@@ -32,6 +32,7 @@ rem (Build-MICPE.ps1), so no shortcut generation is needed here.
 echo [STEP156] begin %TIME%
 echo [STEP156] begin %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 echo MICPE startnet: %DATE% %TIME% > "%WinDir%\Temp\MICPE-startnet.log"
+echo PREP208-STARTNET %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 rem content-gates-repair-8 R8-IME-1: verdict-file header (overwrite, so
 rem a stale file can never be read back as this boot's verdict).
 echo [BEGIN prep-verdict] %DATE% %TIME% > "%WinDir%\Temp\prep-verdict.txt"

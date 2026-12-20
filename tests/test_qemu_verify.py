@@ -8219,7 +8219,13 @@ class TestRepair28ProbeDecoupled(unittest.TestCase):
         # wrapper (it launches MICPE-Shell.exe -winpe and holds the
         # session on shell death); the bare-exe last item let a
         # dead shell reboot the PE with no evidence (run 173).
-        self.assertIn("shell-launch.exe", self.winpeshl_src)
+        # Repair-208: PECMD is the last LaunchApps item and holds
+        # the session (LOOP); it EXECs shell-launch, so a dead
+        # shell still leaves PECMD alive for SAS relaunch.
+        self.assertIn("PECMD.exe MAIN", self.winpeshl_src)
+        pecmd_src = (REPO / "config" / "PECMD.ini").read_text(encoding="utf-8")
+        self.assertIn("shell-launch.exe", pecmd_src)
+        self.assertIn("LOOP", pecmd_src)
         # Repair-67 shell-first: prep.cmd is no longer a
         # LaunchApps item at all (shell-launch spawns it
         # hidden post-shell).
@@ -10913,7 +10919,11 @@ class TestRepair46ShellLaunchWrapper(unittest.TestCase):
         self.assertIn("WaitForSingleObject", self.launch_src)
         self.assertIn("SHELLWATCH exit=", self.launch_src)
         self.assertIn("AllocConsole", self.launch_src)
-        self.assertIn("shell-launch.exe", self.winpeshl_src)
+        # Repair-208: PECMD launches shell-launch; winpeshl
+        # points at PECMD.
+        self.assertIn("PECMD.exe MAIN", self.winpeshl_src)
+        pecmd_src = (REPO / "config" / "PECMD.ini").read_text(encoding="utf-8")
+        self.assertIn("shell-launch.exe", pecmd_src)
         self.assertIn("shell-launch.exe", self.build_src)
 
     def test_pager_stops_waiting_for_dead_shell(self):
