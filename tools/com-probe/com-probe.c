@@ -2283,6 +2283,112 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                                 if (hWevt191 != NULL) FreeLibrary(hWevt191);
                                             }
+                                            /* Repair-208h (EVT204): EVT203
+                                             * convicted the file layer --
+                                             * LS can create the channel
+                                             * file (NOSD ok=1) but setting
+                                             * an SD with SY owner fails
+                                             * 1307 (the LS token carries
+                                             * no SeRestorePrivilege), so
+                                             * the EventLog service never
+                                             * creates System.evtx and SPP
+                                             * evidence stays dark. Grant
+                                             * LS SeRestorePrivilege +
+                                             * SeTakeOwnershipPrivilege,
+                                             * restart EventLog, then prove
+                                             * the channel file + query.
+                                             * Runs every boot (RAM disk),
+                                             * so the grant is the fix, not
+                                             * a one-off probe. */
+                                            {
+                                                typedef long (WINAPI *PFN_LsaOpenPolicy204)(void *, void *, unsigned long, void **);
+                                                typedef long (WINAPI *PFN_LsaAddRights204)(void *, void *, void *, unsigned long);
+                                                typedef unsigned long (WINAPI *PFN_LsaNtErr204)(long);
+                                                typedef long (WINAPI *PFN_LsaClose204)(void *);
+                                                typedef int (WINAPI *PFN_ConvSid204)(const wchar_t *, void **);
+                                                HMODULE hAdv204 = LoadLibraryW(L"advapi32.dll");
+                                                PFN_LsaOpenPolicy204 pOpen204 = hAdv204 ? (PFN_LsaOpenPolicy204)GetProcAddress(hAdv204, "LsaOpenPolicy") : NULL;
+                                                PFN_LsaAddRights204 pAdd204 = hAdv204 ? (PFN_LsaAddRights204)GetProcAddress(hAdv204, "LsaAddAccountRights") : NULL;
+                                                PFN_LsaNtErr204 pNtErr204 = hAdv204 ? (PFN_LsaNtErr204)GetProcAddress(hAdv204, "LsaNtStatusToWinError") : NULL;
+                                                PFN_LsaClose204 pClose204 = hAdv204 ? (PFN_LsaClose204)GetProcAddress(hAdv204, "LsaClose") : NULL;
+                                                PFN_ConvSid204 pSid204 = hAdv204 ? (PFN_ConvSid204)GetProcAddress(hAdv204, "ConvertStringSidToSidW") : NULL;
+                                                void *hPol204 = NULL;
+                                                void *sid204 = NULL;
+                                                unsigned long grant204 = 0xFFFFFFFFUL;
+                                                if (pOpen204 && pAdd204 && pSid204 && pSid204(L"S-1-5-19", &sid204)) {
+                                                    unsigned char attrs204[48];
+                                                    memset(attrs204, 0, sizeof(attrs204));
+                                                    long st204 = pOpen204(NULL, attrs204, 0x00000010UL | 0x00000800UL, &hPol204);
+                                                    if (st204 == 0 && hPol204 != NULL) {
+                                                        struct { unsigned short Length; unsigned short MaximumLength; wchar_t *Buffer; } rights204[2];
+                                                        rights204[0].Buffer = L"SeRestorePrivilege";
+                                                        rights204[0].Length = (unsigned short)(wcslen(rights204[0].Buffer) * sizeof(wchar_t));
+                                                        rights204[0].MaximumLength = (unsigned short)(rights204[0].Length + sizeof(wchar_t));
+                                                        rights204[1].Buffer = L"SeTakeOwnershipPrivilege";
+                                                        rights204[1].Length = (unsigned short)(wcslen(rights204[1].Buffer) * sizeof(wchar_t));
+                                                        rights204[1].MaximumLength = (unsigned short)(rights204[1].Length + sizeof(wchar_t));
+                                                        long stAdd204 = pAdd204(hPol204, sid204, rights204, 2);
+                                                        grant204 = pNtErr204 ? pNtErr204(stAdd204) : (unsigned long)stAdd204;
+                                                    } else {
+                                                        grant204 = pNtErr204 ? pNtErr204(st204) : (unsigned long)st204;
+                                                    }
+                                                }
+                                                EmitLang(f, "COM-PROBE-TF-EVT204 EVT204-GRANT rc=%lu", grant204);
+                                                if (hPol204 != NULL && pClose204) pClose204(hPol204);
+                                                if (sid204 != NULL) LocalFree(sid204);
+                                                /* Restart EventLog so the
+                                                 * service token picks up
+                                                 * the new rights. */
+                                                {
+                                                    SC_HANDLE scm204 = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+                                                    SC_HANDLE svc204 = scm204 ? OpenServiceW(scm204, L"EventLog", SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS) : NULL;
+                                                    DWORD state204 = 0;
+                                                    if (svc204 != NULL) {
+                                                        SERVICE_STATUS ss204;
+                                                        ControlService(svc204, SERVICE_CONTROL_STOP, &ss204);
+                                                        for (int i204 = 0; i204 < 20; i204++) {
+                                                            if (!QueryServiceStatus(svc204, &ss204)) break;
+                                                            state204 = ss204.dwCurrentState;
+                                                            if (state204 == SERVICE_STOPPED) break;
+                                                            Sleep(500);
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-EVT204 EVT204-STOP state=%lu gle=%lu", (unsigned long)state204, (unsigned long)GetLastError());
+                                                        StartServiceW(svc204, 0, NULL);
+                                                        for (int i204 = 0; i204 < 20; i204++) {
+                                                            if (!QueryServiceStatus(svc204, &ss204)) break;
+                                                            state204 = ss204.dwCurrentState;
+                                                            if (state204 == SERVICE_RUNNING) break;
+                                                            Sleep(500);
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-EVT204 EVT204-START state=%lu gle=%lu", (unsigned long)state204, (unsigned long)GetLastError());
+                                                        CloseServiceHandle(svc204);
+                                                    } else {
+                                                        EmitLang(f, "COM-PROBE-TF-EVT204 EVT204-SVCOPEN failed gle=%lu", (unsigned long)GetLastError());
+                                                    }
+                                                    if (scm204 != NULL) CloseServiceHandle(scm204);
+                                                }
+                                                Sleep(5000);
+                                                {
+                                                    wchar_t evtx204[MAX_PATH];
+                                                    DWORD n204 = GetEnvironmentVariableW(L"SystemRoot", evtx204, MAX_PATH);
+                                                    DWORD attr204 = INVALID_FILE_ATTRIBUTES;
+                                                    if (n204 > 0 && n204 < MAX_PATH - 64) {
+                                                        wcscat(evtx204, L"\\System32\\winevt\\Logs\\System.evtx");
+                                                        attr204 = GetFileAttributesW(evtx204);
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-EVT204 EVT204-SYSTEMEVTX attr=0x%08X gle=%lu", (unsigned int)attr204, (unsigned long)GetLastError());
+                                                    typedef void *(WINAPI *PFN_EvtQuery204)(void *, const wchar_t *, const wchar_t *, unsigned long);
+                                                    typedef int (WINAPI *PFN_EvtClose204)(void *);
+                                                    HMODULE hWevt204 = LoadLibraryW(L"wevtapi.dll");
+                                                    PFN_EvtQuery204 pQ204 = hWevt204 ? (PFN_EvtQuery204)GetProcAddress(hWevt204, "EvtQuery") : NULL;
+                                                    PFN_EvtClose204 pC204 = hWevt204 ? (PFN_EvtClose204)GetProcAddress(hWevt204, "EvtClose") : NULL;
+                                                    void *hq204 = pQ204 ? pQ204(NULL, L"System", L"*", 1 /* EvtQueryChannelPath */) : NULL;
+                                                    EmitLang(f, "COM-PROBE-TF-EVT204 EVT204-QUERY query=%s gle=%lu", hq204 != NULL ? "ok" : "null", (unsigned long)GetLastError());
+                                                    if (hq204 != NULL && pC204) pC204(hq204);
+                                                    if (hWevt204 != NULL) FreeLibrary(hWevt204);
+                                                }
+                                                if (hAdv204 != NULL) FreeLibrary(hAdv204);
+                                            }
                                             /* Repair-190 (DWM round): composition
                                              * state straight from dwmapi.
                                              * DWM190-COMP=1 is the Start-tier

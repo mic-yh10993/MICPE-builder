@@ -1064,6 +1064,17 @@ def gate_shell(frames_dir):
         or "新建文件夹" in (done_crop_text or "")
         or "新建文件" in (done_crop_text or "")
         or "新建文件夹" in (ocr_text(frames_dir / "shell-explorer-newfolder.png", "chi_sim+eng") or ""))
+    # Repair-208h: deterministic filesystem evidence from the
+    # rescue volume (dir /b text persisted by the producer).
+    try:
+        _nf_txt = frames_dir / "rescued-logs" / "newfolder-dir.txt"
+        if _nf_txt.exists():
+            _nf_body = _nf_txt.read_text(encoding="utf-8", errors="replace")
+            gates["shell_newfolder_dirtxt"] = _nf_body[:300]
+            if "新建文件夹" in _nf_body:
+                gates["shell_new_folder"] = True
+    except Exception:  # noqa: BLE001
+        pass
     tm_text = ocr_text(frames_dir / "shell-taskmgr.png", "chi_sim+eng")
     closed_text = ocr_text(frames_dir / "shell-taskmgr-closed.png", "chi_sim+eng")
     tasklist_text = ocr_text(frames_dir / "shell-taskmgr-tasklist.png", "chi_sim+eng")
@@ -1381,6 +1392,22 @@ def content_gates(frames_dir):
     ev_text = (ocr_text(frames_dir / "spp-events.png", "eng") or "") + " " + (ocr_text(frames_dir / "prep-timing.png", "eng") or "")
     gates["eventlog_ok"] = ("EVTLOG164-SYS-OK" in ev_text and "EVTLOG166-EVTX-PRESENT" in ev_text)
     gates["eventlog_ocr_text"] = ev_text[:300]
+    # Repair-208h: EVT204 grants LS the owner-setting rights
+    # and restarts EventLog; judge from the rescued com-probe
+    # text (deterministic) -- System.evtx present and the
+    # System channel queryable.
+    try:
+        _cp204 = frames_dir / "rescued-logs" / "com-probe.txt"
+        if _cp204.exists():
+            _cp204_text = _cp204.read_text(encoding="utf-8", errors="replace")
+            gates["evt204_grant_ok"] = "EVT204-GRANT rc=0" in _cp204_text
+            gates["evt204_evtx_ok"] = ("EVT204-SYSTEMEVTX attr=0x" in _cp204_text
+                                        and "EVT204-SYSTEMEVTX attr=0xFFFFFFFF" not in _cp204_text)
+            gates["evt204_query_ok"] = "EVT204-QUERY query=ok" in _cp204_text
+            if gates["evt204_evtx_ok"] and gates["evt204_query_ok"]:
+                gates["eventlog_ok"] = True
+    except Exception:  # noqa: BLE001
+        pass
     gates.update(gate_office(frames_dir))
     gates.update(gate_sndvol(frames_dir))
     gates.update(gate_shell(frames_dir))
@@ -3588,7 +3615,7 @@ def merge_attempt_flags(summary, result):
 # instead of hanging. The cap is the min() of the run deadline and
 # start+40min, so it can only ever tighten the run deadline, never
 # extend it.
-ATTEMPT_BUDGET_SECONDS = 65 * 60  # repair-178: 55->65min (runs 321/322 cap starved sndvol; step timeout 80min)
+ATTEMPT_BUDGET_SECONDS = 85 * 60  # repair-208h: 65->85min (run 364: 12.4min boot + interaction suite hit cap before netaudio and shell-actions bailed at its soft deadline, starving the 208 gates; step timeout 110min)
 
 
 # Content-gates-repair-17 D (BIOS probe tail capture): the BIOS-only
@@ -3802,6 +3829,18 @@ def _save_frame(shot, frame_name, attempt_name, summary, result=None,
     """
     if not shot:
         return False
+    # Repair-208h: several producers screendump to a working
+    # name (explorer-enum-poll.png) and register a canonical
+    # frame name (explorer-enum.png); gates read the canonical
+    # name from disk, so materialize it. Run 364 lost the
+    # enum/nav-icon gates to this mismatch alone.
+    try:
+        _shot_path = Path(shot)
+        if _shot_path.name != frame_name and _shot_path.exists():
+            import shutil as _sh208
+            _sh208.copyfile(_shot_path, _shot_path.parent / frame_name)
+    except Exception as _e208:
+        log(f"_save_frame rename failed: {_e208!r}")
     summary["screenshots"].append(f"{attempt_name}/{frame_name}")
     if result is not None and result_key:
         result[result_key] = True
@@ -5382,7 +5421,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Repair-193: 240s starved the clock/tray/group/drag/
             # taskmgr frames under TCG (run 339 shell stage ended
             # at start-sections). 420s within the 65-min attempt.
-            shell_deadline = time.time() + 420
+            shell_deadline = time.time() + 1200  # repair-208h: 420->1200s (run 364 bailed at 420s before the 208 producer block: shortcuts/SAS/tools/photo/WMP frames never shot)
             try:
                 shell_actions["ran"] = True
                 qmp.key_combo(["esc"])
@@ -5685,6 +5724,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if dir_shot:
                     _save_frame(dir_shot, "shell-newfolder-dir.png", name, summary)
                     shell_actions["dir_shot"] = True
+                # Repair-208h: OCR keeps garbling the small
+                # console CJK (run 364: folder plainly on the
+                # desktop, gate still false). Persist the same
+                # listing as text for the rescue volume; the
+                # gate reads the rescued text deterministically.
+                type_text(qmp, 'dir /b X:\\Users\\Default\\Desktop > %TEMP%\\newfolder-dir.txt & dir /b "%USERPROFILE%\\Desktop" >> %TEMP%\\newfolder-dir.txt')
+                qmp.key_combo(["ret"])
+                time.sleep(2)
                 # Clean the created folder back off the desktop
                 # (wildcard: the CJK name cannot be typed through
                 # QMP key events; a fresh PE Desktop holds no

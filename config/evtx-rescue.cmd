@@ -34,6 +34,10 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     copy /y "%WinDir%\Temp\com-probe-dwm190b.txt" %%D:\MICPE-LOGS\com-probe-dwm190b.txt >nul 2>&1
     copy /y "%WinDir%\Temp\shell-watch.log" %%D:\MICPE-LOGS\shell-watch.log >nul 2>&1
     copy /y "%WinDir%\Temp\pecmd208.log" %%D:\MICPE-LOGS\pecmd208.log >nul 2>&1
+    rem repair-208h: new-folder dir listing text (gate reads
+    rem rescued text instead of garbled console OCR).
+    copy /y "%WinDir%\Temp\newfolder-dir.txt" %%D:\MICPE-LOGS\newfolder-dir.txt >nul 2>&1
+    copy /y "%USERPROFILE%\AppData\Local\Temp\newfolder-dir.txt" %%D:\MICPE-LOGS\newfolder-dir.txt >nul 2>&1
   )
 )
 ping -n 61 127.0.0.1 >nul

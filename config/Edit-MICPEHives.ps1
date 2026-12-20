@@ -1316,6 +1316,16 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     Copy-InstallKey 'SOFTWARE' 'Microsoft\MediaPlayer' $m 'Microsoft\MediaPlayer'
     foreach ($wmpProg in @('WMP11.AssocFile.WAV','WMP11.AssocFile.MP3','WMP11.AssocFile.AVI','WMP11.AssocFile.MOV','WMP11.AssocFile.MP4','WMP11.AssocFile.MKV','WMP11.AssocFile.WMA','WMP11.AssocFile.WMV')) {
         Copy-InstallKey 'SOFTWARE' "Classes\$wmpProg" $m "Classes\$wmpProg"
+        # Repair-208h: run 364 double-clicking a .wav raised
+        # "没有注册类" (REGDB_E_CLASSNOTREG) -- the copied
+        # ProgId open verb delegates to a WMP COM class that
+        # is not registered in the PE. Force a direct command
+        # verb and drop DelegateExecute so ShellExecute never
+        # needs the COM registration.
+        $wmpCmd = "Registry::$m\Classes\$wmpProg\shell\open\command"
+        New-Item -Path $wmpCmd -Force | Out-Null
+        New-ItemProperty -Path $wmpCmd -Name '(Default)' -Value '"%ProgramFiles%\Windows Media Player\wmplayer.exe" /prefetch:1 /Open "%L"' -PropertyType ExpandString -Force | Out-Null
+        Remove-ItemProperty -Path $wmpCmd -Name 'DelegateExecute' -ErrorAction SilentlyContinue
     }
     foreach ($wmpExt in @(@('.mp3','WMP11.AssocFile.MP3'),@('.wav','WMP11.AssocFile.WAV'),@('.wma','WMP11.AssocFile.WMA'),@('.avi','WMP11.AssocFile.AVI'),@('.mov','WMP11.AssocFile.MOV'),@('.mp4','WMP11.AssocFile.MP4'),@('.mkv','WMP11.AssocFile.MKV'),@('.wmv','WMP11.AssocFile.WMV'))) {
         New-Item -Path "Registry::$m\Classes\$($wmpExt[0])" -Force | Out-Null
