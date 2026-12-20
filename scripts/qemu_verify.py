@@ -3711,7 +3711,7 @@ def merge_attempt_flags(summary, result):
 # instead of hanging. The cap is the min() of the run deadline and
 # start+40min, so it can only ever tighten the run deadline, never
 # extend it.
-ATTEMPT_BUDGET_SECONDS = 100 * 60  # repair-208j: 85->100min (run 365 still capped before netaudio: 13min boot + full interaction suite + probe tails; step timeout 130min)
+ATTEMPT_BUDGET_SECONDS = 110 * 60  # repair-208m: 100->110min (shell stage 2400s + boot 13min + IME/office/sndvol; step timeout 150min)
 
 
 # Content-gates-repair-17 D (BIOS probe tail capture): the BIOS-only
@@ -5432,6 +5432,316 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     time.sleep(2)
                 shell_actions["console_open"] = console_open
                 log(f"shell-actions console_open={console_open}")
+                # Repair-208m: 208 producer block runs FIRST
+                # (run 369: legacy menu/newfolder retries ate
+                # the whole 1800s shell deadline before the 208
+                # block, zero 208 frames). Legacy stages follow
+                # with the remaining budget.
+                # Repair-204 (user VMware run 350): double-clicking
+                # a .txt on the desktop failed with ERROR_NO_TOKEN
+                # in the PE SYSTEM session (association open chain
+                # token path; CI runner's admin session never
+                # exposes it). Create a marker .txt on the desktop,
+                # double-click its icon, frame the result.
+                # gate_shell judges txt_assoc_open_ok.
+                try:
+                    qmp.key_combo(["esc"])
+                    time.sleep(2)
+                    _txt_xy = ocr_find_word(desktop_png, "chi_sim+eng", ("1.txt",)) if desktop_png else None
+                    # Create the file through the console first.
+                    qmp.key_combo(["meta_l", "r"])
+                    time.sleep(2)
+                    type_text(qmp, "cmd")
+                    qmp.key_combo(["ret"])
+                    time.sleep(4)
+                    type_text(qmp, "echo micpe-txt-marker-204> %USERPROFILE%\\Desktop\\1.txt")
+                    qmp.key_combo(["ret"])
+                    time.sleep(2)
+                    type_text(qmp, "exit")
+                    qmp.key_combo(["ret"])
+                    time.sleep(3)
+                    _desk204 = qmp.screendump(attempt_dir / "shell-txt-desktop.png")
+                    if _desk204:
+                        _save_frame(_desk204, "shell-txt-desktop.png", name, summary)
+                        _txt_xy = ocr_find_word(_desk204, "chi_sim+eng", ("1.txt",))
+                    log(f"shell-actions txt icon at {_txt_xy}")
+                    if _txt_xy:
+                        qmp.mouse_click(_txt_xy[0], _txt_xy[1], double=True)
+                        time.sleep(8)
+                        _txt_shot = qmp.screendump(attempt_dir / "shell-txt-open.png")
+                        if _txt_shot:
+                            _save_frame(_txt_shot, "shell-txt-open.png", name, summary)
+                            shell_actions["txt_shot"] = True
+                        qmp.key_combo(["alt", "f4"])
+                        time.sleep(2)
+                    else:
+                        # Repair-208j: icon locate missed in
+                        # run 365 (no shell-txt-open.png at
+                        # all). Fall back to the same
+                        # ShellExecute association chain via
+                        # start; the gate still requires the
+                        # marker text inside an editor window.
+                        if _ensure_console(qmp, attempt_dir):
+                            type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\1.txt"')
+                            qmp.key_combo(["ret"])
+                            time.sleep(8)
+                            _txt_shot = qmp.screendump(attempt_dir / "shell-txt-open.png")
+                            if _txt_shot:
+                                _save_frame(_txt_shot, "shell-txt-open.png", name, summary)
+                                shell_actions["txt_shot"] = True
+                            qmp.key_combo(["alt", "f4"])
+                            time.sleep(2)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions txt assoc frame failed: {exc!r}")
+                # Repair-208 stages: PECMD shortcuts/hostname,
+                # tools launch, SAS menu, submenu hover, window
+                # resize, quick settings, theme sync, search
+                # consistency, Photo Viewer, WMP.
+                try:
+                    if _ensure_console(qmp, attempt_dir):
+                        type_text(qmp, 'cls & dir /b /s "%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs" & dir /b /s "%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs" & dir /b "%USERPROFILE%\\Desktop"')
+                        qmp.key_combo(["ret"])
+                        time.sleep(4)
+                        _sc = qmp.screendump(attempt_dir / "shell-shortcuts.png")
+                        if _sc:
+                            _save_frame(_sc, "shell-shortcuts.png", name, summary)
+                        # Repair-208j: console CJK OCR garbles
+                        # the Chinese .lnk names (run 365).
+                        # Persist the same listing as text on
+                        # the rescue volume; the gate reads it
+                        # deterministically.
+                        type_text(qmp, 'dir /b /s "%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs" > X:\\Windows\\Temp\\shortcuts-list.txt & dir /b /s "%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs" >> X:\\Windows\\Temp\\shortcuts-list.txt & dir /b "%USERPROFILE%\\Desktop" >> X:\\Windows\\Temp\\shortcuts-list.txt')
+                        qmp.key_combo(["ret"])
+                        time.sleep(3)
+                        type_text(qmp, 'cls & hostname & echo COMPUTERNAME=%COMPUTERNAME%')
+                        qmp.key_combo(["ret"])
+                        time.sleep(3)
+                        _hn = qmp.screendump(attempt_dir / "shell-hostname.png")
+                        if _hn:
+                            _save_frame(_hn, "shell-hostname.png", name, summary)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208 shortcuts stage failed: {exc!r}")
+                try:
+                    _tools208 = [
+                        ("shell-tool-diskgenius.png", '%ProgramFiles%\\MICPE-Tools\\DiskGenius.exe'),
+                        ("shell-tool-dism.png", '%ProgramFiles%\\MICPE-Tools\\Dism++\\Dism++x64.exe'),
+                        ("shell-tool-winntsetup.png", '%ProgramFiles%\\MICPE-Tools\\WinNTSetup\\WinNTSetup.exe'),
+                        ("shell-tool-cgi.png", '%ProgramFiles%\\MICPE-Tools\\GhostCGI\\GP.EXE'),
+                        ("shell-tool-7zfm.png", '%ProgramFiles%\\MICPE-Tools\\7-Zip\\7zFM.exe'),
+                        ("shell-tool-keyboard.png", '%ProgramFiles%\\MICPE-Tools\\KeyBoard\\KeyBoard.exe'),
+                    ]
+                    for _tframe, _tpath in _tools208:
+                        if not _ensure_console(qmp, attempt_dir):
+                            break
+                        type_text(qmp, f'start "" "{_tpath}"')
+                        qmp.key_combo(["ret"])
+                        time.sleep(9)
+                        _ts = qmp.screendump(attempt_dir / _tframe)
+                        if _ts:
+                            _save_frame(_ts, _tframe, name, summary)
+                        qmp.key_combo(["alt", "f4"])
+                        time.sleep(2)
+                        qmp.key_combo(["esc"])
+                        time.sleep(1)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208 tools stage failed: {exc!r}")
+                try:
+                    # SAS menu via PECMD HOTK (Ctrl+Alt+Del).
+                    # Repair-208j: run 365's single 5s shot
+                    # caught the task manager already open
+                    # (menu missed). Shoot at 1s (menu) and
+                    # 4s (result); the gate accepts the menu
+                    # text or SAS-opened taskmgr + HOTK log.
+                    qmp.key_combo(["ctrl", "alt", "delete"])
+                    time.sleep(1)
+                    _sas = qmp.screendump(attempt_dir / "shell-sas-menu.png")
+                    if _sas:
+                        _save_frame(_sas, "shell-sas-menu.png", name, summary)
+                    time.sleep(3)
+                    _sas2 = qmp.screendump(attempt_dir / "shell-sas-after.png")
+                    if _sas2:
+                        _save_frame(_sas2, "shell-sas-after.png", name, summary)
+                    qmp.key_combo(["esc"])
+                    time.sleep(2)
+                    qmp.key_combo(["alt", "f4"])
+                    time.sleep(2)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208 sas stage failed: {exc!r}")
+                try:
+                    # Submenu hover (Rust explorer UAF repro):
+                    # open Explorer, right-click blank area,
+                    # hover the View/Group-by submenu.
+                    qmp.key_combo(["meta_l", "r"])
+                    time.sleep(2)
+                    type_text(qmp, "explorer.exe X:\\")
+                    qmp.key_combo(["ret"])
+                    time.sleep(8)
+                    _wb = qmp.screendump(attempt_dir / "shell-window-before.png")
+                    if _wb:
+                        _save_frame(_wb, "shell-window-before.png", name, summary)
+                    qmp.mouse_move(0.5, 0.55)
+                    time.sleep(1)
+                    qmp.mouse_click(0.5, 0.55, button="right")
+                    time.sleep(3)
+                    _sm0 = qmp.screendump(attempt_dir / "shell-submenu-open.png")
+                    if _sm0:
+                        _save_frame(_sm0, "shell-submenu-open.png", name, summary)
+                        _smxy = ocr_find_word(_sm0, "chi_sim+eng", ("分组依据", "查看"))
+                    else:
+                        _smxy = None
+                    if _smxy:
+                        qmp.mouse_move(_smxy[0], _smxy[1])
+                        time.sleep(3)
+                        qmp.mouse_move(min(_smxy[0] + 0.18, 0.95), _smxy[1] + 0.06)
+                        time.sleep(3)
+                    _sm = qmp.screendump(attempt_dir / "shell-submenu-hover.png")
+                    if _sm:
+                        _save_frame(_sm, "shell-submenu-hover.png", name, summary)
+                    qmp.key_combo(["esc"])
+                    time.sleep(1)
+                    # Window resize: drag right edge inward.
+                    qmp.mouse_drag(0.985, 0.5, 0.7, 0.5)
+                    time.sleep(3)
+                    _wr = qmp.screendump(attempt_dir / "shell-window-resized.png")
+                    if _wr:
+                        _save_frame(_wr, "shell-window-resized.png", name, summary)
+                    qmp.key_combo(["alt", "f4"])
+                    time.sleep(2)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208 submenu/resize stage failed: {exc!r}")
+                try:
+                    # Quick settings: click clock (bottom-right).
+                    # Repair-208j: run 365's QS frame was
+                    # covered by the SAS-opened task manager;
+                    # close covering windows first.
+                    close_covering_window(qmp, attempt_dir, desktop_png, "shell-qs-preclose.png")
+                    qmp.mouse_click(0.5, 0.5)
+                    time.sleep(1)
+                    qmp.mouse_click(0.955, 0.965)
+                    time.sleep(4)
+                    _qs = qmp.screendump(attempt_dir / "shell-qs.png")
+                    if _qs:
+                        _save_frame(_qs, "shell-qs.png", name, summary)
+                    qmp.key_combo(["esc"])
+                    time.sleep(1)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208 qs stage failed: {exc!r}")
+                try:
+                    # Search consistency: taskbar search vs start
+                    # search, same query "po".
+                    qmp.mouse_click(0.09, 0.965)
+                    time.sleep(3)
+                    type_text(qmp, "po")
+                    time.sleep(4)
+                    _sa = qmp.screendump(attempt_dir / "shell-search-taskbar.png")
+                    if _sa:
+                        _save_frame(_sa, "shell-search-taskbar.png", name, summary)
+                    qmp.key_combo(["esc"])
+                    time.sleep(2)
+                    qmp.key_combo(["meta_l"])
+                    time.sleep(3)
+                    type_text(qmp, "po")
+                    time.sleep(4)
+                    _sb = qmp.screendump(attempt_dir / "shell-search-start.png")
+                    if _sb:
+                        _save_frame(_sb, "shell-search-start.png", name, summary)
+                    qmp.key_combo(["esc"])
+                    time.sleep(1)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208 search stage failed: {exc!r}")
+                try:
+                    # Photo Viewer + WMP on build-time test media.
+                    if _ensure_console(qmp, attempt_dir):
+                        type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\test208.jpg"')
+                        qmp.key_combo(["ret"])
+                        time.sleep(9)
+                        _pv = qmp.screendump(attempt_dir / "shell-photoviewer.png")
+                        if _pv:
+                            _save_frame(_pv, "shell-photoviewer.png", name, summary)
+                        qmp.key_combo(["alt", "f4"])
+                        time.sleep(2)
+                    if _ensure_console(qmp, attempt_dir):
+                        type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\test208.wav"')
+                        qmp.key_combo(["ret"])
+                        time.sleep(9)
+                        _wm = qmp.screendump(attempt_dir / "shell-wmp.png")
+                        if _wm:
+                            _save_frame(_wm, "shell-wmp.png", name, summary)
+                        qmp.key_combo(["alt", "f4"])
+                        time.sleep(2)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208 media stage failed: {exc!r}")
+                try:
+                    # Theme sync: open Settings, switch to dark
+                    # via OCR-located toggle, frame start menu.
+                    qmp.key_combo(["meta_l"])
+                    time.sleep(3)
+                    type_text(qmp, "设置")
+                    time.sleep(3)
+                    qmp.key_combo(["ret"])
+                    time.sleep(8)
+                    _st = qmp.screendump(attempt_dir / "shell-settings208.png")
+                    if _st:
+                        _save_frame(_st, "shell-settings208.png", name, summary)
+                        _dk = ocr_find_word(_st, "chi_sim+eng", ("深色", "个性化"))
+                        if _dk:
+                            qmp.mouse_click(_dk[0], _dk[1])
+                            time.sleep(4)
+                    qmp.key_combo(["meta_l"])
+                    time.sleep(3)
+                    _th = qmp.screendump(attempt_dir / "shell-theme-dark.png")
+                    if _th:
+                        _save_frame(_th, "shell-theme-dark.png", name, summary)
+                    qmp.key_combo(["esc"])
+                    # Repair-208m: restore light theme so the
+                    # legacy stages that now run after the 208
+                    # block keep their light-theme OCR geometry.
+                    time.sleep(1)
+                    _lt = qmp.screendump(attempt_dir / "shell-theme-restore.png")
+                    if _lt:
+                        _lt_xy = ocr_find_word(_lt, "chi_sim+eng", ("浅色",))
+                        if _lt_xy:
+                            qmp.mouse_click(_lt_xy[0], _lt_xy[1])
+                            time.sleep(3)
+                    qmp.key_combo(["alt", "f4"])
+                    time.sleep(2)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208 theme stage failed: {exc!r}")
+                try:
+                    # Repair-208i (shell v0.7.8): About page must
+                    # derive "Windows 11" from build 22621 (the
+                    # PE ProductName literal reads Windows 10).
+                    # Open Settings, walk 系统 -> 关于 by OCR.
+                    qmp.key_combo(["meta_l"])
+                    time.sleep(3)
+                    type_text(qmp, "设置")
+                    time.sleep(3)
+                    qmp.key_combo(["ret"])
+                    time.sleep(8)
+                    _ab0 = qmp.screendump(attempt_dir / "shell-about-nav.png")
+                    _ab_xy = None
+                    if _ab0:
+                        _save_frame(_ab0, "shell-about-nav.png", name, summary)
+                        _ab_xy = ocr_find_word(_ab0, "chi_sim+eng", ("关于",))
+                        if not _ab_xy:
+                            _sys_xy = ocr_find_word(_ab0, "chi_sim+eng", ("系统",))
+                            if _sys_xy:
+                                qmp.mouse_click(_sys_xy[0], _sys_xy[1])
+                                time.sleep(4)
+                                _ab1 = qmp.screendump(attempt_dir / "shell-about-nav2.png")
+                                if _ab1:
+                                    _save_frame(_ab1, "shell-about-nav2.png", name, summary)
+                                    _ab_xy = ocr_find_word(_ab1, "chi_sim+eng", ("关于",))
+                    if _ab_xy:
+                        qmp.mouse_click(_ab_xy[0], _ab_xy[1])
+                        time.sleep(5)
+                    _ab = qmp.screendump(attempt_dir / "shell-about.png")
+                    if _ab:
+                        _save_frame(_ab, "shell-about.png", name, summary)
+                    qmp.key_combo(["alt", "f4"])
+                    time.sleep(2)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208i about stage failed: {exc!r}")
                 type_text(qmp, "tasklist | find \"MICPE-Shell\"")
                 qmp.key_combo(["ret"])
                 time.sleep(3)
@@ -5517,7 +5827,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Repair-193: 240s starved the clock/tray/group/drag/
             # taskmgr frames under TCG (run 339 shell stage ended
             # at start-sections). 420s within the 65-min attempt.
-            shell_deadline = time.time() + 1800  # repair-208k: 1200->1800s (run 367 bailed again: v0.7.8 stages slower under TCG; 208 block also moved earlier)
+            shell_deadline = time.time() + 2400  # repair-208m: 1800->2400s with the 208 block first (run 369 bailed at 1800s in legacy retries)
             try:
                 shell_actions["ran"] = True
                 qmp.key_combo(["esc"])
@@ -5858,243 +6168,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         type_text(qmp, 'cmd /c dir /b X:\\Users\\Default\\Desktop > X:\\Windows\\Temp\\newfolder-dir.txt')
                         qmp.key_combo(["ret"])
                         time.sleep(2)
-                # Repair-208 stages: PECMD shortcuts/hostname,
-                # tools launch, SAS menu, submenu hover, window
-                # resize, quick settings, theme sync, search
-                # consistency, Photo Viewer, WMP.
-                try:
-                    if _ensure_console(qmp, attempt_dir):
-                        type_text(qmp, 'cls & dir /b /s "%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs" & dir /b /s "%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs" & dir /b "%USERPROFILE%\\Desktop"')
-                        qmp.key_combo(["ret"])
-                        time.sleep(4)
-                        _sc = qmp.screendump(attempt_dir / "shell-shortcuts.png")
-                        if _sc:
-                            _save_frame(_sc, "shell-shortcuts.png", name, summary)
-                        # Repair-208j: console CJK OCR garbles
-                        # the Chinese .lnk names (run 365).
-                        # Persist the same listing as text on
-                        # the rescue volume; the gate reads it
-                        # deterministically.
-                        type_text(qmp, 'dir /b /s "%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs" > X:\\Windows\\Temp\\shortcuts-list.txt & dir /b /s "%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs" >> X:\\Windows\\Temp\\shortcuts-list.txt & dir /b "%USERPROFILE%\\Desktop" >> X:\\Windows\\Temp\\shortcuts-list.txt')
-                        qmp.key_combo(["ret"])
-                        time.sleep(3)
-                        type_text(qmp, 'cls & hostname & echo COMPUTERNAME=%COMPUTERNAME%')
-                        qmp.key_combo(["ret"])
-                        time.sleep(3)
-                        _hn = qmp.screendump(attempt_dir / "shell-hostname.png")
-                        if _hn:
-                            _save_frame(_hn, "shell-hostname.png", name, summary)
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions 208 shortcuts stage failed: {exc!r}")
-                try:
-                    _tools208 = [
-                        ("shell-tool-diskgenius.png", '%ProgramFiles%\\MICPE-Tools\\DiskGenius.exe'),
-                        ("shell-tool-dism.png", '%ProgramFiles%\\MICPE-Tools\\Dism++\\Dism++x64.exe'),
-                        ("shell-tool-winntsetup.png", '%ProgramFiles%\\MICPE-Tools\\WinNTSetup\\WinNTSetup.exe'),
-                        ("shell-tool-cgi.png", '%ProgramFiles%\\MICPE-Tools\\GhostCGI\\GP.EXE'),
-                        ("shell-tool-7zfm.png", '%ProgramFiles%\\MICPE-Tools\\7-Zip\\7zFM.exe'),
-                        ("shell-tool-keyboard.png", '%ProgramFiles%\\MICPE-Tools\\KeyBoard\\KeyBoard.exe'),
-                    ]
-                    for _tframe, _tpath in _tools208:
-                        if not _ensure_console(qmp, attempt_dir):
-                            break
-                        type_text(qmp, f'start "" "{_tpath}"')
-                        qmp.key_combo(["ret"])
-                        time.sleep(9)
-                        _ts = qmp.screendump(attempt_dir / _tframe)
-                        if _ts:
-                            _save_frame(_ts, _tframe, name, summary)
-                        qmp.key_combo(["alt", "f4"])
-                        time.sleep(2)
-                        qmp.key_combo(["esc"])
-                        time.sleep(1)
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions 208 tools stage failed: {exc!r}")
-                try:
-                    # SAS menu via PECMD HOTK (Ctrl+Alt+Del).
-                    # Repair-208j: run 365's single 5s shot
-                    # caught the task manager already open
-                    # (menu missed). Shoot at 1s (menu) and
-                    # 4s (result); the gate accepts the menu
-                    # text or SAS-opened taskmgr + HOTK log.
-                    qmp.key_combo(["ctrl", "alt", "delete"])
-                    time.sleep(1)
-                    _sas = qmp.screendump(attempt_dir / "shell-sas-menu.png")
-                    if _sas:
-                        _save_frame(_sas, "shell-sas-menu.png", name, summary)
-                    time.sleep(3)
-                    _sas2 = qmp.screendump(attempt_dir / "shell-sas-after.png")
-                    if _sas2:
-                        _save_frame(_sas2, "shell-sas-after.png", name, summary)
-                    qmp.key_combo(["esc"])
-                    time.sleep(2)
-                    qmp.key_combo(["alt", "f4"])
-                    time.sleep(2)
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions 208 sas stage failed: {exc!r}")
-                try:
-                    # Submenu hover (Rust explorer UAF repro):
-                    # open Explorer, right-click blank area,
-                    # hover the View/Group-by submenu.
-                    qmp.key_combo(["meta_l", "r"])
-                    time.sleep(2)
-                    type_text(qmp, "explorer.exe X:\\")
-                    qmp.key_combo(["ret"])
-                    time.sleep(8)
-                    _wb = qmp.screendump(attempt_dir / "shell-window-before.png")
-                    if _wb:
-                        _save_frame(_wb, "shell-window-before.png", name, summary)
-                    qmp.mouse_move(0.5, 0.55)
-                    time.sleep(1)
-                    qmp.mouse_click(0.5, 0.55, button="right")
-                    time.sleep(3)
-                    _sm0 = qmp.screendump(attempt_dir / "shell-submenu-open.png")
-                    if _sm0:
-                        _save_frame(_sm0, "shell-submenu-open.png", name, summary)
-                        _smxy = ocr_find_word(_sm0, "chi_sim+eng", ("分组依据", "查看"))
-                    else:
-                        _smxy = None
-                    if _smxy:
-                        qmp.mouse_move(_smxy[0], _smxy[1])
-                        time.sleep(3)
-                        qmp.mouse_move(min(_smxy[0] + 0.18, 0.95), _smxy[1] + 0.06)
-                        time.sleep(3)
-                    _sm = qmp.screendump(attempt_dir / "shell-submenu-hover.png")
-                    if _sm:
-                        _save_frame(_sm, "shell-submenu-hover.png", name, summary)
-                    qmp.key_combo(["esc"])
-                    time.sleep(1)
-                    # Window resize: drag right edge inward.
-                    qmp.mouse_drag(0.985, 0.5, 0.7, 0.5)
-                    time.sleep(3)
-                    _wr = qmp.screendump(attempt_dir / "shell-window-resized.png")
-                    if _wr:
-                        _save_frame(_wr, "shell-window-resized.png", name, summary)
-                    qmp.key_combo(["alt", "f4"])
-                    time.sleep(2)
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions 208 submenu/resize stage failed: {exc!r}")
-                try:
-                    # Quick settings: click clock (bottom-right).
-                    # Repair-208j: run 365's QS frame was
-                    # covered by the SAS-opened task manager;
-                    # close covering windows first.
-                    close_covering_window(qmp, attempt_dir, desktop_png, "shell-qs-preclose.png")
-                    qmp.mouse_click(0.5, 0.5)
-                    time.sleep(1)
-                    qmp.mouse_click(0.955, 0.965)
-                    time.sleep(4)
-                    _qs = qmp.screendump(attempt_dir / "shell-qs.png")
-                    if _qs:
-                        _save_frame(_qs, "shell-qs.png", name, summary)
-                    qmp.key_combo(["esc"])
-                    time.sleep(1)
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions 208 qs stage failed: {exc!r}")
-                try:
-                    # Search consistency: taskbar search vs start
-                    # search, same query "po".
-                    qmp.mouse_click(0.09, 0.965)
-                    time.sleep(3)
-                    type_text(qmp, "po")
-                    time.sleep(4)
-                    _sa = qmp.screendump(attempt_dir / "shell-search-taskbar.png")
-                    if _sa:
-                        _save_frame(_sa, "shell-search-taskbar.png", name, summary)
-                    qmp.key_combo(["esc"])
-                    time.sleep(2)
-                    qmp.key_combo(["meta_l"])
-                    time.sleep(3)
-                    type_text(qmp, "po")
-                    time.sleep(4)
-                    _sb = qmp.screendump(attempt_dir / "shell-search-start.png")
-                    if _sb:
-                        _save_frame(_sb, "shell-search-start.png", name, summary)
-                    qmp.key_combo(["esc"])
-                    time.sleep(1)
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions 208 search stage failed: {exc!r}")
-                try:
-                    # Photo Viewer + WMP on build-time test media.
-                    if _ensure_console(qmp, attempt_dir):
-                        type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\test208.jpg"')
-                        qmp.key_combo(["ret"])
-                        time.sleep(9)
-                        _pv = qmp.screendump(attempt_dir / "shell-photoviewer.png")
-                        if _pv:
-                            _save_frame(_pv, "shell-photoviewer.png", name, summary)
-                        qmp.key_combo(["alt", "f4"])
-                        time.sleep(2)
-                    if _ensure_console(qmp, attempt_dir):
-                        type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\test208.wav"')
-                        qmp.key_combo(["ret"])
-                        time.sleep(9)
-                        _wm = qmp.screendump(attempt_dir / "shell-wmp.png")
-                        if _wm:
-                            _save_frame(_wm, "shell-wmp.png", name, summary)
-                        qmp.key_combo(["alt", "f4"])
-                        time.sleep(2)
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions 208 media stage failed: {exc!r}")
-                try:
-                    # Theme sync: open Settings, switch to dark
-                    # via OCR-located toggle, frame start menu.
-                    qmp.key_combo(["meta_l"])
-                    time.sleep(3)
-                    type_text(qmp, "设置")
-                    time.sleep(3)
-                    qmp.key_combo(["ret"])
-                    time.sleep(8)
-                    _st = qmp.screendump(attempt_dir / "shell-settings208.png")
-                    if _st:
-                        _save_frame(_st, "shell-settings208.png", name, summary)
-                        _dk = ocr_find_word(_st, "chi_sim+eng", ("深色", "个性化"))
-                        if _dk:
-                            qmp.mouse_click(_dk[0], _dk[1])
-                            time.sleep(4)
-                    qmp.key_combo(["meta_l"])
-                    time.sleep(3)
-                    _th = qmp.screendump(attempt_dir / "shell-theme-dark.png")
-                    if _th:
-                        _save_frame(_th, "shell-theme-dark.png", name, summary)
-                    qmp.key_combo(["esc"])
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions 208 theme stage failed: {exc!r}")
-                try:
-                    # Repair-208i (shell v0.7.8): About page must
-                    # derive "Windows 11" from build 22621 (the
-                    # PE ProductName literal reads Windows 10).
-                    # Open Settings, walk 系统 -> 关于 by OCR.
-                    qmp.key_combo(["meta_l"])
-                    time.sleep(3)
-                    type_text(qmp, "设置")
-                    time.sleep(3)
-                    qmp.key_combo(["ret"])
-                    time.sleep(8)
-                    _ab0 = qmp.screendump(attempt_dir / "shell-about-nav.png")
-                    _ab_xy = None
-                    if _ab0:
-                        _save_frame(_ab0, "shell-about-nav.png", name, summary)
-                        _ab_xy = ocr_find_word(_ab0, "chi_sim+eng", ("关于",))
-                        if not _ab_xy:
-                            _sys_xy = ocr_find_word(_ab0, "chi_sim+eng", ("系统",))
-                            if _sys_xy:
-                                qmp.mouse_click(_sys_xy[0], _sys_xy[1])
-                                time.sleep(4)
-                                _ab1 = qmp.screendump(attempt_dir / "shell-about-nav2.png")
-                                if _ab1:
-                                    _save_frame(_ab1, "shell-about-nav2.png", name, summary)
-                                    _ab_xy = ocr_find_word(_ab1, "chi_sim+eng", ("关于",))
-                    if _ab_xy:
-                        qmp.mouse_click(_ab_xy[0], _ab_xy[1])
-                        time.sleep(5)
-                    _ab = qmp.screendump(attempt_dir / "shell-about.png")
-                    if _ab:
-                        _save_frame(_ab, "shell-about.png", name, summary)
-                    qmp.key_combo(["alt", "f4"])
-                    time.sleep(2)
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions 208i about stage failed: {exc!r}")
                 # Clean the created folder back off the desktop
                 # (wildcard: the CJK name cannot be typed through
                 # QMP key events; a fresh PE Desktop holds no
@@ -6578,62 +6651,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions watchdog frame failed: {exc!r}")
-                # Repair-204 (user VMware run 350): double-clicking
-                # a .txt on the desktop failed with ERROR_NO_TOKEN
-                # in the PE SYSTEM session (association open chain
-                # token path; CI runner's admin session never
-                # exposes it). Create a marker .txt on the desktop,
-                # double-click its icon, frame the result.
-                # gate_shell judges txt_assoc_open_ok.
-                try:
-                    qmp.key_combo(["esc"])
-                    time.sleep(2)
-                    _txt_xy = ocr_find_word(desktop_png, "chi_sim+eng", ("1.txt",)) if desktop_png else None
-                    # Create the file through the console first.
-                    qmp.key_combo(["meta_l", "r"])
-                    time.sleep(2)
-                    type_text(qmp, "cmd")
-                    qmp.key_combo(["ret"])
-                    time.sleep(4)
-                    type_text(qmp, "echo micpe-txt-marker-204> %USERPROFILE%\\Desktop\\1.txt")
-                    qmp.key_combo(["ret"])
-                    time.sleep(2)
-                    type_text(qmp, "exit")
-                    qmp.key_combo(["ret"])
-                    time.sleep(3)
-                    _desk204 = qmp.screendump(attempt_dir / "shell-txt-desktop.png")
-                    if _desk204:
-                        _save_frame(_desk204, "shell-txt-desktop.png", name, summary)
-                        _txt_xy = ocr_find_word(_desk204, "chi_sim+eng", ("1.txt",))
-                    log(f"shell-actions txt icon at {_txt_xy}")
-                    if _txt_xy:
-                        qmp.mouse_click(_txt_xy[0], _txt_xy[1], double=True)
-                        time.sleep(8)
-                        _txt_shot = qmp.screendump(attempt_dir / "shell-txt-open.png")
-                        if _txt_shot:
-                            _save_frame(_txt_shot, "shell-txt-open.png", name, summary)
-                            shell_actions["txt_shot"] = True
-                        qmp.key_combo(["alt", "f4"])
-                        time.sleep(2)
-                    else:
-                        # Repair-208j: icon locate missed in
-                        # run 365 (no shell-txt-open.png at
-                        # all). Fall back to the same
-                        # ShellExecute association chain via
-                        # start; the gate still requires the
-                        # marker text inside an editor window.
-                        if _ensure_console(qmp, attempt_dir):
-                            type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\1.txt"')
-                            qmp.key_combo(["ret"])
-                            time.sleep(8)
-                            _txt_shot = qmp.screendump(attempt_dir / "shell-txt-open.png")
-                            if _txt_shot:
-                                _save_frame(_txt_shot, "shell-txt-open.png", name, summary)
-                                shell_actions["txt_shot"] = True
-                            qmp.key_combo(["alt", "f4"])
-                            time.sleep(2)
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions txt assoc frame failed: {exc!r}")
             except _ShellStageBail:
                 log("shell-actions stage bailed at its soft deadline; "
                     "frames shot so far kept as evidence")

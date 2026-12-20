@@ -2503,6 +2503,75 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                                 if (hSh209 != NULL) FreeLibrary(hSh209);
                                             }
+                                            /* Repair-208m (ASSOC210):
+                                             * ASSOC209: AssocQueryString
+                                             * COMMAND returns
+                                             * 0x80070490 for .jpg/.wav
+                                             * and the verb enumeration
+                                             * emitted nothing. Controls:
+                                             * .txt AssocQueryString,
+                                             * verb-enum open/enum gle,
+                                             * and a real ShellExecuteEx
+                                             * on temp files (.txt
+                                             * control vs .jpg/.wav)
+                                             * with hInstApp + gle. */
+                                            {
+                                                typedef long (WINAPI *PFN_AssocQS210)(unsigned long, int, const wchar_t *, const wchar_t *, wchar_t *, unsigned long *);
+                                                HMODULE hSh210 = LoadLibraryW(L"shlwapi.dll");
+                                                PFN_AssocQS210 pQS210 = hSh210 ? (PFN_AssocQS210)GetProcAddress(hSh210, "AssocQueryStringW") : NULL;
+                                                const wchar_t *exts210[3] = { L".txt", L".jpg", L".wav" };
+                                                for (int ei210 = 0; ei210 < 3; ei210++) {
+                                                    wchar_t cmd210[512];
+                                                    unsigned long cb210 = sizeof(cmd210) / sizeof(wchar_t);
+                                                    long rc210 = pQS210 ? pQS210(0, 1, exts210[ei210], L"open", cmd210, &cb210) : -1;
+                                                    EmitLang(f, "COM-PROBE-TF-ASSOC210 ASSOC210-QS %ls rc=%ld cmd=%.160ls", exts210[ei210], rc210, rc210 == 0 ? cmd210 : L"-");
+                                                    cb210 = sizeof(cmd210) / sizeof(wchar_t);
+                                                    rc210 = pQS210 ? pQS210(0, 2 /*ASSOCSTR_EXECUTABLE*/, exts210[ei210], L"open", cmd210, &cb210) : -1;
+                                                    EmitLang(f, "COM-PROBE-TF-ASSOC210 ASSOC210-QSEXE %ls rc=%ld exe=%.160ls", exts210[ei210], rc210, rc210 == 0 ? cmd210 : L"-");
+                                                }
+                                                wchar_t prog210[256];
+                                                DWORD cbP210 = sizeof(prog210);
+                                                prog210[0] = 0;
+                                                RegGetValueW(HKEY_CLASSES_ROOT, L".jpg", NULL, RRF_RT_REG_SZ, NULL, prog210, &cbP210);
+                                                wchar_t sk210[512];
+                                                wsprintfW(sk210, L"%ls\\shell", prog210);
+                                                HKEY hk210 = NULL;
+                                                long rcOpen210 = RegOpenKeyExW(HKEY_CLASSES_ROOT, sk210, 0, KEY_READ, &hk210);
+                                                EmitLang(f, "COM-PROBE-TF-ASSOC210 ASSOC210-SHELLOPEN progid=%ls rc=%ld", prog210, rcOpen210);
+                                                if (hk210 != NULL) {
+                                                    wchar_t v210[128];
+                                                    DWORD cbV210 = sizeof(v210) / sizeof(wchar_t);
+                                                    long rcE210 = RegEnumKeyExW(hk210, 0, v210, &cbV210, NULL, NULL, NULL, NULL);
+                                                    EmitLang(f, "COM-PROBE-TF-ASSOC210 ASSOC210-ENUM0 rc=%ld verb=%ls", rcE210, rcE210 == 0 ? v210 : L"-");
+                                                    RegCloseKey(hk210);
+                                                }
+                                                wchar_t tmp210[MAX_PATH];
+                                                if (GetEnvironmentVariableW(L"TEMP", tmp210, MAX_PATH) > 0) {
+                                                    const wchar_t *names210[3] = { L"assoc210.txt", L"assoc210.jpg", L"assoc210.wav" };
+                                                    for (int ti210 = 0; ti210 < 3; ti210++) {
+                                                        wchar_t path210[MAX_PATH];
+                                                        wsprintfW(path210, L"%ls\\%ls", tmp210, names210[ti210]);
+                                                        HANDLE hf210 = CreateFileW(path210, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+                                                        if (hf210 != INVALID_HANDLE_VALUE) CloseHandle(hf210);
+                                                        SHELLEXECUTEINFOW sei210;
+                                                        ZeroMemory(&sei210, sizeof(sei210));
+                                                        sei210.cbSize = sizeof(sei210);
+                                                        sei210.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
+                                                        sei210.lpVerb = L"open";
+                                                        sei210.lpFile = path210;
+                                                        sei210.nShow = SW_HIDE;
+                                                        BOOL ok210 = ShellExecuteExW(&sei210);
+                                                        unsigned long gle210 = (unsigned long)GetLastError();
+                                                        EmitLang(f, "COM-PROBE-TF-ASSOC210 ASSOC210-EXEC %ls ok=%d hinst=%ld gle=%lu",
+                                                                 names210[ti210], ok210 ? 1 : 0, (long)(INT_PTR)sei210.hInstApp, gle210);
+                                                        if (sei210.hProcess != NULL) {
+                                                            TerminateProcess(sei210.hProcess, 0);
+                                                            CloseHandle(sei210.hProcess);
+                                                        }
+                                                    }
+                                                }
+                                                if (hSh210 != NULL) FreeLibrary(hSh210);
+                                            }
                                             /* Repair-208k (EVT205):
                                              * run 367 synthesized the
                                              * WINEVT classic channels
@@ -2598,6 +2667,45 @@ static void ReportTfThreadMgr(FILE *f)
                                                     if (hq205 != NULL) break;
                                                 }
                                                 if (hWevt205 != NULL) FreeLibrary(hWevt205);
+                                            }
+                                            /* Repair-208m (EVT206):
+                                             * channels read back fine
+                                             * (Enabled=1) yet the
+                                             * service will not open
+                                             * them. Ask the service
+                                             * what it loaded:
+                                             * EvtOpenChannelEnum +
+                                             * EvtNextChannelPath list,
+                                             * and publisher metadata
+                                             * for the EventLog GUID. */
+                                            {
+                                                typedef void *(WINAPI *PFN_EvtOpenChanEnum206)(void *, unsigned long);
+                                                typedef int (WINAPI *PFN_EvtNextChanPath206)(void *, unsigned long, wchar_t *, unsigned long *);
+                                                typedef void *(WINAPI *PFN_EvtOpenPubMeta206)(void *, const wchar_t *, const wchar_t *, unsigned long, unsigned long);
+                                                typedef int (WINAPI *PFN_EvtClose206)(void *);
+                                                HMODULE hWevt206 = LoadLibraryW(L"wevtapi.dll");
+                                                PFN_EvtOpenChanEnum206 pEnum206 = hWevt206 ? (PFN_EvtOpenChanEnum206)GetProcAddress(hWevt206, "EvtOpenChannelEnum") : NULL;
+                                                PFN_EvtNextChanPath206 pNext206 = hWevt206 ? (PFN_EvtNextChanPath206)GetProcAddress(hWevt206, "EvtNextChannelPath") : NULL;
+                                                PFN_EvtOpenPubMeta206 pPub206 = hWevt206 ? (PFN_EvtOpenPubMeta206)GetProcAddress(hWevt206, "EvtOpenPublisherMetadata") : NULL;
+                                                PFN_EvtClose206 pC206 = hWevt206 ? (PFN_EvtClose206)GetProcAddress(hWevt206, "EvtClose") : NULL;
+                                                void *he206 = pEnum206 ? pEnum206(NULL, 0) : NULL;
+                                                EmitLang(f, "COM-PROBE-TF-EVT206 EVT206-ENUM h=%s gle=%lu", he206 != NULL ? "ok" : "null", (unsigned long)GetLastError());
+                                                if (he206 != NULL && pNext206) {
+                                                    int n206 = 0;
+                                                    for (int i206 = 0; i206 < 40; i206++) {
+                                                        wchar_t ch206[256];
+                                                        unsigned long cb206 = sizeof(ch206) / sizeof(wchar_t);
+                                                        if (!pNext206(he206, cb206, ch206, &cb206)) break;
+                                                        n206++;
+                                                        if (n206 <= 12) EmitLang(f, "COM-PROBE-TF-EVT206 EVT206-CHAN %ls", ch206);
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-EVT206 EVT206-COUNT n=%d", n206);
+                                                    if (pC206) pC206(he206);
+                                                }
+                                                void *hp206 = pPub206 ? pPub206(NULL, L"{9e76b318-63fa-4b81-84a7-57a728c03c0d}", NULL, 0, 0) : NULL;
+                                                EmitLang(f, "COM-PROBE-TF-EVT206 EVT206-PUBMETA h=%s gle=%lu", hp206 != NULL ? "ok" : "null", (unsigned long)GetLastError());
+                                                if (hp206 != NULL && pC206) pC206(hp206);
+                                                if (hWevt206 != NULL) FreeLibrary(hWevt206);
                                             }
                                             /* Repair-190 (DWM round): composition
                                              * state straight from dwmapi.
