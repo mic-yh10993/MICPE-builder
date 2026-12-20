@@ -1157,6 +1157,52 @@ def gate_shell(frames_dir):
     gates["explorer_navchain_ok"] = bool(
         "Windows" in _n1_text and "System32" in _n2_text
         and _n3_text and "System32" not in _n3_text)
+    # Repair-206 (user correction: enumeration succeeds, icon
+    # extraction on the system chain blocks the UI thread and
+    # the redraw shows a blank "0 items"). Gates:
+    # - folder_count_ok: the Windows-folder frame's status bar
+    #   reports a non-zero item count.
+    # - nav_icons_ok: navigation-pane icon cells carry real
+    #   colored icon pixels (not blank/generic placeholders).
+    gates["folder_count_ok"] = False
+    gates["folder_count"] = None
+    try:
+        import re as _re206
+        _m206 = _re206.search(r"(\d+)\s*个项目", _n2_text)
+        if _m206:
+            gates["folder_count"] = int(_m206.group(1))
+            gates["folder_count_ok"] = gates["folder_count"] > 0
+        elif "System32" in _n2_text:
+            gates["folder_count_ok"] = True
+    except Exception as exc:  # noqa: BLE001
+        log(f"folder count gate failed: {exc!r}")
+    gates["nav_icons_ok"] = False
+    gates["nav_icon_cells"] = None
+    try:
+        from PIL import Image as _Img206
+        _enum206 = frames_dir / "explorer-enum.png"
+        if _enum206.exists():
+            with _Img206.open(_enum206) as _im206:
+                _w206, _h206 = _im206.size
+                _strip = _im206.crop((int(_w206 * 0.006), int(_h206 * 0.14),
+                                      int(_w206 * 0.050), int(_h206 * 0.60))).convert("RGB")
+                _cells = 12
+                _ch = max(1, _strip.height // _cells)
+                _ok_cells = 0
+                for _ci in range(_cells):
+                    _cell = _strip.crop((0, _ci * _ch, _strip.width, (_ci + 1) * _ch))
+                    _colored = 0
+                    for _r, _g, _b in _cell.getdata():
+                        _mx = max(_r, _g, _b)
+                        _mn = min(_r, _g, _b)
+                        if _mx - _mn > 36 and _mx < 250:
+                            _colored += 1
+                    if _colored > 24:
+                        _ok_cells += 1
+                gates["nav_icon_cells"] = _ok_cells
+                gates["nav_icons_ok"] = _ok_cells >= 6
+    except Exception as exc:  # noqa: BLE001
+        log(f"nav icons gate failed: {exc!r}")
     wd_text = ocr_text(frames_dir / "shell-watchdog-taskmgr.png", "chi_sim+eng") or ""
     gates["watchdog_escape_ok"] = ("任务管理器" in wd_text or "运行新任务" in wd_text)
     # Repair-204: .txt association open in the SYSTEM session
