@@ -38,6 +38,9 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     rem rescued text instead of garbled console OCR).
     copy /y "%WinDir%\Temp\newfolder-dir.txt" %%D:\MICPE-LOGS\newfolder-dir.txt >nul 2>&1
     copy /y "%USERPROFILE%\AppData\Local\Temp\newfolder-dir.txt" %%D:\MICPE-LOGS\newfolder-dir.txt >nul 2>&1
+    rem repair-208j: shortcut listing text (gate reads rescued
+    rem text instead of garbled console OCR).
+    copy /y "%WinDir%\Temp\shortcuts-list.txt" %%D:\MICPE-LOGS\shortcuts-list.txt >nul 2>&1
   )
 )
 ping -n 61 127.0.0.1 >nul

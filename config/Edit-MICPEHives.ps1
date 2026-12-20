@@ -1109,6 +1109,26 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
         if (-not $fileVal -or $fileVal -notmatch 'winevt') { throw "repair-165 EventLog $logName File readback failed: '$fileVal'" }
     }
     Write-Host 'EventLog classic log configs pinned (repair-165)'
+    # Repair-208j (EVT205): EVT197-CFGOPEN gle=2 across runs
+    # 357-365 -- EvtOpenChannelConfig cannot open the System
+    # channel at all, so the service never creates the .evtx
+    # file (EVT204's rights grant + restart changed nothing:
+    # the failure is upstream, at channel config). The
+    # Vista+ channel definitions live under
+    # WINEVT\Channels\<name> and were never copied; the
+    # WinPE base does not carry usable ones. Copy the three
+    # classic channels from install, pin Enabled=1, and
+    # read back LogFilePath.
+    foreach ($chanName in @('System', 'Application', 'Security')) {
+        Copy-InstallKey 'SOFTWARE' "Microsoft\Windows\CurrentVersion\WINEVT\Channels\$chanName" $m "Microsoft\Windows\CurrentVersion\WINEVT\Channels\$chanName" -Critical
+        $chanPath = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Channels\$chanName"
+        New-ItemProperty -Path $chanPath -Name 'Enabled' -Value 1 -PropertyType DWord -Force | Out-Null
+        $chanEnabled = (Get-ItemProperty -Path $chanPath -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
+        $chanFile = (Get-ItemProperty -Path $chanPath -Name 'LogFilePath' -ErrorAction SilentlyContinue).LogFilePath
+        if ($chanEnabled -ne 1) { throw "repair-208j WINEVT channel $chanName Enabled readback failed: '$chanEnabled'" }
+        if (-not $chanFile -or $chanFile -notmatch 'winevt') { throw "repair-208j WINEVT channel $chanName LogFilePath readback failed: '$chanFile'" }
+        Write-Host "repair-208j WINEVT channel $chanName copied Enabled=1 LogFilePath=$chanFile"
+    }
     # Repair-75: sppsvc still dies WIN32_EXIT_CODE=5 after the
     # token-store dir grants (63/72), the SPP registry-key
     # grant (67) and the service-key grants (74). The
@@ -1334,6 +1354,32 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     $pvRead = (Get-ItemProperty -Path "Registry::$m\Classes\PhotoViewer.FileAssoc.Tiff\shell\open\command" -Name '(Default)' -ErrorAction SilentlyContinue).'(Default)'
     if (-not $pvRead) { throw 'repair-208 PhotoViewer open command missing after copy' }
     Write-Host "repair-208 PhotoViewer open command: $pvRead"
+    # Repair-208j: runs 364/365 double-clicking .jpg/.wav
+    # raised "没有注册类" (REGDB_E_CLASSNOTREG) even after
+    # the WMP direct-verb fix -- association resolution
+    # still lands on a ProgId whose open verb delegates to
+    # an unregistered COM class (fallback ProgIds such as
+    # jpegfile carry the Photos DelegateExecute, and the
+    # DEFAULT-hive UserChoice hash we wrote is not valid
+    # for the PE SYSTEM user, so resolution falls through
+    # to those fallbacks). Make every reachable ProgId
+    # direct: PhotoViewer + the stock image fallbacks get
+    # the rundll32 PhotoViewer command, DelegateExecute is
+    # dropped everywhere, HKLM extension defaults point at
+    # PhotoViewer.FileAssoc.Tiff, and the DEFAULT-hive
+    # UserChoice keys are removed so HKLM governs.
+    $pvCmd = '"%SystemRoot%\System32\rundll32.exe" "%ProgramFiles%\Windows Photo Viewer\PhotoViewer.dll", ImageView_Fullscreen %1'
+    foreach ($pvProg in @('PhotoViewer.FileAssoc.Tiff', 'jpegfile', 'pngfile', 'giffile', 'bmpfile', 'tifffile')) {
+        $pvCmdPath = "Registry::$m\Classes\$pvProg\shell\open\command"
+        New-Item -Path $pvCmdPath -Force | Out-Null
+        New-ItemProperty -Path $pvCmdPath -Name '(Default)' -Value $pvCmd -PropertyType ExpandString -Force | Out-Null
+        Remove-ItemProperty -Path $pvCmdPath -Name 'DelegateExecute' -ErrorAction SilentlyContinue
+    }
+    foreach ($pvExt in @('.bmp', '.jpg', '.jpeg', '.png', '.gif', '.jfif', '.tif', '.tiff')) {
+        New-Item -Path "Registry::$m\Classes\$pvExt" -Force | Out-Null
+        New-ItemProperty -Path "Registry::$m\Classes\$pvExt" -Name '(Default)' -Value 'PhotoViewer.FileAssoc.Tiff' -PropertyType String -Force | Out-Null
+    }
+    Write-Host 'repair-208j PhotoViewer direct verbs pinned; image extensions default to PhotoViewer'
     Write-Host 'repair-208 WMP AssocFile ProgIds copied; media extensions default to WMP'
     if ($DwmTier -eq 'Boot') {
         # Appearance values belong to the Boot tier only (Reg/Manual
@@ -1801,14 +1847,17 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
         New-ItemProperty -Path $dwm -Name 'ColorPrevalence' -Value 1 -PropertyType DWord -Force | Out-Null
     }
     # Repair-208: image extensions default to the classic
-    # Photo Viewer via UserChoice (hash from the WB2 reference
-    # implementation for PhotoViewer.FileAssoc.Tiff).
-    foreach ($pvExt in @('.bmp','.jpg','.jpeg','.png','.gif','.jfif','.tif','.tiff')) {
+    # Photo Viewer. Repair-208j: the copied UserChoice hash
+    # is not valid for the PE SYSTEM user (runs 364/365:
+    # resolution fell through to DelegateExecute fallback
+    # ProgIds -> REGDB_E_CLASSNOTREG). Remove UserChoice
+    # for image+media extensions so the HKLM defaults
+    # (PhotoViewer / WMP11 direct verbs) govern.
+    foreach ($pvExt in @('.bmp','.jpg','.jpeg','.png','.gif','.jfif','.tif','.tiff','.mp3','.wav','.wma','.avi','.mov','.mp4','.mkv','.wmv')) {
         $uc = "Registry::$m\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$pvExt\UserChoice"
-        New-Item -Path $uc -Force | Out-Null
-        New-ItemProperty -Path $uc -Name 'ProgId' -Value 'PhotoViewer.FileAssoc.Tiff' -PropertyType String -Force | Out-Null
-        New-ItemProperty -Path $uc -Name 'Hash' -Value '7vFx3a4+MGg=' -PropertyType String -Force | Out-Null
+        Remove-Item -Path $uc -Recurse -Force -ErrorAction SilentlyContinue
     }
+    Write-Host 'repair-208j FileExts UserChoice removed for image+media extensions'
     # WMP first-run preferences (skip setup dialogs in PE).
     $wmpPref = "Registry::$m\Software\Microsoft\MediaPlayer\Preferences"
     New-Item -Path $wmpPref -Force | Out-Null

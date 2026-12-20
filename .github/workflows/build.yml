@@ -605,7 +605,7 @@ jobs:
       fail-fast: false
       matrix:
         firmware: [uefi, bios]
-    timeout-minutes: 120  # repair-208h: attempt budget 85min + setup/teardown
+    timeout-minutes: 150  # repair-208j: attempt budget 100min + setup/teardown
     steps:
       - uses: actions/checkout@v4
 
@@ -626,9 +626,9 @@ jobs:
           ls -l /dev/kvm || echo "no /dev/kvm; TCG will be used"
 
       - name: QEMU boot screenshot verification
-        timeout-minutes: 110
+        timeout-minutes: 130
         run: |
-          MICPE_QEMU_DISK=${{ inputs.qemu_disk }} MICPE_QEMU_AUDIO=${{ inputs.qemu_audio }} MICPE_QEMU_VARIANT=${{ inputs.qemu_variant }} python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 95 --firmware ${{ matrix.firmware }}
+          MICPE_QEMU_DISK=${{ inputs.qemu_disk }} MICPE_QEMU_AUDIO=${{ inputs.qemu_audio }} MICPE_QEMU_VARIANT=${{ inputs.qemu_variant }} python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 110 --firmware ${{ matrix.firmware }}
 
       - name: Upload QEMU verification evidence
         if: always()

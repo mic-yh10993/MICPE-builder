@@ -143,7 +143,10 @@ $shellFiles = @(
     'MICPE-Settings.exe',
     'MICPE-Panels.exe',
     'MICPE-Archive.exe',
-    'MICPE-PhotoView.exe',
+    # Repair-208i: MICPE-PhotoView.exe removed in shell
+    # v0.7.8 (user media decision 2026-12-20: classic Photo
+    # Viewer replaces the WinRust photo component; image
+    # associations already point at PhotoViewer.FileAssoc.Tiff).
     'MICPEShellthemes.mic',
     'wallpaper.jpg'
 )
@@ -1510,7 +1513,6 @@ $required = @(
     '\Windows\System32\MICPE\MICPE-Shell\MICPE-Settings.exe',
     '\Windows\System32\MICPE\MICPE-Shell\MICPE-Panels.exe',
     '\Windows\System32\MICPE\MICPE-Shell\MICPE-Archive.exe',
-    '\Windows\System32\MICPE\MICPE-Shell\MICPE-PhotoView.exe',
     '\Windows\System32\MICPE\MICPE-Shell\MICPEShellthemes.mic',
     '\Windows\System32\MICPE\MICPE-Shell\MICPE-Explorer.exe',
     '\Windows\System32\MICPE\MICPE-Shell\wallpaper.jpg',

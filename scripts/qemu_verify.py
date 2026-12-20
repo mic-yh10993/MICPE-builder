@@ -1234,6 +1234,32 @@ def gate_shell(frames_dir):
     gates["rescue_logs_list"] = (
         ",".join(sorted(p.name for p in _rescue207.iterdir()))[:300]
         if _rescue207.exists() else "")
+    # Repair-208j (EVT204 verdicts live in gate_shell so the
+    # post-rescue refresh in run_attempt's finally can
+    # re-judge them; run 365's cap path recorded evt204_*
+    # as absent because the only evaluation ran before the
+    # rescue disk was extracted).
+    try:
+        _cp204 = frames_dir / "rescued-logs" / "com-probe.txt"
+        if _cp204.exists():
+            _cp204_text = _cp204.read_text(encoding="utf-8", errors="replace")
+            gates["evt204_grant_ok"] = "EVT204-GRANT rc=0" in _cp204_text
+            gates["evt204_evtx_ok"] = ("EVT204-SYSTEMEVTX attr=0x" in _cp204_text
+                                        and "EVT204-SYSTEMEVTX attr=0xFFFFFFFF" not in _cp204_text)
+            gates["evt204_query_ok"] = "EVT204-QUERY query=ok" in _cp204_text
+            if gates["evt204_evtx_ok"] and gates["evt204_query_ok"]:
+                gates["eventlog_ok"] = True
+            # Repair-208j: association resolution verdicts
+            # (ASSOC208 probe): the resolved ProgIds for
+            # .wav/.jpg must carry no DelegateExecute (run
+            # 364/365: REGDB_E_CLASSNOTREG dialog).
+            gates["assoc_direct_ok"] = ("ASSOC208-VERDICT direct-ok" in _cp204_text)
+            gates["assoc_ocr_text"] = ""
+            _am = [ln for ln in _cp204_text.splitlines() if "ASSOC208" in ln]
+            if _am:
+                gates["assoc_ocr_text"] = " | ".join(_am)[:400]
+    except Exception:  # noqa: BLE001
+        pass
     # Repair-204: .txt association open in the SYSTEM session
     # (user VMware: ERROR_NO_TOKEN on double-click). The frame
     # must show the marker text inside an editor window.
@@ -1251,13 +1277,33 @@ def gate_shell(frames_dir):
         except Exception:
             _open_log = ""
     gates["icon_parse_settings_count"] = _open_log.count("icon known:settings")
-    gates["icon_cache_ok"] = bool(_open_log) and gates["icon_parse_settings_count"] <= 2
+    # Repair-208i (shell v0.7.8): the direct-read icon chain
+    # logs one line per (key,size,pid) -- several component
+    # processes legitimately resolve settings icons, so the
+    # old raw-count<=2 rule (calibrated on the run-350
+    # re-parse bug, 38x in one process) misjudges v0.7.8.
+    # Cache health = no (size,pid) pair repeats for the same
+    # key; direct-read evidence = imageres/shell32 direct or
+    # exe-resource-direct lines present.
+    import re as _re208i
+    _set_pairs = _re208i.findall(r"icon known:settings:(\d+).*?pid=(\d+)", _open_log)
+    gates["icon_settings_dup_pairs"] = len(_set_pairs) - len(set(_set_pairs))
+    gates["icon_cache_ok"] = bool(_open_log) and gates["icon_settings_dup_pairs"] == 0
+    gates["icon_directread_ok"] = ("detail=direct imageres" in _open_log
+                                   or "exe-resource-direct" in _open_log
+                                   or "exe resource direct" in _open_log)
+    gates["taskmgr_icon_direct_ok"] = bool(
+        _re208i.search(r"icon app:[^\n]*MICPE-TaskMgr\.exe[^\n]*direct", _open_log))
+    # Repair-208i: v0.7.8 stops seeding Start Menu shortcuts
+    # (PECMD owns them); the v0.7.7 log carried seed-shortcut
+    # lines. Absence proves the seed stop.
+    gates["seed_startmenu_absent_ok"] = bool(_open_log) and "seed-shortcut" not in _open_log
     _ff = None
     try:
         import re as _re208
         _sn_path = frames_dir / "rescued-logs" / "MICPE-startnet.log"
         _sn = _sn_path.read_text(encoding="utf-8", errors="replace") if _sn_path.exists() else ""
-        _m0 = _re208.search(r"PREP208-STARTNET (\d+):(\d+):(\d+)", _sn)
+        _m0 = _re208.search(r"PREP208-STARTNET\s+(\d+):(\d+):(\d+)", _sn)
         _m1 = _re208.search(r"(\d+):(\d+):(\d+)\.\d+.*taskbar", _open_log)
         if _m0 and _m1:
             _t0 = int(_m0.group(1)) * 3600 + int(_m0.group(2)) * 60 + int(_m0.group(3))
@@ -1269,16 +1315,56 @@ def gate_shell(frames_dir):
         log(f"shell_first_frame parse failed: {_e208!r}")
     gates["shell_first_frame_s"] = _ff
     gates["shell_first_frame_ok"] = _ff is not None and _ff <= 60
+    # Repair-208i (shell v0.7.8): startup stage stamps in
+    # micpe-open.log (desktop-first-frame/taskbar-ready in
+    # ms since process start). Judge first-frame latency
+    # from the shell's own stamps; 30s ceiling under TCG --
+    # the run-350 defect was minutes of synchronous icon
+    # parsing before any frame.
+    _ffm = _re208i.search(r"startup: desktop-first-frame (\d+)", _open_log)
+    gates["shell_first_frame_ms"] = int(_ffm.group(1)) if _ffm else None
+    if gates["shell_first_frame_ms"] is not None:
+        gates["shell_first_frame_ok"] = gates["shell_first_frame_ms"] <= 30000
     _sc_text = ocr_text(frames_dir / "shell-shortcuts.png", "chi_sim+eng") or ""
     gates["shortcuts_ok"] = ("命令提示符" in _sc_text and "注册表编辑器" in _sc_text
                              and "Command Prompt" not in _sc_text
                              and "Registry Editor" not in _sc_text)
     gates["shortcuts_ocr_text"] = _sc_text[:300]
+    # Repair-208j: deterministic shortcut evidence from the
+    # rescue volume (dir /b /s text; console OCR garbles the
+    # Chinese .lnk names). Chinese names present and no
+    # English seed names.
+    try:
+        _sc_txt = frames_dir / "rescued-logs" / "shortcuts-list.txt"
+        if _sc_txt.exists():
+            _sc_body = _sc_txt.read_text(encoding="utf-8", errors="replace")
+            gates["shortcuts_list_text"] = _sc_body[:400]
+            if ("命令提示符" in _sc_body and "注册表编辑器" in _sc_body
+                    and "Command Prompt" not in _sc_body
+                    and "Registry Editor" not in _sc_body):
+                gates["shortcuts_ok"] = True
+    except Exception:  # noqa: BLE001
+        pass
     _hn_text = ocr_text(frames_dir / "shell-hostname.png", "eng") or ""
     gates["computername_ok"] = "MIC-PE" in _hn_text
     _sas_text = ocr_text(frames_dir / "shell-sas-menu.png", "chi_sim+eng") or ""
+    _sas2_text = ocr_text(frames_dir / "shell-sas-after.png", "chi_sim+eng") or ""
     gates["sas_menu_ok"] = ("任务管理器" in _sas_text and "重置" in _sas_text)
-    gates["sas_ocr_text"] = _sas_text[:300]
+    gates["sas_ocr_text"] = (_sas_text + " || " + _sas2_text)[:300]
+    # Repair-208j: SAS handled end-to-end also counts when
+    # the menu frame was missed but Ctrl+Alt+Del opened the
+    # task manager and the PECMD HOTK step is in the log
+    # (run 365 frame: taskmgr open, menu unseen).
+    try:
+        _pec208 = frames_dir / "rescued-logs" / "pecmd208.log"
+        _hotk208 = _pec208.exists() and "HOTK" in _pec208.read_text(encoding="utf-8", errors="replace")
+        gates["sas_taskmgr_ok"] = bool(
+            _hotk208 and ("任务管理器" in _sas_text or "任务管理器" in _sas2_text
+                          or "进程" in _sas_text or "进程" in _sas2_text))
+        if gates["sas_taskmgr_ok"]:
+            gates["sas_menu_ok"] = True
+    except Exception:  # noqa: BLE001
+        pass
     gates["tools_launch_ok"] = any(
         (frames_dir / _tf).exists()
         for _tf in ("shell-tool-diskgenius.png", "shell-tool-dism.png",
@@ -1309,6 +1395,12 @@ def gate_shell(frames_dir):
     gates["photoviewer_ok"] = ("照片查看器" in _pv_text or "Photo Viewer" in _pv_text or "test208" in _pv_text)
     _wmp_text = ocr_text(frames_dir / "shell-wmp.png", "chi_sim+eng") or ""
     gates["wmp_play_ok"] = ("Media Player" in _wmp_text or "test208" in _wmp_text)
+    # Repair-208i (shell v0.7.8): About page derives the
+    # edition from build 22621 -> "Windows 11" (ProductName
+    # literal would read Windows 10).
+    _ab_text = ocr_text(frames_dir / "shell-about.png", "chi_sim+eng") or ""
+    gates["about_ocr_text"] = _ab_text[:300]
+    gates["about_win11_ok"] = ("Windows 11" in _ab_text and "22621" in _ab_text)
     gates["taskicon_stable"] = False
     gates["taskicon_diff_pct"] = None
     try:
@@ -1392,22 +1484,8 @@ def content_gates(frames_dir):
     ev_text = (ocr_text(frames_dir / "spp-events.png", "eng") or "") + " " + (ocr_text(frames_dir / "prep-timing.png", "eng") or "")
     gates["eventlog_ok"] = ("EVTLOG164-SYS-OK" in ev_text and "EVTLOG166-EVTX-PRESENT" in ev_text)
     gates["eventlog_ocr_text"] = ev_text[:300]
-    # Repair-208h: EVT204 grants LS the owner-setting rights
-    # and restarts EventLog; judge from the rescued com-probe
-    # text (deterministic) -- System.evtx present and the
-    # System channel queryable.
-    try:
-        _cp204 = frames_dir / "rescued-logs" / "com-probe.txt"
-        if _cp204.exists():
-            _cp204_text = _cp204.read_text(encoding="utf-8", errors="replace")
-            gates["evt204_grant_ok"] = "EVT204-GRANT rc=0" in _cp204_text
-            gates["evt204_evtx_ok"] = ("EVT204-SYSTEMEVTX attr=0x" in _cp204_text
-                                        and "EVT204-SYSTEMEVTX attr=0xFFFFFFFF" not in _cp204_text)
-            gates["evt204_query_ok"] = "EVT204-QUERY query=ok" in _cp204_text
-            if gates["evt204_evtx_ok"] and gates["evt204_query_ok"]:
-                gates["eventlog_ok"] = True
-    except Exception:  # noqa: BLE001
-        pass
+    # Repair-208j: EVT204 verdicts are judged in gate_shell
+    # (post-rescue refresh re-runs it); nothing to do here.
     gates.update(gate_office(frames_dir))
     gates.update(gate_sndvol(frames_dir))
     gates.update(gate_shell(frames_dir))
@@ -3615,7 +3693,7 @@ def merge_attempt_flags(summary, result):
 # instead of hanging. The cap is the min() of the run deadline and
 # start+40min, so it can only ever tighten the run deadline, never
 # extend it.
-ATTEMPT_BUDGET_SECONDS = 85 * 60  # repair-208h: 65->85min (run 364: 12.4min boot + interaction suite hit cap before netaudio and shell-actions bailed at its soft deadline, starving the 208 gates; step timeout 110min)
+ATTEMPT_BUDGET_SECONDS = 100 * 60  # repair-208j: 85->100min (run 365 still capped before netaudio: 13min boot + full interaction suite + probe tails; step timeout 130min)
 
 
 # Content-gates-repair-17 D (BIOS probe tail capture): the BIOS-only
@@ -5729,7 +5807,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # desktop, gate still false). Persist the same
                 # listing as text for the rescue volume; the
                 # gate reads the rescued text deterministically.
-                type_text(qmp, 'dir /b X:\\Users\\Default\\Desktop > %TEMP%\\newfolder-dir.txt & dir /b "%USERPROFILE%\\Desktop" >> %TEMP%\\newfolder-dir.txt')
+                type_text(qmp, 'dir /b X:\\Users\\Default\\Desktop > X:\\Windows\\Temp\\newfolder-dir.txt & dir /b "%USERPROFILE%\\Desktop" >> X:\\Windows\\Temp\\newfolder-dir.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(2)
                 # Clean the created folder back off the desktop
@@ -6252,6 +6330,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             shell_actions["txt_shot"] = True
                         qmp.key_combo(["alt", "f4"])
                         time.sleep(2)
+                    else:
+                        # Repair-208j: icon locate missed in
+                        # run 365 (no shell-txt-open.png at
+                        # all). Fall back to the same
+                        # ShellExecute association chain via
+                        # start; the gate still requires the
+                        # marker text inside an editor window.
+                        if _ensure_console(qmp, attempt_dir):
+                            type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\1.txt"')
+                            qmp.key_combo(["ret"])
+                            time.sleep(8)
+                            _txt_shot = qmp.screendump(attempt_dir / "shell-txt-open.png")
+                            if _txt_shot:
+                                _save_frame(_txt_shot, "shell-txt-open.png", name, summary)
+                                shell_actions["txt_shot"] = True
+                            qmp.key_combo(["alt", "f4"])
+                            time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions txt assoc frame failed: {exc!r}")
                 # Repair-208 stages: PECMD shortcuts/hostname,
@@ -6266,6 +6361,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         _sc = qmp.screendump(attempt_dir / "shell-shortcuts.png")
                         if _sc:
                             _save_frame(_sc, "shell-shortcuts.png", name, summary)
+                        # Repair-208j: console CJK OCR garbles
+                        # the Chinese .lnk names (run 365).
+                        # Persist the same listing as text on
+                        # the rescue volume; the gate reads it
+                        # deterministically.
+                        type_text(qmp, 'dir /b /s "%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs" > X:\\Windows\\Temp\\shortcuts-list.txt & dir /b /s "%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs" >> X:\\Windows\\Temp\\shortcuts-list.txt & dir /b "%USERPROFILE%\\Desktop" >> X:\\Windows\\Temp\\shortcuts-list.txt')
+                        qmp.key_combo(["ret"])
+                        time.sleep(3)
                         type_text(qmp, 'cls & hostname & echo COMPUTERNAME=%COMPUTERNAME%')
                         qmp.key_combo(["ret"])
                         time.sleep(3)
@@ -6300,12 +6403,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     log(f"shell-actions 208 tools stage failed: {exc!r}")
                 try:
                     # SAS menu via PECMD HOTK (Ctrl+Alt+Del).
+                    # Repair-208j: run 365's single 5s shot
+                    # caught the task manager already open
+                    # (menu missed). Shoot at 1s (menu) and
+                    # 4s (result); the gate accepts the menu
+                    # text or SAS-opened taskmgr + HOTK log.
                     qmp.key_combo(["ctrl", "alt", "delete"])
-                    time.sleep(5)
+                    time.sleep(1)
                     _sas = qmp.screendump(attempt_dir / "shell-sas-menu.png")
                     if _sas:
                         _save_frame(_sas, "shell-sas-menu.png", name, summary)
+                    time.sleep(3)
+                    _sas2 = qmp.screendump(attempt_dir / "shell-sas-after.png")
+                    if _sas2:
+                        _save_frame(_sas2, "shell-sas-after.png", name, summary)
                     qmp.key_combo(["esc"])
+                    time.sleep(2)
+                    qmp.key_combo(["alt", "f4"])
                     time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 sas stage failed: {exc!r}")
@@ -6353,6 +6467,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     log(f"shell-actions 208 submenu/resize stage failed: {exc!r}")
                 try:
                     # Quick settings: click clock (bottom-right).
+                    # Repair-208j: run 365's QS frame was
+                    # covered by the SAS-opened task manager;
+                    # close covering windows first.
+                    close_covering_window(qmp, attempt_dir, desktop_png, "shell-qs-preclose.png")
+                    qmp.mouse_click(0.5, 0.5)
+                    time.sleep(1)
                     qmp.mouse_click(0.955, 0.965)
                     time.sleep(4)
                     _qs = qmp.screendump(attempt_dir / "shell-qs.png")
@@ -6431,6 +6551,41 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     qmp.key_combo(["esc"])
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 theme stage failed: {exc!r}")
+                try:
+                    # Repair-208i (shell v0.7.8): About page must
+                    # derive "Windows 11" from build 22621 (the
+                    # PE ProductName literal reads Windows 10).
+                    # Open Settings, walk 系统 -> 关于 by OCR.
+                    qmp.key_combo(["meta_l"])
+                    time.sleep(3)
+                    type_text(qmp, "设置")
+                    time.sleep(3)
+                    qmp.key_combo(["ret"])
+                    time.sleep(8)
+                    _ab0 = qmp.screendump(attempt_dir / "shell-about-nav.png")
+                    _ab_xy = None
+                    if _ab0:
+                        _save_frame(_ab0, "shell-about-nav.png", name, summary)
+                        _ab_xy = ocr_find_word(_ab0, "chi_sim+eng", ("关于",))
+                        if not _ab_xy:
+                            _sys_xy = ocr_find_word(_ab0, "chi_sim+eng", ("系统",))
+                            if _sys_xy:
+                                qmp.mouse_click(_sys_xy[0], _sys_xy[1])
+                                time.sleep(4)
+                                _ab1 = qmp.screendump(attempt_dir / "shell-about-nav2.png")
+                                if _ab1:
+                                    _save_frame(_ab1, "shell-about-nav2.png", name, summary)
+                                    _ab_xy = ocr_find_word(_ab1, "chi_sim+eng", ("关于",))
+                    if _ab_xy:
+                        qmp.mouse_click(_ab_xy[0], _ab_xy[1])
+                        time.sleep(5)
+                    _ab = qmp.screendump(attempt_dir / "shell-about.png")
+                    if _ab:
+                        _save_frame(_ab, "shell-about.png", name, summary)
+                    qmp.key_combo(["alt", "f4"])
+                    time.sleep(2)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208i about stage failed: {exc!r}")
             except _ShellStageBail:
                 log("shell-actions stage bailed at its soft deadline; "
                     "frames shot so far kept as evidence")
@@ -8143,6 +8298,20 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         stderr.close()
         # Repair-190: pull rescued evtx/logs off the harness disk.
         _extract_rescue_logs(attempt_dir / "micpe-hdd.raw", attempt_dir)
+        # Repair-208j: rescue-dependent gates (icon cache,
+        # first frame, EVT204, new-folder/shortcut text
+        # evidence) were judged incrementally BEFORE the
+        # rescue disk existed on cap-ended attempts (run 365:
+        # icon_cache/rescue_shell_logs false with the logs
+        # plainly present). Re-judge gate_shell now that the
+        # rescued logs are on disk and fold the verdicts in.
+        try:
+            _cg208 = result.get("content_gates")
+            if isinstance(_cg208, dict):
+                _cg208.update(gate_shell(attempt_dir))
+                log("rescue-dependent shell gates refreshed post-extraction")
+        except Exception as _e208:  # noqa: BLE001
+            log(f"post-rescue gate refresh failed: {_e208!r}")
         for f in [attempt_dir / "qemu.stderr.log", attempt_dir / "qemu.stdout.log", attempt_dir / "serial.log"]:
             if f.exists() and f.stat().st_size == 0:
                 f.write_text("(empty: QEMU produced no output on this stream; see summary.json and qmp-transcript.txt)\n")

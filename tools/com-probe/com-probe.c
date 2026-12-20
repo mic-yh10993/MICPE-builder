@@ -2389,6 +2389,49 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                                 if (hAdv204 != NULL) FreeLibrary(hAdv204);
                                             }
+                                            /* Repair-208j (ASSOC208):
+                                             * runs 364/365 raised
+                                             * REGDB_E_CLASSNOTREG on
+                                             * .jpg/.wav open even with
+                                             * direct verbs pinned on
+                                             * our ProgIds -- resolution
+                                             * lands on a ProgId whose
+                                             * open verb carries a
+                                             * DelegateExecute COM class
+                                             * absent in the PE. Dump
+                                             * the resolved ProgId,
+                                             * command and DelegateExecute
+                                             * presence per extension so
+                                             * the gate judges the real
+                                             * chain, not the intended
+                                             * one. */
+                                            {
+                                                const wchar_t *exts208[3] = { L".wav", L".jpg", L".txt" };
+                                                int direct208 = 1;
+                                                for (int ei208 = 0; ei208 < 3; ei208++) {
+                                                    wchar_t prog208[256];
+                                                    DWORD cb208 = sizeof(prog208);
+                                                    prog208[0] = 0;
+                                                    long rc208 = RegGetValueW(HKEY_CLASSES_ROOT, exts208[ei208], NULL, RRF_RT_REG_SZ, NULL, prog208, &cb208);
+                                                    wchar_t cmd208[512];
+                                                    wchar_t del208[256];
+                                                    DWORD cbCmd208 = sizeof(cmd208);
+                                                    DWORD cbDel208 = sizeof(del208);
+                                                    cmd208[0] = 0; del208[0] = 0;
+                                                    long rcCmd208 = -1, rcDel208 = -1;
+                                                    if (rc208 == 0 && prog208[0] != 0) {
+                                                        wchar_t key208[512];
+                                                        wsprintfW(key208, L"%ls\\shell\\open\\command", prog208);
+                                                        rcCmd208 = RegGetValueW(HKEY_CLASSES_ROOT, key208, NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, cmd208, &cbCmd208);
+                                                        rcDel208 = RegGetValueW(HKEY_CLASSES_ROOT, key208, L"DelegateExecute", RRF_RT_REG_SZ, NULL, del208, &cbDel208);
+                                                    }
+                                                    int hasDel208 = (rcDel208 == 0 && del208[0] != 0);
+                                                    if (hasDel208 || rcCmd208 != 0) direct208 = 0;
+                                                    EmitLang(f, "COM-PROBE-TF-ASSOC208 ASSOC208-EXT %ls progid=%ls delegate=%d cmdrc=%ld cmd=%.120ls",
+                                                             exts208[ei208], prog208, hasDel208, rcCmd208, cmd208);
+                                                }
+                                                EmitLang(f, "COM-PROBE-TF-ASSOC208 ASSOC208-VERDICT %ls", direct208 ? L"direct-ok" : L"delegate-present");
+                                            }
                                             /* Repair-190 (DWM round): composition
                                              * state straight from dwmapi.
                                              * DWM190-COMP=1 is the Start-tier
