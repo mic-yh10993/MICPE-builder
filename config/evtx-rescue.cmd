@@ -47,6 +47,9 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     if not exist %%D:\MICPE-LOGS\wevtutil-el.txt wevtutil el > %%D:\MICPE-LOGS\wevtutil-el.txt 2>&1
     if not exist %%D:\MICPE-LOGS\wevtutil-gl-system.txt wevtutil gl System > %%D:\MICPE-LOGS\wevtutil-gl-system.txt 2>&1
     if not exist %%D:\MICPE-LOGS\wevtutil-ep.txt wevtutil ep > %%D:\MICPE-LOGS\wevtutil-ep.txt 2>&1
+    if not exist %%D:\MICPE-LOGS\wevtutil-gl-setup.txt wevtutil gl Setup > %%D:\MICPE-LOGS\wevtutil-gl-setup.txt 2>&1
+    if not exist %%D:\MICPE-LOGS\wevtutil-gl-kboot.txt wevtutil gl Microsoft-Windows-Kernel-Boot/Operational > %%D:\MICPE-LOGS\wevtutil-gl-kboot.txt 2>&1
+    if not exist %%D:\MICPE-LOGS\sc-eventlog.txt sc qc EventLog > %%D:\MICPE-LOGS\sc-eventlog.txt 2>&1
   )
 )
 ping -n 61 127.0.0.1 >nul

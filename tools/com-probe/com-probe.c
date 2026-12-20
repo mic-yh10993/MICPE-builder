@@ -2765,6 +2765,54 @@ static void ReportTfThreadMgr(FILE *f)
                                                     EmitLang(f, "COM-PROBE-TF-EVT207 EVT207-PUBSPP h=%s gle=%lu", hs207 != NULL ? "ok" : "null", (unsigned long)GetLastError());
                                                     if (hs207 != NULL && pC206) pC206(hs207);
                                                 }
+                                                /* Repair-208p (EVT208):
+                                                 * every channel config
+                                                 * fails gle=2 service-wide
+                                                 * (EVT207) while publisher
+                                                 * metadata loads by name.
+                                                 * Dump the EventLog
+                                                 * service config, the
+                                                 * Logs directory security,
+                                                 * and try EvtOpenLog. */
+                                                {
+                                                    const wchar_t *svcVals208[4] = { L"ImagePath", L"ObjectName", L"DependOnService", L"DisplayName" };
+                                                    for (int vi208 = 0; vi208 < 4; vi208++) {
+                                                        wchar_t v208[512];
+                                                        DWORD cb208 = sizeof(v208);
+                                                        v208[0] = 0;
+                                                        long rc208 = RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\EventLog", svcVals208[vi208], RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_RT_REG_MULTI_SZ, NULL, v208, &cb208);
+                                                        EmitLang(f, "COM-PROBE-TF-EVT208 EVT208-SVC %ls rc=%ld val=%.120ls", svcVals208[vi208], rc208, rc208 == 0 ? v208 : L"-");
+                                                    }
+                                                    DWORD start208 = 0xFFFFFFFF;
+                                                    DWORD cbS208 = sizeof(start208);
+                                                    RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\EventLog", L"Start", RRF_RT_REG_DWORD, NULL, &start208, &cbS208);
+                                                    EmitLang(f, "COM-PROBE-TF-EVT208 EVT208-SVC Start=%lu", (unsigned long)start208);
+                                                    wchar_t logs208[MAX_PATH];
+                                                    if (GetEnvironmentVariableW(L"SystemRoot", logs208, MAX_PATH) > 0) {
+                                                        wcscat(logs208, L"\\System32\\winevt\\Logs");
+                                                        DWORD attr208 = GetFileAttributesW(logs208);
+                                                        EmitLang(f, "COM-PROBE-TF-EVT208 EVT208-LOGSDIR attr=0x%08X gle=%lu", (unsigned int)attr208, (unsigned long)GetLastError());
+                                                        BYTE sd208[1024];
+                                                        DWORD cbSD208 = sizeof(sd208);
+                                                        if (GetFileSecurityW(logs208, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, sd208, cbSD208, &cbSD208)) {
+                                                            typedef int (WINAPI *PFN_ConvSD208)(void *, unsigned long, unsigned long, wchar_t **, unsigned long *);
+                                                            HMODULE hAdv208 = LoadLibraryW(L"advapi32.dll");
+                                                            PFN_ConvSD208 pConv208 = hAdv208 ? (PFN_ConvSD208)GetProcAddress(hAdv208, "ConvertSecurityDescriptorToStringSecurityDescriptorW") : NULL;
+                                                            wchar_t *sddl208 = NULL;
+                                                            if (pConv208 && pConv208(sd208, 1, 7, &sddl208, NULL)) {
+                                                                EmitLang(f, "COM-PROBE-TF-EVT208 EVT208-LOGSSD %.200ls", sddl208);
+                                                            }
+                                                            if (hAdv208 != NULL) FreeLibrary(hAdv208);
+                                                        } else {
+                                                            EmitLang(f, "COM-PROBE-TF-EVT208 EVT208-LOGSSD fail gle=%lu", (unsigned long)GetLastError());
+                                                        }
+                                                    }
+                                                    typedef void *(WINAPI *PFN_EvtOpenLog208)(void *, const wchar_t *, unsigned long);
+                                                    PFN_EvtOpenLog208 pOL208 = hWevt206 ? (PFN_EvtOpenLog208)GetProcAddress(hWevt206, "EvtOpenLog") : NULL;
+                                                    void *hl208 = pOL208 ? pOL208(NULL, L"System", 1 /*EvtOpenChannelPath*/) : NULL;
+                                                    EmitLang(f, "COM-PROBE-TF-EVT208 EVT208-OPENLOG h=%s gle=%lu", hl208 != NULL ? "ok" : "null", (unsigned long)GetLastError());
+                                                    if (hl208 != NULL && pC206) pC206(hl208);
+                                                }
                                                 if (hWevt206 != NULL) FreeLibrary(hWevt206);
                                             }
                                             /* Repair-190 (DWM round): composition

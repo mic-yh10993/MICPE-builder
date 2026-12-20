@@ -681,7 +681,9 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      "shell-watch.log", "evtx-rescue.log",
                      "pecmd208.log", "newfolder-dir.txt",
                      "shortcuts-list.txt", "wevtutil-el.txt",
-                     "wevtutil-gl-system.txt", "wevtutil-ep.txt"):
+                     "wevtutil-gl-system.txt", "wevtutil-ep.txt",
+                     "wevtutil-gl-setup.txt", "wevtutil-gl-kboot.txt",
+                     "sc-eventlog.txt"):
             r = subprocess.run([mcopy, "-i", src, f"::MICPE-LOGS/{name}",
                                 str(dest / name)],
                                capture_output=True, text=True, timeout=60)
@@ -5449,6 +5451,102 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # the whole 1800s shell deadline before the 208
                 # block, zero 208 frames). Legacy stages follow
                 # with the remaining budget.
+                type_text(qmp, "tasklist | find \"MICPE-Shell\"")
+                qmp.key_combo(["ret"])
+                time.sleep(3)
+                type_text(qmp, "tasklist | find \"explorer\"")
+                qmp.key_combo(["ret"])
+                time.sleep(3)
+                shell_shot = qmp.screendump(attempt_dir / "thispc-dblclick-shell-check.png")
+                if shell_shot:
+                    _save_frame(shell_shot, "thispc-dblclick-shell-check.png", name, summary)
+                shell_text = ocr_text(attempt_dir / "thispc-dblclick-shell-check.png", "eng")
+                if shell_text is None:
+                    log("this-pc double-click failure: shell-check OCR unavailable; shell state unknown")
+                else:
+                    # Repair-23 D: OCR-tolerant read (see
+                    # ocr_process_present) -- run 144 UEFI recorded
+                    # shell_present=False on a frame that visibly
+                    # shows the MICPE-Shell.exe tasklist line, so
+                    # the bare substring check is retired. When the
+                    # tolerant read still says absent, log what OCR
+                    # actually saw, so the next round can tell a
+                    # dead shell apart from a misread frame.
+                    dblclick_shell_present = ocr_process_present(shell_text, "MICPE-Shell")
+                    dblclick_explorer_present = ocr_process_present(shell_text, "explorer.exe")
+                    log(f"this-pc double-click failure: shell_present={dblclick_shell_present} "
+                        f"explorer_present={dblclick_explorer_present}")
+                    if dblclick_shell_present is False:
+                        log(f"this-pc double-click failure: shell-check OCR excerpt: {shell_text[:200]!r}")
+                type_text(qmp, "exit")
+                qmp.key_combo(["ret"])
+                time.sleep(2)
+            result["thispc_dblclick"] = {"accepted": bool(dok), "diff_desktop": dd, "diff_start": ds,
+                                         "initial_accepted": initial_accepted,
+                                         "reshoot_accepted": bool(dok2),
+                                         "reference_trusted": desktop_reference_trusted,
+                                         "desktop_clean_before": desktop_clean_before,
+                                         "console_closed_before": console_closed_before,
+                                         "retry_used": dblclick_retry_used,
+                                         "retry_variant": dblclick_retry_variant,
+                                         "reshoot_diff_desktop": dd2, "reshoot_diff_start": ds2,
+                                         "click_times": dblclick_times,
+                                         "enter_probe_accepted": dblclick_enter_probe,
+                                         "shell_present": dblclick_shell_present,
+                                         "explorer_present": dblclick_explorer_present}
+        except Exception as exc:  # noqa: BLE001
+            log(f"this-pc double-click attempt failed: {exc!r}")
+            result["thispc_dblclick"] = {"accepted": False, "initial_accepted": False,
+                                         "reshoot_accepted": False,
+                                         "reference_trusted": desktop_reference_trusted,
+                                         "desktop_clean_before": desktop_clean_before,
+                                         "console_closed_before": console_closed_before,
+                                         "retry_used": dblclick_retry_used,
+                                         "retry_variant": dblclick_retry_variant,
+                                         "click_times": dblclick_times,
+                                         "enter_probe_accepted": dblclick_enter_probe,
+                                         "shell_present": dblclick_shell_present,
+                                         "explorer_present": dblclick_explorer_present,
+                                         "error": repr(exc)}
+        # MICPE-Shell v0.5.0 PE actions (content-gates-repair-45):
+        # the user's 2026-12-13 real-PE failures of v0.4.0 as
+        # interactions -- desktop New Folder must create a folder
+        # on disk, and the task manager must exit on close with
+        # no tray popup. (The Start-notepad and This-PC-render
+        # gates read frames the earlier stages already shot; see
+        # gate_shell.) Menu rows are clicked where OCR sees the
+        # label (ocr_find_word), never at hard-coded rows: the
+        # PExplorer desktop menu gains/loses rows with the shell
+        # extensions present in the image. Budget discipline:
+        # this stage must never starve the user's headline
+        # Word/IME stages behind it, so it self-limits -- it
+        # runs only with >=600s left before the attempt cap (its
+        # own ~150s worst case plus the ime-search 60 + office
+        # 200 + ime-notepad 90 reserves behind it) and bails out
+        # mid-stage past its soft deadline, leaving the frames
+        # shot so far as evidence and the shell gates False.
+        result["shell_actions"] = shell_actions
+        # Repair-67: reserve raised 600 -> 900s: runs 196/197
+        # hit the attempt hard cap before sndvol (office stage
+        # overran its 200s reserve).
+        if time.time() + 900 > attempt_deadline:
+            log("shell-actions stage skipped: <900s before attempt cap; "
+                "protecting office/ime-notepad/sndvol reserves")
+        else:
+            # Repair-193: 240s starved the clock/tray/group/drag/
+            # taskmgr frames under TCG (run 339 shell stage ended
+            # at start-sections). 420s within the 65-min attempt.
+            shell_deadline = time.time() + 2400  # repair-208m: 1800->2400s with the 208 block first (run 369 bailed at 1800s in legacy retries)
+            try:
+                shell_actions["ran"] = True
+                qmp.key_combo(["esc"])
+                time.sleep(2)
+                # Repair-208p: txt + 208 producer stages run
+                # FIRST inside shell-actions. (208m anchored
+                # them on the dblclick-failure console_open
+                # line inside `if not dok:`, so successful
+                # double-clicks skipped them entirely --
+                # runs 374/375 produced zero 208 frames.)
                 # Repair-204 (user VMware run 350): double-clicking
                 # a .txt on the desktop failed with ERROR_NO_TOKEN
                 # in the PE SYSTEM session (association open chain
@@ -5760,96 +5858,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208i about stage failed: {exc!r}")
-                type_text(qmp, "tasklist | find \"MICPE-Shell\"")
-                qmp.key_combo(["ret"])
-                time.sleep(3)
-                type_text(qmp, "tasklist | find \"explorer\"")
-                qmp.key_combo(["ret"])
-                time.sleep(3)
-                shell_shot = qmp.screendump(attempt_dir / "thispc-dblclick-shell-check.png")
-                if shell_shot:
-                    _save_frame(shell_shot, "thispc-dblclick-shell-check.png", name, summary)
-                shell_text = ocr_text(attempt_dir / "thispc-dblclick-shell-check.png", "eng")
-                if shell_text is None:
-                    log("this-pc double-click failure: shell-check OCR unavailable; shell state unknown")
-                else:
-                    # Repair-23 D: OCR-tolerant read (see
-                    # ocr_process_present) -- run 144 UEFI recorded
-                    # shell_present=False on a frame that visibly
-                    # shows the MICPE-Shell.exe tasklist line, so
-                    # the bare substring check is retired. When the
-                    # tolerant read still says absent, log what OCR
-                    # actually saw, so the next round can tell a
-                    # dead shell apart from a misread frame.
-                    dblclick_shell_present = ocr_process_present(shell_text, "MICPE-Shell")
-                    dblclick_explorer_present = ocr_process_present(shell_text, "explorer.exe")
-                    log(f"this-pc double-click failure: shell_present={dblclick_shell_present} "
-                        f"explorer_present={dblclick_explorer_present}")
-                    if dblclick_shell_present is False:
-                        log(f"this-pc double-click failure: shell-check OCR excerpt: {shell_text[:200]!r}")
-                type_text(qmp, "exit")
-                qmp.key_combo(["ret"])
-                time.sleep(2)
-            result["thispc_dblclick"] = {"accepted": bool(dok), "diff_desktop": dd, "diff_start": ds,
-                                         "initial_accepted": initial_accepted,
-                                         "reshoot_accepted": bool(dok2),
-                                         "reference_trusted": desktop_reference_trusted,
-                                         "desktop_clean_before": desktop_clean_before,
-                                         "console_closed_before": console_closed_before,
-                                         "retry_used": dblclick_retry_used,
-                                         "retry_variant": dblclick_retry_variant,
-                                         "reshoot_diff_desktop": dd2, "reshoot_diff_start": ds2,
-                                         "click_times": dblclick_times,
-                                         "enter_probe_accepted": dblclick_enter_probe,
-                                         "shell_present": dblclick_shell_present,
-                                         "explorer_present": dblclick_explorer_present}
-        except Exception as exc:  # noqa: BLE001
-            log(f"this-pc double-click attempt failed: {exc!r}")
-            result["thispc_dblclick"] = {"accepted": False, "initial_accepted": False,
-                                         "reshoot_accepted": False,
-                                         "reference_trusted": desktop_reference_trusted,
-                                         "desktop_clean_before": desktop_clean_before,
-                                         "console_closed_before": console_closed_before,
-                                         "retry_used": dblclick_retry_used,
-                                         "retry_variant": dblclick_retry_variant,
-                                         "click_times": dblclick_times,
-                                         "enter_probe_accepted": dblclick_enter_probe,
-                                         "shell_present": dblclick_shell_present,
-                                         "explorer_present": dblclick_explorer_present,
-                                         "error": repr(exc)}
-        # MICPE-Shell v0.5.0 PE actions (content-gates-repair-45):
-        # the user's 2026-12-13 real-PE failures of v0.4.0 as
-        # interactions -- desktop New Folder must create a folder
-        # on disk, and the task manager must exit on close with
-        # no tray popup. (The Start-notepad and This-PC-render
-        # gates read frames the earlier stages already shot; see
-        # gate_shell.) Menu rows are clicked where OCR sees the
-        # label (ocr_find_word), never at hard-coded rows: the
-        # PExplorer desktop menu gains/loses rows with the shell
-        # extensions present in the image. Budget discipline:
-        # this stage must never starve the user's headline
-        # Word/IME stages behind it, so it self-limits -- it
-        # runs only with >=600s left before the attempt cap (its
-        # own ~150s worst case plus the ime-search 60 + office
-        # 200 + ime-notepad 90 reserves behind it) and bails out
-        # mid-stage past its soft deadline, leaving the frames
-        # shot so far as evidence and the shell gates False.
-        result["shell_actions"] = shell_actions
-        # Repair-67: reserve raised 600 -> 900s: runs 196/197
-        # hit the attempt hard cap before sndvol (office stage
-        # overran its 200s reserve).
-        if time.time() + 900 > attempt_deadline:
-            log("shell-actions stage skipped: <900s before attempt cap; "
-                "protecting office/ime-notepad/sndvol reserves")
-        else:
-            # Repair-193: 240s starved the clock/tray/group/drag/
-            # taskmgr frames under TCG (run 339 shell stage ended
-            # at start-sections). 420s within the 65-min attempt.
-            shell_deadline = time.time() + 2400  # repair-208m: 1800->2400s with the 208 block first (run 369 bailed at 1800s in legacy retries)
-            try:
-                shell_actions["ran"] = True
-                qmp.key_combo(["esc"])
-                time.sleep(2)
                 # Close the This PC window the double-click stage
                 # may have left open -- only when a window is
                 # known open (Alt+F4 on a bare desktop could
@@ -6621,7 +6629,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             log("shell-actions: settings OCR missed; seed-row fraction click (repair-74)")
                     if set_xy:
                         qmp.mouse_move(set_xy[0], set_xy[1])
-                        qmp.mouse_click()
+                        qmp.mouse_click(set_xy[0], set_xy[1])
                         # Repair-72: runs 202-206 never framed the
                         # Settings window (10s not enough under
                         # TCG); wait 15s and, if the frame still
@@ -6640,7 +6648,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             set_xy2 = ocr_find_word(menu2, "chi_sim+eng", ("设置",)) if menu2 else None
                             if set_xy2:
                                 qmp.mouse_move(set_xy2[0], set_xy2[1])
-                                qmp.mouse_click()
+                                qmp.mouse_click(set_xy2[0], set_xy2[1])
                                 time.sleep(15)
                                 set_shot = qmp.screendump(attempt_dir / "shell-settings.png")
                         if set_shot:
@@ -6872,7 +6880,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # typing lost focus. Click the desktop first,
             # then terminate twice.
             qmp.mouse_move(0.5, 0.5)
-            qmp.mouse_click()
+            qmp.mouse_click(0.5, 0.5)
             time.sleep(1)
             for _term_round in range(2):
                 qmp.key_combo(["win", "r"])
