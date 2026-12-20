@@ -1148,6 +1148,15 @@ def gate_shell(frames_dir):
         nav_text and ("桌面" in nav_text or "新建文件夹" in nav_text
                       or "此电脑" in nav_text)
         and gates["explorer_enum_ok"])
+    # Repair-205: progressive-hang navigation chain (This PC ->
+    # X: -> Windows -> back); every step must render content.
+    _n1_text = ocr_text(frames_dir / "explorer-nav1.png", "chi_sim+eng") or ""
+    _n2_text = ocr_text(frames_dir / "explorer-nav2.png", "chi_sim+eng") or ""
+    _n3_text = ocr_text(frames_dir / "explorer-nav3.png", "chi_sim+eng") or ""
+    gates["explorer_navchain_ocr_text"] = (_n1_text[:120] + " | " + _n2_text[:120])[:300]
+    gates["explorer_navchain_ok"] = bool(
+        "Windows" in _n1_text and "System32" in _n2_text
+        and _n3_text and "System32" not in _n3_text)
     wd_text = ocr_text(frames_dir / "shell-watchdog-taskmgr.png", "chi_sim+eng") or ""
     gates["watchdog_escape_ok"] = ("任务管理器" in wd_text or "运行新任务" in wd_text)
     # Repair-204: .txt association open in the SYSTEM session
@@ -4875,6 +4884,44 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 _nav = qmp.screendump(attempt_dir / "explorer-enum-nav.png")
                 if _nav:
                     _save_frame(_nav, "explorer-enum-nav.png", name, summary)
+                # Repair-205 (user VMware: Explorer dies after
+                # clicking through several folders -- progressive
+                # enumeration/icon blocking, not open-instant).
+                # Walk a navigation chain: This PC -> X: drive ->
+                # Windows folder -> back. gate_shell judges
+                # explorer_navchain_ok from the step frames.
+                try:
+                    _pc_xy = ocr_find_word(_nav, "chi_sim+eng", ("此电脑",)) if _nav else None
+                    if _pc_xy:
+                        qmp.mouse_click(_pc_xy[0], _pc_xy[1])
+                        time.sleep(6)
+                    _n0 = qmp.screendump(attempt_dir / "explorer-nav0.png")
+                    _drive_xy = None
+                    if _n0:
+                        _drive_xy = ocr_find_word(_n0, "chi_sim+eng", ("本地磁盘", "(X:)", "MICPE"))
+                    log(f"explorer navchain drive at {_drive_xy}")
+                    if _drive_xy:
+                        qmp.mouse_click(_drive_xy[0], _drive_xy[1], double=True)
+                        time.sleep(8)
+                        _n1 = qmp.screendump(attempt_dir / "explorer-nav1.png")
+                        if _n1:
+                            _save_frame(_n1, "explorer-nav1.png", name, summary)
+                            _win_xy = ocr_find_word(_n1, "chi_sim+eng", ("Windows",))
+                            log(f"explorer navchain windows at {_win_xy}")
+                            if _win_xy:
+                                qmp.mouse_click(_win_xy[0], _win_xy[1], double=True)
+                                time.sleep(8)
+                                _n2 = qmp.screendump(attempt_dir / "explorer-nav2.png")
+                                if _n2:
+                                    _save_frame(_n2, "explorer-nav2.png", name, summary)
+                                # Back button (top-left of the window).
+                                qmp.mouse_click(0.020, 0.055)
+                                time.sleep(5)
+                                _n3 = qmp.screendump(attempt_dir / "explorer-nav3.png")
+                                if _n3:
+                                    _save_frame(_n3, "explorer-nav3.png", name, summary)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"explorer navchain capture failed: {exc!r}")
         except Exception as exc:  # noqa: BLE001
             log(f"explorer enum gate capture failed: {exc!r}")
         # Repair-82: create a folder on the Desktop through the
