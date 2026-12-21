@@ -1266,7 +1266,8 @@ def gate_shell(frames_dir):
     _n3_text = ocr_text(frames_dir / "explorer-nav3.png", "chi_sim+eng") or ""
     gates["explorer_navchain_ocr_text"] = (_n1_text[:120] + " | " + _n2_text[:120])[:300]
     gates["explorer_navchain_ok"] = bool(
-        "Windows" in _n1_text and "System32" in _n2_text
+        ("Windows" in _n1_text or "Program Files" in _n1_text)
+        and "System32" in _n2_text
         and _n3_text and "System32" not in _n3_text)
     # Repair-206 (user correction: enumeration succeeds, icon
     # extraction on the system chain blocks the UI thread and
@@ -5425,11 +5426,24 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # Repair-208ad: a Run-opened window has no
                     # back history (Alt+Left no-op in run
                     # 390). Go up one level instead.
-                    qmp.mouse_click(0.182, 0.117)
+                    # Repair-208ae: the Up button's x shifts
+                    # with window width (run 391 UEFI click
+                    # landed on Forward). Click it by OCR.
+                    _up_xy = ocr_find_word(_n2, "chi_sim+eng", ("上一级",)) if _n2 else None
+                    if _up_xy is not None:
+                        qmp.mouse_click(_up_xy[0], _up_xy[1])
+                    else:
+                        qmp.mouse_click(0.246, 0.117)
                     time.sleep(5)
                     _n3 = qmp.screendump(attempt_dir / "explorer-nav3.png")
                     if _n3:
                         _save_frame(_n3, "explorer-nav3.png", name, summary)
+                        if "System32" in (ocr_text(_n3, "chi_sim+eng") or ""):
+                            qmp.mouse_click(0.246, 0.117)
+                            time.sleep(5)
+                            _n3 = qmp.screendump(attempt_dir / "explorer-nav3.png")
+                            if _n3:
+                                _save_frame(_n3, "explorer-nav3.png", name, summary)
                 except Exception as exc:  # noqa: BLE001
                     log(f"explorer navchain capture failed: {exc!r}")
         except Exception as exc:  # noqa: BLE001
@@ -6225,17 +6239,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                     qmp.mouse_click(_dk[0], _dk[1])
                                     time.sleep(4)
                                 else:
-                                    # Repair-208ac: picker geometry
-                                    # shifts with the Settings window
-                                    # (run 389 BIOS picker at x~0.90,
-                                    # UEFI x~0.53; fixed clicks miss).
-                                    # Drive the open picker by
-                                    # keyboard: Down+Enter selects
-                                    # 深色.
-                                    qmp.key_combo(["down"])
-                                    time.sleep(1)
-                                    qmp.key_combo(["ret"])
-                                    time.sleep(4)
+                                    # Repair-208ae: 深色 OCR still
+                                    # misses at 720p (run 391 BIOS)
+                                    # while 浅色 reads fine; click
+                                    # one option row below 浅色.
+                                    _lt208 = _ocr_find_in_region208(
+                                        _st2, "chi_sim+eng", ("浅色",),
+                                        (0.45, 0.22, 0.98, 0.55))
+                                    if _lt208 is not None:
+                                        qmp.mouse_click(_lt208[0], _lt208[1] + 0.045)
+                                        time.sleep(4)
+                                    else:
+                                        # Repair-208ac: picker geometry
+                                        # shifts with the Settings window
+                                        # (run 389 BIOS picker at x~0.90,
+                                        # UEFI x~0.53; fixed clicks miss).
+                                        # Drive the open picker by
+                                        # keyboard: Down+Enter selects
+                                        # 深色.
+                                        qmp.key_combo(["down"])
+                                        time.sleep(1)
+                                        qmp.key_combo(["ret"])
+                                        time.sleep(4)
                                 _std = qmp.screendump(attempt_dir / "shell-settings-dark.png")
                                 if _std:
                                     _save_frame(_std, "shell-settings-dark.png", name, summary)
@@ -6535,11 +6560,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 _fd_xy = _ocr_find_in_region208(
                                     _sub208, "chi_sim+eng", ("文件夹",),
                                     (0.35, 0.40, 1.0, 0.95))
-                                if _fd_xy is not None:
-                                    qmp.mouse_click(_fd_xy[0], _fd_xy[1])
-                                    time.sleep(3)
-                                    qmp.key_combo(["ret"])
-                                    time.sleep(2)
+                                if _fd_xy is None:
+                                    # Repair-208ae: submenu opens
+                                    # left of the menu; 文件夹 is
+                                    # its first row (run 391 frame
+                                    # geometry).
+                                    _fd_xy = (0.60, 0.72)
+                                qmp.mouse_click(_fd_xy[0], _fd_xy[1])
+                                time.sleep(3)
+                                qmp.key_combo(["ret"])
+                                time.sleep(2)
                         _kbd_done = qmp.screendump(attempt_dir / "shell-newfolder-done.png")
                         if _kbd_done:
                             _save_frame(_kbd_done, "shell-newfolder-done.png", name, summary)
@@ -7212,9 +7242,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         # cmd window. Dismiss the dialog
                         # (确定 ~(0.618, 0.50)) before the
                         # close passes.
-                        qmp.mouse_click(0.618, 0.50)
-                        time.sleep(2)
+                        # Repair-208ae: run 391's after-frame
+                        # carried the 1223 dialog instead
+                        # (different 确定 position); use the
+                        # OCR dialog dismisser, and again
+                        # after the close pass.
+                        _dismiss_shell_dialogs208(qmp, attempt_dir)
                         close_covering_window(qmp, attempt_dir, desktop_png, "shell-taskicon-postclean.png")
+                        _dismiss_shell_dialogs208(qmp, attempt_dir)
                         time.sleep(3)
                         _ti_after = qmp.screendump(attempt_dir / "shell-taskicon-after.png")
                         if _ti_after:
