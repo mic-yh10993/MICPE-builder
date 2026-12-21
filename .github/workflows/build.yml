@@ -226,6 +226,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "cl.exe failed for $src (exit $LASTEXITCODE) -- COM probe did not compile, build stops here" }
           if (-not (Test-Path $out)) { throw "COM probe exe missing after cl.exe exit 0: $out" }
           Write-Host "com-probe.exe: $((Get-Item $out).Length) bytes"
+          # Repair-208z: 32-bit probe build for the WOW COM
+          # activation view (WMP is 32-bit; the x64 probe
+          # cannot create inproc 32-bit servers).
+          $out86 = 'tools\com-probe\com-probe-x86.exe'
+          cmd /c "`"$vcvars`" x86 && cl.exe /nologo /O2 /W4 /EHsc $src /link /OUT:$out86"
+          if ($LASTEXITCODE -ne 0) { throw "cl.exe x86 failed for $src (exit $LASTEXITCODE) -- x86 COM probe did not compile, build stops here" }
+          if (-not (Test-Path $out86)) { throw "x86 COM probe exe missing after cl.exe exit 0: $out86" }
+          Write-Host "com-probe-x86.exe: $((Get-Item $out86).Length) bytes"
 
       - name: Compile micpe-watchdog (repair-202)
         shell: pwsh

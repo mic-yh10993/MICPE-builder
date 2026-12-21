@@ -351,6 +351,11 @@ $comProbeExe = Join-Path $root 'tools\com-probe\com-probe.exe'
 if (-not (Test-Path $comProbeExe)) { throw 'com-probe.exe missing: compile tools/com-probe/com-probe.c first (CI does this in build.yml "Compile COM probe"; locally: cl.exe /nologo /O2 /W4 /EHsc tools/com-probe/com-probe.c)' }
 Copy-Item -LiteralPath $comProbeExe -Destination $system32
 Log 'COM probe staged: System32\com-probe.exe (repair-13 B, raw-HRESULT source)'
+# Repair-208z: 32-bit probe for WOW COM activations (WMP).
+$comProbeExe86 = Join-Path $root 'tools\com-probe\com-probe-x86.exe'
+if (-not (Test-Path $comProbeExe86)) { throw 'com-probe-x86.exe missing: compile tools/com-probe/com-probe.c with vcvars x86 first (CI does this in build.yml "Compile COM probe")' }
+Copy-Item -LiteralPath $comProbeExe86 -Destination $system32
+Log 'COM probe staged: System32\com-probe-x86.exe (repair-208z, WOW activation view)'
 # --- repair-202: independent shell watchdog + Ctrl+Alt+End escape
 # channel. Compiled in CI (build.yml "Compile micpe-watchdog") and
 # MUST be present: user VMware run 350 showed a shell UI hang kills

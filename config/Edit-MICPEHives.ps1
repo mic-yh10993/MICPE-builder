@@ -1728,7 +1728,7 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         $srv208y = $inproc208y.GetValue('', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
         $tm208y = $inproc208y.GetValue('ThreadingModel', '')
         $inproc208y.Close()
-        if (-not $srv208y -or $srv208y -notmatch 'msxml') { continue }
+        if (-not $srv208y -or $srv208y -notmatch 'msxml|wmp\.dll|WmpDui|wmpshell|wmpdxm|wmploc') { continue }
         $clsidKey208y = Open-TargetKeyRead "$wowRoot208y\Classes\CLSID\$clsidName208y"
         $clsidNameVal208y = $clsidKey208y.GetValue('', '')
         $clsidKey208y.Close()
@@ -1743,7 +1743,7 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         $msxmlWowCount208y++
     }
     $clsidRoot208y.Close()
-    foreach ($prog208y in @('Msxml2.DOMDocument.6.0', 'Msxml2.DOMDocument.3.0', 'Msxml2.FreeThreadedDOMDocument.6.0', 'Msxml2.FreeThreadedDOMDocument.3.0', 'Msxml2.XMLHTTP.6.0', 'Msxml2.XMLHTTP.3.0', 'Msxml2.XSLTemplate.6.0', 'Msxml2.XSLTemplate.3.0', 'Msxml2.SAXXMLReader.6.0', 'Msxml2.SAXXMLReader.3.0', 'Msxml2.MXXMLWriter.6.0', 'Msxml2.MXXMLWriter.3.0')) {
+    foreach ($prog208y in @('Msxml2.DOMDocument.6.0', 'Msxml2.DOMDocument.3.0', 'Msxml2.FreeThreadedDOMDocument.6.0', 'Msxml2.FreeThreadedDOMDocument.3.0', 'Msxml2.XMLHTTP.6.0', 'Msxml2.XMLHTTP.3.0', 'Msxml2.XSLTemplate.6.0', 'Msxml2.XSLTemplate.3.0', 'Msxml2.SAXXMLReader.6.0', 'Msxml2.SAXXMLReader.3.0', 'Msxml2.MXXMLWriter.6.0', 'Msxml2.MXXMLWriter.3.0', 'WMPlayer.OCX', 'WMPlayer.OCX.7')) {
         $progClsid208y = Open-TargetKeyRead "$wowRoot208y\Classes\$prog208y\CLSID"
         if (-not $progClsid208y) { continue }
         $progClsidVal208y = $progClsid208y.GetValue('', '')

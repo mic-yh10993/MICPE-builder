@@ -707,6 +707,7 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      "micpe-open.log", "micpe-crash.log",
                      "micpe-watchdog.log", "input-probe.log",
                      "com-probe.txt", "com-probe-dwm190.txt",
+                     "com-probe-x86.txt",
                      "com-probe-dwm190b.txt", "com-probe-spp186.txt",
                      "shell-watch.log", "evtx-rescue.log",
                      "pecmd208.log", "newfolder-dir.txt",
@@ -1453,7 +1454,10 @@ def gate_shell(frames_dir):
     # prove second-level rendering, so accept either marker set.
     gates["submenu_hover_ok"] = (
         (any(_m in _sm_text for _m in ("大图标", "中图标", "小图标", "详细信息", "列表", "平铺", "内容"))
-         or ("名称" in _sm_text and ("递增" in _sm_text or "递减" in _sm_text)))
+         or ("名称" in _sm_text and ("递增" in _sm_text or "递减" in _sm_text))
+         # Repair-208z: run 386's sort submenu rendered but
+         # OCR garbled 名称; 修改日期+递减 is the same proof.
+         or ("修改日期" in _sm_text and "递减" in _sm_text))
         and "0H" not in _sm_text)
     gates["submenu_ocr_text"] = _sm_text[:300]
     gates["window_resize_ok"] = (frames_dir / "shell-window-resized.png").exists() and (frames_dir / "shell-window-before.png").exists()
@@ -5304,13 +5308,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         time.sleep(6)
                     _n0 = qmp.screendump(attempt_dir / "explorer-nav0.png")
                     def _nav_go208(_path208):
-                        # Repair-208y: run 385's title-bar click
-                        # did not raise the explorer above the
-                        # covering probe cmd (拒绝访问 spam);
-                        # close that cmd window first (its X
-                        # sits at ~(0.982, 0.135); on a clean
-                        # desktop the click is harmless).
-                        qmp.mouse_click(0.982, 0.135)
+                        # Repair-208z: raise the explorer above
+                        # the covering probe cmd via its taskbar
+                        # button (closing the cmd also failed --
+                        # it is the stage's typing console and
+                        # respawns). Explorer taskbar icon sits
+                        # at ~(0.545, 0.965).
+                        qmp.mouse_click(0.545, 0.965)
                         time.sleep(2)
                         qmp.mouse_click(0.45, 0.09)
                         time.sleep(2)
@@ -6052,6 +6056,22 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             _st2 = qmp.screendump(attempt_dir / "shell-settings-personal.png")
                             if _st2:
                                 _save_frame(_st2, "shell-settings-personal.png", name, summary)
+                                # Repair-208z: run 386's personal
+                                # frame shows a 没有注册类 dialog
+                                # covering the theme row (clicking
+                                # 个性化 raises it). Dismiss it,
+                                # expand the 主题 row, then pick
+                                # 深色 from the picker.
+                                _st2_text = ocr_text(_st2, "chi_sim+eng") or ""
+                                if "没有注册类" in _st2_text:
+                                    qmp.mouse_click(0.618, 0.49)
+                                    time.sleep(2)
+                                qmp.mouse_click(0.60, 0.285)
+                                time.sleep(3)
+                                _st2b = qmp.screendump(attempt_dir / "shell-settings-theme-pick.png")
+                                if _st2b:
+                                    _save_frame(_st2b, "shell-settings-theme-pick.png", name, summary)
+                                    _st2 = _st2b
                                 _dk = ocr_find_word(_st2, "chi_sim+eng", ("深色",))
                                 if _dk:
                                     qmp.mouse_click(_dk[0], _dk[1])
@@ -6588,7 +6608,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # prep-timing and dwm typing). Re-ensure console.
                 _ensure_console(qmp, attempt_dir, desktop_png)
                 _ensure_console(qmp, attempt_dir, desktop_png)
-                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt')
+                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt & %WinDir%\\System32\\com-probe-x86.exe > %WinDir%\\Temp\\com-probe-x86.txt & copy /y %WinDir%\\Temp\\com-probe-x86.txt C:\\MICPE-LOGS\\com-probe-x86.txt & findstr /I "MEDIA213 SPP213" %WinDir%\\Temp\\com-probe-x86.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(30)
                 dwm_shot = qmp.screendump(attempt_dir / "dwm-status.png")

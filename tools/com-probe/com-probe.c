@@ -1999,6 +1999,62 @@ static void ReportTfThreadMgr(FILE *f)
                                                     }
                                                     if (he191 != NULL && pC191 != NULL) pC191(he191);
                                                 }
+                                                /* Repair-208z (SPP213): EVT
+                                                 * works now (run 386) but
+                                                 * SLOpen still returns
+                                                 * 0xC0020036 and Word exits
+                                                 * (6). Start sppsvc, let it
+                                                 * initialize the token
+                                                 * store, then count SPP
+                                                 * provider events, check
+                                                 * tokens.dat, and retry
+                                                 * SLOpen. */
+                                                {
+                                                    SC_HANDLE scm213 = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+                                                    SC_HANDLE svc213 = scm213 ? OpenServiceW(scm213, L"sppsvc", SERVICE_START | SERVICE_QUERY_STATUS) : NULL;
+                                                    BOOL st213 = svc213 ? StartServiceW(svc213, 0, NULL) : FALSE;
+                                                    DWORD gleSt213 = GetLastError();
+                                                    Sleep(8000);
+                                                    unsigned char ss213[256]; DWORD need213 = 0; DWORD state213 = 0;
+                                                    if (svc213 != NULL && QueryServiceStatusEx(svc213, SC_STATUS_PROCESS_INFO, ss213, sizeof(ss213), &need213)) state213 = *(DWORD *)ss213;
+                                                    EmitLang(f, "COM-PROBE-TF-SPP213 SPP213-SVC start=%d gle=%lu state=%lu", (int)st213, (unsigned long)gleSt213, (unsigned long)state213);
+                                                    WIN32_FILE_ATTRIBUTE_DATA fd213;
+                                                    BOOL f213 = GetFileAttributesExW(L"X:\\Windows\\System32\\spp\\store\\2.0\\tokens.dat", GetFileExInfoStandard, &fd213);
+                                                    EmitLang(f, "COM-PROBE-TF-SPP213 SPP213-TOKENS ok=%d size=%lu gle=%lu", (int)f213, f213 ? (unsigned long)fd213.nFileSizeLow : 0UL, (unsigned long)GetLastError());
+                                                    typedef void *(WINAPI *PFN_EvtQuery213)(void *, const WCHAR *, const WCHAR *, DWORD);
+                                                    typedef BOOL (WINAPI *PFN_EvtNext213)(void *, DWORD, void **, DWORD, DWORD, DWORD *);
+                                                    PFN_EvtQuery213 pQ213 = hWevt191 ? (PFN_EvtQuery213)GetProcAddress(hWevt191, "EvtQuery") : NULL;
+                                                    PFN_EvtNext213 pN213 = hWevt191 ? (PFN_EvtNext213)GetProcAddress(hWevt191, "EvtNext") : NULL;
+                                                    int cnt213 = 0;
+                                                    if (pQ213 && pN213) {
+                                                        void *q213 = pQ213(NULL, L"Application", L"*[System[Provider[@Name='Microsoft-Windows-Security-SPP']]]", 0x1 | 0x200);
+                                                        if (q213 != NULL) {
+                                                            for (;;) {
+                                                                void *ev213[4]; DWORD ret213 = 0;
+                                                                if (!pN213(q213, 4, ev213, 0, 0, &ret213) || ret213 == 0) break;
+                                                                cnt213 += (int)ret213;
+                                                                for (DWORD i213 = 0; i213 < ret213; i213++) if (pC191) pC191(ev213[i213]);
+                                                                if (cnt213 > 200) break;
+                                                            }
+                                                            if (pC191) pC191(q213);
+                                                        }
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-SPP213 SPP213-EVENTS n=%d gle=%lu", cnt213, (unsigned long)GetLastError());
+                                                    typedef long (WINAPI *PFN_SLOpen213)(void **);
+                                                    typedef long (WINAPI *PFN_SLClose213)(void *);
+                                                    HMODULE hSlc213 = LoadLibraryW(L"slc.dll");
+                                                    PFN_SLOpen213 pOpen213 = hSlc213 ? (PFN_SLOpen213)GetProcAddress(hSlc213, "SLOpen") : NULL;
+                                                    void *hSL213 = NULL;
+                                                    long hr213 = pOpen213 ? pOpen213(&hSL213) : -1;
+                                                    EmitLang(f, "COM-PROBE-TF-SPP213 SPP213-SLOPEN hr=0x%08lX h=%s", (unsigned long)hr213, hSL213 != NULL ? "ok" : "null");
+                                                    if (hSL213 != NULL && hSlc213 != NULL) {
+                                                        PFN_SLClose213 pClose213 = (PFN_SLClose213)GetProcAddress(hSlc213, "SLClose");
+                                                        if (pClose213) pClose213(hSL213);
+                                                    }
+                                                    if (hSlc213) FreeLibrary(hSlc213);
+                                                    if (svc213 != NULL) CloseHandle(svc213);
+                                                    if (scm213 != NULL) CloseHandle(scm213);
+                                                }
                                                 /* Repair-197: channel-config
                                                  * probe. gle=2 on every query
                                                  * + Logs empty after service
@@ -3141,7 +3197,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                  * appeared) and enumerate
                                                  * top-level windows. */
                                                 {
-                                                    HMODULE hPv211 = LoadLibraryW(L"PhotoViewer.dll");
+                                                    HMODULE hPv211 = LoadLibraryW(L"X:\\Program Files\\Windows Photo Viewer\\PhotoViewer.dll");
                                                     typedef void (WINAPI *PFN_PvEntry211)(HWND, HINSTANCE, LPWSTR, int);
                                                     PFN_PvEntry211 pPv211 = hPv211 ? (PFN_PvEntry211)GetProcAddress(hPv211, "ImageView_FullscreenW") : NULL;
                                                     EmitLang(f, "COM-PROBE-TF-MEDIA211 MEDIA211-PVENTRY h=%s entry=%s gle=%lu", hPv211 != NULL ? "ok" : "null", pPv211 != NULL ? "ok" : "null", (unsigned long)GetLastError());
@@ -3261,6 +3317,54 @@ static void ReportTfThreadMgr(FILE *f)
                                                     if (rcv212 == 0) WideCharToMultiByte(CP_UTF8, 0, srv212, -1, srvA212, 256, NULL, NULL);
                                                     EmitLang(f, "COM-PROBE-TF-MEDIA212 MEDIA212-WOWMSXML60 open=%ld val=%ld srv=%s", (long)rc212, (long)rcv212, srvA212);
                                                     if (hk212) RegCloseKey(hk212);
+                                                }
+                                                /* Repair-208z (MEDIA213):
+                                                 * 32-bit view activations
+                                                 * (only the x86 probe build
+                                                 * can create inproc 32-bit
+                                                 * servers): DOMDocument60
+                                                 * create + loadXML, and
+                                                 * WMPlayer.OCX create --
+                                                 * WMP's own activation
+                                                 * surface. */
+                                                {
+#ifdef _M_IX86
+                                                    typedef long (WINAPI *PFN_Cci213)(const void *, void *, unsigned long, const void *, void **);
+                                                    typedef long (WINAPI *PFN_Iid213)(const wchar_t *, void *);
+                                                    HMODULE hOle213 = LoadLibraryW(L"ole32.dll");
+                                                    PFN_Cci213 pCci213 = hOle213 ? (PFN_Cci213)GetProcAddress(hOle213, "CoCreateInstance") : NULL;
+                                                    PFN_Iid213 pIid213 = hOle213 ? (PFN_Iid213)GetProcAddress(hOle213, "IIDFromString") : NULL;
+                                                    if (pCci213 && pIid213) {
+                                                        unsigned char clsid213[16], iid213[16];
+                                                        pIid213(L"{00000000-0000-0000-C000-000000000046}", iid213);
+                                                        pIid213(L"{88d96a05-f192-11d4-a65f-0040963251e5}", clsid213);
+                                                        void *dom213 = NULL;
+                                                        long hrDom213 = pCci213(clsid213, NULL, 0x1, iid213, &dom213);
+                                                        long hrXml213 = -1; short ok213 = 0;
+                                                        if (hrDom213 == 0 && dom213 != NULL) {
+                                                            typedef long (WINAPI *PFN_LoadXml213)(void *, const wchar_t *, short *);
+                                                            typedef wchar_t *(WINAPI *PFN_SysAlloc213)(const wchar_t *);
+                                                            HMODULE hOa213 = LoadLibraryW(L"oleaut32.dll");
+                                                            PFN_SysAlloc213 pAlloc213 = hOa213 ? (PFN_SysAlloc213)GetProcAddress(hOa213, "SysAllocString") : NULL;
+                                                            if (pAlloc213) {
+                                                                PFN_LoadXml213 pLoad213 = *(PFN_LoadXml213 *)((*(void ***)dom213) + 65);
+                                                                wchar_t *xml213 = pAlloc213(L"<a/>");
+                                                                hrXml213 = pLoad213(dom213, xml213, &ok213);
+                                                            }
+                                                            if (hOa213) FreeLibrary(hOa213);
+                                                            PFN_Rel210 rel213 = *(PFN_Rel210 *)((*(void ***)dom213) + 2); rel213(dom213);
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-MEDIA213 MEDIA213-X86MSXML60 dom=0x%08lX loadxml=0x%08lX ok=%d", (unsigned long)hrDom213, (unsigned long)hrXml213, (int)ok213);
+                                                        pIid213(L"{6BF52A52-394A-11D3-B153-00C04F79FAA6}", clsid213);
+                                                        void *wmp213 = NULL;
+                                                        long hrWmp213 = pCci213(clsid213, NULL, 0x1, iid213, &wmp213);
+                                                        EmitLang(f, "COM-PROBE-TF-MEDIA213 MEDIA213-X86WMPOCX hr=0x%08lX obj=%s", (unsigned long)hrWmp213, wmp213 != NULL ? "nonnull" : "null");
+                                                        if (wmp213 != NULL) { PFN_Rel210 rel213 = *(PFN_Rel210 *)((*(void ***)wmp213) + 2); rel213(wmp213); }
+                                                    }
+                                                    if (hOle213) FreeLibrary(hOle213);
+#else
+                                                    EmitLang(f, "COM-PROBE-TF-MEDIA213 MEDIA213-X86SKIP arch=x64");
+#endif
                                                 }
                                                 /* Repair-208y (EVT212):
                                                  * service exit code, channel
