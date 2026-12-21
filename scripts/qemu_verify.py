@@ -970,12 +970,23 @@ def _dismiss_shell_dialogs208(qmp, attempt_dir):
             if not _dlg208:
                 return
             _dlg_text208 = ocr_text(_dlg208, "chi_sim+eng") or ""
+            # Repair-208af: run 392 taskicon-after still shows
+            # the 没有注册类 dialog -- full-frame OCR garbles
+            # the phrase at 720p. Match the stable fragments
+            # and click 确定 by OCR when placed.
+            if "选择" in _dlg_text208 and "cmd" in _dlg_text208:
+                qmp.key_combo(["esc"])
+                time.sleep(1)
             if "无法打开" in _dlg_text208:
                 qmp.mouse_click(0.686, 0.66)
                 time.sleep(2)
                 continue
-            if "没有注册类" in _dlg_text208:
-                qmp.mouse_click(0.596, 0.476)
+            if "注册类" in _dlg_text208 or "MICPE-Shell.exe" in _dlg_text208:
+                _ok208 = ocr_find_word(_dlg208, "chi_sim+eng", ("确定",))
+                if _ok208 is not None:
+                    qmp.mouse_click(_ok208[0], _ok208[1])
+                else:
+                    qmp.mouse_click(0.619, 0.479)
                 time.sleep(2)
                 continue
             return
@@ -1441,6 +1452,35 @@ def gate_shell(frames_dir):
         gates["shell_seed_done_ms"] is not None
         and gates["shell_first_frame_ms"] is not None
         and gates["shell_seed_done_ms"] >= gates["shell_first_frame_ms"])
+    # Repair-208af (shell v0.7.10): this-PC three faces read
+    # imageres -109 direct, settings three faces gear (stock
+    # extraction -> Fluent fallback), tray contrast fix.
+    # Log-side evidence gates; the visual verdict still needs
+    # frame-by-frame inspection (nav/startmenu/taskbar/
+    # settings/tray frames) in the run acceptance.
+    gates["shell_v0710_thispc_ok"] = bool(_open_log) and "-109" in _open_log and gates["icon_directread_ok"]
+    gates["shell_v0710_settings_gear_ok"] = bool(_open_log) and "icon known:settings" in _open_log
+    gates["shell_v0710_tray_contrast_ok"] = bool(gates.get("tray_qs_ok"))
+    # Repair-208af: SPP214 / MEDIA213E / MEDIA214 probe
+    # verdicts from the rescued probe outputs.
+    try:
+        _cp214 = ""
+        for _nm214 in ("com-probe.txt", "com-probe-x86.txt"):
+            _p214 = frames_dir / "rescued-logs" / _nm214
+            if _p214.exists():
+                _cp214 += _p214.read_text(encoding="utf-8", errors="replace")
+        _plug214 = [ln for ln in _cp214.splitlines() if "SPP214-PLUGIN" in ln]
+        gates["spp214_plugin_ok"] = len(_plug214) >= 6 and all("h=ok" in ln for ln in _plug214)
+        gates["spp214_tokens_ok"] = "SPP214-TOKENS2 ok=1" in _cp214
+        gates["spp214_slopen_ok"] = "SPP214-SLOPEN2 hr=0x00000000" in _cp214
+        gates["media213e_msxml_ok"] = "MEDIA213E-X86MSXML60 dom=0x00000000" in _cp214
+        gates["media213e_wmpocx_ok"] = "MEDIA213E-X86WMPOCX hr=0x00000000" in _cp214
+        gates["media214_pvwatch_ok"] = "MEDIA214-PVWATCH" in _cp214 and "seenwin=1" in _cp214
+        gates["media214_d3d9_ref_ok"] = "MEDIA214-D3D9 ref=0x00000000" in _cp214
+        _m214 = [ln for ln in _cp214.splitlines() if "SPP214" in ln or "MEDIA213E" in ln or "MEDIA214" in ln]
+        gates["probe208af_text"] = " | ".join(_m214)[:600]
+    except Exception:  # noqa: BLE001
+        pass
     _sc_text = ocr_text(frames_dir / "shell-shortcuts.png", "chi_sim+eng") or ""
     gates["shortcuts_ok"] = ("命令提示符" in _sc_text and "注册表编辑器" in _sc_text
                              and "Command Prompt" not in _sc_text
@@ -5429,21 +5469,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # Repair-208ae: the Up button's x shifts
                     # with window width (run 391 UEFI click
                     # landed on Forward). Click it by OCR.
-                    _up_xy = ocr_find_word(_n2, "chi_sim+eng", ("上一级",)) if _n2 else None
-                    if _up_xy is not None:
-                        qmp.mouse_click(_up_xy[0], _up_xy[1])
-                    else:
-                        qmp.mouse_click(0.246, 0.117)
-                    time.sleep(5)
-                    _n3 = qmp.screendump(attempt_dir / "explorer-nav3.png")
-                    if _n3:
-                        _save_frame(_n3, "explorer-nav3.png", name, summary)
-                        if "System32" in (ocr_text(_n3, "chi_sim+eng") or ""):
-                            qmp.mouse_click(0.246, 0.117)
-                            time.sleep(5)
-                            _n3 = qmp.screendump(attempt_dir / "explorer-nav3.png")
-                            if _n3:
-                                _save_frame(_n3, "explorer-nav3.png", name, summary)
+                    # Repair-208af: run 392 UEFI nav3 still
+                    # shows X:\Windows with the cursor on
+                    # 前进 -- whole-frame OCR placed 上一级
+                    # wrong with two windows stacked. OCR the
+                    # toolbar strip only and retry while
+                    # System32 remains in frame.
+                    _n3 = None
+                    for _up_try208 in range(3):
+                        _src208 = _n3 or _n2
+                        _up_xy = (_ocr_find_in_region208(
+                            _src208, "chi_sim+eng", ("上一级",),
+                            (0.20, 0.05, 0.42, 0.16)) if _src208 else None)
+                        if _up_xy is not None:
+                            qmp.mouse_click(_up_xy[0], _up_xy[1])
+                        else:
+                            qmp.mouse_click(0.248, 0.117)
+                        time.sleep(5)
+                        _n3 = qmp.screendump(attempt_dir / "explorer-nav3.png")
+                        if _n3:
+                            _save_frame(_n3, "explorer-nav3.png", name, summary)
+                            if "System32" not in (ocr_text(_n3, "chi_sim+eng") or ""):
+                                break
                 except Exception as exc:  # noqa: BLE001
                     log(f"explorer navchain capture failed: {exc!r}")
         except Exception as exc:  # noqa: BLE001
@@ -6218,11 +6265,20 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 # shifts with the Settings window
                                 # (BIOS window sits lower). Click
                                 # the row by OCR, fixed fallback.
-                                _th_row = ocr_find_word(_st2, "chi_sim+eng", ("主题",))
+                                # Repair-208af: run 392 BIOS --
+                                # whole-frame OCR matched 主题
+                                # in the row subtitle, the click
+                                # landed on the accent rows and
+                                # the picker never opened. OCR
+                                # the row title in its strip and
+                                # click the value side.
+                                _th_row = _ocr_find_in_region208(
+                                    _st2, "chi_sim+eng", ("主题",),
+                                    (0.30, 0.20, 0.62, 0.36)) if _st2 else None
                                 if _th_row is not None:
-                                    qmp.mouse_click(min(_th_row[0] + 0.25, 0.95), _th_row[1])
+                                    qmp.mouse_click(0.85, _th_row[1])
                                 else:
-                                    qmp.mouse_click(0.60, 0.285)
+                                    qmp.mouse_click(0.85, 0.285)
                                 time.sleep(3)
                                 _st2b = qmp.screendump(attempt_dir / "shell-settings-theme-pick.png")
                                 if _st2b:
@@ -6264,6 +6320,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 _std = qmp.screendump(attempt_dir / "shell-settings-dark.png")
                                 if _std:
                                     _save_frame(_std, "shell-settings-dark.png", name, summary)
+                                    # Repair-208af: verify the
+                                    # dark pick landed; retry the
+                                    # picker once by keyboard if
+                                    # the row still reads 浅色.
+                                    _std_text = ocr_text(_std, "chi_sim+eng") or ""
+                                    if "深色" not in _std_text:
+                                        qmp.mouse_click(0.85, 0.285)
+                                        time.sleep(3)
+                                        qmp.key_combo(["down"])
+                                        time.sleep(1)
+                                        qmp.key_combo(["down"])
+                                        time.sleep(1)
+                                        qmp.key_combo(["ret"])
+                                        time.sleep(4)
+                                        _std = qmp.screendump(attempt_dir / "shell-settings-dark.png")
+                                        if _std:
+                                            _save_frame(_std, "shell-settings-dark.png", name, summary)
                     qmp.key_combo(["meta_l"])
                     time.sleep(3)
                     _th = qmp.screendump(attempt_dir / "shell-theme-dark.png")
@@ -6553,7 +6626,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             (0.55, 0.40, 1.0, 0.95))
                         if _nf_xy is not None:
                             qmp.mouse_move(_nf_xy[0], _nf_xy[1])
-                            time.sleep(3)
+                            time.sleep(2)
+                            # Repair-208af: run 392 BIOS menu
+                            # stayed open with no submenu --
+                            # hover alone did not expand 新建.
+                            # Click the row to expand it.
+                            qmp.mouse_click(_nf_xy[0], _nf_xy[1])
+                            time.sleep(2)
                             _sub208 = qmp.screendump(attempt_dir / "shell-submenu.png")
                             if _sub208:
                                 _save_frame(_sub208, "shell-submenu.png", name, summary)
@@ -6577,7 +6656,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 if new_xy is not None:
                     _check_shell_deadline(shell_deadline)
                     qmp.mouse_move(*new_xy)
-                    time.sleep(2.5)
+                    time.sleep(1.5)
+                    # Repair-208af: click 新建 to expand the
+                    # submenu (hover alone missed in run 392).
+                    qmp.mouse_click(*new_xy)
+                    time.sleep(2)
                     submenu = qmp.screendump(attempt_dir / "shell-submenu.png")
                     if submenu:
                         _save_frame(submenu, "shell-submenu.png", name, summary)

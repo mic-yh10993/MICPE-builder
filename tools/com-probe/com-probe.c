@@ -2055,6 +2055,48 @@ static void ReportTfThreadMgr(FILE *f)
                                                     if (svc213 != NULL) CloseHandle(svc213);
                                                     if (scm213 != NULL) CloseHandle(scm213);
                                                 }
+                                                /* Repair-208af (SPP214):
+                                                 * plugin-layer discrimination
+                                                 * after the six plugin files
+                                                 * landed (sppobjs/sppwinob +
+                                                 * Clipc/cryptbase/dsrole/
+                                                 * netapi32). LoadLibrary each
+                                                 * plugin, count store files,
+                                                 * wait longer for store init,
+                                                 * retry SLOpen. */
+                                                {
+                                                    const WCHAR *plug214[6] = { L"sppobjs.dll", L"sppwinob.dll", L"Clipc.dll", L"cryptbase.dll", L"dsrole.dll", L"netapi32.dll" };
+                                                    for (int pi214 = 0; pi214 < 6; pi214++) {
+                                                        HMODULE h214 = LoadLibraryW(plug214[pi214]);
+                                                        DWORD gle214 = GetLastError();
+                                                        char nm214[64]; WideCharToMultiByte(CP_UTF8, 0, plug214[pi214], -1, nm214, 64, NULL, NULL);
+                                                        EmitLang(f, "COM-PROBE-TF-SPP214 SPP214-PLUGIN %s h=%s gle=%lu", nm214, h214 != NULL ? "ok" : "null", (unsigned long)gle214);
+                                                        if (h214 != NULL) FreeLibrary(h214);
+                                                    }
+                                                    WIN32_FIND_DATAW fd214; int nStore214 = 0;
+                                                    HANDLE hf214 = FindFirstFileW(L"X:\\Windows\\System32\\spp\\store\\2.0\\*", &fd214);
+                                                    if (hf214 != INVALID_HANDLE_VALUE) {
+                                                        do { if (fd214.cFileName[0] != L'.') nStore214++; } while (FindNextFileW(hf214, &fd214));
+                                                        FindClose(hf214);
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-SPP214 SPP214-STOREFILES n=%d gle=%lu", nStore214, (unsigned long)GetLastError());
+                                                    Sleep(15000);
+                                                    WIN32_FILE_ATTRIBUTE_DATA fda214;
+                                                    BOOL ft214 = GetFileAttributesExW(L"X:\\Windows\\System32\\spp\\store\\2.0\\tokens.dat", GetFileExInfoStandard, &fda214);
+                                                    EmitLang(f, "COM-PROBE-TF-SPP214 SPP214-TOKENS2 ok=%d size=%lu gle=%lu", (int)ft214, ft214 ? (unsigned long)fda214.nFileSizeLow : 0UL, (unsigned long)GetLastError());
+                                                    typedef long (WINAPI *PFN_SLOpen214)(void **);
+                                                    typedef long (WINAPI *PFN_SLClose214)(void *);
+                                                    HMODULE hSlc214 = LoadLibraryW(L"slc.dll");
+                                                    PFN_SLOpen214 pOpen214 = hSlc214 ? (PFN_SLOpen214)GetProcAddress(hSlc214, "SLOpen") : NULL;
+                                                    void *hSL214 = NULL;
+                                                    long hr214 = pOpen214 ? pOpen214(&hSL214) : -1;
+                                                    EmitLang(f, "COM-PROBE-TF-SPP214 SPP214-SLOPEN2 hr=0x%08lX h=%s", (unsigned long)hr214, hSL214 != NULL ? "ok" : "null");
+                                                    if (hSL214 != NULL && hSlc214 != NULL) {
+                                                        PFN_SLClose214 pClose214 = (PFN_SLClose214)GetProcAddress(hSlc214, "SLClose");
+                                                        if (pClose214) pClose214(hSL214);
+                                                    }
+                                                    if (hSlc214) FreeLibrary(hSlc214);
+                                                }
                                                 /* Repair-197: channel-config
                                                  * probe. gle=2 on every query
                                                  * + Logs empty after service
@@ -3260,6 +3302,82 @@ static void ReportTfThreadMgr(FILE *f)
                                                         }
                                                     }
                                                     if (hPv211 != NULL) FreeLibrary(hPv211);
+                                                }
+                                                /* Repair-208af (MEDIA214):
+                                                 * PhotoViewer presentation
+                                                 * discrimination. Run 387:
+                                                 * entry ok, rundll32 alive
+                                                 * 4 s, pvwin=0; D3D9 HAL
+                                                 * CreateDevice returned
+                                                 * D3DERR_NOTAVAILABLE on
+                                                 * QEMU stdvga. Try REF and
+                                                 * NULLREF D3D9 devices,
+                                                 * check WARP presence, and
+                                                 * watch 15 s for any new
+                                                 * visible top-level window
+                                                 * (not just Photo/test208
+                                                 * titles) after spawn. */
+                                                {
+                                                    HMODULE hD3d214 = LoadLibraryW(L"d3d9.dll");
+                                                    typedef void *(WINAPI *PFN_D3DCreate214)(unsigned int);
+                                                    typedef long (WINAPI *PFN_D3DCreateDev214)(void *, unsigned int, unsigned int, HWND, unsigned long, void *, void **);
+                                                    typedef unsigned long (WINAPI *PFN_Rel214)(void *);
+                                                    long hrRef214 = -1, hrNull214 = -1;
+                                                    if (hD3d214 != NULL) {
+                                                        PFN_D3DCreate214 pCreate214 = (PFN_D3DCreate214)GetProcAddress(hD3d214, "Direct3DCreate9");
+                                                        void *d3d214 = pCreate214 ? pCreate214(32) : NULL;
+                                                        if (d3d214 != NULL) {
+                                                            unsigned char pp214[64]; memset(pp214, 0, sizeof(pp214));
+                                                            *(unsigned int *)(pp214 + 32) = 1;
+                                                            *(unsigned int *)(pp214 + 36) = 1;
+                                                            PFN_D3DCreateDev214 pDev214 = *(PFN_D3DCreateDev214 *)((*(void ***)d3d214) + 16);
+                                                            void *dev214 = NULL;
+                                                            hrRef214 = pDev214(d3d214, 0, 2, GetDesktopWindow(), 0x20, pp214, &dev214);
+                                                            if (dev214 != NULL) { PFN_Rel214 r214 = *(PFN_Rel214 *)((*(void ***)dev214) + 2); r214(dev214); dev214 = NULL; }
+                                                            hrNull214 = pDev214(d3d214, 0, 4, GetDesktopWindow(), 0x20, pp214, &dev214);
+                                                            if (dev214 != NULL) { PFN_Rel214 r214 = *(PFN_Rel214 *)((*(void ***)dev214) + 2); r214(dev214); }
+                                                            PFN_Rel214 rD214 = *(PFN_Rel214 *)((*(void ***)d3d214) + 2); rD214(d3d214);
+                                                        }
+                                                    }
+                                                    HMODULE hWarp214 = LoadLibraryW(L"d3d10warp.dll");
+                                                    DWORD gleWarp214 = GetLastError();
+                                                    EmitLang(f, "COM-PROBE-TF-MEDIA214 MEDIA214-D3D9 ref=0x%08lX nullref=0x%08lX warp=%s gle=%lu", (unsigned long)hrRef214, (unsigned long)hrNull214, hWarp214 != NULL ? "ok" : "null", (unsigned long)gleWarp214);
+                                                    if (hWarp214 != NULL) FreeLibrary(hWarp214);
+                                                    if (hD3d214 != NULL) FreeLibrary(hD3d214);
+                                                    int baseWin214 = 0;
+                                                    HWND hw214 = GetTopWindow(NULL);
+                                                    while (hw214 != NULL) { if (IsWindowVisible(hw214)) baseWin214++; hw214 = GetWindow(hw214, GW_HWNDNEXT); }
+                                                    wchar_t arg214[512];
+                                                    ExpandEnvironmentStringsW(L"\"%USERPROFILE%\\Desktop\\test208.jpg\"", arg214, 512);
+                                                    wchar_t cmd214[640];
+                                                    wsprintfW(cmd214, L"rundll32.exe PhotoViewer.dll,ImageView_FullscreenW %s", arg214);
+                                                    STARTUPINFOW si214; PROCESS_INFORMATION pi214;
+                                                    memset(&si214, 0, sizeof(si214)); si214.cb = sizeof(si214);
+                                                    memset(&pi214, 0, sizeof(pi214));
+                                                    BOOL cr214 = CreateProcessW(NULL, cmd214, NULL, NULL, FALSE, 0, NULL, NULL, &si214, &pi214);
+                                                    int seenWin214 = 0; DWORD w214 = 0; DWORD ec214 = 0;
+                                                    if (cr214) {
+                                                        for (int tick214 = 0; tick214 < 15; tick214++) {
+                                                            Sleep(1000);
+                                                            int now214 = 0; hw214 = GetTopWindow(NULL);
+                                                            while (hw214 != NULL) {
+                                                                if (IsWindowVisible(hw214)) {
+                                                                    now214++;
+                                                                    wchar_t tit214[256]; tit214[0] = 0;
+                                                                    GetWindowTextW(hw214, tit214, 256);
+                                                                    if (wcsstr(tit214, L"test208") != NULL) seenWin214 = 1;
+                                                                }
+                                                                hw214 = GetWindow(hw214, GW_HWNDNEXT);
+                                                            }
+                                                            if (now214 > baseWin214) seenWin214 = 1;
+                                                            w214 = WaitForSingleObject(pi214.hProcess, 0);
+                                                            if (w214 != WAIT_TIMEOUT) break;
+                                                        }
+                                                        GetExitCodeProcess(pi214.hProcess, &ec214);
+                                                        if (w214 == WAIT_TIMEOUT) TerminateProcess(pi214.hProcess, 0);
+                                                        CloseHandle(pi214.hProcess); CloseHandle(pi214.hThread);
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-MEDIA214 MEDIA214-PVWATCH create=%d gle=%lu basewin=%d seenwin=%d wait=%lu exit=0x%08lX", (int)cr214, (unsigned long)GetLastError(), baseWin214, seenWin214, (unsigned long)w214, (unsigned long)ec214);
                                                 }
                                                 /* Repair-208t (EVT211):
                                                  * read the wevtsvc process
@@ -5062,6 +5180,55 @@ int main(int argc, char **argv)
     }
 
     if (SUCCEEDED(hrInit)) {
+        /* Repair-208af (MEDIA213E): run the 32-bit WMP/MSXML
+         * activation discrimination FIRST in the x86 probe.
+         * Run 387: the x86 probe died at ASSOC210-ENUM0 before
+         * reaching MEDIA213, so the 32-bit activation surface
+         * was never discriminated. Emit early, keep the late
+         * MEDIA213 block as a second sample. */
+        {
+#ifdef _M_IX86
+            typedef long (WINAPI *PFN_Cci213e)(const void *, void *, unsigned long, const void *, void **);
+            typedef long (WINAPI *PFN_Iid213e)(const wchar_t *, void *);
+            typedef unsigned long (WINAPI *PFN_Rel213e)(void *);
+            HMODULE hOle213e = LoadLibraryW(L"ole32.dll");
+            PFN_Cci213e pCci213e = hOle213e ? (PFN_Cci213e)GetProcAddress(hOle213e, "CoCreateInstance") : NULL;
+            PFN_Iid213e pIid213e = hOle213e ? (PFN_Iid213e)GetProcAddress(hOle213e, "IIDFromString") : NULL;
+            if (pCci213e && pIid213e) {
+                unsigned char clsid213e[16], iid213e[16];
+                pIid213e(L"{00000000-0000-0000-C000-000000000046}", iid213e);
+                pIid213e(L"{88d96a05-f192-11d4-a65f-0040963251e5}", clsid213e);
+                void *dom213e = NULL;
+                long hrDom213e = pCci213e(clsid213e, NULL, 0x1, iid213e, &dom213e);
+                long hrXml213e = -1; short ok213e = 0;
+                if (hrDom213e == 0 && dom213e != NULL) {
+                    typedef long (WINAPI *PFN_LoadXml213e)(void *, const wchar_t *, short *);
+                    typedef wchar_t *(WINAPI *PFN_SysAlloc213e)(const wchar_t *);
+                    HMODULE hOa213e = LoadLibraryW(L"oleaut32.dll");
+                    PFN_SysAlloc213e pAlloc213e = hOa213e ? (PFN_SysAlloc213e)GetProcAddress(hOa213e, "SysAllocString") : NULL;
+                    if (pAlloc213e) {
+                        PFN_LoadXml213e pLoad213e = *(PFN_LoadXml213e *)((*(void ***)dom213e) + 65);
+                        wchar_t *xml213e = pAlloc213e(L"<a/>");
+                        hrXml213e = pLoad213e(dom213e, xml213e, &ok213e);
+                    }
+                    if (hOa213e) FreeLibrary(hOa213e);
+                    PFN_Rel213e rel213e = *(PFN_Rel213e *)((*(void ***)dom213e) + 2); rel213e(dom213e);
+                }
+                EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-X86MSXML60 dom=0x%08lX loadxml=0x%08lX ok=%d", (unsigned long)hrDom213e, (unsigned long)hrXml213e, (int)ok213e);
+                pIid213e(L"{6BF52A52-394A-11D3-B153-00C04F79FAA6}", clsid213e);
+                void *wmp213e = NULL;
+                long hrWmp213e = pCci213e(clsid213e, NULL, 0x1, iid213e, &wmp213e);
+                EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-X86WMPOCX hr=0x%08lX obj=%s", (unsigned long)hrWmp213e, wmp213e != NULL ? "nonnull" : "null");
+                if (wmp213e != NULL) { PFN_Rel213e rel213e = *(PFN_Rel213e *)((*(void ***)wmp213e) + 2); rel213e(wmp213e); }
+                HMODULE hMsxml213e = LoadLibraryW(L"msxml6.dll");
+                EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-X86LOAD msxml6=%s gle=%lu", hMsxml213e != NULL ? "ok" : "null", (unsigned long)GetLastError());
+                if (hMsxml213e != NULL) FreeLibrary(hMsxml213e);
+            }
+            if (hOle213e) FreeLibrary(hOle213e);
+#else
+            EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-X86SKIP arch=x64");
+#endif
+        }
         /* Repair-14 B, DWM arm (see header): LanguageBar is E_FAIL
          * while ClassicLangBar is S_OK, and msutb.dll delay-loads
          * dwmapi.dll -- report whether DWM composition is live at

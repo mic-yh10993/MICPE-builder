@@ -31,3 +31,19 @@
 /Windows/System32/sppcext.dll
 /Windows/System32/spp/tokens/skus/Professional/*.xrm-ms
 /Windows/System32/spp/tokens/rules/*.xrm-ms
+
+# repair-208af: SPP plugin modules named by the signed plugin
+# manifests (moduleName=sppobjs.dll / sppwinob.dll) plus their
+# import closure. Run 387 SPP213: sppsvc starts but tokens.dat
+# is never created and SLOpen returns 0xC0020036; offline check
+# showed both plugin DLLs and Clipc/cryptbase/dsrole/netapi32
+# absent from the PE image while present in install.wim.
+# sppsvc.exe itself does not import them (plugins load by
+# manifest), so the store-init failure is consistent with the
+# missing plugin layer. SPP214 discriminates after this lands.
+/Windows/System32/sppobjs.dll
+/Windows/System32/sppwinob.dll
+/Windows/System32/Clipc.dll
+/Windows/System32/cryptbase.dll
+/Windows/System32/dsrole.dll
+/Windows/System32/netapi32.dll

@@ -2045,6 +2045,13 @@ if (-not (Test-InFinal '\Windows\SysWOW64\SLC.dll')) { throw 'boot.wim repair-38
 if (-not (Test-InFinal '\Windows\SysWOW64\sppc.dll')) { throw 'boot.wim repair-38 assertion failed, missing: \Windows\SysWOW64\sppc.dll (slc.dll exports forward to SPPC.*; run 159 named SPPC.DLL 0xc0000135)' }
 if (-not (Test-InFinal '\Windows\System32\sppsvc.exe')) { throw 'boot.wim repair-50 assertion failed, missing: \Windows\System32\sppsvc.exe (SLOpen 0xC0020036 in run 178: sppc RPCs to sppsvc, absent from the WinPE base)' }
 if (-not (Test-InFinal '\Windows\System32\pkeyhelper.dll')) { throw 'boot.wim repair-50 assertion failed, missing: \Windows\System32\pkeyhelper.dll (sppsvc.exe import, offline objdump)' }
+# repair-208af: SPP plugin modules (manifest moduleName=
+# sppobjs.dll/sppwinob.dll) + import closure. Run 387 SPP213:
+# sppsvc starts, tokens.dat never created, SLOpen 0xC0020036;
+# offline check showed all six absent from the PE image.
+foreach ($sppPlug208af in @('sppobjs.dll','sppwinob.dll','Clipc.dll','cryptbase.dll','dsrole.dll','netapi32.dll')) {
+    if (-not (Test-InFinal "\Windows\System32\$sppPlug208af")) { throw "boot.wim repair-208af assertion failed, missing: \Windows\System32\$sppPlug208af (SPP plugin layer, run 387 SPP213)" }
+}
 # Repair-131: CSppExtComObj LocalServer32 (SppExtComObj.Exe) is
 # the SPP COM server the license-install phase activates; it
 # was never in the image (run 265: store still uninitialized,
