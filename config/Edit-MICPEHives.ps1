@@ -1714,15 +1714,25 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # after first boot; WinPE never runs setup). Run 380
     # MEDIA210: DOMDocument60 QI IXMLDOMDocument2/3 fails
     # E_NOINTERFACE and WMP's skin loadXML fails with it.
-    # Point the MSXML6 CLSID family at msxml6.dll.
+    # Point the MSXML6 CLSID family at msxml6.dll. The
+    # CLSID keys are ACL-protected (run 381: New-ItemProperty
+    # "Requested registry access is not allowed"), so write
+    # through the backup-semantics raw helper.
+    if (-not (Ensure-MicpePrivLoaded)) { throw 'repair-208t MicpePriv helper unavailable for MSXML6 remap' }
+    $msxml6Dll208t = '%SystemRoot%\System32\msxml6.dll'
+    $msxml6Bytes208t = [System.Text.Encoding]::Unicode.GetBytes($msxml6Dll208t + [char]0)
     foreach ($msxml6Clsid208t in @('{F5078F19-C551-11D3-89B9-0000F81FE221}', '{F5078F27-C551-11D3-89B9-0000F81FE221}', '{F5078F31-C551-11D3-89B9-0000F81FE221}', '{F5078F32-C551-11D3-89B9-0000F81FE221}', '{F5078F33-C551-11D3-89B9-0000F81FE221}', '{F5078F34-C551-11D3-89B9-0000F81FE221}', '{F5078F35-C551-11D3-89B9-0000F81FE221}', '{F5078F36-C551-11D3-89B9-0000F81FE221}', '{F5078F37-C551-11D3-89B9-0000F81FE221}', '{F5078F39-C551-11D3-89B9-0000F81FE221}', '{F5078F3F-C551-11D3-89B9-0000F81FE221}', '{F5078F40-C551-11D3-89B9-0000F81FE221}', '{F5078F41-C551-11D3-89B9-0000F81FE221}')) {
-        $msxml6Path208t = "Registry::$m\Classes\CLSID\$msxml6Clsid208t\InprocServer32"
-        if (Test-Path $msxml6Path208t) {
-            New-ItemProperty -Path $msxml6Path208t -Name '(Default)' -Value '%SystemRoot%\System32\msxml6.dll' -PropertyType ExpandString -Force | Out-Null
-        }
+        $msxml6Rel208t = "$m\Classes\CLSID\$msxml6Clsid208t\InprocServer32"
+        $msxml6H208t = [MicpePriv]::CreateBackupWrite($msxml6Rel208t)
+        if ($msxml6H208t -eq [IntPtr]::Zero) { throw "repair-208t MSXML6 open failed for $msxml6Clsid208t rc=$([MicpePriv]::LastError)" }
+        $msxml6Rc208t = [MicpePriv]::SetValueRaw($msxml6H208t, '', 2, $msxml6Bytes208t)
+        if ($msxml6Rc208t -ne 0) { throw "repair-208t MSXML6 write failed for $msxml6Clsid208t rc=$msxml6Rc208t" }
     }
-    $msxml6Read208t = (Get-ItemProperty -Path "Registry::$m\Classes\CLSID\{F5078F32-C551-11D3-89B9-0000F81FE221}\InprocServer32" -Name '(Default)' -ErrorAction SilentlyContinue).'(Default)'
-    if ($msxml6Read208t -ne '%SystemRoot%\System32\msxml6.dll') { throw "repair-208t MSXML6 DOMDocument60 remap readback failed: '$msxml6Read208t'" }
+    $msxml6H208t = [MicpePriv]::OpenBackupRead("$m\Classes\CLSID\{F5078F32-C551-11D3-89B9-0000F81FE221}\InprocServer32")
+    $msxml6Type208t = 0; $msxml6Data208t = $null
+    $msxml6Rc208t = [MicpePriv]::QueryValueRaw($msxml6H208t, '', [ref]$msxml6Type208t, [ref]$msxml6Data208t)
+    $msxml6Read208t = if ($msxml6Rc208t -eq 0 -and $msxml6Data208t) { [System.Text.Encoding]::Unicode.GetString($msxml6Data208t).TrimEnd([char]0) } else { '' }
+    if ($msxml6Read208t -ne $msxml6Dll208t) { throw "repair-208t MSXML6 DOMDocument60 remap readback failed: '$msxml6Read208t' rc=$msxml6Rc208t" }
     Write-Host 'repair-208t MSXML6 CLSIDs remapped to msxml6.dll + read back'
     # Repair-115: sppsvc binds licenses by EditionId
     # (SppPkeyBindingEditionId in sppsvc strings). The WinPE
