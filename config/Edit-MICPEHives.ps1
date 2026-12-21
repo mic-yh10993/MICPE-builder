@@ -1728,8 +1728,13 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         # ownership + Administrators FullControl; SYSTEM
         # keeps FullControl so PE runtime access is
         # unchanged), then write.
-        $msxml6Rel208t = "$m\Classes\CLSID\$msxml6Clsid208t\InprocServer32"
-        $msxml6Path208t = "Registry::$msxml6Rel208t"
+        # Repair-208x: run 384 -- $m carries the HKLM\
+        # prefix (Registry::$m form); .NET OpenSubKey paths
+        # are HKLM-relative, so the ACL repair looked for a
+        # literal HKLM subkey and reported the CLSID key
+        # missing. Strip the prefix for the .NET path.
+        $msxml6Rel208t = (($m -replace '^HKLM\\', '') + "\Classes\CLSID\$msxml6Clsid208t\InprocServer32")
+        $msxml6Path208t = "Registry::$m\Classes\CLSID\$msxml6Clsid208t\InprocServer32"
         try {
             New-ItemProperty -Path $msxml6Path208t -Name '(Default)' -Value $msxml6Dll208t -PropertyType ExpandString -Force -ErrorAction Stop | Out-Null
         } catch {
@@ -1737,7 +1742,7 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
             New-ItemProperty -Path $msxml6Path208t -Name '(Default)' -Value $msxml6Dll208t -PropertyType ExpandString -Force | Out-Null
         }
     }
-    $msxml6Key208t = Open-TargetKeyRead "$m\Classes\CLSID\{F5078F32-C551-11D3-89B9-0000F81FE221}\InprocServer32"
+    $msxml6Key208t = Open-TargetKeyRead ((($m -replace '^HKLM\\', '')) + "\Classes\CLSID\{F5078F32-C551-11D3-89B9-0000F81FE221}\InprocServer32")
     if (-not $msxml6Key208t) { throw 'repair-208w MSXML6 readback key missing' }
     $msxml6Read208t = $msxml6Key208t.GetValue('', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     $msxml6Key208t.Close()
