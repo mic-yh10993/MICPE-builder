@@ -5353,14 +5353,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         time.sleep(6)
                     _n0 = qmp.screendump(attempt_dir / "explorer-nav0.png")
                     def _nav_go208(_path208):
-                        # Repair-208aa: run 387's taskbar raise
-                        # click (0.545, 0.965) hit the Task
-                        # Manager button (taskbar layout shifts
-                        # with open windows) and X:\ was typed
-                        # into its search box. Close the Task
-                        # Manager first when its title is up,
-                        # then focus the Explorer window itself
-                        # before Ctrl+L.
+                        # Repair-208ab: Ctrl+L does not focus
+                        # the Rust explorer's address bar (run
+                        # 388 UEFI stayed on This PC; BIOS keys
+                        # fell into the covering cmd). Open the
+                        # target folder through the Run dialog
+                        # instead -- deterministic under TCG.
                         _nav_chk = qmp.screendump(attempt_dir / "explorer-nav-check.png")
                         if _nav_chk:
                             _save_frame(_nav_chk, "explorer-nav-check.png", name, summary)
@@ -5368,11 +5366,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             if "任务管理器" in _nav_chk_text:
                                 qmp.mouse_click(0.893, 0.036)
                                 time.sleep(3)
-                        qmp.mouse_click(0.45, 0.09)
+                        qmp.key_combo(["meta_l", "r"])
                         time.sleep(2)
-                        qmp.key_combo(["ctrl", "l"])
-                        time.sleep(2)
-                        type_text(qmp, _path208)
+                        type_text(qmp, "explorer.exe " + _path208)
                         qmp.key_combo(["ret"])
                         time.sleep(8)
                     _nav_go208("X:\\\\")
@@ -6031,10 +6027,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     time.sleep(2)
                     qmp.key_combo(["meta_l"])
                     time.sleep(3)
+                    # Repair-208ab: run 388 UEFI typed into the
+                    # IME candidate bar over Explorer (Start
+                    # search box never focused). Click the
+                    # Start search box first, verify, retry.
+                    qmp.mouse_click(0.50, 0.25)
+                    time.sleep(2)
                     _type_query208("powerpoint")
                     _sb = qmp.screendump(attempt_dir / "shell-search-start.png")
                     if _sb:
                         _save_frame(_sb, "shell-search-start.png", name, summary)
+                        if "PowerPoint" not in (ocr_text(_sb, "chi_sim+eng") or ""):
+                            qmp.key_combo(["ctrl", "a"])
+                            time.sleep(1)
+                            _type_query208("powerpoint")
+                            _sb = qmp.screendump(attempt_dir / "shell-search-start.png")
+                            if _sb:
+                                _save_frame(_sb, "shell-search-start.png", name, summary)
                     qmp.key_combo(["esc"])
                     time.sleep(1)
                 except Exception as exc:  # noqa: BLE001
@@ -6137,9 +6146,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                     _save_frame(_st2b, "shell-settings-theme-pick.png", name, summary)
                                     _st2 = _st2b
                                 _dk = ocr_find_word(_st2, "chi_sim+eng", ("深色",))
-                                if _dk:
-                                    qmp.mouse_click(_dk[0], _dk[1])
-                                    time.sleep(4)
+                                if _dk is None:
+                                    # Repair-208ab: run 388's picker
+                                    # frame plainly shows 深色 at
+                                    # (0.525, 0.378) but OCR missed
+                                    # it. Fall back to the picker
+                                    # option's stable position.
+                                    _dk = (0.525, 0.378)
+                                qmp.mouse_click(_dk[0], _dk[1])
+                                time.sleep(4)
                     qmp.key_combo(["meta_l"])
                     time.sleep(3)
                     _th = qmp.screendump(attempt_dir / "shell-theme-dark.png")
@@ -6161,10 +6176,26 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             _st4 = qmp.screendump(attempt_dir / "shell-theme-restore.png")
                             if _st4:
                                 _save_frame(_st4, "shell-theme-restore.png", name, summary)
+                                # Repair-208ab: reopen the theme
+                                # picker before choosing 浅色 (run
+                                # 388 clicked the accent row and
+                                # left the accent picker open).
+                                qmp.mouse_click(0.60, 0.285)
+                                time.sleep(3)
+                                _st4b = qmp.screendump(attempt_dir / "shell-theme-restore-pick.png")
+                                if _st4b:
+                                    _save_frame(_st4b, "shell-theme-restore-pick.png", name, summary)
+                                    _st4 = _st4b
                                 _lt_xy = ocr_find_word(_st4, "chi_sim+eng", ("浅色",))
-                                if _lt_xy:
-                                    qmp.mouse_click(_lt_xy[0], _lt_xy[1])
-                                    time.sleep(3)
+                                if _lt_xy is None:
+                                    _lt_xy = (0.525, 0.33)
+                                qmp.mouse_click(_lt_xy[0], _lt_xy[1])
+                                time.sleep(3)
+                    # Repair-208ab: close Settings by its X so
+                    # it cannot cover the desktop-menu stage
+                    # (run 388 BIOS new-folder frame).
+                    qmp.mouse_click(0.976, 0.176)
+                    time.sleep(2)
                     qmp.key_combo(["alt", "f4"])
                     time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
@@ -6200,12 +6231,26 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 if _ab1:
                                     _save_frame(_ab1, "shell-about-nav2.png", name, summary)
                                     _ab_xy = ocr_find_word(_ab1, "chi_sim+eng", ("关于",))
-                    if _ab_xy:
-                        qmp.mouse_click(_ab_xy[0], _ab_xy[1])
-                        time.sleep(5)
+                    if _ab_xy is None:
+                        # Repair-208ab: the 关于 nav item sits
+                        # at a stable (0.112, 0.525) in both
+                        # 388 frames; run 388 BIOS's OCR click
+                        # landed on the display page instead.
+                        _ab_xy = (0.112, 0.525)
+                    qmp.mouse_click(_ab_xy[0], _ab_xy[1])
+                    time.sleep(5)
                     _ab = qmp.screendump(attempt_dir / "shell-about.png")
                     if _ab:
                         _save_frame(_ab, "shell-about.png", name, summary)
+                        _ab_text = ocr_text(_ab, "chi_sim+eng") or ""
+                        if "Windows 11" not in _ab_text:
+                            qmp.mouse_click(0.112, 0.525)
+                            time.sleep(5)
+                            _ab = qmp.screendump(attempt_dir / "shell-about.png")
+                            if _ab:
+                                _save_frame(_ab, "shell-about.png", name, summary)
+                    qmp.mouse_click(0.976, 0.176)
+                    time.sleep(2)
                     qmp.key_combo(["alt", "f4"])
                     time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
@@ -6950,6 +6995,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                             (_tb2["y0"] + 14) / _h2)
                             time.sleep(2)
                             log("shell-actions: taskmgr still open after Alt+F4; X-button close (repair-72)")
+                        # Repair-208ab: run 388 UEFI's diff-bbox
+                        # X missed and the task manager stayed
+                        # open. Verify and use the fixed X.
+                        _pre_close2 = qmp.screendump(attempt_dir / "shell-taskmgr-preclose2.png")
+                        if _pre_close2:
+                            _pc2_text = ocr_text(_pre_close2, "chi_sim+eng") or ""
+                            if "任务管理器" in _pc2_text or "运行新任务" in _pc2_text:
+                                qmp.mouse_click(0.893, 0.036)
+                                time.sleep(2)
                 closed_shot = qmp.screendump(attempt_dir / "shell-taskmgr-closed.png")
                 if closed_shot:
                     _save_frame(closed_shot, "shell-taskmgr-closed.png", name, summary)
