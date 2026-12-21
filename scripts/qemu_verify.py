@@ -447,6 +447,36 @@ def _ime_candidate_crop(img_w, img_h):
             int(img_w * 0.74), int(img_h * 0.45))
 
 
+def _ocr_find_in_region208(path, langs, needles, region):
+    """Repair-208t: locate a label inside a frame region.
+
+    Whole-frame OCR of the Start menu matches 设置 inside the
+    search placeholder (搜索应用、设置和文档) before the pinned
+    tile (runs 379/380). Crop to the pinned area first, locate
+    there, and map the hit back to full-frame fractions.
+    region is (x0, y0, x1, y1) fractions.
+    """
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        from PIL import Image
+        with Image.open(path) as img:
+            w, h = img.size
+            box = (int(w * region[0]), int(h * region[1]),
+                   int(w * region[2]), int(h * region[3]))
+            crop = img.crop(box)
+            tmp = Path(path).with_name(Path(path).stem + "-region208.png")
+            crop.save(tmp)
+    except Exception as exc:  # noqa: BLE001
+        log(f"region crop failed for {path}: {exc!r}")
+        return None
+    hit = ocr_find_word(tmp, langs, needles)
+    if hit is None:
+        return None
+    return (region[0] + hit[0] * (region[2] - region[0]),
+            region[1] + hit[1] * (region[3] - region[1]))
+
+
 def ocr_text(path, langs, crop=None):
     """OCR a screenshot with tesseract.
 
@@ -1418,8 +1448,12 @@ def gate_shell(frames_dir):
             _sm_crop = None
         _sm_text += (ocr_text(frames_dir / _smf, "chi_sim+eng",
                               crop=_sm_crop) or "") + " "
+    # Repair-208t: run 380's hover opened the 排序方式 (sort)
+    # submenu (名称/修改日期/递增/递减) rather than 查看 -- both
+    # prove second-level rendering, so accept either marker set.
     gates["submenu_hover_ok"] = (
-        any(_m in _sm_text for _m in ("大图标", "中图标", "小图标", "详细信息", "列表", "平铺", "内容"))
+        (any(_m in _sm_text for _m in ("大图标", "中图标", "小图标", "详细信息", "列表", "平铺", "内容"))
+         or ("名称" in _sm_text and ("递增" in _sm_text or "递减" in _sm_text)))
         and "0H" not in _sm_text)
     gates["submenu_ocr_text"] = _sm_text[:300]
     gates["window_resize_ok"] = (frames_dir / "shell-window-resized.png").exists() and (frames_dir / "shell-window-before.png").exists()
@@ -5257,6 +5291,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         time.sleep(6)
                     _n0 = qmp.screendump(attempt_dir / "explorer-nav0.png")
                     def _nav_go208(_path208):
+                        # Repair-208t: run 380's Ctrl+L typed
+                        # into a covering cmd window (拒绝访问
+                        # spam) while the explorer sat behind
+                        # it. Focus the explorer title bar
+                        # first so the address bar gets focus.
+                        qmp.mouse_click(0.45, 0.09)
+                        time.sleep(2)
                         qmp.key_combo(["ctrl", "l"])
                         time.sleep(2)
                         type_text(qmp, _path208)
@@ -5949,14 +5990,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         _set_xy = None
                         if _sm208:
                             _save_frame(_sm208, "shell-start-settings.png", name, summary)
-                            _set_xy = ocr_find_word(_sm208, "chi_sim+eng", ("设置",))
-                        # Repair-208s: run 379's OCR matched 设置
-                        # inside the search placeholder
-                        # (搜索应用、设置和文档) and clicked the
-                        # search box. The pinned 设置 tile sits
-                        # in the pinned row (~0.645, 0.41).
-                        if _set_xy is None or _set_xy[1] < 0.30:
-                            _set_xy = (0.645, 0.41)
+                            # Repair-208t: locate 设置 in the
+                            # pinned region only (run 380's
+                            # fixed (0.645, 0.41) missed after
+                            # the pinned layout shifted).
+                            _set_xy = _ocr_find_in_region208(
+                                _sm208, "chi_sim+eng", ("设置",),
+                                (0.15, 0.28, 0.85, 0.62))
+                        if _set_xy is None:
+                            _set_xy = (0.36, 0.43)
                         qmp.mouse_click(_set_xy[0], _set_xy[1])
                         time.sleep(8)
                         _st208 = qmp.screendump(attempt_dir / "shell-settings208.png")
@@ -6372,7 +6414,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 type_text(qmp, 'chcp 65001')
                 qmp.key_combo(["ret"])
                 time.sleep(2)
-                type_text(qmp, 'dir /b X:\\Users\\Default\\Desktop > X:\\Windows\\Temp\\newfolder-dir.txt & dir /b "%USERPROFILE%\\Desktop" >> X:\\Windows\\Temp\\newfolder-dir.txt')
+                type_text(qmp, 'dir /b X:\\Users\\Default\\Desktop > X:\\Windows\\Temp\\newfolder-dir.txt & dir /b "%USERPROFILE%\\Desktop" >> X:\\Windows\\Temp\\newfolder-dir.txt & dir /b X:\\ >> X:\\Windows\\Temp\\newfolder-dir.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(2)
                 type_text(qmp, 'copy /y X:\\Windows\\Temp\\newfolder-dir.txt C:\\MICPE-LOGS\\newfolder-dir.txt')
@@ -6807,6 +6849,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # before opening Settings; gate_shell compares
                     # the taskbar icon band against the post-click
                     # frame.
+                    # Repair-208t: frame the clean desktop
+                    # (run 380's after-frame still had the
+                    # Pictures explorer open, busting the band
+                    # diff). Close covering windows first.
+                    close_covering_window(qmp, attempt_dir, desktop_png, "shell-taskicon-preclean.png")
+                    time.sleep(2)
                     _ti_before = qmp.screendump(attempt_dir / "shell-taskicon-before.png")
                     if _ti_before:
                         _save_frame(_ti_before, "shell-taskicon-before.png", name, summary)
@@ -6815,7 +6863,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     menu_shot = qmp.screendump(attempt_dir / "shell-settings-menu.png")
                     set_xy = None
                     if menu_shot:
-                        set_xy = ocr_find_word(menu_shot, "chi_sim+eng", ("设置",))
+                        # Repair-208t: pinned-region locate
+                        # (placeholder 设置 trap, runs 379/380).
+                        set_xy = _ocr_find_in_region208(
+                            menu_shot, "chi_sim+eng", ("设置",),
+                            (0.15, 0.28, 0.85, 0.62))
                     # Repair-74: run 208's menu frame plainly
                     # shows the seed 设置 entry yet word-box OCR
                     # returned nothing. Fall back to the seed
@@ -6828,8 +6880,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     if not set_xy or set_xy[1] < 0.30:
                         _menu_text = ocr_text(menu_shot, "chi_sim+eng") or "" if menu_shot else ""
                         if "注册表编辑器" in _menu_text or "记事本" in _menu_text or "固定" in _menu_text:
-                            set_xy = (0.645, 0.41)
-                            log("shell-actions: settings pinned-tile click (repair-208s)")
+                            set_xy = (0.36, 0.43)
+                            log("shell-actions: settings pinned-tile click (repair-208t)")
                     if set_xy:
                         qmp.mouse_move(set_xy[0], set_xy[1])
                         qmp.mouse_click(set_xy[0], set_xy[1])
@@ -6848,7 +6900,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             qmp.key_combo(["meta_l"])
                             time.sleep(3)
                             menu2 = qmp.screendump(attempt_dir / "shell-settings-menu2.png")
-                            set_xy2 = ocr_find_word(menu2, "chi_sim+eng", ("设置",)) if menu2 else None
+                            set_xy2 = _ocr_find_in_region208(menu2, "chi_sim+eng", ("设置",), (0.15, 0.28, 0.85, 0.62)) if menu2 else None
                             if set_xy2:
                                 qmp.mouse_move(set_xy2[0], set_xy2[1])
                                 qmp.mouse_click(set_xy2[0], set_xy2[1])
@@ -6858,11 +6910,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             _save_frame(set_shot, "shell-settings.png", name, summary)
                             shell_actions["settings_shot"] = True
                         close_covering_window(qmp, attempt_dir, desktop_png, "shell-settings-close.png")
-                        # Repair-208s: the taskicon after-frame
-                        # must show the desktop again (run 379
-                        # compared desktop vs Settings-open,
-                        # whose extra taskbar button alone
-                        # busts the 3% band budget).
+                        # Repair-208t: a second close pass --
+                        # run 380 still had an explorer window
+                        # open in the after-frame.
+                        close_covering_window(qmp, attempt_dir, desktop_png, "shell-taskicon-postclean.png")
                         time.sleep(3)
                         _ti_after = qmp.screendump(attempt_dir / "shell-taskicon-after.png")
                         if _ti_after:

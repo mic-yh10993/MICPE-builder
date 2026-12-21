@@ -1683,6 +1683,47 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         New-ItemProperty -Path $appRefPath208s -Name 'Flags' -Value 1 -PropertyType DWord -Force | Out-Null
         Write-Host 'repair-208s Application ChannelReference added (Id 9)'
     }
+    # Repair-208t (EVT211): run 380 (keys + privileges)
+    # still fails every channel config gle=2, including
+    # base-original Setup. Unified cause: every stock
+    # ChannelAccess SD has owner BA; on a full install the
+    # .evtx files are pre-created by setup (SYSTEM), so
+    # wevtsvc only opens them. In PE no file exists and
+    # wevtsvc must create it with owner BA from its
+    # LocalService token -- that needs SeRestorePrivilege
+    # enabled, which wevtsvc never enables (stock
+    # RequiredPrivileges lacks it; our grant alone does
+    # not make the service enable it). Rewrite the owner
+    # to LocalService (S-1-5-19, the token user) on every
+    # channel so creation succeeds without the privilege.
+    $chanRoot208t = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Channels"
+    $chanRewritten208t = 0
+    foreach ($chanKey208t in @(Get-ChildItem -Path $chanRoot208t -ErrorAction SilentlyContinue)) {
+        $ca208t = (Get-ItemProperty -Path $chanKey208t.PSPath -Name 'ChannelAccess' -ErrorAction SilentlyContinue).ChannelAccess
+        if ($ca208t -and $ca208t.StartsWith('O:BA')) {
+            $caNew208t = 'O:S-1-5-19' + $ca208t.Substring(4)
+            New-ItemProperty -Path $chanKey208t.PSPath -Name 'ChannelAccess' -Value $caNew208t -PropertyType String -Force | Out-Null
+            $chanRewritten208t++
+        }
+    }
+    $sysCa208t = (Get-ItemProperty -Path "$chanRoot208t\System" -Name 'ChannelAccess' -ErrorAction SilentlyContinue).ChannelAccess
+    if (-not $sysCa208t -or -not $sysCa208t.StartsWith('O:S-1-5-19')) { throw "repair-208t System ChannelAccess owner rewrite failed: '$sysCa208t'" }
+    Write-Host "repair-208t ChannelAccess owner BA->LocalService on $chanRewritten208t channels + System read back"
+    # Repair-208t (MEDIA211): MSXML6 CLSIDs still map to
+    # msxml3.dll in the PE hive (setup registers msxml6
+    # after first boot; WinPE never runs setup). Run 380
+    # MEDIA210: DOMDocument60 QI IXMLDOMDocument2/3 fails
+    # E_NOINTERFACE and WMP's skin loadXML fails with it.
+    # Point the MSXML6 CLSID family at msxml6.dll.
+    foreach ($msxml6Clsid208t in @('{F5078F19-C551-11D3-89B9-0000F81FE221}', '{F5078F27-C551-11D3-89B9-0000F81FE221}', '{F5078F31-C551-11D3-89B9-0000F81FE221}', '{F5078F32-C551-11D3-89B9-0000F81FE221}', '{F5078F33-C551-11D3-89B9-0000F81FE221}', '{F5078F34-C551-11D3-89B9-0000F81FE221}', '{F5078F35-C551-11D3-89B9-0000F81FE221}', '{F5078F36-C551-11D3-89B9-0000F81FE221}', '{F5078F37-C551-11D3-89B9-0000F81FE221}', '{F5078F39-C551-11D3-89B9-0000F81FE221}', '{F5078F3F-C551-11D3-89B9-0000F81FE221}', '{F5078F40-C551-11D3-89B9-0000F81FE221}', '{F5078F41-C551-11D3-89B9-0000F81FE221}')) {
+        $msxml6Path208t = "Registry::$m\Classes\CLSID\$msxml6Clsid208t\InprocServer32"
+        if (Test-Path $msxml6Path208t) {
+            New-ItemProperty -Path $msxml6Path208t -Name '(Default)' -Value '%SystemRoot%\System32\msxml6.dll' -PropertyType ExpandString -Force | Out-Null
+        }
+    }
+    $msxml6Read208t = (Get-ItemProperty -Path "Registry::$m\Classes\CLSID\{F5078F32-C551-11D3-89B9-0000F81FE221}\InprocServer32" -Name '(Default)' -ErrorAction SilentlyContinue).'(Default)'
+    if ($msxml6Read208t -ne '%SystemRoot%\System32\msxml6.dll') { throw "repair-208t MSXML6 DOMDocument60 remap readback failed: '$msxml6Read208t'" }
+    Write-Host 'repair-208t MSXML6 CLSIDs remapped to msxml6.dll + read back'
     # Repair-115: sppsvc binds licenses by EditionId
     # (SppPkeyBindingEditionId in sppsvc strings). The WinPE
     # base carries EditionID=WindowsPE, which has no SKU

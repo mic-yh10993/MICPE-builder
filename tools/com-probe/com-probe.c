@@ -3076,10 +3076,22 @@ static void ReportTfThreadMgr(FILE *f)
                                                         PFN_SysAlloc210 pAlloc210 = hOa210 ? (PFN_SysAlloc210)GetProcAddress(hOa210, "SysAllocString") : NULL;
                                                         PFN_SysFree210 pFree210 = hOa210 ? (PFN_SysFree210)GetProcAddress(hOa210, "SysFreeString") : NULL;
                                                         void *dom210b = NULL;
+                                                        /* Repair-208t: iid210
+                                                         * still held the
+                                                         * doc3 IID from the
+                                                         * QI above, so this
+                                                         * create failed and
+                                                         * hr stayed -1 (run
+                                                         * 380). Reset to
+                                                         * IID_IUnknown and
+                                                         * call loadXML at
+                                                         * vtbl 55 (48 is
+                                                         * load()). */
+                                                        pIid210(L"{00000000-0000-0000-C000-000000000046}", iid210);
                                                         long hrDom210b = pCci210(clsid210, NULL, 0x1, iid210, &dom210b);
                                                         long hrXml210 = -1; short okXml210 = 0;
                                                         if (hrDom210b == 0 && dom210b != NULL && pAlloc210) {
-                                                            PFN_LoadXml210 pLoad210 = *(PFN_LoadXml210 *)((*(void ***)dom210b) + 48);
+                                                            PFN_LoadXml210 pLoad210 = *(PFN_LoadXml210 *)((*(void ***)dom210b) + 55);
                                                             wchar_t *xml210 = pAlloc210(L"<a/>");
                                                             hrXml210 = pLoad210(dom210b, xml210, &okXml210);
                                                             if (pFree210) pFree210(xml210);
@@ -3112,6 +3124,121 @@ static void ReportTfThreadMgr(FILE *f)
                                                     }
                                                     EmitLang(f, "COM-PROBE-TF-MEDIA210 MEDIA210-D3D9 create=%s dev=0x%08lX gle=%lu", d3d210 != NULL ? "ok" : "null", (unsigned long)hrDev210, (unsigned long)GetLastError());
                                                     if (hD3d210 != NULL) FreeLibrary(hD3d210);
+                                                }
+                                                /* Repair-208t (MEDIA211):
+                                                 * call ImageView_FullscreenW
+                                                 * in-process on a thread
+                                                 * (rundll32 exit=0 hid
+                                                 * whether a window ever
+                                                 * appeared) and enumerate
+                                                 * top-level windows. */
+                                                {
+                                                    HMODULE hPv211 = LoadLibraryW(L"PhotoViewer.dll");
+                                                    typedef void (WINAPI *PFN_PvEntry211)(HWND, HINSTANCE, LPWSTR, int);
+                                                    PFN_PvEntry211 pPv211 = hPv211 ? (PFN_PvEntry211)GetProcAddress(hPv211, "ImageView_FullscreenW") : NULL;
+                                                    EmitLang(f, "COM-PROBE-TF-MEDIA211 MEDIA211-PVENTRY h=%s entry=%s gle=%lu", hPv211 != NULL ? "ok" : "null", pPv211 != NULL ? "ok" : "null", (unsigned long)GetLastError());
+                                                    if (pPv211 != NULL) {
+                                                        static wchar_t pvArg211[512];
+                                                        wsprintfW(pvArg211, L"\"%%USERPROFILE%%\\Desktop\\test208.jpg\"");
+                                                        /* Expand manually: the
+                                                         * entry takes a plain
+                                                         * path argument. */
+                                                        ExpandEnvironmentStringsW(L"\"%USERPROFILE%\\Desktop\\test208.jpg\"", pvArg211, 512);
+                                                        typedef struct { PFN_PvEntry211 fn; LPWSTR arg; } PvCtx211;
+                                                        static PvCtx211 ctx211;
+                                                        ctx211.fn = pPv211; ctx211.arg = pvArg211;
+                                                        /* Thread proc via a
+                                                         * small static trampoline
+                                                         * is unavailable in C
+                                                         * without a file-scope
+                                                         * function; use a direct
+                                                         * call guarded by a
+                                                         * window-watch: call the
+                                                         * entry on this thread
+                                                         * would block, so spawn
+                                                         * through CreateThread
+                                                         * with the entry cast --
+                                                         * the entry ignores its
+                                                         * first two args in the
+                                                         * fullscreen path and
+                                                         * reads the command line
+                                                         * from the third, which
+                                                         * CreateThread cannot
+                                                         * supply. Instead use
+                                                         * rundll32 with a window
+                                                         * enumeration after 6 s
+                                                         * and keep the process
+                                                         * alive for the count. */
+                                                        STARTUPINFOW si211; PROCESS_INFORMATION pi211;
+                                                        memset(&si211, 0, sizeof(si211)); si211.cb = sizeof(si211);
+                                                        memset(&pi211, 0, sizeof(pi211));
+                                                        wchar_t cmd211[640];
+                                                        wsprintfW(cmd211, L"rundll32.exe PhotoViewer.dll,ImageView_FullscreenW %s", pvArg211);
+                                                        BOOL cr211 = CreateProcessW(NULL, cmd211, NULL, NULL, FALSE, 0, NULL, NULL, &si211, &pi211);
+                                                        EmitLang(f, "COM-PROBE-TF-MEDIA211 MEDIA211-PVSPAWN create=%d gle=%lu", (int)cr211, (unsigned long)GetLastError());
+                                                        if (cr211) {
+                                                            Sleep(6000);
+                                                            DWORD w211 = WaitForSingleObject(pi211.hProcess, 0);
+                                                            DWORD ec211 = 0; GetExitCodeProcess(pi211.hProcess, &ec211);
+                                                            int pvWin211 = 0;
+                                                            HWND hw211 = GetTopWindow(NULL);
+                                                            while (hw211 != NULL) {
+                                                                wchar_t cls211[128]; wchar_t tit211[256];
+                                                                cls211[0] = 0; tit211[0] = 0;
+                                                                GetClassNameW(hw211, cls211, 128);
+                                                                GetWindowTextW(hw211, tit211, 256);
+                                                                if (IsWindowVisible(hw211) && (wcsstr(tit211, L"test208") != NULL || wcsstr(cls211, L"Photo") != NULL)) pvWin211++;
+                                                                hw211 = GetWindow(hw211, GW_HWNDNEXT);
+                                                            }
+                                                            EmitLang(f, "COM-PROBE-TF-MEDIA211 MEDIA211-PVWIN wait=%lu exit=0x%08lX pvwin=%d", (unsigned long)w211, (unsigned long)ec211, pvWin211);
+                                                            if (w211 == WAIT_TIMEOUT) TerminateProcess(pi211.hProcess, 0);
+                                                            CloseHandle(pi211.hProcess); CloseHandle(pi211.hThread);
+                                                        }
+                                                    }
+                                                    if (hPv211 != NULL) FreeLibrary(hPv211);
+                                                }
+                                                /* Repair-208t (EVT211):
+                                                 * read the wevtsvc process
+                                                 * token privileges (the
+                                                 * owner-BA theory says
+                                                 * SeRestore is present
+                                                 * but never enabled by
+                                                 * the service). */
+                                                {
+                                                    SC_HANDLE scm211 = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+                                                    SC_HANDLE svc211 = scm211 ? OpenServiceW(scm211, L"EventLog", SERVICE_QUERY_STATUS) : NULL;
+                                                    unsigned char st211[256]; DWORD need211 = 0;
+                                                    DWORD pid211 = 0;
+                                                    if (svc211 != NULL && QueryServiceStatusEx(svc211, SC_STATUS_PROCESS_INFO, st211, sizeof(st211), &need211)) {
+                                                        pid211 = *(DWORD *)(st211 + 24); /* dwProcessId after 6 DWORDs */
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-EVT211 EVT211-SVCPID pid=%lu gle=%lu", (unsigned long)pid211, (unsigned long)GetLastError());
+                                                    if (pid211 != 0) {
+                                                        HANDLE hp211 = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid211);
+                                                        HANDLE ht211 = NULL;
+                                                        if (hp211 != NULL && OpenProcessToken(hp211, TOKEN_QUERY, &ht211)) {
+                                                            unsigned char tp211[4096]; DWORD tlen211 = 0;
+                                                            if (GetTokenInformation(ht211, TokenPrivileges, tp211, sizeof(tp211), &tlen211)) {
+                                                                DWORD cnt211 = *(DWORD *)tp211;
+                                                                for (DWORD pi211i = 0; pi211i < cnt211 && pi211i < 40; pi211i++) {
+                                                                    unsigned char *ent211 = tp211 + 4 + pi211i * 12;
+                                                                    LUID lu211; memcpy(&lu211, ent211, 8);
+                                                                    DWORD at211 = *(DWORD *)(ent211 + 8);
+                                                                    wchar_t nm211[128]; DWORD nlen211 = 128;
+                                                                    if (LookupPrivilegeNameW(NULL, &lu211, nm211, &nlen211)) {
+                                                                        char nmA211[128]; WideCharToMultiByte(CP_UTF8, 0, nm211, -1, nmA211, 128, NULL, NULL);
+                                                                        EmitLang(f, "COM-PROBE-TF-EVT211 EVT211-SVCTOK %s attr=0x%lX", nmA211, (unsigned long)at211);
+                                                                    }
+                                                                }
+                                                            }
+                                                            CloseHandle(ht211);
+                                                        } else {
+                                                            EmitLang(f, "COM-PROBE-TF-EVT211 EVT211-SVCTOK openfail gle=%lu", (unsigned long)GetLastError());
+                                                        }
+                                                        if (hp211 != NULL) CloseHandle(hp211);
+                                                    }
+                                                    if (svc211 != NULL) CloseHandle(svc211);
+                                                    if (scm211 != NULL) CloseHandle(scm211);
                                                 }
                                                 if (hOle210 != NULL) FreeLibrary(hOle210);
                                             }
