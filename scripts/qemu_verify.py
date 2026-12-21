@@ -1373,6 +1373,7 @@ def gate_shell(frames_dir):
     gates["computername_ok"] = "MIC-PE" in _hn_text
     _sas_text = ocr_text(frames_dir / "shell-sas-menu.png", "chi_sim+eng") or ""
     _sas2_text = ocr_text(frames_dir / "shell-sas-after.png", "chi_sim+eng") or ""
+    _sas2_text += " " + (ocr_text(frames_dir / "shell-sas-after2.png", "chi_sim+eng") or "")
     gates["sas_menu_ok"] = ("任务管理器" in _sas_text and "重置" in _sas_text)
     gates["sas_ocr_text"] = (_sas_text + " || " + _sas2_text)[:300]
     # Repair-208j: SAS handled end-to-end also counts when
@@ -1394,11 +1395,44 @@ def gate_shell(frames_dir):
         for _tf in ("shell-tool-diskgenius.png", "shell-tool-dism.png",
                     "shell-tool-winntsetup.png", "shell-tool-cgi.png",
                     "shell-tool-7zfm.png", "shell-tool-keyboard.png"))
-    _sm_text = ocr_text(frames_dir / "shell-submenu-hover.png", "chi_sim+eng") or ""
-    gates["submenu_hover_ok"] = ("分组依据" in _sm_text or "查看" in _sm_text) and "0H" not in _sm_text
+    # Repair-208q: judge the submenu itself, not the first-level
+    # menu (run 377 frame showed only 查看/分组依据 rows; the old
+    # gate would have passed on first-level text). Require a
+    # View-submenu item marker and no garble token, OCRed on the
+    # menu-region crop of either hover frame.
+    _sm_text = ""
+    for _smf in ("shell-submenu-hover.png", "shell-submenu-hover2.png"):
+        _sm_crop = None
+        try:
+            from PIL import Image as _SmImg
+            with _SmImg.open(frames_dir / _smf) as _smi:
+                _sm_crop = (int(_smi.width * 0.38), int(_smi.height * 0.35),
+                            _smi.width, _smi.height)
+        except Exception:  # noqa: BLE001
+            _sm_crop = None
+        _sm_text += (ocr_text(frames_dir / _smf, "chi_sim+eng",
+                              crop=_sm_crop) or "") + " "
+    gates["submenu_hover_ok"] = (
+        any(_m in _sm_text for _m in ("大图标", "中图标", "小图标", "详细信息", "列表", "平铺", "内容"))
+        and "0H" not in _sm_text)
+    gates["submenu_ocr_text"] = _sm_text[:300]
     gates["window_resize_ok"] = (frames_dir / "shell-window-resized.png").exists() and (frames_dir / "shell-window-before.png").exists()
-    _qs_text = ocr_text(frames_dir / "shell-qs.png", "chi_sim+eng") or ""
-    gates["tray_qs_ok"] = ("Wi-Fi" in _qs_text or "WIFI" in _qs_text) and ("蓝牙" in _qs_text or "音量" in _qs_text)
+    # Repair-208q: OCR only the quick-settings quadrant (run 377
+    # whole-frame OCR garbled on the Explorer window behind the
+    # panel although the panel rendered correctly).
+    _qs_crop = None
+    try:
+        from PIL import Image as _QsImg
+        with _QsImg.open(frames_dir / "shell-qs.png") as _qsi:
+            _qs_crop = (int(_qsi.width * 0.58), int(_qsi.height * 0.50),
+                        _qsi.width, int(_qsi.height * 0.97))
+    except Exception:  # noqa: BLE001
+        _qs_crop = None
+    _qs_text = ocr_text(frames_dir / "shell-qs.png", "chi_sim+eng",
+                        crop=_qs_crop) or ""
+    gates["tray_qs_ok"] = ("蓝牙" in _qs_text
+                           and ("不可用" in _qs_text or "辅助功能" in _qs_text
+                                or "Wi-Fi" in _qs_text or "WIFI" in _qs_text))
     gates["tray_qs_ocr_text"] = _qs_text[:300]
     gates["theme_sync_ok"] = False
     try:
@@ -1407,7 +1441,11 @@ def gate_shell(frames_dir):
         if _th.exists():
             _im = _Img208.open(_th).convert("L")
             _w, _h = _im.size
-            _crop = _im.crop((int(_w * 0.35), int(_h * 0.55), int(_w * 0.65), int(_h * 0.95)))
+            # Repair-208q: judge the Start-menu surface itself
+            # (run 377's centre crop read a black cmd window as
+            # "dark theme" -- false positive). The producer now
+            # frames the open Start menu after switching to dark.
+            _crop = _im.crop((int(_w * 0.22), int(_h * 0.25), int(_w * 0.78), int(_h * 0.85)))
             _px = list(_crop.getdata())
             gates["theme_sync_ok"] = (sum(_px) / len(_px)) < 110
     except Exception as _e208:
@@ -1416,7 +1454,11 @@ def gate_shell(frames_dir):
     _sb = ocr_text(frames_dir / "shell-search-start.png", "chi_sim+eng") or ""
     gates["search_consistency_ok"] = ("PowerPoint" in _sa and "PowerPoint" in _sb)
     _pv_text = ocr_text(frames_dir / "shell-photoviewer.png", "chi_sim+eng") or ""
-    gates["photoviewer_ok"] = ("没有注册类" not in _pv_text
+    # Repair-208q: error dialogs fail the gate even when their
+    # title carries a viewer/player marker (run 377 WMP showed
+    # 未指定的 XML 分析错误 under a "Windows Media Player" title).
+    _media_err208 = ("没有注册类", "XML", "分析错误", "未指定", "无法", "错误")
+    gates["photoviewer_ok"] = (not any(_e in _pv_text for _e in _media_err208)
                                and ("照片查看器" in _pv_text or "Photo Viewer" in _pv_text
                                     or "Windows 照片查看器" in _pv_text))
     _wmp_text = ocr_text(frames_dir / "shell-wmp.png", "chi_sim+eng") or ""
@@ -1424,9 +1466,10 @@ def gate_shell(frames_dir):
     # on the REGDB_E_CLASSNOTREG dialog (its title carries
     # test208). Require a real player/viewer marker and no
     # class-error dialog.
-    gates["wmp_play_ok"] = ("没有注册类" not in _wmp_text
-                            and ("Media Player" in _wmp_text or "媒体播放器" in _wmp_text
-                                 or "正在播放" in _wmp_text))
+    gates["wmp_play_ok"] = (not any(_e in _wmp_text for _e in _media_err208)
+                            and ("正在播放" in _wmp_text or "test208" in _wmp_text
+                                 or "播放列表" in _wmp_text)
+                            and ("Media Player" in _wmp_text or "媒体播放器" in _wmp_text))
     # Repair-208i (shell v0.7.8): About page derives the
     # edition from build 22621 -> "Windows 11" (ProductName
     # literal would read Windows 10).
@@ -5173,7 +5216,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 log(f"explorer enum poll wait_s={_enum_wait}")
                 # Responsiveness: click the Desktop nav entry; a
                 # live view switches content within seconds.
-                qmp.mouse_click(0.060, 0.220)
+                # Repair-208q: run 377's nav frame was covered
+                # by a leftover probe console and the fixed
+                # (0.060, 0.220) click missed the nav entry.
+                # Focus the Explorer window first, then click
+                # the OCR-located 桌面 nav item.
+                qmp.mouse_click(0.50, 0.09)
+                time.sleep(2)
+                _navpre = qmp.screendump(attempt_dir / "explorer-enum-navpre.png")
+                _desk_xy = ocr_find_word(_navpre, "chi_sim+eng", ("桌面",)) if _navpre else None
+                if _desk_xy:
+                    qmp.mouse_click(_desk_xy[0], _desk_xy[1])
+                else:
+                    qmp.mouse_click(0.060, 0.220)
                 time.sleep(5)
                 _nav = qmp.screendump(attempt_dir / "explorer-enum-nav.png")
                 if _nav:
@@ -5536,7 +5591,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # Repair-193: 240s starved the clock/tray/group/drag/
             # taskmgr frames under TCG (run 339 shell stage ended
             # at start-sections). 420s within the 65-min attempt.
-            shell_deadline = time.time() + 2400  # repair-208m: 1800->2400s with the 208 block first (run 369 bailed at 1800s in legacy retries)
+            # Repair-208q: reserve 30 min of the attempt for the
+            # ime/office/sndvol/netaudio stages behind shell-actions
+            # (run 377: the 2400s shell deadline plus legacy retries
+            # ate the whole attempt; content stages produced zero
+            # frames and read as product failures).
+            shell_deadline = min(time.time() + 2400, attempt_deadline - 1800)
             try:
                 shell_actions["ran"] = True
                 qmp.key_combo(["esc"])
@@ -5620,9 +5680,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         # Persist the same listing as text on
                         # the rescue volume; the gate reads it
                         # deterministically.
-                        type_text(qmp, 'dir /b /s "%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs" > X:\\Windows\\Temp\\shortcuts-list.txt & dir /b /s "%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs" >> X:\\Windows\\Temp\\shortcuts-list.txt & dir /b "%USERPROFILE%\\Desktop" >> X:\\Windows\\Temp\\shortcuts-list.txt')
+                        # Repair-208q: split the one 300-char
+                        # typed command into three short ones --
+                        # run 377's single long type_text line
+                        # never produced the file (typed input
+                        # drops characters under TCG).
+                        type_text(qmp, 'dir /b /s "%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs" > X:\\Windows\\Temp\\shortcuts-list.txt')
                         qmp.key_combo(["ret"])
                         time.sleep(3)
+                        type_text(qmp, 'dir /b /s "%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs" >> X:\\Windows\\Temp\\shortcuts-list.txt')
+                        qmp.key_combo(["ret"])
+                        time.sleep(3)
+                        type_text(qmp, 'dir /b "%USERPROFILE%\\Desktop" >> X:\\Windows\\Temp\\shortcuts-list.txt')
+                        qmp.key_combo(["ret"])
+                        time.sleep(3)
+                        type_text(qmp, 'dir X:\\Windows\\Temp\\shortcuts-list.txt')
+                        qmp.key_combo(["ret"])
+                        time.sleep(2)
                         type_text(qmp, 'cls & hostname & echo COMPUTERNAME=%COMPUTERNAME%')
                         qmp.key_combo(["ret"])
                         time.sleep(3)
@@ -5671,6 +5745,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     _sas2 = qmp.screendump(attempt_dir / "shell-sas-after.png")
                     if _sas2:
                         _save_frame(_sas2, "shell-sas-after.png", name, summary)
+                    # Repair-208q: run 377's task-manager frame
+                    # was blank white (render lag under TCG).
+                    # Wait and reshoot; the gate accepts the
+                    # process list in either frame.
+                    time.sleep(7)
+                    _sas3 = qmp.screendump(attempt_dir / "shell-sas-after2.png")
+                    if _sas3:
+                        _save_frame(_sas3, "shell-sas-after2.png", name, summary)
                     qmp.key_combo(["esc"])
                     time.sleep(2)
                     # Repair-208o: Alt+F4 only when the SAS
@@ -5678,6 +5760,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # focus; on a bare desktop Alt+F4 opens
                     # the shutdown dialog (run 374).
                     _sas2_text208 = ocr_text(_sas2, "chi_sim+eng") or "" if _sas2 else ""
+                    _sas2_text208 += " " + (ocr_text(_sas3, "chi_sim+eng") or "" if _sas3 else "")
                     if "任务管理器" in _sas2_text208 or "进程" in _sas2_text208:
                         qmp.key_combo(["alt", "f4"])
                         time.sleep(2)
@@ -5706,13 +5789,25 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     else:
                         _smxy = None
                     if _smxy:
+                        # Repair-208q: dwell on the submenu
+                        # parent until the submenu opens, frame
+                        # it, then move into the submenu and
+                        # frame again (run 377 moved away after
+                        # 3s and framed only the first level).
                         qmp.mouse_move(_smxy[0], _smxy[1])
+                        time.sleep(4)
+                        _sm1 = qmp.screendump(attempt_dir / "shell-submenu-hover.png")
+                        if _sm1:
+                            _save_frame(_sm1, "shell-submenu-hover.png", name, summary)
+                        qmp.mouse_move(min(_smxy[0] + 0.22, 0.95), _smxy[1] + 0.05)
                         time.sleep(3)
-                        qmp.mouse_move(min(_smxy[0] + 0.18, 0.95), _smxy[1] + 0.06)
-                        time.sleep(3)
-                    _sm = qmp.screendump(attempt_dir / "shell-submenu-hover.png")
-                    if _sm:
-                        _save_frame(_sm, "shell-submenu-hover.png", name, summary)
+                        _sm2 = qmp.screendump(attempt_dir / "shell-submenu-hover2.png")
+                        if _sm2:
+                            _save_frame(_sm2, "shell-submenu-hover2.png", name, summary)
+                    else:
+                        _sm = qmp.screendump(attempt_dir / "shell-submenu-hover.png")
+                        if _sm:
+                            _save_frame(_sm, "shell-submenu-hover.png", name, summary)
                     qmp.key_combo(["esc"])
                     time.sleep(1)
                     # Window resize: drag right edge inward.
@@ -5744,11 +5839,25 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     log(f"shell-actions 208 qs stage failed: {exc!r}")
                 try:
                     # Search consistency: taskbar search vs start
-                    # search, same query "po".
+                    # search, same query. Repair-208q: run 377
+                    # typed "po" into IME composition (candidate
+                    # bar framed, no results) and the taskbar
+                    # click never opened the panel. Toggle the
+                    # IME to English with a Shift tap, type the
+                    # full query, and wait for results.
+                    def _type_query208(_q208):
+                        qmp.key_combo(["shift"])
+                        time.sleep(1)
+                        type_text(qmp, _q208)
+                        time.sleep(6)
                     qmp.mouse_click(0.09, 0.965)
                     time.sleep(3)
-                    type_text(qmp, "po")
-                    time.sleep(4)
+                    _sp0 = qmp.screendump(attempt_dir / "shell-search-panel.png")
+                    _sp0_text = ocr_text(_sp0, "chi_sim+eng") or "" if _sp0 else ""
+                    if "搜索" not in _sp0_text:
+                        qmp.mouse_click(0.115, 0.965)
+                        time.sleep(3)
+                    _type_query208("powerpoint")
                     _sa = qmp.screendump(attempt_dir / "shell-search-taskbar.png")
                     if _sa:
                         _save_frame(_sa, "shell-search-taskbar.png", name, summary)
@@ -5756,8 +5865,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     time.sleep(2)
                     qmp.key_combo(["meta_l"])
                     time.sleep(3)
-                    type_text(qmp, "po")
-                    time.sleep(4)
+                    _type_query208("powerpoint")
                     _sb = qmp.screendump(attempt_dir / "shell-search-start.png")
                     if _sb:
                         _save_frame(_sb, "shell-search-start.png", name, summary)
@@ -5788,21 +5896,41 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 media stage failed: {exc!r}")
                 try:
-                    # Theme sync: open Settings, switch to dark
-                    # via OCR-located toggle, frame start menu.
-                    qmp.key_combo(["meta_l"])
-                    time.sleep(3)
-                    type_text(qmp, "设置")
-                    time.sleep(3)
-                    qmp.key_combo(["ret"])
-                    time.sleep(8)
-                    _st = qmp.screendump(attempt_dir / "shell-settings208.png")
+                    # Theme sync: open Settings, switch to dark,
+                    # frame the Start menu surface.
+                    # Repair-208q: run 377 typed 设置 into the
+                    # Start search box (IME composition ate it;
+                    # Settings never opened). Click the pinned
+                    # 设置 icon by OCR instead, and prove the
+                    # Settings window by its nav labels.
+                    def _open_settings208():
+                        qmp.key_combo(["meta_l"])
+                        time.sleep(3)
+                        _sm208 = qmp.screendump(attempt_dir / "shell-start-settings.png")
+                        _set_xy = None
+                        if _sm208:
+                            _save_frame(_sm208, "shell-start-settings.png", name, summary)
+                            _set_xy = ocr_find_word(_sm208, "chi_sim+eng", ("设置",))
+                        if _set_xy:
+                            qmp.mouse_click(_set_xy[0], _set_xy[1])
+                        time.sleep(8)
+                        _st208 = qmp.screendump(attempt_dir / "shell-settings208.png")
+                        if _st208:
+                            _save_frame(_st208, "shell-settings208.png", name, summary)
+                        return _st208
+                    _st = _open_settings208()
                     if _st:
-                        _save_frame(_st, "shell-settings208.png", name, summary)
-                        _dk = ocr_find_word(_st, "chi_sim+eng", ("深色", "个性化"))
-                        if _dk:
-                            qmp.mouse_click(_dk[0], _dk[1])
+                        _per_xy = ocr_find_word(_st, "chi_sim+eng", ("个性化",))
+                        if _per_xy:
+                            qmp.mouse_click(_per_xy[0], _per_xy[1])
                             time.sleep(4)
+                            _st2 = qmp.screendump(attempt_dir / "shell-settings-personal.png")
+                            if _st2:
+                                _save_frame(_st2, "shell-settings-personal.png", name, summary)
+                                _dk = ocr_find_word(_st2, "chi_sim+eng", ("深色",))
+                                if _dk:
+                                    qmp.mouse_click(_dk[0], _dk[1])
+                                    time.sleep(4)
                     qmp.key_combo(["meta_l"])
                     time.sleep(3)
                     _th = qmp.screendump(attempt_dir / "shell-theme-dark.png")
@@ -5812,13 +5940,22 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # Repair-208m: restore light theme so the
                     # legacy stages that now run after the 208
                     # block keep their light-theme OCR geometry.
+                    # Repair-208q: restore inside Settings
+                    # (run 377 looked for 浅色 in the Start frame).
                     time.sleep(1)
-                    _lt = qmp.screendump(attempt_dir / "shell-theme-restore.png")
-                    if _lt:
-                        _lt_xy = ocr_find_word(_lt, "chi_sim+eng", ("浅色",))
-                        if _lt_xy:
-                            qmp.mouse_click(_lt_xy[0], _lt_xy[1])
-                            time.sleep(3)
+                    _st3 = _open_settings208()
+                    if _st3:
+                        _per2_xy = ocr_find_word(_st3, "chi_sim+eng", ("个性化",))
+                        if _per2_xy:
+                            qmp.mouse_click(_per2_xy[0], _per2_xy[1])
+                            time.sleep(4)
+                            _st4 = qmp.screendump(attempt_dir / "shell-theme-restore.png")
+                            if _st4:
+                                _save_frame(_st4, "shell-theme-restore.png", name, summary)
+                                _lt_xy = ocr_find_word(_st4, "chi_sim+eng", ("浅色",))
+                                if _lt_xy:
+                                    qmp.mouse_click(_lt_xy[0], _lt_xy[1])
+                                    time.sleep(3)
                     qmp.key_combo(["alt", "f4"])
                     time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
@@ -5827,12 +5964,17 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # Repair-208i (shell v0.7.8): About page must
                     # derive "Windows 11" from build 22621 (the
                     # PE ProductName literal reads Windows 10).
-                    # Open Settings, walk 系统 -> 关于 by OCR.
+                    # Open Settings (pinned-icon click, as in
+                    # the theme stage), walk 系统 -> 关于 by OCR.
                     qmp.key_combo(["meta_l"])
                     time.sleep(3)
-                    type_text(qmp, "设置")
-                    time.sleep(3)
-                    qmp.key_combo(["ret"])
+                    _smab = qmp.screendump(attempt_dir / "shell-start-about.png")
+                    _setab_xy = None
+                    if _smab:
+                        _save_frame(_smab, "shell-start-about.png", name, summary)
+                        _setab_xy = ocr_find_word(_smab, "chi_sim+eng", ("设置",))
+                    if _setab_xy:
+                        qmp.mouse_click(_setab_xy[0], _setab_xy[1])
                     time.sleep(8)
                     _ab0 = qmp.screendump(attempt_dir / "shell-about-nav.png")
                     _ab_xy = None

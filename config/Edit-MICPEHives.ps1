@@ -883,6 +883,26 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     $cnRead = (Get-ItemProperty -Path "Registry::$m\$cs\Control\ComputerName\ComputerName" -Name 'ComputerName').ComputerName
     if ($cnRead -ne 'MIC-PE') { throw "repair-208 ComputerName readback failed: $cnRead" }
     Write-Host 'repair-208 ComputerName=MIC-PE written + read back'
+    # Repair-208q (EVT209): wevtsvc never creates the .evtx
+    # files in PE (channel config opens fail gle=2
+    # service-wide, EVT207). Log-file creation applies the
+    # ChannelAccess SD (owner BA), which needs
+    # SeRestorePrivilege in the service token; SCM filters
+    # the token to RequiredPrivileges, so EVT204's runtime
+    # LSA grant + restart never reached the token. Add the
+    # two privileges here and grant them to LocalService in
+    # the SECURITY block below.
+    $evtSvcPath = "Registry::$m\$cs\Services\EventLog"
+    $evtPrivs = @((Get-ItemProperty -Path $evtSvcPath -Name 'RequiredPrivileges' -ErrorAction SilentlyContinue).RequiredPrivileges)
+    foreach ($evtPriv in @('SeRestorePrivilege', 'SeTakeOwnershipPrivilege')) {
+        if ($evtPrivs -notcontains $evtPriv) { $evtPrivs += $evtPriv }
+    }
+    New-ItemProperty -Path $evtSvcPath -Name 'RequiredPrivileges' -Value $evtPrivs -PropertyType MultiString -Force | Out-Null
+    $evtPrivRead = @((Get-ItemProperty -Path $evtSvcPath -Name 'RequiredPrivileges').RequiredPrivileges)
+    foreach ($evtPriv in @('SeRestorePrivilege', 'SeTakeOwnershipPrivilege')) {
+        if ($evtPrivRead -notcontains $evtPriv) { throw "repair-208q EventLog RequiredPrivileges readback missing $evtPriv" }
+    }
+    Write-Host 'repair-208q EventLog RequiredPrivileges extended + read back'
     # content-gates-repair-44 (IME): CoreMessagingRegistrar is NOT a
     # DWM-only service. ctfmon's TextInputFramework creates its text
     # input server through CoreMessaging/CoreUI client objects
@@ -1613,54 +1633,43 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # a full Win11 install carries (wevtutil gl shape:
     # classic channels have no OwningPublisher; Security
     # isolation=Custom with its restricted ChannelAccess).
-    # Repair-208o: ground truth from the base hive itself
-    # (offline regipy nav, run 374): the base SOFTWARE DOES
-    # carry WINEVT with hundreds of operational channels and
-    # the Microsoft-Windows-Eventlog publisher
-    # {fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148} (wevtsvc.dll,
-    # ChannelReferences System Id8/Security Id10/Setup Id16)
-    # -- only the classic System/Application/Security
-    # channel keys are absent. Real channel keys carry ONLY
-    # OwningPublisher/Enabled/Isolation/ChannelAccess/Type
-    # (Setup channel shape); logging config derives from
-    # the channel name + classic Services\EventLog config.
-    # Synthesize exactly that shape with the real publisher
-    # GUID (EVT205's {9e76b318...} guess was wrong), and add
-    # the missing Application ChannelReference (Id 9).
-    $chanDefs = @(
-        @{ Name = 'System';      Isolation = 1
-           Access = 'O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)(A;;0x3;;;BO)(A;;0x5;;;SO)(A;;0x1;;;IU)(A;;0x3;;;SU)(A;;0x1;;;S-1-5-3)(A;;0x2;;;S-1-5-33)(A;;0x1;;;S-1-5-32-573)' },
-        @{ Name = 'Application'; Isolation = 0
-           Access = 'O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)(A;;0x3;;;BO)(A;;0x5;;;SO)(A;;0x1;;;IU)(A;;0x3;;;SU)(A;;0x1;;;S-1-5-3)(A;;0x2;;;S-1-5-33)(A;;0x1;;;S-1-5-32-573)' },
-        @{ Name = 'Security';    Isolation = 2
-           Access = 'O:BAG:SYD:(A;;0xf0005;;;SY)(A;;0x5;;;BA)(A;;0x1;;;S-1-5-32-573)' }
-    )
-    foreach ($chanDef in $chanDefs) {
-        $chanName = $chanDef.Name
+    # Repair-208o ground truth was later corrected by the
+    # 208q install-hive diff: install.wim carries NO classic
+    # Channels keys at all (see 208q block below).
+    # Repair-208q (EVT209 ground truth, offline hive diff vs
+    # install.wim): a full install carries NO
+    # WINEVT\Channels\System/Application/Security keys and NO
+    # Application ChannelReference -- classic channels are
+    # synthesized by wevtsvc from Services\EventLog config +
+    # Flags=1 ChannelReferences (System/Security). Our 208o
+    # synthesized keys duplicate that registration (EVT206
+    # enum lists System/Application twice) while channel
+    # config opens still fail gle=2 service-wide (EVT207:
+    # Setup and Kernel-Boot/Operational too). Revert to the
+    # install shape: delete the synthesized classic keys and
+    # the Application reference. The service-wide failure's
+    # remaining suspect is evtx creation under the service
+    # token (owner from ChannelAccess O:BA needs
+    # SeRestorePrivilege; the service RequiredPrivileges
+    # filter kept EVT204's runtime grant out of the token) --
+    # fixed in the SYSTEM + SECURITY blocks below.
+    foreach ($chanName in @('System', 'Application', 'Security')) {
         $chanPath = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Channels\$chanName"
-        if (-not (Test-Path $chanPath)) { New-Item -Path $chanPath | Out-Null }
-        New-ItemProperty -Path $chanPath -Name 'OwningPublisher' -Value '{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}' -PropertyType String -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'Enabled' -Value 1 -PropertyType DWord -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'Type' -Value 0 -PropertyType DWord -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'Isolation' -Value ([int]$chanDef.Isolation) -PropertyType DWord -Force | Out-Null
-        New-ItemProperty -Path $chanPath -Name 'ChannelAccess' -Value $chanDef.Access -PropertyType String -Force | Out-Null
-        Remove-ItemProperty -Path $chanPath -Name 'LogFilePath' -ErrorAction SilentlyContinue
-        Remove-ItemProperty -Path $chanPath -Name 'MaxSize' -ErrorAction SilentlyContinue
-        Remove-ItemProperty -Path $chanPath -Name 'Retention' -ErrorAction SilentlyContinue
-        $chanEnabled = (Get-ItemProperty -Path $chanPath -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
-        $chanPub = (Get-ItemProperty -Path $chanPath -Name 'OwningPublisher' -ErrorAction SilentlyContinue).OwningPublisher
-        if ($chanEnabled -ne 1) { throw "repair-208o WINEVT channel $chanName Enabled readback failed: '$chanEnabled'" }
-        if ($chanPub -ne '{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}') { throw "repair-208o WINEVT channel $chanName OwningPublisher readback failed: '$chanPub'" }
-        Write-Host "repair-208o WINEVT channel $chanName synthesized (Eventlog publisher)"
+        if (Test-Path $chanPath) {
+            Remove-Item -Path $chanPath -Recurse -Force
+            Write-Host "repair-208q synthesized classic channel $chanName removed"
+        }
+        if (Test-Path $chanPath) { throw "repair-208q classic channel $chanName still present after removal" }
     }
     $appRefPath = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}\ChannelReferences\5"
-    if (-not (Test-Path $appRefPath)) {
-        New-Item -Path $appRefPath | Out-Null
-        New-ItemProperty -Path $appRefPath -Name '(Default)' -Value 'Application' -PropertyType String -Force | Out-Null
-        New-ItemProperty -Path $appRefPath -Name 'Id' -Value 9 -PropertyType DWord -Force | Out-Null
-        New-ItemProperty -Path $appRefPath -Name 'Flags' -Value 1 -PropertyType DWord -Force | Out-Null
-        Write-Host 'repair-208o Application ChannelReference added (Id 9)'
+    if (Test-Path $appRefPath) {
+        $appRefName = (Get-ItemProperty -Path $appRefPath -Name '(Default)' -ErrorAction SilentlyContinue).'(Default)'
+        if ($appRefName -eq 'Application') {
+            Remove-Item -Path $appRefPath -Recurse -Force
+            Write-Host 'repair-208q synthesized Application ChannelReference removed'
+        }
     }
+    Write-Host 'repair-208q WINEVT classic shape matches install (no synthesized keys)'
     # Repair-115: sppsvc binds licenses by EditionId
     # (SppPkeyBindingEditionId in sppsvc strings). The WinPE
     # base carries EditionID=WindowsPE, which has no SKU
@@ -2184,4 +2193,41 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     New-Item -Path $imePolicyUser -Force | Out-Null
     New-ItemProperty -Path $imePolicyUser -Name 'ConfigureImeVersion' -Value 1 -PropertyType DWord -Force | Out-Null
     Write-Host 'IME: Default Mode=0 (Chinese), ConfigureImeVersion=1 (previous-version Pinyin)'
+}
+
+# Repair-208q (EVT209): grant LocalService (S-1-5-19)
+# SeRestorePrivilege (LUID 17) + SeTakeOwnershipPrivilege
+# (LUID 9) in the LSA account-rights store so the EventLog
+# service token (filtered to RequiredPrivileges, extended
+# in the SYSTEM block above) can create .evtx files with
+# the ChannelAccess owner. Policy\Accounts\<SID>\Priveleges
+# is a binary array of 8-byte LUIDs.
+Edit-Hive 'SECURITY' 'HKLM\MICPE_SECURITY' {
+    param($m)
+    $acctPath = "Registry::$m\Policy\Accounts\S-1-5-19"
+    New-Item -Path $acctPath -Force | Out-Null
+    $cur = (Get-ItemProperty -Path $acctPath -Name 'Priveleges' -ErrorAction SilentlyContinue).Priveleges
+    $luids = @()
+    if ($cur) {
+        for ($i = 0; $i + 8 -le $cur.Length; $i += 8) {
+            $luids += [BitConverter]::ToUInt32($cur, $i)
+        }
+    }
+    foreach ($need in @(17, 9)) {
+        if ($luids -notcontains $need) { $luids += $need }
+    }
+    $bytes = New-Object byte[] ($luids.Count * 8)
+    for ($i = 0; $i -lt $luids.Count; $i++) {
+        [BitConverter]::GetBytes([uint32]$luids[$i]).CopyTo($bytes, $i * 8)
+    }
+    New-ItemProperty -Path $acctPath -Name 'Priveleges' -Value $bytes -PropertyType Binary -Force | Out-Null
+    $back = (Get-ItemProperty -Path $acctPath -Name 'Priveleges').Priveleges
+    $backLuids = @()
+    for ($i = 0; $i + 8 -le $back.Length; $i += 8) {
+        $backLuids += [BitConverter]::ToUInt32($back, $i)
+    }
+    foreach ($need in @(17, 9)) {
+        if ($backLuids -notcontains $need) { throw "repair-208q SECURITY Priveleges readback missing LUID $need" }
+    }
+    Write-Host 'repair-208q LocalService SeRestore/SeTakeOwnership granted + read back'
 }

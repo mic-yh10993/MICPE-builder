@@ -2813,6 +2813,165 @@ static void ReportTfThreadMgr(FILE *f)
                                                     EmitLang(f, "COM-PROBE-TF-EVT208 EVT208-OPENLOG h=%s gle=%lu", hl208 != NULL ? "ok" : "null", (unsigned long)GetLastError());
                                                     if (hl208 != NULL && pC206) pC206(hl208);
                                                 }
+                                                /* Repair-208q (EVT209):
+                                                 * channel config opens
+                                                 * fail gle=2 service-wide
+                                                 * (EVT207) and the enum
+                                                 * lists System/Application
+                                                 * twice (EVT206). Dump the
+                                                 * in-guest WINEVT registry
+                                                 * (Channels\System +
+                                                 * Eventlog publisher +
+                                                 * ChannelReferences),
+                                                 * count duplicate enum
+                                                 * entries, read publisher
+                                                 * metadata properties, and
+                                                 * stat the service files. */
+                                                {
+                                                    DWORD en209 = 0xFFFFFFFF; DWORD cb209 = sizeof(en209);
+                                                    long rc209 = RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\System", L"Enabled", RRF_RT_REG_DWORD, NULL, &en209, &cb209);
+                                                    EmitLang(f, "COM-PROBE-TF-EVT209 EVT209-CHAN Enabled rc=%ld val=%lu", rc209, (unsigned long)en209);
+                                                    wchar_t pub209[256]; DWORD cbp209 = sizeof(pub209); pub209[0] = 0;
+                                                    rc209 = RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Channels\\System", L"OwningPublisher", RRF_RT_REG_SZ, NULL, pub209, &cbp209);
+                                                    EmitLang(f, "COM-PROBE-TF-EVT209 EVT209-CHAN OwningPublisher rc=%ld val=%.120ls", rc209, rc209 == 0 ? pub209 : L"-");
+                                                    const wchar_t *pf209[3] = { L"ResourceFileName", L"MessageFileName", L"ParameterFileName" };
+                                                    for (int pi209 = 0; pi209 < 3; pi209++) {
+                                                        wchar_t v209[512]; DWORD cbv209 = sizeof(v209); v209[0] = 0;
+                                                        rc209 = RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Publishers\\{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}", pf209[pi209], RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, v209, &cbv209);
+                                                        EmitLang(f, "COM-PROBE-TF-EVT209 EVT209-PUB %ls rc=%ld val=%.160ls", pf209[pi209], rc209, rc209 == 0 ? v209 : L"-");
+                                                    }
+                                                    HKEY hk209 = NULL;
+                                                    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WINEVT\\Publishers\\{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}\\ChannelReferences", 0, KEY_READ, &hk209) == 0) {
+                                                        for (int vi209 = 0; vi209 < 8; vi209++) {
+                                                            wchar_t vn209[128]; DWORD cbn209 = 128; DWORD ty209 = 0; BYTE vd209[256]; DWORD cbvd209 = sizeof(vd209);
+                                                            long erc209 = RegEnumValueW(hk209, (DWORD)vi209, vn209, &cbn209, NULL, &ty209, vd209, &cbvd209);
+                                                            if (erc209 != 0) break;
+                                                            EmitLang(f, "COM-PROBE-TF-EVT209 EVT209-CHREF %ls type=%lu len=%lu", vn209, (unsigned long)ty209, (unsigned long)cbvd209);
+                                                        }
+                                                        RegCloseKey(hk209);
+                                                    } else {
+                                                        EmitLang(f, "COM-PROBE-TF-EVT209 EVT209-CHREF openfail gle=%lu", (unsigned long)GetLastError());
+                                                    }
+                                                    if (pEnum206 && pNext206) {
+                                                        void *he209 = pEnum206(NULL, 0);
+                                                        int sys209 = 0, app209 = 0, tot209 = 0;
+                                                        if (he209 != NULL) {
+                                                            for (int i209 = 0; i209 < 80; i209++) {
+                                                                wchar_t ch209[256]; unsigned long cbc209 = 256;
+                                                                if (!pNext206(he209, cbc209, ch209, &cbc209)) break;
+                                                                tot209++;
+                                                                if (_wcsicmp(ch209, L"System") == 0) sys209++;
+                                                                if (_wcsicmp(ch209, L"Application") == 0) app209++;
+                                                            }
+                                                            if (pC206) pC206(he209);
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-EVT209 EVT209-DUP total=%d system=%d application=%d", tot209, sys209, app209);
+                                                    }
+                                                    typedef int (WINAPI *PFN_EvtGetPubProp209)(void *, unsigned long, unsigned long, unsigned long, void *, unsigned long *);
+                                                    PFN_EvtGetPubProp209 pGP209 = hWevt206 ? (PFN_EvtGetPubProp209)GetProcAddress(hWevt206, "EvtGetPublisherMetadataProperty") : NULL;
+                                                    void *hm209 = pPub206 ? pPub206(NULL, L"Microsoft-Windows-Eventlog", NULL, 0, 0) : NULL;
+                                                    if (hm209 != NULL && pGP209) {
+                                                        BYTE var209[1024]; unsigned long used209 = 0;
+                                                        memset(var209, 0, sizeof(var209));
+                                                        int ok209 = pGP209(hm209, 1 /*ResourceFileName*/, 0, sizeof(var209), var209, &used209);
+                                                        /* EVT_VARIANT x64: union(8) + Count(4) + Type(4) */
+                                                        DWORD vt209 = *(DWORD *)(var209 + 12);
+                                                        const wchar_t *vs209 = (vt209 == 1) ? *(const wchar_t **)var209 : L"-";
+                                                        EmitLang(f, "COM-PROBE-TF-EVT209 EVT209-METARES ok=%d gle=%lu type=%lu val=%.160ls", ok209, (unsigned long)GetLastError(), (unsigned long)vt209, vs209);
+                                                    } else {
+                                                        EmitLang(f, "COM-PROBE-TF-EVT209 EVT209-METARES h=%s gle=%lu", hm209 != NULL ? "ok" : "null", (unsigned long)GetLastError());
+                                                    }
+                                                    if (hm209 != NULL && pC206) pC206(hm209);
+                                                    wchar_t sr209[MAX_PATH];
+                                                    if (GetEnvironmentVariableW(L"SystemRoot", sr209, MAX_PATH) > 0) {
+                                                        const wchar_t *sf209[3] = { L"\\System32\\wevtsvc.dll", L"\\System32\\zh-CN\\wevtsvc.dll.mui", L"\\System32\\wevtapi.dll" };
+                                                        for (int fi209 = 0; fi209 < 3; fi209++) {
+                                                            wchar_t fp209[MAX_PATH];
+                                                            wcscpy(fp209, sr209); wcscat(fp209, sf209[fi209]);
+                                                            DWORD at209 = GetFileAttributesW(fp209);
+                                                            EmitLang(f, "COM-PROBE-TF-EVT209 EVT209-FILE %ls attr=0x%08X gle=%lu", sf209[fi209], (unsigned int)at209, (unsigned long)GetLastError());
+                                                        }
+                                                    }
+                                                }
+                                                /* Repair-208q (MEDIA209):
+                                                 * PhotoViewer launch is
+                                                 * silent (no window, no
+                                                 * error) and WMP shows an
+                                                 * XML parse error (run
+                                                 * 377). Discriminate:
+                                                 * MSXML/WIC COM activation,
+                                                 * PhotoViewer.dll load +
+                                                 * entry point, and real
+                                                 * process lifetime/exit
+                                                 * codes for both apps. */
+                                                {
+                                                    typedef long (WINAPI *PFN_CoCreate209)(const void *, void *, unsigned long, const void *, void **);
+                                                    typedef long (WINAPI *PFN_IIDFromStr209)(const wchar_t *, void *);
+                                                    typedef unsigned long (WINAPI *PFN_Rel209)(void *);
+                                                    HMODULE hOle209 = LoadLibraryW(L"ole32.dll");
+                                                    PFN_CoCreate209 pCC209 = hOle209 ? (PFN_CoCreate209)GetProcAddress(hOle209, "CoCreateInstance") : NULL;
+                                                    PFN_IIDFromStr209 pIID209 = hOle209 ? (PFN_IIDFromStr209)GetProcAddress(hOle209, "IIDFromString") : NULL;
+                                                    const wchar_t *cls209[3] = { L"{F5078F32-C551-11D3-89B9-0000F81FE221}", L"{F6D90F11-9C73-11D3-B32E-00C04F990BB4}", L"{CACAF262-9370-4615-A13B-9F5539DA4C0A}" };
+                                                    const char *cln209[3] = { "MSXML6", "MSXML3", "WIC" };
+                                                    BYTE iidU209[16]; BYTE clsB209[16];
+                                                    int iidOk209 = (pIID209 && pIID209(L"{00000000-0000-0000-C000-000000000046}", iidU209) == 0);
+                                                    for (int ci209 = 0; ci209 < 3; ci209++) {
+                                                        long hr209 = -1; void *obj209 = NULL;
+                                                        if (pCC209 && iidOk209 && pIID209(cls209[ci209], clsB209) == 0) {
+                                                            hr209 = pCC209(clsB209, NULL, 1 /*CLSCTX_INPROC_SERVER*/, iidU209, &obj209);
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-MEDIA209 MEDIA209-COM %s hr=0x%08lX obj=%s", cln209[ci209], (unsigned long)hr209, obj209 != NULL ? "nonnull" : "null");
+                                                        if (obj209 != NULL) {
+                                                            PFN_Rel209 rel209 = *(PFN_Rel209 *)((*(void ***)obj209) + 2);
+                                                            rel209(obj209);
+                                                        }
+                                                    }
+                                                    wchar_t pf209[MAX_PATH];
+                                                    if (GetEnvironmentVariableW(L"ProgramFiles", pf209, MAX_PATH) > 0) {
+                                                        wchar_t pv209[MAX_PATH];
+                                                        wcscpy(pv209, pf209); wcscat(pv209, L"\\Windows Photo Viewer\\PhotoViewer.dll");
+                                                        HMODULE hPv209 = LoadLibraryW(pv209);
+                                                        void *ep209 = hPv209 ? (void *)GetProcAddress(hPv209, "ImageView_Fullscreen") : NULL;
+                                                        EmitLang(f, "COM-PROBE-TF-MEDIA209 MEDIA209-PVDLL h=%s gle=%lu entry=%s", hPv209 != NULL ? "ok" : "null", (unsigned long)GetLastError(), ep209 != NULL ? "ok" : "null");
+                                                        if (hPv209 != NULL) FreeLibrary(hPv209);
+                                                    }
+                                                    wchar_t up209[MAX_PATH];
+                                                    if (GetEnvironmentVariableW(L"USERPROFILE", up209, MAX_PATH) > 0) {
+                                                        wchar_t cmd209[1024];
+                                                        STARTUPINFOW si209; PROCESS_INFORMATION pi209;
+                                                        wcscpy(cmd209, L"rundll32.exe \"");
+                                                        wcscat(cmd209, pf209); wcscat(cmd209, L"\\Windows Photo Viewer\\PhotoViewer.dll\", ImageView_Fullscreen ");
+                                                        wcscat(cmd209, up209); wcscat(cmd209, L"\\Desktop\\test208.jpg");
+                                                        memset(&si209, 0, sizeof(si209)); si209.cb = sizeof(si209);
+                                                        memset(&pi209, 0, sizeof(pi209));
+                                                        if (CreateProcessW(NULL, cmd209, NULL, NULL, FALSE, 0, NULL, NULL, &si209, &pi209)) {
+                                                            DWORD w209 = WaitForSingleObject(pi209.hProcess, 6000);
+                                                            DWORD ec209 = 0xFFFFFFFF;
+                                                            if (w209 == 0) GetExitCodeProcess(pi209.hProcess, &ec209);
+                                                            EmitLang(f, "COM-PROBE-TF-MEDIA209 MEDIA209-PVPROC wait=%lu exit=0x%08lX", (unsigned long)w209, (unsigned long)ec209);
+                                                            if (w209 != 0) TerminateProcess(pi209.hProcess, 0);
+                                                            CloseHandle(pi209.hProcess); CloseHandle(pi209.hThread);
+                                                        } else {
+                                                            EmitLang(f, "COM-PROBE-TF-MEDIA209 MEDIA209-PVPROC createfail gle=%lu", (unsigned long)GetLastError());
+                                                        }
+                                                        wcscpy(cmd209, L"\"");
+                                                        wcscat(cmd209, pf209); wcscat(cmd209, L"\\Windows Media Player\\wmplayer.exe\" /prefetch:1 /Open \"");
+                                                        wcscat(cmd209, up209); wcscat(cmd209, L"\\Desktop\\test208.wav\"");
+                                                        memset(&si209, 0, sizeof(si209)); si209.cb = sizeof(si209);
+                                                        memset(&pi209, 0, sizeof(pi209));
+                                                        if (CreateProcessW(NULL, cmd209, NULL, NULL, FALSE, 0, NULL, NULL, &si209, &pi209)) {
+                                                            DWORD w209 = WaitForSingleObject(pi209.hProcess, 6000);
+                                                            DWORD ec209 = 0xFFFFFFFF;
+                                                            if (w209 == 0) GetExitCodeProcess(pi209.hProcess, &ec209);
+                                                            EmitLang(f, "COM-PROBE-TF-MEDIA209 MEDIA209-WMPROC wait=%lu exit=0x%08lX", (unsigned long)w209, (unsigned long)ec209);
+                                                            if (w209 != 0) TerminateProcess(pi209.hProcess, 0);
+                                                            CloseHandle(pi209.hProcess); CloseHandle(pi209.hThread);
+                                                        } else {
+                                                            EmitLang(f, "COM-PROBE-TF-MEDIA209 MEDIA209-WMPROC createfail gle=%lu", (unsigned long)GetLastError());
+                                                        }
+                                                    }
+                                                    if (hOle209 != NULL) FreeLibrary(hOle209);
+                                                }
                                                 if (hWevt206 != NULL) FreeLibrary(hWevt206);
                                             }
                                             /* Repair-190 (DWM round): composition
