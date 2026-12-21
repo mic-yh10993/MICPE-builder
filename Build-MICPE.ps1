@@ -1208,7 +1208,6 @@ $hiveFolder = Join-Path $system32 'config'
 New-Item -ItemType Directory -Force -Path $hiveFolder | Out-Null
 Invoke-BuildTool $wimlib @('extract', $BaseBootWim, '1', '/Windows/System32/config/SYSTEM',
     '/Windows/System32/config/SOFTWARE', '/Windows/System32/config/DEFAULT',
-    '/Windows/System32/config/SECURITY',
     "--dest-dir=$hiveFolder", '--no-acls', '--quiet')
 $installHiveFolder = Join-Path $work 'install-hives'
 New-Item -ItemType Directory -Force -Path $installHiveFolder | Out-Null

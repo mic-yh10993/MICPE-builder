@@ -53,6 +53,14 @@ echo EVTLOG194-GLI-SYSTEM-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 rem repair-195: write-restricted service token needs restricted-SID
 rem grants (applied above); restart EventLog after the grant and
 rem capture STATE + channel-open verdicts.
+rem repair-208r (EVT209): grant LocalService SeRestorePrivilege +
+rem SeTakeOwnershipPrivilege via LSA BEFORE the restart, so the
+rem rebuilt service token (filtered to the build-time extended
+rem RequiredPrivileges) can create .evtx files with the
+rem ChannelAccess owner. Runtime LSA only: the 208q offline
+rem SECURITY-hive edit black-screened run 378.
+if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" evt-grant209 >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo EVT209-GRANT-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 sc stop EventLog >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 for /L %%i in (1,1,10) do ( sc query EventLog | find "STOPPED" >nul && goto evl195stop & ping -n 2 127.0.0.1 >nul )
 :evl195stop

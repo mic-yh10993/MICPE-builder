@@ -890,8 +890,9 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     # SeRestorePrivilege in the service token; SCM filters
     # the token to RequiredPrivileges, so EVT204's runtime
     # LSA grant + restart never reached the token. Add the
-    # two privileges here and grant them to LocalService in
-    # the SECURITY block below.
+    # two privileges here; the LocalService grant itself is
+    # runtime LSA (repair-208r: the offline SECURITY-hive
+    # edit black-screened run 378).
     $evtSvcPath = "Registry::$m\$cs\Services\EventLog"
     $evtPrivs = @((Get-ItemProperty -Path $evtSvcPath -Name 'RequiredPrivileges' -ErrorAction SilentlyContinue).RequiredPrivileges)
     foreach ($evtPriv in @('SeRestorePrivilege', 'SeTakeOwnershipPrivilege')) {
@@ -1652,7 +1653,8 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # token (owner from ChannelAccess O:BA needs
     # SeRestorePrivilege; the service RequiredPrivileges
     # filter kept EVT204's runtime grant out of the token) --
-    # fixed in the SYSTEM + SECURITY blocks below.
+    # fixed by the SYSTEM RequiredPrivileges extension plus
+    # the repair-208r runtime LSA grant in prep-bg.
     foreach ($chanName in @('System', 'Application', 'Security')) {
         $chanPath = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Channels\$chanName"
         if (Test-Path $chanPath) {
@@ -2195,39 +2197,19 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     Write-Host 'IME: Default Mode=0 (Chinese), ConfigureImeVersion=1 (previous-version Pinyin)'
 }
 
-# Repair-208q (EVT209): grant LocalService (S-1-5-19)
-# SeRestorePrivilege (LUID 17) + SeTakeOwnershipPrivilege
-# (LUID 9) in the LSA account-rights store so the EventLog
-# service token (filtered to RequiredPrivileges, extended
-# in the SYSTEM block above) can create .evtx files with
-# the ChannelAccess owner. Policy\Accounts\<SID>\Priveleges
-# is a binary array of 8-byte LUIDs.
-Edit-Hive 'SECURITY' 'HKLM\MICPE_SECURITY' {
-    param($m)
-    $acctPath = "Registry::$m\Policy\Accounts\S-1-5-19"
-    New-Item -Path $acctPath -Force | Out-Null
-    $cur = (Get-ItemProperty -Path $acctPath -Name 'Priveleges' -ErrorAction SilentlyContinue).Priveleges
-    $luids = @()
-    if ($cur) {
-        for ($i = 0; $i + 8 -le $cur.Length; $i += 8) {
-            $luids += [BitConverter]::ToUInt32($cur, $i)
-        }
-    }
-    foreach ($need in @(17, 9)) {
-        if ($luids -notcontains $need) { $luids += $need }
-    }
-    $bytes = New-Object byte[] ($luids.Count * 8)
-    for ($i = 0; $i -lt $luids.Count; $i++) {
-        [BitConverter]::GetBytes([uint32]$luids[$i]).CopyTo($bytes, $i * 8)
-    }
-    New-ItemProperty -Path $acctPath -Name 'Priveleges' -Value $bytes -PropertyType Binary -Force | Out-Null
-    $back = (Get-ItemProperty -Path $acctPath -Name 'Priveleges').Priveleges
-    $backLuids = @()
-    for ($i = 0; $i + 8 -le $back.Length; $i += 8) {
-        $backLuids += [BitConverter]::ToUInt32($back, $i)
-    }
-    foreach ($need in @(17, 9)) {
-        if ($backLuids -notcontains $need) { throw "repair-208q SECURITY Priveleges readback missing LUID $need" }
-    }
-    Write-Host 'repair-208q LocalService SeRestore/SeTakeOwnership granted + read back'
-}
+# Repair-208r (EVT209): the 208q offline SECURITY-hive
+# account-rights edit black-screened run 378 (both
+# firmwares: Windows logo, then black + cursor, no
+# desktop, rescue HDD empty). Offline ground truth: the
+# base boot.wim SECURITY hive is an 8 KB stub with an
+# empty root (install.wim's is identical); LSA builds
+# its policy at runtime. Writing a partial
+# Policy\Accounts tree into that stub hangs LSA/logon.
+# The LocalService grant therefore happens at runtime
+# via LSA (com-probe.exe evt-grant209, called by
+# prep-bg.cmd before its bounded EventLog restart);
+# the build-time half kept from 208q is the EventLog
+# RequiredPrivileges extension in the SYSTEM block, so
+# the restarted service token actually carries the
+# granted privileges (EVT204's runtime grant alone was
+# filtered out by the old RequiredPrivileges list).

@@ -2283,6 +2283,40 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                                 if (hWevt191 != NULL) FreeLibrary(hWevt191);
                                             }
+                                            /* Repair-208r (EVT209PRE):
+                                             * production-path proof
+                                             * BEFORE this probe's own
+                                             * EVT204 grant+restart:
+                                             * prep-bg's evt-grant209 +
+                                             * bounded restart must
+                                             * already have produced
+                                             * System.evtx and a working
+                                             * channel config/query. */
+                                            {
+                                                typedef void *(WINAPI *PFN_EvtOpenCfg209p)(void *, const wchar_t *, unsigned long);
+                                                typedef void *(WINAPI *PFN_EvtQuery209p)(void *, const wchar_t *, const wchar_t *, unsigned long);
+                                                typedef int (WINAPI *PFN_EvtClose209p)(void *);
+                                                HMODULE hWevt209p = LoadLibraryW(L"wevtapi.dll");
+                                                PFN_EvtOpenCfg209p pCfg209p = hWevt209p ? (PFN_EvtOpenCfg209p)GetProcAddress(hWevt209p, "EvtOpenChannelConfig") : NULL;
+                                                PFN_EvtQuery209p pQuery209p = hWevt209p ? (PFN_EvtQuery209p)GetProcAddress(hWevt209p, "EvtQuery") : NULL;
+                                                PFN_EvtClose209p pClose209p = hWevt209p ? (PFN_EvtClose209p)GetProcAddress(hWevt209p, "EvtClose") : NULL;
+                                                WCHAR p209p[MAX_PATH];
+                                                GetSystemDirectoryW(p209p, MAX_PATH);
+                                                wcscat_s(p209p, MAX_PATH, L"\\winevt\\Logs\\System.evtx");
+                                                DWORD attr209p = GetFileAttributesW(p209p);
+                                                DWORD gle209p = GetLastError();
+                                                void *hCfg209p = pCfg209p ? pCfg209p(NULL, L"System", 0) : NULL;
+                                                DWORD cfgGle209p = GetLastError();
+                                                void *hQ209p = pQuery209p ? pQuery209p(NULL, L"System", L"*", 1) : NULL;
+                                                DWORD qGle209p = GetLastError();
+                                                EmitLang(f, "COM-PROBE-TF-EVT209 EVT209PRE evtxattr=0x%08X gle=%lu cfg=%s cfgle=%lu query=%s gle=%lu",
+                                                         (unsigned int)attr209p, (unsigned long)gle209p,
+                                                         hCfg209p != NULL ? "ok" : "null", (unsigned long)cfgGle209p,
+                                                         hQ209p != NULL ? "ok" : "null", (unsigned long)qGle209p);
+                                                if (hCfg209p != NULL && pClose209p) pClose209p(hCfg209p);
+                                                if (hQ209p != NULL && pClose209p) pClose209p(hQ209p);
+                                                if (hWevt209p != NULL) FreeLibrary(hWevt209p);
+                                            }
                                             /* Repair-208h (EVT204): EVT203
                                              * convicted the file layer --
                                              * LS can create the channel
@@ -4515,7 +4549,7 @@ static void RunShellDiscrim(FILE *f)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     char winDir[MAX_PATH];
     char outPath[MAX_PATH];
@@ -4524,6 +4558,56 @@ int main(void)
     int ok = 0, err = 0;
     int okDisp = 0, errDisp = 0;
     size_t i;
+
+    /* Repair-208r production mode: `com-probe.exe evt-grant209`
+     * grants LocalService SeRestorePrivilege +
+     * SeTakeOwnershipPrivilege via LSA and exits. prep-bg.cmd
+     * calls this before its bounded EventLog restart so the
+     * rebuilt service token (filtered to the RequiredPrivileges
+     * extended at build time) can create .evtx files with the
+     * ChannelAccess owner. The 208q offline SECURITY-hive edit
+     * black-screened run 378 (partial Policy tree in the stub
+     * SECURITY hive hangs LSA/logon), so the grant is runtime
+     * LSA only. Verdict goes to stdout for prep-verdict. */
+    if (argc > 1 && argv[1] != NULL && strcmp(argv[1], "evt-grant209") == 0) {
+        typedef long (WINAPI *PFN_LsaOpenPolicy209g)(void *, void *, unsigned long, void **);
+        typedef long (WINAPI *PFN_LsaAddRights209g)(void *, void *, void *, unsigned long);
+        typedef unsigned long (WINAPI *PFN_LsaNtErr209g)(long);
+        typedef long (WINAPI *PFN_LsaClose209g)(void *);
+        typedef int (WINAPI *PFN_ConvSid209g)(const wchar_t *, void **);
+        HMODULE hAdv209g = LoadLibraryW(L"advapi32.dll");
+        PFN_LsaOpenPolicy209g pOpen209g = hAdv209g ? (PFN_LsaOpenPolicy209g)GetProcAddress(hAdv209g, "LsaOpenPolicy") : NULL;
+        PFN_LsaAddRights209g pAdd209g = hAdv209g ? (PFN_LsaAddRights209g)GetProcAddress(hAdv209g, "LsaAddAccountRights") : NULL;
+        PFN_LsaNtErr209g pNtErr209g = hAdv209g ? (PFN_LsaNtErr209g)GetProcAddress(hAdv209g, "LsaNtStatusToWinError") : NULL;
+        PFN_LsaClose209g pClose209g = hAdv209g ? (PFN_LsaClose209g)GetProcAddress(hAdv209g, "LsaClose") : NULL;
+        PFN_ConvSid209g pSid209g = hAdv209g ? (PFN_ConvSid209g)GetProcAddress(hAdv209g, "ConvertStringSidToSidW") : NULL;
+        void *hPol209g = NULL;
+        void *sid209g = NULL;
+        unsigned long grant209g = 0xFFFFFFFFUL;
+        if (pOpen209g && pAdd209g && pSid209g && pSid209g(L"S-1-5-19", &sid209g)) {
+            unsigned char attrs209g[48];
+            memset(attrs209g, 0, sizeof(attrs209g));
+            long st209g = pOpen209g(NULL, attrs209g, 0x00000010UL | 0x00000800UL, &hPol209g);
+            if (st209g == 0 && hPol209g != NULL) {
+                struct { unsigned short Length; unsigned short MaximumLength; wchar_t *Buffer; } rights209g[2];
+                rights209g[0].Buffer = L"SeRestorePrivilege";
+                rights209g[0].Length = (unsigned short)(wcslen(rights209g[0].Buffer) * sizeof(wchar_t));
+                rights209g[0].MaximumLength = (unsigned short)(rights209g[0].Length + sizeof(wchar_t));
+                rights209g[1].Buffer = L"SeTakeOwnershipPrivilege";
+                rights209g[1].Length = (unsigned short)(wcslen(rights209g[1].Buffer) * sizeof(wchar_t));
+                rights209g[1].MaximumLength = (unsigned short)(rights209g[1].Length + sizeof(wchar_t));
+                long stAdd209g = pAdd209g(hPol209g, sid209g, rights209g, 2);
+                grant209g = pNtErr209g ? pNtErr209g(stAdd209g) : (unsigned long)stAdd209g;
+            } else {
+                grant209g = pNtErr209g ? pNtErr209g(st209g) : (unsigned long)st209g;
+            }
+        }
+        printf("EVT209-GRANT rc=%lu\n", grant209g);
+        if (hPol209g != NULL && pClose209g) pClose209g(hPol209g);
+        if (sid209g != NULL) LocalFree(sid209g);
+        if (hAdv209g != NULL) FreeLibrary(hAdv209g);
+        return grant209g == 0 ? 0 : 1;
+    }
 
     /* Output file: %WinDir%\Temp\com-probe.txt. WinDir comes from the
      * system, not a hard-coded drive letter: in PE it is X:\Windows,
