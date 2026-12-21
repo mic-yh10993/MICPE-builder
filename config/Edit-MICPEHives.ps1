@@ -1721,15 +1721,24 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     if (-not (Ensure-MicpePrivLoaded)) { throw 'repair-208t MicpePriv helper unavailable for MSXML6 remap' }
     $msxml6Dll208t = '%SystemRoot%\System32\msxml6.dll'
     foreach ($msxml6Clsid208t in @('{F5078F19-C551-11D3-89B9-0000F81FE221}', '{F5078F27-C551-11D3-89B9-0000F81FE221}', '{F5078F31-C551-11D3-89B9-0000F81FE221}', '{F5078F32-C551-11D3-89B9-0000F81FE221}', '{F5078F33-C551-11D3-89B9-0000F81FE221}', '{F5078F34-C551-11D3-89B9-0000F81FE221}', '{F5078F35-C551-11D3-89B9-0000F81FE221}', '{F5078F36-C551-11D3-89B9-0000F81FE221}', '{F5078F37-C551-11D3-89B9-0000F81FE221}', '{F5078F39-C551-11D3-89B9-0000F81FE221}', '{F5078F3F-C551-11D3-89B9-0000F81FE221}', '{F5078F40-C551-11D3-89B9-0000F81FE221}', '{F5078F41-C551-11D3-89B9-0000F81FE221}')) {
-        # Repair-208v: run 382's direct CreateBackupWrite
-        # failed rc=87 (privileges not enabled first).
-        # Open-TargetKey enables privileges and falls back
-        # to the backup-semantics open on ACL denial.
-        $msxml6Key208t = Open-TargetKey "$m\Classes\CLSID\$msxml6Clsid208t\InprocServer32"
-        $msxml6Key208t.SetValue('', $msxml6Dll208t, [Microsoft.Win32.RegistryValueKind]::ExpandString)
-        $msxml6Key208t.Close()
+        # Repair-208w: runs 381-383 -- plain write denied
+        # (ACL), direct backup write rc=87, Open-TargetKey
+        # CreateSubKey "parameter is incorrect". Take the
+        # proven last resort: Repair-TargetKeyAcl (take
+        # ownership + Administrators FullControl; SYSTEM
+        # keeps FullControl so PE runtime access is
+        # unchanged), then write.
+        $msxml6Rel208t = "$m\Classes\CLSID\$msxml6Clsid208t\InprocServer32"
+        $msxml6Path208t = "Registry::$msxml6Rel208t"
+        try {
+            New-ItemProperty -Path $msxml6Path208t -Name '(Default)' -Value $msxml6Dll208t -PropertyType ExpandString -Force -ErrorAction Stop | Out-Null
+        } catch {
+            if (-not (Repair-TargetKeyAcl $msxml6Rel208t)) { throw "repair-208w MSXML6 ACL repair failed for $msxml6Clsid208t" }
+            New-ItemProperty -Path $msxml6Path208t -Name '(Default)' -Value $msxml6Dll208t -PropertyType ExpandString -Force | Out-Null
+        }
     }
     $msxml6Key208t = Open-TargetKeyRead "$m\Classes\CLSID\{F5078F32-C551-11D3-89B9-0000F81FE221}\InprocServer32"
+    if (-not $msxml6Key208t) { throw 'repair-208w MSXML6 readback key missing' }
     $msxml6Read208t = $msxml6Key208t.GetValue('', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     $msxml6Key208t.Close()
     if ($msxml6Read208t -ne $msxml6Dll208t) { throw "repair-208t MSXML6 DOMDocument60 remap readback failed: '$msxml6Read208t'" }
