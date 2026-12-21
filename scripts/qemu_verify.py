@@ -983,6 +983,25 @@ def _dismiss_shell_dialogs208(qmp, attempt_dir):
             return
 
 
+def _close_settings208(qmp, attempt_dir):
+    """Repair-208ac: run 389 BIOS stacked two Settings
+    windows (theme restore opened a second) and a single X
+    click left one covering the desktop-menu stage. Click
+    the Settings X until no 设置 title remains (max 3)."""
+    for _try208ac in range(3):
+        try:
+            _cs208 = qmp.screendump(attempt_dir / "shell-settings-close-check.png")
+            if not _cs208:
+                return
+            _cs_text208 = ocr_text(_cs208, "chi_sim+eng") or ""
+            if "设置" not in _cs_text208 and "个性化" not in _cs_text208:
+                return
+            qmp.mouse_click(0.976, 0.176)
+            time.sleep(2)
+        except Exception:  # noqa: BLE001
+            return
+
+
 def _ensure_console(qmp, attempt_dir, desktop_png=None):
     """Repair-188: run 334 BIOS -- the maximized Explorer
     window (search box focused) swallowed every Win+R/cmd
@@ -5371,11 +5390,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         type_text(qmp, "explorer.exe " + _path208)
                         qmp.key_combo(["ret"])
                         time.sleep(8)
-                    _nav_go208("X:\\\\")
+                    _nav_go208("X:\\")
                     _n1 = qmp.screendump(attempt_dir / "explorer-nav1.png")
                     if _n1:
                         _save_frame(_n1, "explorer-nav1.png", name, summary)
-                    _nav_go208("X:\\\\Windows")
+                    _nav_go208("X:\\Windows")
                     _n2 = qmp.screendump(attempt_dir / "explorer-nav2.png")
                     if _n2:
                         _save_frame(_n2, "explorer-nav2.png", name, summary)
@@ -6122,6 +6141,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         return _st208
                     _st = _open_settings208()
                     if _st:
+                        # Repair-208ac: run 389 UEFI's media
+                        # console raised itself over Settings
+                        # between open and the 个性化 click.
+                        # Raise Settings by its title bar and
+                        # verify the personal page, retry once.
+                        qmp.mouse_click(0.4, 0.05)
+                        time.sleep(2)
                         _per_xy = ocr_find_word(_st, "chi_sim+eng", ("个性化",))
                         if _per_xy:
                             qmp.mouse_click(_per_xy[0], _per_xy[1])
@@ -6129,6 +6155,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             _st2 = qmp.screendump(attempt_dir / "shell-settings-personal.png")
                             if _st2:
                                 _save_frame(_st2, "shell-settings-personal.png", name, summary)
+                                if "个性化" not in (ocr_text(_st2, "chi_sim+eng") or ""):
+                                    qmp.mouse_click(0.4, 0.05)
+                                    time.sleep(2)
+                                    qmp.mouse_click(_per_xy[0], _per_xy[1])
+                                    time.sleep(4)
+                                    _st2 = qmp.screendump(attempt_dir / "shell-settings-personal.png")
+                                    if _st2:
+                                        _save_frame(_st2, "shell-settings-personal.png", name, summary)
                                 # Repair-208z: run 386's personal
                                 # frame shows a 没有注册类 dialog
                                 # covering the theme row (clicking
@@ -6139,22 +6173,39 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 if "没有注册类" in _st2_text:
                                     qmp.mouse_click(0.618, 0.49)
                                     time.sleep(2)
-                                qmp.mouse_click(0.60, 0.285)
+                                # Repair-208ac: the 主题 row's y
+                                # shifts with the Settings window
+                                # (BIOS window sits lower). Click
+                                # the row by OCR, fixed fallback.
+                                _th_row = ocr_find_word(_st2, "chi_sim+eng", ("主题",))
+                                if _th_row is not None:
+                                    qmp.mouse_click(min(_th_row[0] + 0.25, 0.95), _th_row[1])
+                                else:
+                                    qmp.mouse_click(0.60, 0.285)
                                 time.sleep(3)
                                 _st2b = qmp.screendump(attempt_dir / "shell-settings-theme-pick.png")
                                 if _st2b:
                                     _save_frame(_st2b, "shell-settings-theme-pick.png", name, summary)
                                     _st2 = _st2b
                                 _dk = ocr_find_word(_st2, "chi_sim+eng", ("深色",))
-                                if _dk is None:
-                                    # Repair-208ab: run 388's picker
-                                    # frame plainly shows 深色 at
-                                    # (0.525, 0.378) but OCR missed
-                                    # it. Fall back to the picker
-                                    # option's stable position.
-                                    _dk = (0.525, 0.378)
-                                qmp.mouse_click(_dk[0], _dk[1])
-                                time.sleep(4)
+                                if _dk is not None:
+                                    qmp.mouse_click(_dk[0], _dk[1])
+                                    time.sleep(4)
+                                else:
+                                    # Repair-208ac: picker geometry
+                                    # shifts with the Settings window
+                                    # (run 389 BIOS picker at x~0.90,
+                                    # UEFI x~0.53; fixed clicks miss).
+                                    # Drive the open picker by
+                                    # keyboard: Down+Enter selects
+                                    # 深色.
+                                    qmp.key_combo(["down"])
+                                    time.sleep(1)
+                                    qmp.key_combo(["ret"])
+                                    time.sleep(4)
+                                _std = qmp.screendump(attempt_dir / "shell-settings-dark.png")
+                                if _std:
+                                    _save_frame(_std, "shell-settings-dark.png", name, summary)
                     qmp.key_combo(["meta_l"])
                     time.sleep(3)
                     _th = qmp.screendump(attempt_dir / "shell-theme-dark.png")
@@ -6180,22 +6231,29 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 # picker before choosing 浅色 (run
                                 # 388 clicked the accent row and
                                 # left the accent picker open).
-                                qmp.mouse_click(0.60, 0.285)
+                                _th_row2 = ocr_find_word(_st4, "chi_sim+eng", ("主题",))
+                                if _th_row2 is not None:
+                                    qmp.mouse_click(min(_th_row2[0] + 0.25, 0.95), _th_row2[1])
+                                else:
+                                    qmp.mouse_click(0.60, 0.285)
                                 time.sleep(3)
                                 _st4b = qmp.screendump(attempt_dir / "shell-theme-restore-pick.png")
                                 if _st4b:
                                     _save_frame(_st4b, "shell-theme-restore-pick.png", name, summary)
                                     _st4 = _st4b
                                 _lt_xy = ocr_find_word(_st4, "chi_sim+eng", ("浅色",))
-                                if _lt_xy is None:
-                                    _lt_xy = (0.525, 0.33)
-                                qmp.mouse_click(_lt_xy[0], _lt_xy[1])
-                                time.sleep(3)
-                    # Repair-208ab: close Settings by its X so
-                    # it cannot cover the desktop-menu stage
-                    # (run 388 BIOS new-folder frame).
-                    qmp.mouse_click(0.976, 0.176)
-                    time.sleep(2)
+                                if _lt_xy is not None:
+                                    qmp.mouse_click(_lt_xy[0], _lt_xy[1])
+                                    time.sleep(3)
+                                else:
+                                    qmp.key_combo(["up"])
+                                    time.sleep(1)
+                                    qmp.key_combo(["ret"])
+                                    time.sleep(3)
+                    # Repair-208ab/ac: close every Settings
+                    # window so none covers the desktop-menu
+                    # stage (run 388/389 BIOS new-folder).
+                    _close_settings208(qmp, attempt_dir)
                     qmp.key_combo(["alt", "f4"])
                     time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
@@ -6249,8 +6307,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             _ab = qmp.screendump(attempt_dir / "shell-about.png")
                             if _ab:
                                 _save_frame(_ab, "shell-about.png", name, summary)
-                    qmp.mouse_click(0.976, 0.176)
-                    time.sleep(2)
+                    _close_settings208(qmp, attempt_dir)
                     qmp.key_combo(["alt", "f4"])
                     time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
