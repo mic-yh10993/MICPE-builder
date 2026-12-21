@@ -1369,7 +1369,7 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # dropped everywhere, HKLM extension defaults point at
     # PhotoViewer.FileAssoc.Tiff, and the DEFAULT-hive
     # UserChoice keys are removed so HKLM governs.
-    $pvCmd = '"%SystemRoot%\System32\rundll32.exe" "%ProgramFiles%\Windows Photo Viewer\PhotoViewer.dll", ImageView_Fullscreen %1'
+    $pvCmd = '"%SystemRoot%\System32\rundll32.exe" "%ProgramFiles%\Windows Photo Viewer\PhotoViewer.dll", ImageView_FullscreenW %1'
     foreach ($pvProg in @('PhotoViewer.FileAssoc.Tiff', 'jpegfile', 'pngfile', 'giffile', 'bmpfile', 'tifffile')) {
         $pvCmdPath = "Registry::$m\Classes\$pvProg\shell\open\command"
         New-Item -Path $pvCmdPath -Force | Out-Null
@@ -1637,41 +1637,52 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # Repair-208o ground truth was later corrected by the
     # 208q install-hive diff: install.wim carries NO classic
     # Channels keys at all (see 208q block below).
-    # Repair-208q (EVT209 ground truth, offline hive diff vs
-    # install.wim): a full install carries NO
-    # WINEVT\Channels\System/Application/Security keys and NO
-    # Application ChannelReference -- classic channels are
-    # synthesized by wevtsvc from Services\EventLog config +
-    # Flags=1 ChannelReferences (System/Security). Our 208o
-    # synthesized keys duplicate that registration (EVT206
-    # enum lists System/Application twice) while channel
-    # config opens still fail gle=2 service-wide (EVT207:
-    # Setup and Kernel-Boot/Operational too). Revert to the
-    # install shape: delete the synthesized classic keys and
-    # the Application reference. The service-wide failure's
-    # remaining suspect is evtx creation under the service
-    # token (owner from ChannelAccess O:BA needs
-    # SeRestorePrivilege; the service RequiredPrivileges
-    # filter kept EVT204's runtime grant out of the token) --
-    # fixed by the SYSTEM RequiredPrivileges extension plus
-    # the repair-208r runtime LSA grant in prep-bg.
-    foreach ($chanName in @('System', 'Application', 'Security')) {
-        $chanPath = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Channels\$chanName"
-        if (Test-Path $chanPath) {
-            Remove-Item -Path $chanPath -Recurse -Force
-            Write-Host "repair-208q synthesized classic channel $chanName removed"
-        }
-        if (Test-Path $chanPath) { throw "repair-208q classic channel $chanName still present after removal" }
+    # Repair-208s (EVT210): run 379 falsified the 208q
+    # shape-only theory -- with privileges granted at
+    # runtime (prep EVT209-GRANT rc=0) and RequiredPrivileges
+    # extended, channel config still opens gle=2 and no
+    # .evtx appears (EVT209PRE/EVT204/EVT207 all gle=2).
+    # Run 377 had the synthesized keys without the token
+    # privileges and also failed. The untested combination
+    # is keys + privileges: install.wim lacks the classic
+    # Channels keys because setup creates them after first
+    # boot, which WinPE never runs. Restore the 208o
+    # synthesis (real publisher GUID, Setup-channel shape)
+    # and keep the 208r privilege chain.
+    $chanDefs208s = @(
+        @{ Name = 'System';      Isolation = 1
+           Access = 'O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)(A;;0x3;;;BO)(A;;0x5;;;SO)(A;;0x1;;;IU)(A;;0x3;;;SU)(A;;0x1;;;S-1-5-3)(A;;0x2;;;S-1-5-33)(A;;0x1;;;S-1-5-32-573)' },
+        @{ Name = 'Application'; Isolation = 0
+           Access = 'O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)(A;;0x3;;;BO)(A;;0x5;;;SO)(A;;0x1;;;IU)(A;;0x3;;;SU)(A;;0x1;;;S-1-5-3)(A;;0x2;;;S-1-5-33)(A;;0x1;;;S-1-5-32-573)' },
+        @{ Name = 'Security';    Isolation = 2
+           Access = 'O:BAG:SYD:(A;;0xf0005;;;SY)(A;;0x5;;;BA)(A;;0x1;;;S-1-5-32-573)' }
+    )
+    foreach ($chanDef208s in $chanDefs208s) {
+        $chanName208s = $chanDef208s.Name
+        $chanPath208s = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Channels\$chanName208s"
+        if (-not (Test-Path $chanPath208s)) { New-Item -Path $chanPath208s | Out-Null }
+        New-ItemProperty -Path $chanPath208s -Name 'OwningPublisher' -Value '{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}' -PropertyType String -Force | Out-Null
+        New-ItemProperty -Path $chanPath208s -Name 'Enabled' -Value 1 -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $chanPath208s -Name 'Type' -Value 0 -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $chanPath208s -Name 'Isolation' -Value ([int]$chanDef208s.Isolation) -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $chanPath208s -Name 'ChannelAccess' -Value $chanDef208s.Access -PropertyType String -Force | Out-Null
+        Remove-ItemProperty -Path $chanPath208s -Name 'LogFilePath' -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $chanPath208s -Name 'MaxSize' -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $chanPath208s -Name 'Retention' -ErrorAction SilentlyContinue
+        $chanEnabled208s = (Get-ItemProperty -Path $chanPath208s -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
+        $chanPub208s = (Get-ItemProperty -Path $chanPath208s -Name 'OwningPublisher' -ErrorAction SilentlyContinue).OwningPublisher
+        if ($chanEnabled208s -ne 1) { throw "repair-208s WINEVT channel $chanName208s Enabled readback failed: '$chanEnabled208s'" }
+        if ($chanPub208s -ne '{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}') { throw "repair-208s WINEVT channel $chanName208s OwningPublisher readback failed: '$chanPub208s'" }
+        Write-Host "repair-208s WINEVT channel $chanName208s synthesized (Eventlog publisher)"
     }
-    $appRefPath = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}\ChannelReferences\5"
-    if (Test-Path $appRefPath) {
-        $appRefName = (Get-ItemProperty -Path $appRefPath -Name '(Default)' -ErrorAction SilentlyContinue).'(Default)'
-        if ($appRefName -eq 'Application') {
-            Remove-Item -Path $appRefPath -Recurse -Force
-            Write-Host 'repair-208q synthesized Application ChannelReference removed'
-        }
+    $appRefPath208s = "Registry::$m\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}\ChannelReferences\5"
+    if (-not (Test-Path $appRefPath208s)) {
+        New-Item -Path $appRefPath208s | Out-Null
+        New-ItemProperty -Path $appRefPath208s -Name '(Default)' -Value 'Application' -PropertyType String -Force | Out-Null
+        New-ItemProperty -Path $appRefPath208s -Name 'Id' -Value 9 -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $appRefPath208s -Name 'Flags' -Value 1 -PropertyType DWord -Force | Out-Null
+        Write-Host 'repair-208s Application ChannelReference added (Id 9)'
     }
-    Write-Host 'repair-208q WINEVT classic shape matches install (no synthesized keys)'
     # Repair-115: sppsvc binds licenses by EditionId
     # (SppPkeyBindingEditionId in sppsvc strings). The WinPE
     # base carries EditionID=WindowsPE, which has no SKU

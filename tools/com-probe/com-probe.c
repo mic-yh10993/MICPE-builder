@@ -2965,7 +2965,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                         wchar_t pv209[MAX_PATH];
                                                         wcscpy(pv209, pf209); wcscat(pv209, L"\\Windows Photo Viewer\\PhotoViewer.dll");
                                                         HMODULE hPv209 = LoadLibraryW(pv209);
-                                                        void *ep209 = hPv209 ? (void *)GetProcAddress(hPv209, "ImageView_Fullscreen") : NULL;
+                                                        void *ep209 = hPv209 ? (void *)GetProcAddress(hPv209, "ImageView_FullscreenW") : NULL;
                                                         EmitLang(f, "COM-PROBE-TF-MEDIA209 MEDIA209-PVDLL h=%s gle=%lu entry=%s", hPv209 != NULL ? "ok" : "null", (unsigned long)GetLastError(), ep209 != NULL ? "ok" : "null");
                                                         if (hPv209 != NULL) FreeLibrary(hPv209);
                                                     }
@@ -2974,7 +2974,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                         wchar_t cmd209[1024];
                                                         STARTUPINFOW si209; PROCESS_INFORMATION pi209;
                                                         wcscpy(cmd209, L"rundll32.exe \"");
-                                                        wcscat(cmd209, pf209); wcscat(cmd209, L"\\Windows Photo Viewer\\PhotoViewer.dll\", ImageView_Fullscreen ");
+                                                        wcscat(cmd209, pf209); wcscat(cmd209, L"\\Windows Photo Viewer\\PhotoViewer.dll\", ImageView_FullscreenW ");
                                                         wcscat(cmd209, up209); wcscat(cmd209, L"\\Desktop\\test208.jpg");
                                                         memset(&si209, 0, sizeof(si209)); si209.cb = sizeof(si209);
                                                         memset(&pi209, 0, sizeof(pi209));
@@ -3007,6 +3007,113 @@ static void ReportTfThreadMgr(FILE *f)
                                                     if (hOle209 != NULL) FreeLibrary(hOle209);
                                                 }
                                                 if (hWevt206 != NULL) FreeLibrary(hWevt206);
+                                            }
+                                            /* Repair-208s (MEDIA210):
+                                             * PhotoViewer exits silently
+                                             * and WMP reports an XML
+                                             * parse error although plain
+                                             * CoCreateInstance succeeds.
+                                             * Discriminate the next
+                                             * layer: WIC JPEG decoder
+                                             * creation on the real test
+                                             * file, and MSXML6
+                                             * IXMLDOMDocument2/3 QI (a
+                                             * CLSID mapped to msxml3.dll
+                                             * would fail Document3). */
+                                            {
+                                                typedef long (WINAPI *PFN_Cci210)(const void *, void *, unsigned long, const void *, void **);
+                                                typedef long (WINAPI *PFN_Iid210)(const wchar_t *, void *);
+                                                typedef long (WINAPI *PFN_Qi210)(void *, const void *, void **);
+                                                typedef unsigned long (WINAPI *PFN_Rel210)(void *);
+                                                typedef long (WINAPI *PFN_CreateDec210)(void *, const wchar_t *, const void *, unsigned long, unsigned long, void **);
+                                                HMODULE hOle210 = LoadLibraryW(L"ole32.dll");
+                                                PFN_Cci210 pCci210 = hOle210 ? (PFN_Cci210)GetProcAddress(hOle210, "CoCreateInstance") : NULL;
+                                                PFN_Iid210 pIid210 = hOle210 ? (PFN_Iid210)GetProcAddress(hOle210, "IIDFromString") : NULL;
+                                                if (pCci210 && pIid210) {
+                                                    unsigned char clsid210[16], iid210[16];
+                                                    void *fac210 = NULL;
+                                                    pIid210(L"{CACAF262-9370-4615-A13B-9F5539DA4C0A}", clsid210);
+                                                    pIid210(L"{EC5EC8A9-C395-4314-9C77-54D7A935FF70}", iid210);
+                                                    long hrFac210 = pCci210(clsid210, NULL, 0x1, iid210, &fac210);
+                                                    long hrDec210 = -1;
+                                                    if (hrFac210 == 0 && fac210 != NULL) {
+                                                        wchar_t up210[MAX_PATH];
+                                                        if (GetEnvironmentVariableW(L"USERPROFILE", up210, MAX_PATH) > 0) {
+                                                            wcscat(up210, L"\\Desktop\\test208.jpg");
+                                                            PFN_CreateDec210 pDec210 = *(PFN_CreateDec210 *)((*(void ***)fac210) + 3);
+                                                            void *dec210 = NULL;
+                                                            hrDec210 = pDec210(fac210, up210, NULL, 0x80000000UL, 0, &dec210);
+                                                            if (dec210 != NULL) { PFN_Rel210 rel210 = *(PFN_Rel210 *)((*(void ***)dec210) + 2); rel210(dec210); }
+                                                        }
+                                                        PFN_Rel210 relF210 = *(PFN_Rel210 *)((*(void ***)fac210) + 2); relF210(fac210);
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-MEDIA210 MEDIA210-WICDEC fac=0x%08lX dec=0x%08lX", (unsigned long)hrFac210, (unsigned long)hrDec210);
+                                                    void *dom210 = NULL;
+                                                    pIid210(L"{F5078F32-C551-11D3-89B9-0000F81FE221}", clsid210);
+                                                    pIid210(L"{2933BF81-7B36-11D2-B20E-00C04F983E60}", iid210);
+                                                    long hrDom210 = pCci210(clsid210, NULL, 0x1, iid210, &dom210);
+                                                    long hrD2 = -1, hrD3 = -1;
+                                                    if (hrDom210 == 0 && dom210 != NULL) {
+                                                        PFN_Qi210 pQi210 = *(PFN_Qi210 *)((*(void ***)dom210) + 0);
+                                                        void *d210 = NULL;
+                                                        pIid210(L"{F5078F33-C551-11D3-89B9-0000F81FE221}", iid210);
+                                                        hrD2 = pQi210(dom210, iid210, &d210);
+                                                        if (d210 != NULL) { PFN_Rel210 r210 = *(PFN_Rel210 *)((*(void ***)d210) + 2); r210(d210); d210 = NULL; }
+                                                        pIid210(L"{F5078F36-C551-11D3-89B9-0000F81FE221}", iid210);
+                                                        hrD3 = pQi210(dom210, iid210, &d210);
+                                                        if (d210 != NULL) { PFN_Rel210 r210 = *(PFN_Rel210 *)((*(void ***)d210) + 2); r210(d210); }
+                                                        PFN_Rel210 relD210 = *(PFN_Rel210 *)((*(void ***)dom210) + 2); relD210(dom210);
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-MEDIA210 MEDIA210-MSXML dom=0x%08lX doc2=0x%08lX doc3=0x%08lX", (unsigned long)hrDom210, (unsigned long)hrD2, (unsigned long)hrD3);
+                                                    /* loadXML on a trivial
+                                                     * document: WMP's skin
+                                                     * parse rides this call. */
+                                                    if (hrDom210 == 0 && dom210 != NULL) {
+                                                        typedef long (WINAPI *PFN_LoadXml210)(void *, const wchar_t *, short *);
+                                                        typedef wchar_t *(WINAPI *PFN_SysAlloc210)(const wchar_t *);
+                                                        typedef void (WINAPI *PFN_SysFree210)(wchar_t *);
+                                                        HMODULE hOa210 = LoadLibraryW(L"oleaut32.dll");
+                                                        PFN_SysAlloc210 pAlloc210 = hOa210 ? (PFN_SysAlloc210)GetProcAddress(hOa210, "SysAllocString") : NULL;
+                                                        PFN_SysFree210 pFree210 = hOa210 ? (PFN_SysFree210)GetProcAddress(hOa210, "SysFreeString") : NULL;
+                                                        void *dom210b = NULL;
+                                                        long hrDom210b = pCci210(clsid210, NULL, 0x1, iid210, &dom210b);
+                                                        long hrXml210 = -1; short okXml210 = 0;
+                                                        if (hrDom210b == 0 && dom210b != NULL && pAlloc210) {
+                                                            PFN_LoadXml210 pLoad210 = *(PFN_LoadXml210 *)((*(void ***)dom210b) + 48);
+                                                            wchar_t *xml210 = pAlloc210(L"<a/>");
+                                                            hrXml210 = pLoad210(dom210b, xml210, &okXml210);
+                                                            if (pFree210) pFree210(xml210);
+                                                            PFN_Rel210 relB210 = *(PFN_Rel210 *)((*(void ***)dom210b) + 2); relB210(dom210b);
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-MEDIA210 MEDIA210-LOADXML hr=0x%08lX ok=%d", (unsigned long)hrXml210, (int)okXml210);
+                                                        if (hOa210 != NULL) FreeLibrary(hOa210);
+                                                    }
+                                                }
+                                                /* D3D9 device creation:
+                                                 * PhotoViewer's
+                                                 * presentation layer. */
+                                                {
+                                                    typedef void *(WINAPI *PFN_D3DCreate210)(unsigned int);
+                                                    typedef long (WINAPI *PFN_D3DCreateDev210)(void *, unsigned int, unsigned int, void *, unsigned long, void *, void **);
+                                                    HMODULE hD3d210 = LoadLibraryW(L"d3d9.dll");
+                                                    PFN_D3DCreate210 pCreate210 = hD3d210 ? (PFN_D3DCreate210)GetProcAddress(hD3d210, "Direct3DCreate9") : NULL;
+                                                    void *d3d210 = pCreate210 ? pCreate210(32) : NULL;
+                                                    long hrDev210 = -1;
+                                                    if (d3d210 != NULL) {
+                                                        unsigned char pp210[64];
+                                                        memset(pp210, 0, sizeof(pp210));
+                                                        *(unsigned int *)(pp210 + 32) = 1; /* Windowed */
+                                                        *(unsigned int *)(pp210 + 36) = 1; /* SwapEffect discard */
+                                                        PFN_D3DCreateDev210 pDev210 = *(PFN_D3DCreateDev210 *)((*(void ***)d3d210) + 16);
+                                                        void *dev210 = NULL;
+                                                        hrDev210 = pDev210(d3d210, 0, 1, GetDesktopWindow(), 0x20, pp210, &dev210);
+                                                        if (dev210 != NULL) { PFN_Rel210 r210 = *(PFN_Rel210 *)((*(void ***)dev210) + 2); r210(dev210); }
+                                                        PFN_Rel210 rD210 = *(PFN_Rel210 *)((*(void ***)d3d210) + 2); rD210(d3d210);
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-MEDIA210 MEDIA210-D3D9 create=%s dev=0x%08lX gle=%lu", d3d210 != NULL ? "ok" : "null", (unsigned long)hrDev210, (unsigned long)GetLastError());
+                                                    if (hD3d210 != NULL) FreeLibrary(hD3d210);
+                                                }
+                                                if (hOle210 != NULL) FreeLibrary(hOle210);
                                             }
                                             /* Repair-190 (DWM round): composition
                                              * state straight from dwmapi.

@@ -1083,7 +1083,10 @@ def gate_shell(frames_dir):
     try:
         _nf_txt = frames_dir / "rescued-logs" / "newfolder-dir.txt"
         if _nf_txt.exists():
-            _nf_body = _nf_txt.read_text(encoding="utf-8", errors="replace")
+            _nf_raw = _nf_txt.read_bytes()
+            _nf_body = _nf_raw.decode("utf-8", errors="replace")
+            if "�" in _nf_body:  # repair-208s: cmd wrote GBK
+                _nf_body = _nf_raw.decode("gb18030", errors="replace")
             gates["shell_newfolder_dirtxt"] = _nf_body[:300]
             if "新建文件夹" in _nf_body:
                 gates["shell_new_folder"] = True
@@ -1361,7 +1364,10 @@ def gate_shell(frames_dir):
     try:
         _sc_txt = frames_dir / "rescued-logs" / "shortcuts-list.txt"
         if _sc_txt.exists():
-            _sc_body = _sc_txt.read_text(encoding="utf-8", errors="replace")
+            _sc_raw = _sc_txt.read_bytes()
+            _sc_body = _sc_raw.decode("utf-8", errors="replace")
+            if "�" in _sc_body:  # repair-208s: cmd wrote GBK
+                _sc_body = _sc_raw.decode("gb18030", errors="replace")
             gates["shortcuts_list_text"] = _sc_body[:400]
             if ("命令提示符" in _sc_body and "注册表编辑器" in _sc_body
                     and "Command Prompt" not in _sc_body
@@ -5240,35 +5246,35 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Windows folder -> back. gate_shell judges
                 # explorer_navchain_ok from the step frames.
                 try:
+                    # Repair-208s: run 379 produced only nav0
+                    # (the drive-tile OCR hunt missed). Drive
+                    # the chain through the address bar
+                    # (Ctrl+L) instead: X:\ -> X:\Windows ->
+                    # Alt+Left back. Deterministic under TCG.
                     _pc_xy = ocr_find_word(_nav, "chi_sim+eng", ("此电脑",)) if _nav else None
                     if _pc_xy:
                         qmp.mouse_click(_pc_xy[0], _pc_xy[1])
                         time.sleep(6)
                     _n0 = qmp.screendump(attempt_dir / "explorer-nav0.png")
-                    _drive_xy = None
-                    if _n0:
-                        _drive_xy = ocr_find_word(_n0, "chi_sim+eng", ("本地磁盘", "(X:)", "MICPE"))
-                    log(f"explorer navchain drive at {_drive_xy}")
-                    if _drive_xy:
-                        qmp.mouse_click(_drive_xy[0], _drive_xy[1], double=True)
+                    def _nav_go208(_path208):
+                        qmp.key_combo(["ctrl", "l"])
+                        time.sleep(2)
+                        type_text(qmp, _path208)
+                        qmp.key_combo(["ret"])
                         time.sleep(8)
-                        _n1 = qmp.screendump(attempt_dir / "explorer-nav1.png")
-                        if _n1:
-                            _save_frame(_n1, "explorer-nav1.png", name, summary)
-                            _win_xy = ocr_find_word(_n1, "chi_sim+eng", ("Windows",))
-                            log(f"explorer navchain windows at {_win_xy}")
-                            if _win_xy:
-                                qmp.mouse_click(_win_xy[0], _win_xy[1], double=True)
-                                time.sleep(8)
-                                _n2 = qmp.screendump(attempt_dir / "explorer-nav2.png")
-                                if _n2:
-                                    _save_frame(_n2, "explorer-nav2.png", name, summary)
-                                # Back button (top-left of the window).
-                                qmp.mouse_click(0.020, 0.055)
-                                time.sleep(5)
-                                _n3 = qmp.screendump(attempt_dir / "explorer-nav3.png")
-                                if _n3:
-                                    _save_frame(_n3, "explorer-nav3.png", name, summary)
+                    _nav_go208("X:\\\\")
+                    _n1 = qmp.screendump(attempt_dir / "explorer-nav1.png")
+                    if _n1:
+                        _save_frame(_n1, "explorer-nav1.png", name, summary)
+                    _nav_go208("X:\\\\Windows")
+                    _n2 = qmp.screendump(attempt_dir / "explorer-nav2.png")
+                    if _n2:
+                        _save_frame(_n2, "explorer-nav2.png", name, summary)
+                    qmp.key_combo(["alt", "left"])
+                    time.sleep(5)
+                    _n3 = qmp.screendump(attempt_dir / "explorer-nav3.png")
+                    if _n3:
+                        _save_frame(_n3, "explorer-nav3.png", name, summary)
                 except Exception as exc:  # noqa: BLE001
                     log(f"explorer navchain capture failed: {exc!r}")
         except Exception as exc:  # noqa: BLE001
@@ -5685,6 +5691,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         # run 377's single long type_text line
                         # never produced the file (typed input
                         # drops characters under TCG).
+                        # Repair-208s: run 379's list landed
+                        # GBK-encoded (gate decoded UTF-8 and
+                        # saw only replacement glyphs). Switch
+                        # the console to UTF-8 first, and copy
+                        # the file straight onto the rescue
+                        # volume so a late rescue pass cannot
+                        # miss it.
+                        type_text(qmp, 'chcp 65001')
+                        qmp.key_combo(["ret"])
+                        time.sleep(2)
                         type_text(qmp, 'dir /b /s "%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs" > X:\\Windows\\Temp\\shortcuts-list.txt')
                         qmp.key_combo(["ret"])
                         time.sleep(3)
@@ -5695,6 +5711,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         qmp.key_combo(["ret"])
                         time.sleep(3)
                         type_text(qmp, 'dir X:\\Windows\\Temp\\shortcuts-list.txt')
+                        qmp.key_combo(["ret"])
+                        time.sleep(2)
+                        type_text(qmp, 'copy /y X:\\Windows\\Temp\\shortcuts-list.txt C:\\MICPE-LOGS\\shortcuts-list.txt')
                         qmp.key_combo(["ret"])
                         time.sleep(2)
                         type_text(qmp, 'cls & hostname & echo COMPUTERNAME=%COMPUTERNAME%')
@@ -5785,9 +5804,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     _sm0 = qmp.screendump(attempt_dir / "shell-submenu-open.png")
                     if _sm0:
                         _save_frame(_sm0, "shell-submenu-open.png", name, summary)
-                        _smxy = ocr_find_word(_sm0, "chi_sim+eng", ("分组依据", "查看"))
+                        _smxy = ocr_find_word(_sm0, "chi_sim+eng", ("分组依据", "排序方式", "查看"))
                     else:
                         _smxy = None
+                    if not _smxy:
+                        # Repair-208s: run 379's OCR missed the
+                        # parent row and the fallback framed
+                        # only the first level. The menu opens
+                        # at the right-click point (0.5, 0.55);
+                        # its first rows sit just below-right.
+                        _smxy = (0.56, 0.575)
                     if _smxy:
                         # Repair-208q: dwell on the submenu
                         # parent until the submenu opens, frame
@@ -5849,18 +5875,31 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         qmp.key_combo(["shift"])
                         time.sleep(1)
                         type_text(qmp, _q208)
-                        time.sleep(6)
-                    qmp.mouse_click(0.09, 0.965)
+                        time.sleep(8)
+                    # Repair-208s: run 379 clicked (0.09, 0.965)
+                    # -- empty taskbar left of the centred icon
+                    # cluster; the search icon sits beside
+                    # Start at ~0.40. Verify the panel by its
+                    # placeholder text and fall back to the
+                    # Start-menu search surface.
+                    qmp.mouse_click(0.40, 0.965)
                     time.sleep(3)
                     _sp0 = qmp.screendump(attempt_dir / "shell-search-panel.png")
                     _sp0_text = ocr_text(_sp0, "chi_sim+eng") or "" if _sp0 else ""
                     if "搜索" not in _sp0_text:
-                        qmp.mouse_click(0.115, 0.965)
+                        qmp.key_combo(["meta_l"])
                         time.sleep(3)
                     _type_query208("powerpoint")
                     _sa = qmp.screendump(attempt_dir / "shell-search-taskbar.png")
                     if _sa:
                         _save_frame(_sa, "shell-search-taskbar.png", name, summary)
+                        if "PowerPoint" not in (ocr_text(_sa, "chi_sim+eng") or ""):
+                            qmp.key_combo(["ctrl", "a"])
+                            time.sleep(1)
+                            _type_query208("powerpoint")
+                            _sa = qmp.screendump(attempt_dir / "shell-search-taskbar.png")
+                            if _sa:
+                                _save_frame(_sa, "shell-search-taskbar.png", name, summary)
                     qmp.key_combo(["esc"])
                     time.sleep(2)
                     qmp.key_combo(["meta_l"])
@@ -5911,8 +5950,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         if _sm208:
                             _save_frame(_sm208, "shell-start-settings.png", name, summary)
                             _set_xy = ocr_find_word(_sm208, "chi_sim+eng", ("设置",))
-                        if _set_xy:
-                            qmp.mouse_click(_set_xy[0], _set_xy[1])
+                        # Repair-208s: run 379's OCR matched 设置
+                        # inside the search placeholder
+                        # (搜索应用、设置和文档) and clicked the
+                        # search box. The pinned 设置 tile sits
+                        # in the pinned row (~0.645, 0.41).
+                        if _set_xy is None or _set_xy[1] < 0.30:
+                            _set_xy = (0.645, 0.41)
+                        qmp.mouse_click(_set_xy[0], _set_xy[1])
                         time.sleep(8)
                         _st208 = qmp.screendump(attempt_dir / "shell-settings208.png")
                         if _st208:
@@ -5973,8 +6018,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     if _smab:
                         _save_frame(_smab, "shell-start-about.png", name, summary)
                         _setab_xy = ocr_find_word(_smab, "chi_sim+eng", ("设置",))
-                    if _setab_xy:
-                        qmp.mouse_click(_setab_xy[0], _setab_xy[1])
+                    # Repair-208s: same placeholder trap as
+                    # _open_settings208 -- use the pinned tile.
+                    if _setab_xy is None or _setab_xy[1] < 0.30:
+                        _setab_xy = (0.645, 0.41)
+                    qmp.mouse_click(_setab_xy[0], _setab_xy[1])
                     time.sleep(8)
                     _ab0 = qmp.screendump(attempt_dir / "shell-about-nav.png")
                     _ab_xy = None
@@ -6318,7 +6366,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # desktop, gate still false). Persist the same
                 # listing as text for the rescue volume; the
                 # gate reads the rescued text deterministically.
+                # Repair-208s: UTF-8 console + direct rescue
+                # copy (run 379's file never reached the
+                # rescued logs).
+                type_text(qmp, 'chcp 65001')
+                qmp.key_combo(["ret"])
+                time.sleep(2)
                 type_text(qmp, 'dir /b X:\\Users\\Default\\Desktop > X:\\Windows\\Temp\\newfolder-dir.txt & dir /b "%USERPROFILE%\\Desktop" >> X:\\Windows\\Temp\\newfolder-dir.txt')
+                qmp.key_combo(["ret"])
+                time.sleep(2)
+                type_text(qmp, 'copy /y X:\\Windows\\Temp\\newfolder-dir.txt C:\\MICPE-LOGS\\newfolder-dir.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(2)
                 # Repair-208l: runs 365-368 never produced the
@@ -6764,11 +6821,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # returned nothing. Fall back to the seed
                     # entry's stable menu fraction (left panel,
                     # 6th seed row) when OCR cannot locate it.
-                    if not set_xy and menu_shot:
-                        _menu_text = ocr_text(menu_shot, "chi_sim+eng") or ""
-                        if "注册表编辑器" in _menu_text or "记事本" in _menu_text:
-                            set_xy = (0.055, 0.41)
-                            log("shell-actions: settings OCR missed; seed-row fraction click (repair-74)")
+                    # Repair-208s: run 379's OCR matched 设置 in
+                    # the Start search placeholder; the pinned
+                    # 设置 tile is at ~(0.645, 0.41) in the
+                    # Win11 Start layout.
+                    if not set_xy or set_xy[1] < 0.30:
+                        _menu_text = ocr_text(menu_shot, "chi_sim+eng") or "" if menu_shot else ""
+                        if "注册表编辑器" in _menu_text or "记事本" in _menu_text or "固定" in _menu_text:
+                            set_xy = (0.645, 0.41)
+                            log("shell-actions: settings pinned-tile click (repair-208s)")
                     if set_xy:
                         qmp.mouse_move(set_xy[0], set_xy[1])
                         qmp.mouse_click(set_xy[0], set_xy[1])
@@ -6795,9 +6856,17 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 set_shot = qmp.screendump(attempt_dir / "shell-settings.png")
                         if set_shot:
                             _save_frame(set_shot, "shell-settings.png", name, summary)
-                            _save_frame(set_shot, "shell-taskicon-after.png", name, summary)
                             shell_actions["settings_shot"] = True
                         close_covering_window(qmp, attempt_dir, desktop_png, "shell-settings-close.png")
+                        # Repair-208s: the taskicon after-frame
+                        # must show the desktop again (run 379
+                        # compared desktop vs Settings-open,
+                        # whose extra taskbar button alone
+                        # busts the 3% band budget).
+                        time.sleep(3)
+                        _ti_after = qmp.screendump(attempt_dir / "shell-taskicon-after.png")
+                        if _ti_after:
+                            _save_frame(_ti_after, "shell-taskicon-after.png", name, summary)
                     else:
                         qmp.key_combo(["esc"])
                 except Exception as exc:  # noqa: BLE001
