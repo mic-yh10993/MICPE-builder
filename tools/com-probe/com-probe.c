@@ -3049,17 +3049,20 @@ static void ReportTfThreadMgr(FILE *f)
                                                     }
                                                     EmitLang(f, "COM-PROBE-TF-MEDIA210 MEDIA210-WICDEC fac=0x%08lX dec=0x%08lX", (unsigned long)hrFac210, (unsigned long)hrDec210);
                                                     void *dom210 = NULL;
-                                                    pIid210(L"{F5078F32-C551-11D3-89B9-0000F81FE221}", clsid210);
+                                                    /* Repair-208y: DOMDocument60
+                                                     * CLSID is {88d96a05...}
+                                                     * ({F5078F32} is 3.0). */
+                                                    pIid210(L"{88d96a05-f192-11d4-a65f-0040963251e5}", clsid210);
                                                     pIid210(L"{2933BF81-7B36-11D2-B20E-00C04F983E60}", iid210);
                                                     long hrDom210 = pCci210(clsid210, NULL, 0x1, iid210, &dom210);
                                                     long hrD2 = -1, hrD3 = -1;
                                                     if (hrDom210 == 0 && dom210 != NULL) {
                                                         PFN_Qi210 pQi210 = *(PFN_Qi210 *)((*(void ***)dom210) + 0);
                                                         void *d210 = NULL;
-                                                        pIid210(L"{F5078F33-C551-11D3-89B9-0000F81FE221}", iid210);
+                                                        pIid210(L"{2933BF95-7B36-11D2-B20E-00C04F983E60}", iid210);
                                                         hrD2 = pQi210(dom210, iid210, &d210);
                                                         if (d210 != NULL) { PFN_Rel210 r210 = *(PFN_Rel210 *)((*(void ***)d210) + 2); r210(d210); d210 = NULL; }
-                                                        pIid210(L"{F5078F36-C551-11D3-89B9-0000F81FE221}", iid210);
+                                                        pIid210(L"{2933BF96-7B36-11D2-B20E-00C04F983E60}", iid210);
                                                         hrD3 = pQi210(dom210, iid210, &d210);
                                                         if (d210 != NULL) { PFN_Rel210 r210 = *(PFN_Rel210 *)((*(void ***)d210) + 2); r210(d210); }
                                                         PFN_Rel210 relD210 = *(PFN_Rel210 *)((*(void ***)dom210) + 2); relD210(dom210);
@@ -3091,7 +3094,12 @@ static void ReportTfThreadMgr(FILE *f)
                                                         long hrDom210b = pCci210(clsid210, NULL, 0x1, iid210, &dom210b);
                                                         long hrXml210 = -1; short okXml210 = 0;
                                                         if (hrDom210b == 0 && dom210b != NULL && pAlloc210) {
-                                                            PFN_LoadXml210 pLoad210 = *(PFN_LoadXml210 *)((*(void ***)dom210b) + 55);
+                                                            /* Repair-208y: loadXML is
+                                                             * vtbl 65 (55 is
+                                                             * getElementsByTagName;
+                                                             * run 385 probe died
+                                                             * there). */
+                                                            PFN_LoadXml210 pLoad210 = *(PFN_LoadXml210 *)((*(void ***)dom210b) + 65);
                                                             wchar_t *xml210 = pAlloc210(L"<a/>");
                                                             hrXml210 = pLoad210(dom210b, xml210, &okXml210);
                                                             if (pFree210) pFree210(xml210);
@@ -3239,6 +3247,84 @@ static void ReportTfThreadMgr(FILE *f)
                                                     }
                                                     if (svc211 != NULL) CloseHandle(svc211);
                                                     if (scm211 != NULL) CloseHandle(scm211);
+                                                }
+                                                /* Repair-208y (MEDIA212):
+                                                 * WOW6432 MSXML registration
+                                                 * readback (32-bit WMP
+                                                 * activation view). */
+                                                {
+                                                    HKEY hk212 = NULL;
+                                                    LONG rc212 = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Classes\\CLSID\\{88d96a05-f192-11d4-a65f-0040963251e5}\\InprocServer32", 0, KEY_READ, &hk212);
+                                                    wchar_t srv212[256]; DWORD len212 = sizeof(srv212); DWORD typ212 = 0;
+                                                    LONG rcv212 = hk212 ? RegQueryValueExW(hk212, NULL, NULL, &typ212, (LPBYTE)srv212, &len212) : -1;
+                                                    char srvA212[256] = "";
+                                                    if (rcv212 == 0) WideCharToMultiByte(CP_UTF8, 0, srv212, -1, srvA212, 256, NULL, NULL);
+                                                    EmitLang(f, "COM-PROBE-TF-MEDIA212 MEDIA212-WOWMSXML60 open=%ld val=%ld srv=%s", (long)rc212, (long)rcv212, srvA212);
+                                                    if (hk212) RegCloseKey(hk212);
+                                                }
+                                                /* Repair-208y (EVT212):
+                                                 * service exit code, channel
+                                                 * enum names, and an
+                                                 * impersonated (wevtsvc
+                                                 * token) evtx creation test
+                                                 * -- separates "service
+                                                 * cannot create" from
+                                                 * "service table empty". */
+                                                {
+                                                    SC_HANDLE scm212 = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+                                                    SC_HANDLE svc212 = scm212 ? OpenServiceW(scm212, L"EventLog", SERVICE_QUERY_STATUS) : NULL;
+                                                    unsigned char st212[256]; DWORD need212 = 0; DWORD pid212 = 0; DWORD exit212 = 0;
+                                                    if (svc212 != NULL && QueryServiceStatusEx(svc212, SC_STATUS_PROCESS_INFO, st212, sizeof(st212), &need212)) {
+                                                        exit212 = *(DWORD *)(st212 + 16);
+                                                        pid212 = *(DWORD *)(st212 + 24);
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-EVT212 EVT212-SVC pid=%lu exit=%lu", (unsigned long)pid212, (unsigned long)exit212);
+                                                    typedef void *(WINAPI *PFN_EvtEnum212)(void *, unsigned long);
+                                                    typedef int (WINAPI *PFN_EvtNext212)(void *, unsigned long, wchar_t *, unsigned long, unsigned long *, unsigned long *);
+                                                    HMODULE hWevt212 = LoadLibraryW(L"wevtapi.dll");
+                                                    PFN_EvtEnum212 pEnum212 = hWevt212 ? (PFN_EvtEnum212)GetProcAddress(hWevt212, "EvtOpenChannelEnum") : NULL;
+                                                    PFN_EvtNext212 pNext212 = hWevt212 ? (PFN_EvtNext212)GetProcAddress(hWevt212, "EvtNextChannelPath") : NULL;
+                                                    if (pEnum212 && pNext212) {
+                                                        void *en212 = pEnum212(NULL, 0);
+                                                        int cnt212 = 0;
+                                                        if (en212 != NULL) {
+                                                            for (;;) {
+                                                                wchar_t nm212[256]; unsigned long used212 = 0, needn212 = 0;
+                                                                int ok212 = pNext212(en212, 256, nm212, 0, &used212, &needn212);
+                                                                if (!ok212) break;
+                                                                if (cnt212 < 45) {
+                                                                    char nmA212[256]; WideCharToMultiByte(CP_UTF8, 0, nm212, -1, nmA212, 256, NULL, NULL);
+                                                                    EmitLang(f, "COM-PROBE-TF-EVT212 EVT212-CHAN %s", nmA212);
+                                                                }
+                                                                cnt212++;
+                                                                if (cnt212 > 600) break;
+                                                            }
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-EVT212 EVT212-CHANCOUNT n=%d gle=%lu", cnt212, (unsigned long)GetLastError());
+                                                    }
+                                                    if (pid212 != 0) {
+                                                        HANDLE hp212 = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid212);
+                                                        HANDLE ht212 = NULL, dup212 = NULL;
+                                                        if (hp212 != NULL && OpenProcessToken(hp212, TOKEN_DUPLICATE | TOKEN_QUERY, &ht212) && DuplicateTokenEx(ht212, TOKEN_IMPERSONATE | TOKEN_QUERY, NULL, SecurityImpersonation, TokenImpersonation, &dup212)) {
+                                                            if (ImpersonateLoggedOnUser(dup212)) {
+                                                                HANDLE hf212 = CreateFileW(L"X:\\Windows\\System32\\winevt\\Logs\\probe212.evtx", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+                                                                DWORD gle212 = GetLastError();
+                                                                EmitLang(f, "COM-PROBE-TF-EVT212 EVT212-LSCREATE h=%s gle=%lu", hf212 != INVALID_HANDLE_VALUE ? "ok" : "null", (unsigned long)gle212);
+                                                                if (hf212 != INVALID_HANDLE_VALUE) { CloseHandle(hf212); DeleteFileW(L"X:\\Windows\\System32\\winevt\\Logs\\probe212.evtx"); }
+                                                                RevertToSelf();
+                                                            } else {
+                                                                EmitLang(f, "COM-PROBE-TF-EVT212 EVT212-LSCREATE impersonatefail gle=%lu", (unsigned long)GetLastError());
+                                                            }
+                                                        } else {
+                                                            EmitLang(f, "COM-PROBE-TF-EVT212 EVT212-LSCREATE tokenfail gle=%lu", (unsigned long)GetLastError());
+                                                        }
+                                                        if (dup212) CloseHandle(dup212);
+                                                        if (ht212) CloseHandle(ht212);
+                                                        if (hp212) CloseHandle(hp212);
+                                                    }
+                                                    if (hWevt212) FreeLibrary(hWevt212);
+                                                    if (svc212 != NULL) CloseHandle(svc212);
+                                                    if (scm212 != NULL) CloseHandle(scm212);
                                                 }
                                                 if (hOle210 != NULL) FreeLibrary(hOle210);
                                             }

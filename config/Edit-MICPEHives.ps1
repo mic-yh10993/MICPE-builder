@@ -1709,45 +1709,56 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     $sysCa208t = (Get-ItemProperty -Path "$chanRoot208t\System" -Name 'ChannelAccess' -ErrorAction SilentlyContinue).ChannelAccess
     if (-not $sysCa208t -or -not $sysCa208t.StartsWith('O:S-1-5-19')) { throw "repair-208t System ChannelAccess owner rewrite failed: '$sysCa208t'" }
     Write-Host "repair-208t ChannelAccess owner BA->LocalService on $chanRewritten208t channels + System read back"
-    # Repair-208t (MEDIA211): MSXML6 CLSIDs still map to
-    # msxml3.dll in the PE hive (setup registers msxml6
-    # after first boot; WinPE never runs setup). Run 380
-    # MEDIA210: DOMDocument60 QI IXMLDOMDocument2/3 fails
-    # E_NOINTERFACE and WMP's skin loadXML fails with it.
-    # Point the MSXML6 CLSID family at msxml6.dll. The
-    # CLSID keys are ACL-protected (run 381: New-ItemProperty
-    # "Requested registry access is not allowed"), so write
-    # through the backup-semantics raw helper.
-    if (-not (Ensure-MicpePrivLoaded)) { throw 'repair-208t MicpePriv helper unavailable for MSXML6 remap' }
-    $msxml6Dll208t = '%SystemRoot%\System32\msxml6.dll'
-    foreach ($msxml6Clsid208t in @('{F5078F19-C551-11D3-89B9-0000F81FE221}', '{F5078F27-C551-11D3-89B9-0000F81FE221}', '{F5078F31-C551-11D3-89B9-0000F81FE221}', '{F5078F32-C551-11D3-89B9-0000F81FE221}', '{F5078F33-C551-11D3-89B9-0000F81FE221}', '{F5078F34-C551-11D3-89B9-0000F81FE221}', '{F5078F35-C551-11D3-89B9-0000F81FE221}', '{F5078F36-C551-11D3-89B9-0000F81FE221}', '{F5078F37-C551-11D3-89B9-0000F81FE221}', '{F5078F39-C551-11D3-89B9-0000F81FE221}', '{F5078F3F-C551-11D3-89B9-0000F81FE221}', '{F5078F40-C551-11D3-89B9-0000F81FE221}', '{F5078F41-C551-11D3-89B9-0000F81FE221}')) {
-        # Repair-208w: runs 381-383 -- plain write denied
-        # (ACL), direct backup write rc=87, Open-TargetKey
-        # CreateSubKey "parameter is incorrect". Take the
-        # proven last resort: Repair-TargetKeyAcl (take
-        # ownership + Administrators FullControl; SYSTEM
-        # keeps FullControl so PE runtime access is
-        # unchanged), then write.
-        # Repair-208x: run 384 -- $m carries the HKLM\
-        # prefix (Registry::$m form); .NET OpenSubKey paths
-        # are HKLM-relative, so the ACL repair looked for a
-        # literal HKLM subkey and reported the CLSID key
-        # missing. Strip the prefix for the .NET path.
-        $msxml6Rel208t = (($m -replace '^HKLM\\', '') + "\Classes\CLSID\$msxml6Clsid208t\InprocServer32")
-        $msxml6Path208t = "Registry::$m\Classes\CLSID\$msxml6Clsid208t\InprocServer32"
-        try {
-            New-ItemProperty -Path $msxml6Path208t -Name '(Default)' -Value $msxml6Dll208t -PropertyType ExpandString -Force -ErrorAction Stop | Out-Null
-        } catch {
-            if (-not (Repair-TargetKeyAcl $msxml6Rel208t)) { throw "repair-208w MSXML6 ACL repair failed for $msxml6Clsid208t" }
-            New-ItemProperty -Path $msxml6Path208t -Name '(Default)' -Value $msxml6Dll208t -PropertyType ExpandString -Force | Out-Null
-        }
+    # Repair-208y (MEDIA212): the 208t premise was wrong --
+    # {F5078F32} is DOMDocument 3.0 (stock msxml3.dll) and
+    # DOMDocument60 is {88d96a05...} (already msxml6.dll);
+    # the F5078Fxx remap is reverted by omission. The real
+    # WMP gap: WOW6432Node\Classes does not exist in the
+    # pre-setup hive at all, so 32-bit WMP cannot activate
+    # any MSXML class (skin parse "XML analysis error").
+    # Mirror every MSXML CLSID + ProgID from the 64-bit
+    # Classes view into WOW6432Node\Classes with the
+    # SysWOW64 server path.
+    $wowRoot208y = ($m -replace '^HKLM\\', '')
+    $msxmlWowCount208y = 0
+    $clsidRoot208y = Open-TargetKeyRead "$wowRoot208y\Classes\CLSID"
+    foreach ($clsidName208y in $clsidRoot208y.GetSubKeyNames()) {
+        $inproc208y = Open-TargetKeyRead "$wowRoot208y\Classes\CLSID\$clsidName208y\InprocServer32"
+        if (-not $inproc208y) { continue }
+        $srv208y = $inproc208y.GetValue('', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $tm208y = $inproc208y.GetValue('ThreadingModel', '')
+        $inproc208y.Close()
+        if (-not $srv208y -or $srv208y -notmatch 'msxml') { continue }
+        $clsidKey208y = Open-TargetKeyRead "$wowRoot208y\Classes\CLSID\$clsidName208y"
+        $clsidNameVal208y = $clsidKey208y.GetValue('', '')
+        $clsidKey208y.Close()
+        $wowClsid208y = Open-TargetKey "$wowRoot208y\WOW6432Node\Classes\CLSID\$clsidName208y"
+        $wowClsid208y.SetValue('', $clsidNameVal208y)
+        $wowClsid208y.Close()
+        $wowInproc208y = Open-TargetKey "$wowRoot208y\WOW6432Node\Classes\CLSID\$clsidName208y\InprocServer32"
+        $wowSrv208y = $srv208y -replace 'System32', 'SysWOW64'
+        $wowInproc208y.SetValue('', $wowSrv208y, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        if ($tm208y) { $wowInproc208y.SetValue('ThreadingModel', $tm208y) }
+        $wowInproc208y.Close()
+        $msxmlWowCount208y++
     }
-    $msxml6Key208t = Open-TargetKeyRead ((($m -replace '^HKLM\\', '')) + "\Classes\CLSID\{F5078F32-C551-11D3-89B9-0000F81FE221}\InprocServer32")
-    if (-not $msxml6Key208t) { throw 'repair-208w MSXML6 readback key missing' }
-    $msxml6Read208t = $msxml6Key208t.GetValue('', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    $msxml6Key208t.Close()
-    if ($msxml6Read208t -ne $msxml6Dll208t) { throw "repair-208t MSXML6 DOMDocument60 remap readback failed: '$msxml6Read208t'" }
-    Write-Host 'repair-208t MSXML6 CLSIDs remapped to msxml6.dll + read back'
+    $clsidRoot208y.Close()
+    foreach ($prog208y in @('Msxml2.DOMDocument.6.0', 'Msxml2.DOMDocument.3.0', 'Msxml2.FreeThreadedDOMDocument.6.0', 'Msxml2.FreeThreadedDOMDocument.3.0', 'Msxml2.XMLHTTP.6.0', 'Msxml2.XMLHTTP.3.0', 'Msxml2.XSLTemplate.6.0', 'Msxml2.XSLTemplate.3.0', 'Msxml2.SAXXMLReader.6.0', 'Msxml2.SAXXMLReader.3.0', 'Msxml2.MXXMLWriter.6.0', 'Msxml2.MXXMLWriter.3.0')) {
+        $progClsid208y = Open-TargetKeyRead "$wowRoot208y\Classes\$prog208y\CLSID"
+        if (-not $progClsid208y) { continue }
+        $progClsidVal208y = $progClsid208y.GetValue('', '')
+        $progClsid208y.Close()
+        if (-not $progClsidVal208y) { continue }
+        $wowProg208y = Open-TargetKey "$wowRoot208y\WOW6432Node\Classes\$prog208y\CLSID"
+        $wowProg208y.SetValue('', $progClsidVal208y)
+        $wowProg208y.Close()
+    }
+    $wowRead208y = Open-TargetKeyRead "$wowRoot208y\WOW6432Node\Classes\CLSID\{88d96a05-f192-11d4-a65f-0040963251e5}\InprocServer32"
+    if (-not $wowRead208y) { throw 'repair-208y WOW MSXML60 readback key missing' }
+    $wowSrvRead208y = $wowRead208y.GetValue('', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $wowRead208y.Close()
+    if ($wowSrvRead208y -notmatch 'SysWOW64\\msxml6\.dll') { throw "repair-208y WOW MSXML60 readback failed: '$wowSrvRead208y'" }
+    Write-Host "repair-208y WOW MSXML mirror: $msxmlWowCount208y CLSIDs + ProgIDs, DOMDocument60 -> $wowSrvRead208y"
     # Repair-115: sppsvc binds licenses by EditionId
     # (SppPkeyBindingEditionId in sppsvc strings). The WinPE
     # base carries EditionID=WindowsPE, which has no SKU

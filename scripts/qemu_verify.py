@@ -1502,6 +1502,19 @@ def gate_shell(frames_dir):
                                and ("照片查看器" in _pv_text or "Photo Viewer" in _pv_text
                                     or "Windows 照片查看器" in _pv_text))
     _wmp_text = ocr_text(frames_dir / "shell-wmp.png", "chi_sim+eng") or ""
+    # Repair-208y: run 385 UEFI wmp_play_ok=True although the
+    # frame plainly shows the XML error dialog -- whole-frame
+    # OCR garbled the dialog text. OCR the dialog region too.
+    _wmp_crop = None
+    try:
+        from PIL import Image as _WmpImg
+        with _WmpImg.open(frames_dir / "shell-wmp.png") as _wmpi:
+            _wmp_crop = (int(_wmpi.width * 0.22), int(_wmpi.height * 0.28),
+                         int(_wmpi.width * 0.78), int(_wmpi.height * 0.68))
+    except Exception:  # noqa: BLE001
+        _wmp_crop = None
+    _wmp_text += " " + (ocr_text(frames_dir / "shell-wmp.png", "chi_sim+eng",
+                                 crop=_wmp_crop) or "")
     # Repair-208l: run 365/368 wmp/photoviewer gates passed
     # on the REGDB_E_CLASSNOTREG dialog (its title carries
     # test208). Require a real player/viewer marker and no
@@ -5291,11 +5304,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         time.sleep(6)
                     _n0 = qmp.screendump(attempt_dir / "explorer-nav0.png")
                     def _nav_go208(_path208):
-                        # Repair-208t: run 380's Ctrl+L typed
-                        # into a covering cmd window (拒绝访问
-                        # spam) while the explorer sat behind
-                        # it. Focus the explorer title bar
-                        # first so the address bar gets focus.
+                        # Repair-208y: run 385's title-bar click
+                        # did not raise the explorer above the
+                        # covering probe cmd (拒绝访问 spam);
+                        # close that cmd window first (its X
+                        # sits at ~(0.982, 0.135); on a clean
+                        # desktop the click is harmless).
+                        qmp.mouse_click(0.982, 0.135)
+                        time.sleep(2)
                         qmp.mouse_click(0.45, 0.09)
                         time.sleep(2)
                         qmp.key_combo(["ctrl", "l"])
@@ -6004,6 +6020,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         _st208 = qmp.screendump(attempt_dir / "shell-settings208.png")
                         if _st208:
                             _save_frame(_st208, "shell-settings208.png", name, summary)
+                        # Repair-208y: run 385's region click
+                        # landed on 此电脑 and Settings never
+                        # opened. Verify and retry once on the
+                        # pinned tile's icon position.
+                        _st_text208 = ocr_text(_st208, "chi_sim+eng") or "" if _st208 else ""
+                        if not any(_w in _st_text208 for _w in ("个性化", "显示", "语言", "声音", "关于")):
+                            qmp.key_combo(["meta_l"])
+                            time.sleep(3)
+                            _sm208b = qmp.screendump(attempt_dir / "shell-start-settings2.png")
+                            _set_xy2 = None
+                            if _sm208b:
+                                _save_frame(_sm208b, "shell-start-settings2.png", name, summary)
+                                _set_xy2 = _ocr_find_in_region208(
+                                    _sm208b, "chi_sim+eng", ("设置",),
+                                    (0.15, 0.28, 0.85, 0.62))
+                            if _set_xy2 is None:
+                                _set_xy2 = (0.65, 0.40)
+                            qmp.mouse_click(_set_xy2[0], max(0.05, _set_xy2[1] - 0.03))
+                            time.sleep(8)
+                            _st208 = qmp.screendump(attempt_dir / "shell-settings208.png")
+                            if _st208:
+                                _save_frame(_st208, "shell-settings208.png", name, summary)
                         return _st208
                     _st = _open_settings208()
                     if _st:
@@ -6910,9 +6948,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             _save_frame(set_shot, "shell-settings.png", name, summary)
                             shell_actions["settings_shot"] = True
                         close_covering_window(qmp, attempt_dir, desktop_png, "shell-settings-close.png")
-                        # Repair-208t: a second close pass --
-                        # run 380 still had an explorer window
-                        # open in the after-frame.
+                        # Repair-208y: run 385's after-frame
+                        # still carried a 没有注册类 dialog +
+                        # cmd window. Dismiss the dialog
+                        # (确定 ~(0.618, 0.50)) before the
+                        # close passes.
+                        qmp.mouse_click(0.618, 0.50)
+                        time.sleep(2)
                         close_covering_window(qmp, attempt_dir, desktop_png, "shell-taskicon-postclean.png")
                         time.sleep(3)
                         _ti_after = qmp.screendump(attempt_dir / "shell-taskicon-after.png")

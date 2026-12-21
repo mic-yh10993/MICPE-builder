@@ -488,6 +488,34 @@ if (-not (Test-Path -LiteralPath $winevtLogs)) { throw 'repair-165 winevt Logs d
 # LocalService grant). Grant winevt + Logs.
 & icacls.exe $winevtLogs /grant 'NT AUTHORITY\LOCAL SERVICE:(OI)(CI)F' /grant 'NT AUTHORITY\SYSTEM:(OI)(CI)F' /grant '*S-1-5-6:(OI)(CI)F' /grant '*S-1-1-0:(OI)(CI)F' /T | Out-Null
 & icacls.exe (Join-Path $system32 'winevt') /grant '*S-1-5-6:(OI)(CI)F' /grant '*S-1-1-0:(OI)(CI)F' | Out-Null
+# Repair-208y (EVT212): runs 375-385 -- wevtsvc never creates
+# the .evtx files in PE (channel config gle=2 for every
+# channel, incl. base-original Setup; keys/privileges/owner
+# combinations all falsified). On a full install the files
+# are pre-created by setup. Harvest cleared log templates
+# from the build runner (same ElfFile format) so wevtsvc
+# opens existing valid files instead of creating them.
+$evtxHarvest208y = @(
+    @{ Log = 'System'; File = 'System.evtx' },
+    @{ Log = 'Application'; File = 'Application.evtx' },
+    @{ Log = 'Security'; File = 'Security.evtx' },
+    @{ Log = 'Setup'; File = 'Setup.evtx' },
+    @{ Log = 'Microsoft-Windows-Kernel-Boot/Operational'; File = 'Microsoft-Windows-Kernel-Boot%4Operational.evtx' }
+)
+foreach ($evtxItem208y in $evtxHarvest208y) {
+    & wevtutil.exe cl $evtxItem208y.Log 2>$null | Out-Null
+    $evtxSrc208y = Join-Path $env:SystemRoot "System32\winevt\Logs\$($evtxItem208y.File)"
+    $evtxDst208y = Join-Path $winevtLogs $evtxItem208y.File
+    $evtxIn208y = [System.IO.File]::Open($evtxSrc208y, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        $evtxOut208y = [System.IO.File]::Create($evtxDst208y)
+        try { $evtxIn208y.CopyTo($evtxOut208y) } finally { $evtxOut208y.Dispose() }
+    } finally { $evtxIn208y.Dispose() }
+    $evtxBytes208y = [System.IO.File]::ReadAllBytes($evtxDst208y)
+    $evtxMagic208y = [System.Text.Encoding]::ASCII.GetString($evtxBytes208y[0..6])
+    if ($evtxMagic208y -ne 'ElfFile' -or $evtxBytes208y.Length -lt 69632) { throw "repair-208y evtx harvest invalid for $($evtxItem208y.File): magic=$evtxMagic208y len=$($evtxBytes208y.Length)" }
+    Log "repair-208y evtx template harvested: $($evtxItem208y.File) ($($evtxBytes208y.Length) bytes)"
+}
 if ($prepBgText -notmatch 'sc start AudioEndpointBuilder' -or $prepBgText -notmatch 'sc start Audiosrv') { throw 'prep-bg.cmd assertion failed: audio services must be started explicitly, detached and bounded (diag-audio-probe.md §1.8 R-A1; repair-161)' }
 if ($prepText -notmatch 'prep-done\.flag') { throw 'prep.cmd assertion failed: prep-done.flag touch missing (repair-67 probe trigger waits on it)' }
 if ($prepBgText -notmatch '/inslic:' -or $prepBgText -notmatch 'sppsvc-restart155' -or $prepBgText -notmatch 'prep-bg-done\.flag') { throw 'prep-bg.cmd assertion failed: detached licensing prep incomplete (repair-156)' }
