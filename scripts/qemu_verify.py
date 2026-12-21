@@ -5389,16 +5389,43 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         time.sleep(2)
                         type_text(qmp, "explorer.exe " + _path208)
                         qmp.key_combo(["ret"])
-                        time.sleep(8)
+                        # Repair-208ad: the Rust window opens
+                        # at This PC and navigates async; 8s
+                        # framed an empty 0-items view in run
+                        # 390 UEFI. Poll until the target
+                        # folder's content renders.
+                        for _nav_try208 in range(3):
+                            time.sleep(8)
+                            _nav_poll = qmp.screendump(attempt_dir / "explorer-nav-poll.png")
+                            if _nav_poll:
+                                _save_frame(_nav_poll, "explorer-nav-poll.png", name, summary)
+                                _nav_poll_text = ocr_text(_nav_poll, "chi_sim+eng") or ""
+                                if "0 个项目" not in _nav_poll_text and (
+                                        "Program Files" in _nav_poll_text
+                                        or "System32" in _nav_poll_text
+                                        or "AppCompat" in _nav_poll_text):
+                                    break
                     _nav_go208("X:\\")
                     _n1 = qmp.screendump(attempt_dir / "explorer-nav1.png")
                     if _n1:
                         _save_frame(_n1, "explorer-nav1.png", name, summary)
                     _nav_go208("X:\\Windows")
+                    # Repair-208ad: System32 sits below the
+                    # first screen of the Windows listing
+                    # (run 390 nav2 shows AppCompat..schemas).
+                    # Scroll to the end so the gate's
+                    # System32 marker is in frame.
+                    qmp.mouse_click(0.30, 0.40)
+                    time.sleep(2)
+                    qmp.key_combo(["end"])
+                    time.sleep(3)
                     _n2 = qmp.screendump(attempt_dir / "explorer-nav2.png")
                     if _n2:
                         _save_frame(_n2, "explorer-nav2.png", name, summary)
-                    qmp.key_combo(["alt", "left"])
+                    # Repair-208ad: a Run-opened window has no
+                    # back history (Alt+Left no-op in run
+                    # 390). Go up one level instead.
+                    qmp.mouse_click(0.182, 0.117)
                     time.sleep(5)
                     _n3 = qmp.screendump(attempt_dir / "explorer-nav3.png")
                     if _n3:
@@ -6187,7 +6214,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 if _st2b:
                                     _save_frame(_st2b, "shell-settings-theme-pick.png", name, summary)
                                     _st2 = _st2b
-                                _dk = ocr_find_word(_st2, "chi_sim+eng", ("深色",))
+                                # Repair-208ad: whole-frame OCR
+                                # misses the picker's 深色 (runs
+                                # 388-390); OCR the picker region
+                                # enlarged instead.
+                                _dk = _ocr_find_in_region208(
+                                    _st2, "chi_sim+eng", ("深色",),
+                                    (0.45, 0.22, 0.98, 0.55))
                                 if _dk is not None:
                                     qmp.mouse_click(_dk[0], _dk[1])
                                     time.sleep(4)
@@ -6241,7 +6274,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 if _st4b:
                                     _save_frame(_st4b, "shell-theme-restore-pick.png", name, summary)
                                     _st4 = _st4b
-                                _lt_xy = ocr_find_word(_st4, "chi_sim+eng", ("浅色",))
+                                _lt_xy = _ocr_find_in_region208(
+                                    _st4, "chi_sim+eng", ("浅色",),
+                                    (0.45, 0.22, 0.98, 0.55))
                                 if _lt_xy is not None:
                                     qmp.mouse_click(_lt_xy[0], _lt_xy[1])
                                     time.sleep(3)
@@ -6361,6 +6396,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # theme/about stages must not cover the desktop
                 # menu stage (run 387 newfolder frames).
                 _dismiss_shell_dialogs208(qmp, attempt_dir)
+                # Repair-208ad: Settings windows survive the
+                # X-loop above (their X is not at 0.985,0.018)
+                # and steal menu keyboard focus (run 390).
+                _close_settings208(qmp, attempt_dir)
                 pre = qmp.screendump(attempt_dir / "shell-desktop-pre.png")
                 if pre:
                     _save_frame(pre, "shell-desktop-pre.png", name, summary)
@@ -6476,14 +6515,31 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     _md = image_tools.compare(str(pre), str(menu))
                     _mdp = (_md or {}).get("diff_pct")
                     if _mdp is not None and _mdp > 0.2:
-                        log(f"shell menu diff {_mdp}; keyboard fallback")
+                        log(f"shell menu diff {_mdp}; mouse fallback")
                         shell_actions["menu_seen"] = True
-                        qmp.key_combo(["w"])
-                        time.sleep(2)
-                        qmp.key_combo(["f"])
-                        time.sleep(3)
-                        qmp.key_combo(["ret"])
-                        time.sleep(2)
+                        # Repair-208ad: W/F accelerators never
+                        # fired (menu lacks keyboard focus, run
+                        # 390 done frame shows the menu still
+                        # open). Drive the menu by mouse:
+                        # region-OCR 新建, hover, region-OCR
+                        # 文件夹, click, commit.
+                        _nf_xy = _ocr_find_in_region208(
+                            menu, "chi_sim+eng", ("新建",),
+                            (0.55, 0.40, 1.0, 0.95))
+                        if _nf_xy is not None:
+                            qmp.mouse_move(_nf_xy[0], _nf_xy[1])
+                            time.sleep(3)
+                            _sub208 = qmp.screendump(attempt_dir / "shell-submenu.png")
+                            if _sub208:
+                                _save_frame(_sub208, "shell-submenu.png", name, summary)
+                                _fd_xy = _ocr_find_in_region208(
+                                    _sub208, "chi_sim+eng", ("文件夹",),
+                                    (0.35, 0.40, 1.0, 0.95))
+                                if _fd_xy is not None:
+                                    qmp.mouse_click(_fd_xy[0], _fd_xy[1])
+                                    time.sleep(3)
+                                    qmp.key_combo(["ret"])
+                                    time.sleep(2)
                         _kbd_done = qmp.screendump(attempt_dir / "shell-newfolder-done.png")
                         if _kbd_done:
                             _save_frame(_kbd_done, "shell-newfolder-done.png", name, summary)
