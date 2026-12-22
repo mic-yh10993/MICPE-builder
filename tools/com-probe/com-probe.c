@@ -2097,6 +2097,139 @@ static void ReportTfThreadMgr(FILE *f)
                                                     }
                                                     if (hSlc214) FreeLibrary(hSlc214);
                                                 }
+                                                /* Repair-208ag (SPP215): run 393 -- the six
+                                                 * plugin files landed, tokens.dat now
+                                                 * generates (size=16452), yet SLOpen still
+                                                 * returns 0xC0020036 and no SPP events fire.
+                                                 * Discriminate the remaining layers in one
+                                                 * pass: restart sppsvc in-probe (stale
+                                                 * pre-store state?), retry SLOpen, ask
+                                                 * SLGetLicensingStatusInformation, census
+                                                 * ClipSVC/LicenseManager, list the store
+                                                 * directory, and count SPP provider events
+                                                 * in the System channel (SPP213 counted
+                                                 * Application). Every wait is bounded. */
+                                                {
+                                                    SC_HANDLE scm215 = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+                                                    SC_HANDLE svc215 = scm215 ? OpenServiceW(scm215, L"sppsvc", SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS) : NULL;
+                                                    DWORD gleOpen215 = GetLastError();
+                                                    EmitLang(f, "COM-PROBE-TF-SPP215 SPP215-SVCOPEN ok=%d gle=%lu", svc215 != NULL, (unsigned long)gleOpen215);
+                                                    SERVICE_STATUS ctl215;
+                                                    memset(&ctl215, 0, sizeof(ctl215));
+                                                    BOOL stop215 = svc215 ? ControlService(svc215, SERVICE_CONTROL_STOP, &ctl215) : FALSE;
+                                                    DWORD gleStop215 = GetLastError();
+                                                    DWORD state215 = 0;
+                                                    int wait215 = 0;
+                                                    for (wait215 = 0; wait215 < 40 && svc215 != NULL; wait215++) {
+                                                        unsigned char ss215[256]; DWORD need215 = 0;
+                                                        if (QueryServiceStatusEx(svc215, SC_STATUS_PROCESS_INFO, ss215, sizeof(ss215), &need215)) state215 = ((DWORD *)ss215)[1];
+                                                        if (state215 == SERVICE_STOPPED) break;
+                                                        Sleep(500);
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-SPP215 SPP215-STOP ok=%d gle=%lu state=%lu waits=%d", (int)stop215, (unsigned long)gleStop215, (unsigned long)state215, wait215);
+                                                    BOOL start215 = svc215 ? StartServiceW(svc215, 0, NULL) : FALSE;
+                                                    DWORD gleStart215 = GetLastError();
+                                                    state215 = 0;
+                                                    for (wait215 = 0; wait215 < 60 && svc215 != NULL; wait215++) {
+                                                        unsigned char ss215[256]; DWORD need215 = 0;
+                                                        if (QueryServiceStatusEx(svc215, SC_STATUS_PROCESS_INFO, ss215, sizeof(ss215), &need215)) state215 = ((DWORD *)ss215)[1];
+                                                        if (state215 == SERVICE_RUNNING) break;
+                                                        Sleep(500);
+                                                    }
+                                                    EmitLang(f, "COM-PROBE-TF-SPP215 SPP215-START ok=%d gle=%lu state=%lu waits=%d", (int)start215, (unsigned long)gleStart215, (unsigned long)state215, wait215);
+                                                    Sleep(5000);
+                                                    typedef long (WINAPI *PFN_SLOpen215)(void **);
+                                                    typedef long (WINAPI *PFN_SLClose215)(void *);
+                                                    typedef long (WINAPI *PFN_SLGetLic215)(void *, const void *, const void *, const WCHAR *, unsigned int *, void **);
+                                                    HMODULE hSlc215 = LoadLibraryW(L"slc.dll");
+                                                    PFN_SLOpen215 pOpen215 = hSlc215 ? (PFN_SLOpen215)GetProcAddress(hSlc215, "SLOpen") : NULL;
+                                                    void *hSL215 = NULL;
+                                                    long hr215 = -1;
+                                                    int try215;
+                                                    for (try215 = 1; try215 <= 2; try215++) {
+                                                        hr215 = pOpen215 ? pOpen215(&hSL215) : -1;
+                                                        EmitLang(f, "COM-PROBE-TF-SPP215 SPP215-SLOPEN try=%d hr=0x%08lX h=%s", try215, (unsigned long)hr215, hSL215 != NULL ? "ok" : "null");
+                                                        if (hr215 == 0 && hSL215 != NULL) break;
+                                                        if (try215 < 2) Sleep(3000);
+                                                    }
+                                                    PFN_SLGetLic215 pLic215 = hSlc215 ? (PFN_SLGetLic215)GetProcAddress(hSlc215, "SLGetLicensingStatusInformation") : NULL;
+                                                    if (hSL215 != NULL && pLic215 != NULL) {
+                                                        unsigned int nLic215 = 0;
+                                                        void *pStatus215 = NULL;
+                                                        long hrLic215 = pLic215(hSL215, NULL, NULL, NULL, &nLic215, &pStatus215);
+                                                        /* SL_LICENSING_STATUS: SkuId GUID (16),
+                                                         * eStatus DWORD @16, dwGraceTime @20,
+                                                         * dwTotalGraceDays @24, hrReason @28.
+                                                         * Byte offsets avoid an SDK struct. */
+                                                        DWORD eStatus215 = (hrLic215 == 0 && nLic215 > 0 && pStatus215 != NULL) ? ((DWORD *)pStatus215)[4] : 0;
+                                                        long hrReason215 = (hrLic215 == 0 && nLic215 > 0 && pStatus215 != NULL) ? ((long *)pStatus215)[7] : 0;
+                                                        EmitLang(f, "COM-PROBE-TF-SPP215 SPP215-LICSTATUS hr=0x%08lX n=%u estatus=%lu hrreason=0x%08lX", (unsigned long)hrLic215, nLic215, (unsigned long)eStatus215, (unsigned long)hrReason215);
+                                                        if (pStatus215 != NULL) LocalFree(pStatus215);
+                                                    } else {
+                                                        EmitLang(f, "COM-PROBE-TF-SPP215 SPP215-LICSTATUS skipped proc=%s h=%s", pLic215 != NULL ? "ok" : "null", hSL215 != NULL ? "ok" : "null");
+                                                    }
+                                                    if (hSL215 != NULL && hSlc215 != NULL) {
+                                                        PFN_SLClose215 pClose215 = (PFN_SLClose215)GetProcAddress(hSlc215, "SLClose");
+                                                        if (pClose215) pClose215(hSL215);
+                                                    }
+                                                    if (hSlc215) FreeLibrary(hSlc215);
+                                                    {
+                                                        const WCHAR *svcNames215[2] = { L"ClipSVC", L"LicenseManager" };
+                                                        int si215;
+                                                        for (si215 = 0; si215 < 2; si215++) {
+                                                            SC_HANDLE s215 = scm215 ? OpenServiceW(scm215, svcNames215[si215], SERVICE_QUERY_STATUS) : NULL;
+                                                            DWORD gle215 = GetLastError();
+                                                            DWORD st215 = 0;
+                                                            if (s215 != NULL) {
+                                                                unsigned char ss215[256]; DWORD need215 = 0;
+                                                                if (QueryServiceStatusEx(s215, SC_STATUS_PROCESS_INFO, ss215, sizeof(ss215), &need215)) st215 = ((DWORD *)ss215)[1];
+                                                            }
+                                                            EmitLang(f, "COM-PROBE-TF-SPP215 SPP215-SVC %ls ok=%d state=%lu gle=%lu", svcNames215[si215], s215 != NULL, (unsigned long)st215, (unsigned long)gle215);
+                                                            if (s215 != NULL) CloseServiceHandle(s215);
+                                                        }
+                                                    }
+                                                    {
+                                                        WIN32_FIND_DATAW fd215;
+                                                        int nStore215 = 0;
+                                                        HANDLE hf215 = FindFirstFileW(L"X:\\Windows\\System32\\spp\\store\\2.0\\*", &fd215);
+                                                        DWORD gle215 = GetLastError();
+                                                        if (hf215 != INVALID_HANDLE_VALUE) {
+                                                            do {
+                                                                if (fd215.cFileName[0] != L'.') {
+                                                                    nStore215++;
+                                                                    if (nStore215 <= 24) EmitLang(f, "COM-PROBE-TF-SPP215 SPP215-STOREFILE %ls size=%lu hi=%lu", fd215.cFileName, (unsigned long)fd215.nFileSizeLow, (unsigned long)fd215.nFileSizeHigh);
+                                                                }
+                                                            } while (FindNextFileW(hf215, &fd215));
+                                                            FindClose(hf215);
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-SPP215 SPP215-STOREFILES n=%d gle=%lu", nStore215, (unsigned long)gle215);
+                                                    }
+                                                    {
+                                                        typedef void *(WINAPI *PFN_EvtQuery215)(void *, const WCHAR *, const WCHAR *, DWORD);
+                                                        typedef BOOL (WINAPI *PFN_EvtNext215)(void *, DWORD, void **, DWORD, DWORD, DWORD *);
+                                                        PFN_EvtQuery215 pQ215 = hWevt191 ? (PFN_EvtQuery215)GetProcAddress(hWevt191, "EvtQuery") : NULL;
+                                                        PFN_EvtNext215 pN215 = hWevt191 ? (PFN_EvtNext215)GetProcAddress(hWevt191, "EvtNext") : NULL;
+                                                        int cnt215 = 0;
+                                                        DWORD gleQ215 = 0;
+                                                        if (pQ215 && pN215) {
+                                                            void *q215 = pQ215(NULL, L"System", L"*[System[Provider[@Name='Microsoft-Windows-Security-SPP']]]", 0x1 | 0x200);
+                                                            gleQ215 = GetLastError();
+                                                            if (q215 != NULL) {
+                                                                for (;;) {
+                                                                    void *ev215[4]; DWORD ret215 = 0;
+                                                                    if (!pN215(q215, 4, ev215, 0, 0, &ret215) || ret215 == 0) break;
+                                                                    cnt215 += (int)ret215;
+                                                                    for (DWORD i215 = 0; i215 < ret215; i215++) if (pC191) pC191(ev215[i215]);
+                                                                    if (cnt215 > 200) break;
+                                                                }
+                                                                if (pC191) pC191(q215);
+                                                            }
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-SPP215 SPP215-SYSEVENTS n=%d qgle=%lu", cnt215, (unsigned long)gleQ215);
+                                                    }
+                                                    if (svc215 != NULL) CloseServiceHandle(svc215);
+                                                    if (scm215 != NULL) CloseServiceHandle(scm215);
+                                                }
                                                 /* Repair-197: channel-config
                                                  * probe. gle=2 on every query
                                                  * + Logs empty after service
@@ -5093,6 +5226,13 @@ static void RunShellDiscrim(FILE *f)
 
 int main(int argc, char **argv)
 {
+    /* Repair-208ag: unbuffered stdout from the first byte.
+     * Run 393 com-probe-x86.txt was an empty file -- with
+     * stdout redirected to a file it is fully buffered, so a
+     * crash/hang-kill before a flush loses everything already
+     * printed. EmitLang flushes per line, but the plain
+     * printf arms (and any pre-EmitLang death) do not. */
+    setvbuf(stdout, NULL, _IONBF, 0);
     char winDir[MAX_PATH];
     char outPath[MAX_PATH];
     FILE *f = NULL;
@@ -5159,6 +5299,7 @@ int main(int argc, char **argv)
         snprintf(outPath, sizeof(outPath),
                  "%s\\Temp\\com-probe.txt", winDir);
         f = fopen(outPath, "w");
+        if (f != NULL) setvbuf(f, NULL, _IONBF, 0);
     }
     if (f == NULL) {
         printf("COM-PROBE-FILE-ERR cannot open %%WinDir%%\\Temp\\com-probe.txt -- stdout only\n");

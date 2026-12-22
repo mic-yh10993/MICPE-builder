@@ -143,6 +143,8 @@
 /Windows/SysWOW64/DXCore.dll
 /Windows/SysWOW64/DWrite.dll
 /Windows/SysWOW64/mscoree.dll
+/Windows/SysWOW64/msxml3.dll
+/Windows/SysWOW64/msxml3r.dll
 /Windows/SysWOW64/msxml6.dll
 /Windows/SysWOW64/usp10.dll
 /Windows/SysWOW64/oleacc.dll

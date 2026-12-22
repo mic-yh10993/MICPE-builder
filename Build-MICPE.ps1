@@ -2052,6 +2052,16 @@ if (-not (Test-InFinal '\Windows\System32\pkeyhelper.dll')) { throw 'boot.wim re
 foreach ($sppPlug208af in @('sppobjs.dll','sppwinob.dll','Clipc.dll','cryptbase.dll','dsrole.dll','netapi32.dll')) {
     if (-not (Test-InFinal "\Windows\System32\$sppPlug208af")) { throw "boot.wim repair-208af assertion failed, missing: \Windows\System32\$sppPlug208af (SPP plugin layer, run 387 SPP213)" }
 }
+# repair-208ag: SysWOW64 msxml3 pair. Run 393 WMP showed the
+# unspecified XML parse error; the 208y WOW mirror points the
+# DOMDocument 3.0 CLSID at SysWOW64\msxml3.dll, but
+# wow64-files.txt only carried msxml6.dll -- the registered
+# server file was absent from the image. Both files verified
+# present in install.wim (wimlib dir, 2026-12-22); assert the
+# pair landed so the registration can never dangle again.
+foreach ($msxml208ag in @('msxml3.dll','msxml3r.dll')) {
+    if (-not (Test-InFinal "\Windows\SysWOW64\$msxml208ag")) { throw "boot.wim repair-208ag assertion failed, missing: \Windows\SysWOW64\$msxml208ag (DOMDocument 3.0 WOW server, run 393 WMP XML error)" }
+}
 # Repair-131: CSppExtComObj LocalServer32 (SppExtComObj.Exe) is
 # the SPP COM server the license-install phase activates; it
 # was never in the image (run 265: store still uninitialized,

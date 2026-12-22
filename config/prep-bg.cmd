@@ -156,6 +156,29 @@ if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (
   echo INSLIC208-SKIP-STORE-DOWN %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
   echo INSLIC208-SKIP-STORE-DOWN >> "%WinDir%\Temp\prep-verdict.txt"
 )
+rem repair-208ag (SPP215): run 393 tokens.dat now generates
+rem (size=16452) yet SLOpen stays 0xC0020036 -- sppsvc may be
+rem holding its pre-store uninitialized state. Restart sppsvc
+rem and osppsvc once after inslic so both re-read the store.
+rem Bounded polls only; a failed restart is logged, never
+rem blocks prep-bg or the shell (detached chain, repair-156).
+echo [STEP208ag] spp-restart208ag %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+start /b sc stop sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query sppsvc | find "STOPPED" >nul && goto sppstop208ag & ping -n 2 127.0.0.1 >nul )
+:sppstop208ag
+start /b sc start sppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,15) do ( sc query sppsvc | find "RUNNING" >nul && goto spprun208ag & ping -n 2 127.0.0.1 >nul )
+:spprun208ag
+sc query sppsvc | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+start /b sc stop osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query osppsvc | find "STOPPED" >nul && goto osppstop208ag & ping -n 2 127.0.0.1 >nul )
+:osppstop208ag
+start /b sc start osppsvc >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,15) do ( sc query osppsvc | find "RUNNING" >nul && goto ospprun208ag & ping -n 2 127.0.0.1 >nul )
+:ospprun208ag
+sc query osppsvc | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+echo SPP215-PREP-RESTART208AG-DONE %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+echo SPP215-PREP-RESTART208AG-DONE >> "%WinDir%\Temp\prep-verdict.txt"
 echo [STEP156] dstatus %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 rem repair-69/73 (moved): bounded RUNNING head starts.

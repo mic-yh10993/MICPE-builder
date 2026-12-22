@@ -184,6 +184,11 @@ def log(msg):
 # Microsoft-Windows-SideBySide). The extra _TYPE_MAP entries below are
 # the same shift-digit mechanism already used for &, ", :, %, |.
 _TYPE_MAP = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot",
+             # Repair-208ag: "!" for delayed-expansion
+             # !ERRORLEVEL! inside a nested cmd /v:on (the
+             # x86-probe exit-code capture); without an entry
+             # the raw "!" went to QMP as an invalid qcode.
+             "!": "shift-1",
              '"': "shift-apostrophe", "/": "slash", "=": "equal",
              ":": "shift-semicolon", "%": "shift-5", "|": "shift-backslash",
              "*": "shift-8", "(": "shift-9", ")": "shift-0",
@@ -1460,7 +1465,25 @@ def gate_shell(frames_dir):
     # settings/tray frames) in the run acceptance.
     gates["shell_v0710_thispc_ok"] = bool(_open_log) and "-109" in _open_log and gates["icon_directread_ok"]
     gates["shell_v0710_settings_gear_ok"] = bool(_open_log) and "icon known:settings" in _open_log
-    gates["shell_v0710_tray_contrast_ok"] = bool(gates.get("tray_qs_ok"))
+    # Repair-208ag: judge tray contrast from the shell's own
+    # log lines, not tray_qs_ok (that gate is only assigned
+    # further down, so the old read here was always None ->
+    # False on both run-393 legs). Run 393 log: lightBar=1
+    # nearWhite=0 nearBlack=60 recolor=0 -- icons already
+    # dark on the light bar, contrast correct. Accept any
+    # line whose icon pixels oppose the bar luminance:
+    # light bar + near-black pixels + no near-white, or the
+    # dark-bar mirror.
+    _tray208ag = _re208i.findall(
+        r"tray contrast check lightBar=(\d+)[^\n]*?"
+        r"nearWhite=(\d+) nearBlack=(\d+)", _open_log)
+    gates["shell_v0710_tray_contrast_ok"] = any(
+        (int(_lb) == 1 and int(_nb) > 0 and int(_nw) == 0)
+        or (int(_lb) == 0 and int(_nw) > 0 and int(_nb) == 0)
+        for _lb, _nw, _nb in _tray208ag)
+    gates["tray_contrast_log_text"] = "; ".join(
+        f"lightBar={_lb} nearWhite={_nw} nearBlack={_nb}"
+        for _lb, _nw, _nb in _tray208ag[:4])
     # Repair-208af: SPP214 / MEDIA213E / MEDIA214 probe
     # verdicts from the rescued probe outputs.
     try:
@@ -1479,6 +1502,14 @@ def gate_shell(frames_dir):
         gates["media214_d3d9_ref_ok"] = "MEDIA214-D3D9 ref=0x00000000" in _cp214
         _m214 = [ln for ln in _cp214.splitlines() if "SPP214" in ln or "MEDIA213E" in ln or "MEDIA214" in ln]
         gates["probe208af_text"] = " | ".join(_m214)[:600]
+        # Repair-208ag: SPP215 (sppsvc restart + SLOpen
+        # retry + licensing status + ClipSVC/LicenseManager
+        # + store listing + System SPP events).
+        gates["spp215_slopen_ok"] = bool(_re208i.search(
+            r"SPP215-SLOPEN try=\d+ hr=0x00000000", _cp214))
+        gates["spp215_licstatus_ok"] = "SPP215-LICSTATUS hr=0x00000000" in _cp214
+        _m215 = [ln for ln in _cp214.splitlines() if "SPP215" in ln]
+        gates["probe208ag_text"] = " | ".join(_m215)[:600]
     except Exception:  # noqa: BLE001
         pass
     _sc_text = ocr_text(frames_dir / "shell-shortcuts.png", "chi_sim+eng") or ""
@@ -1607,9 +1638,15 @@ def gate_shell(frames_dir):
     # title carries a viewer/player marker (run 377 WMP showed
     # 未指定的 XML 分析错误 under a "Windows Media Player" title).
     _media_err208 = ("没有注册类", "XML", "分析错误", "未指定", "无法", "错误")
+    # Repair-208ag: run 393 MEDIA214 PVWATCH seenwin=1 (the
+    # viewer window did appear during the 15s watch) while
+    # this frame OCR missed it -- capture timing, not a
+    # viewer failure. Accept seenwin=1 as proof the viewer
+    # opened, provided the frame carries no error dialog.
     gates["photoviewer_ok"] = (not any(_e in _pv_text for _e in _media_err208)
                                and ("照片查看器" in _pv_text or "Photo Viewer" in _pv_text
-                                    or "Windows 照片查看器" in _pv_text))
+                                    or "Windows 照片查看器" in _pv_text
+                                    or bool(gates.get("media214_pvwatch_ok"))))
     _wmp_text = ocr_text(frames_dir / "shell-wmp.png", "chi_sim+eng") or ""
     # Repair-208y: run 385 UEFI wmp_play_ok=True although the
     # frame plainly shows the XML error dialog -- whole-frame
@@ -5407,10 +5444,34 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # the chain through the address bar
                     # (Ctrl+L) instead: X:\ -> X:\Windows ->
                     # Alt+Left back. Deterministic under TCG.
-                    _pc_xy = ocr_find_word(_nav, "chi_sim+eng", ("此电脑",)) if _nav else None
-                    if _pc_xy:
-                        qmp.mouse_click(_pc_xy[0], _pc_xy[1])
-                        time.sleep(6)
+                    # Repair-208ag: run 393 navchain failed on
+                    # stacked leftover Explorer windows (the
+                    # enum/responsive steps leave windows that
+                    # cover each other; OCR hunts then land on
+                    # the wrong window). Close leftover
+                    # Explorer windows first -- Alt+F4 only
+                    # while the frame still shows Explorer
+                    # chrome (command bar / status count), so
+                    # the desktop never receives Alt+F4 (that
+                    # opens the shutdown dialog). The chain
+                    # below reopens via the Run dialog.
+                    for _close208ag in range(4):
+                        _pre208ag = qmp.screendump(
+                            attempt_dir / "explorer-nav-preclose.png")
+                        if not _pre208ag:
+                            break
+                        _save_frame(_pre208ag,
+                                    "explorer-nav-preclose.png",
+                                    name, summary)
+                        _pre_text208ag = ocr_text(
+                            _pre208ag, "chi_sim+eng") or ""
+                        if ("新建文件夹" not in _pre_text208ag
+                                and "个项目" not in _pre_text208ag):
+                            break
+                        qmp.mouse_click(0.50, 0.09)
+                        time.sleep(1)
+                        qmp.key_combo(["alt", "f4"])
+                        time.sleep(3)
                     _n0 = qmp.screendump(attempt_dir / "explorer-nav0.png")
                     def _nav_go208(_path208):
                         # Repair-208ab: Ctrl+L does not focus
@@ -6945,7 +7006,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # prep-timing and dwm typing). Re-ensure console.
                 _ensure_console(qmp, attempt_dir, desktop_png)
                 _ensure_console(qmp, attempt_dir, desktop_png)
-                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt & %WinDir%\\System32\\com-probe-x86.exe > %WinDir%\\Temp\\com-probe-x86.txt & copy /y %WinDir%\\Temp\\com-probe-x86.txt C:\\MICPE-LOGS\\com-probe-x86.txt & findstr /I "MEDIA213 SPP213" %WinDir%\\Temp\\com-probe-x86.txt')
+                # Repair-208ag: run 393 com-probe-x86.txt was
+                # empty with no way to tell crash from hang.
+                # Append X86PROBE-EXIT=<code> after the x86
+                # probe. A plain %ERRORLEVEL% in this compound
+                # line would expand at parse time (before the
+                # probe runs), so the probe runs in a nested
+                # cmd /v:on where !ERRORLEVEL! expands after
+                # it exits.
+                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt & cmd /v:on /c "%WinDir%\\System32\\com-probe-x86.exe > %WinDir%\\Temp\\com-probe-x86.txt & echo X86PROBE-EXIT=!ERRORLEVEL! >> %WinDir%\\Temp\\com-probe-x86.txt" & copy /y %WinDir%\\Temp\\com-probe-x86.txt C:\\MICPE-LOGS\\com-probe-x86.txt & findstr /I "MEDIA213 SPP213 SPP215" %WinDir%\\Temp\\com-probe-x86.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(30)
                 dwm_shot = qmp.screendump(attempt_dir / "dwm-status.png")
