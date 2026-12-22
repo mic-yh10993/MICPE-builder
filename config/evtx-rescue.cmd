@@ -39,12 +39,8 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     rem was truncated. The verifier now also runs media218
     rem early; this loop is the guarantee either way.
     copy /y "%WinDir%\Temp\com-probe-x86.txt" %%D:\MICPE-LOGS\com-probe-x86.txt >nul 2>&1
-    copy /y "%WinDir%\Temp\com-probe-media218.txt" %%D:\MICPE-LOGS\com-probe-media218.txt >nul 2>&1
-    copy /y "%WinDir%\Temp\wmp218.txt" %%D:\MICPE-LOGS\wmp218.txt >nul 2>&1
-    copy /y "%WinDir%\Temp\g0-dcomp-tasklist.txt" %%D:\MICPE-LOGS\g0-dcomp-tasklist.txt >nul 2>&1
-    copy /y "%WinDir%\Temp\g0-nodcomp-tasklist.txt" %%D:\MICPE-LOGS\g0-nodcomp-tasklist.txt >nul 2>&1
-    copy /y "%WinDir%\Temp\g0-dcomp-run.log" %%D:\MICPE-LOGS\g0-dcomp-run.log >nul 2>&1
-    copy /y "%WinDir%\Temp\g0-nodcomp-run.log" %%D:\MICPE-LOGS\g0-nodcomp-run.log >nul 2>&1
+    copy /y "%WinDir%\Temp\com-probe-media219.txt" %%D:\MICPE-LOGS\com-probe-media219.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\wmp219.txt" %%D:\MICPE-LOGS\wmp219.txt >nul 2>&1
     rem repair-208aj (SPP218): SPP217 falsified ClipSVC-not-
     rem running; export the SPP provider events (Application
     rem log) and the Security-SPP operational channel state

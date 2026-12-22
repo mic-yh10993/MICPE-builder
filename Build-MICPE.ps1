@@ -329,28 +329,11 @@ foreach ($line in (Get-Content -LiteralPath (Join-Path $config 'micpe-tools-mani
     $toolsCount++
 }
 Log "MICPE tools installed: $toolsCount files under Program Files\MICPE-Tools (repair-208)"
-# Repair-208ah: GPUI G0 test payload. build.yml downloads
-# the official Mingcodeingmiao/rust-explorer v0.8.16 exe
-# into $root\g0 (SHA256SUMS-verified there, failure only
-# logged) plus the x64 VC runtime DLLs it statically
-# imports; stage whatever landed under Tools\g0 in the
-# image (X:\Tools\g0 in PE). Absent payload = G0 stage in
-# the verifier frames a missing exe and the record-only
-# g0 gates fail closed; the build itself never blocks.
-$g0Src208ah = Join-Path $root 'g0'
-$g0Exe208ah = Join-Path $g0Src208ah 'RustExplorer-0.8.16-windows-x64.exe'
-if (Test-Path -LiteralPath $g0Exe208ah) {
-    $g0Dst208ah = Join-Path $overlay 'Tools\g0'
-    New-Item -ItemType Directory -Force -Path $g0Dst208ah | Out-Null
-    $g0Count208ah = 0
-    foreach ($g0File208ah in @(Get-ChildItem -LiteralPath $g0Src208ah -File)) {
-        Copy-Item -LiteralPath $g0File208ah.FullName -Destination $g0Dst208ah -Force
-        $g0Count208ah++
-    }
-    Log "GPUI G0 payload staged: $g0Count208ah files under Tools\g0, exe SHA256 $(Get-Sha256 $g0Exe208ah) (repair-208ah)"
-} else {
-    Log 'GPUI G0 payload absent (g0\RustExplorer-0.8.16-windows-x64.exe not downloaded); G0 gates will fail closed (repair-208ah)'
-}
+# Repair-208ak: GPUI G0 payload removed. Run 397 UEFI both
+# states RustExplorer panicked (async-task abort,
+# G0EXIT=255); GPUI route does not hold in PE, so no
+# Tools\g0 staging and no verifier G0 stage.
+Log 'GPUI G0 payload removed (repair-208ak, run 397 convicted)'
 # PECMD runtime: the GhostCGI-bundled PECMD 4.0 x64 build,
 # pinned by hash, becomes System32\PECMD.exe; PECMD.ini is
 # written GBK (PECMD ANSI parsing of Chinese shortcut names).

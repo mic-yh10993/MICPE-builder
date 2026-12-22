@@ -3608,7 +3608,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                          * call loadXML at
                                                          * vtbl 55 (48 is
                                                          * load()). */
-                                                        pIid210(L"{00000000-0000-0000-C000-000000000046}", iid210);
+                                                        pIid210(L"{2933BF81-7B36-11D2-B20E-00C04F983E60}", iid210); /* 208ak IID_IXMLDOMDocument */
                                                         long hrDom210b = pCci210(clsid210, NULL, 0x1, iid210, &dom210b);
                                                         long hrXml210 = -1; short okXml210 = 0;
                                                         if (hrDom210b == 0 && dom210b != NULL && pAlloc210) {
@@ -3883,7 +3883,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                     PFN_Iid213 pIid213 = hOle213 ? (PFN_Iid213)GetProcAddress(hOle213, "IIDFromString") : NULL;
                                                     if (pCci213 && pIid213) {
                                                         unsigned char clsid213[16], iid213[16];
-                                                        pIid213(L"{00000000-0000-0000-C000-000000000046}", iid213);
+                                                        pIid213(L"{2933BF81-7B36-11D2-B20E-00C04F983E60}", iid213); /* 208ak */
                                                         pIid213(L"{88d96a05-f192-11d4-a65f-0040963251e5}", clsid213);
                                                         void *dom213 = NULL;
                                                         long hrDom213 = pCci213(clsid213, NULL, 0x1, iid213, &dom213);
@@ -3902,6 +3902,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                             PFN_Rel210 rel213 = *(PFN_Rel210 *)((*(void ***)dom213) + 2); rel213(dom213);
                                                         }
                                                         EmitLang(f, "COM-PROBE-TF-MEDIA213 MEDIA213-X86MSXML60 dom=0x%08lX loadxml=0x%08lX ok=%d", (unsigned long)hrDom213, (unsigned long)hrXml213, (int)ok213);
+                                                        pIid213(L"{00000000-0000-0000-C000-000000000046}", iid213);
                                                         pIid213(L"{6BF52A52-394A-11D3-B153-00C04F79FAA6}", clsid213);
                                                         void *wmp213 = NULL;
                                                         long hrWmp213 = pCci213(clsid213, NULL, 0x1, iid213, &wmp213);
@@ -5723,7 +5724,7 @@ static void Dom218(FILE *f, const char *tag, const WCHAR *clsidStr)
     DWORD sehCci = 0, sehXml = 0, sehErr = 0;
     wchar_t *reason = NULL;
     if (pCci && pIid && pAlloc) {
-        pIid(L"{00000000-0000-0000-C000-000000000046}", iid);
+        pIid(L"{2933BF81-7B36-11D2-B20E-00C04F983E60}", iid); /* 208ak: IID_IXMLDOMDocument, verified MS Learn/Wine msxml2.idl */
         pIid(clsidStr, clsid);
         __try {
             hrDom = pCci(clsid, NULL, 0x1, iid, &dom);
@@ -5782,18 +5783,18 @@ static void Dom218(FILE *f, const char *tag, const WCHAR *clsidStr)
                 __except (sehRel = GetExceptionCode(),
                           EXCEPTION_EXECUTE_HANDLER) { }
                 if (sehRel != 0)
-                    EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-%s release-seh=0x%08lX",
+                    EmitLang(f, "COM-PROBE-TF-MEDIA219 MEDIA219-%s release-seh=0x%08lX",
                              tag, (unsigned long)sehRel);
             }
         }
     }
-    EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-%s dom=0x%08lX async=0x%08lX loadxml=0x%08lX ok=%d sehcci=0x%08lX sehxml=0x%08lX parseerr=0x%08lX errcode=%ld line=%ld",
+    EmitLang(f, "COM-PROBE-TF-MEDIA219 MEDIA219-%s dom=0x%08lX async=0x%08lX loadxml=0x%08lX ok=%d sehcci=0x%08lX sehxml=0x%08lX parseerr=0x%08lX errcode=%ld line=%ld",
              tag, (unsigned long)hrDom, (unsigned long)hrAsync,
              (unsigned long)hrXml, (int)okXml,
              (unsigned long)sehCci, (unsigned long)sehXml,
              (unsigned long)hrErr, errCode, errLine);
     if (reason != NULL) {
-        EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-%s reason=%ls",
+        EmitLang(f, "COM-PROBE-TF-MEDIA219 MEDIA219-%s reason=%ls",
                  tag, reason);
         if (pFree) pFree(reason);
     }
@@ -5883,6 +5884,234 @@ static void Wmp218(FILE *f)
     }
     CloseHandle(snap);
     EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-WMP found=%d", found);
+}
+
+
+/* Repair-208ak (MEDIA219/WMP219/SPP219): run 397 -- the
+ * DOM probe requested IID_IUnknown from CCI then called
+ * IXMLDOMDocument vtbl slots (63/65/60) on that pointer;
+ * x64 DOM60 loadxml hr=0 ok=0 + parseError AV, DOM30 AV,
+ * x86 garbage returns. IID_IXMLDOMDocument
+ * {2933BF81-7B36-11D2-B20E-00C04F983E60} verified against
+ * Microsoft Learn (IXMLDOMDocument Guid) and Wine
+ * msxml2.idl uuid -- Dom218/MEDIA210/213/213E/217 now
+ * request it, so MEDIA219-DOM30/60 re-judges loadXML +
+ * parseError on both arches and the earlier loadXML
+ * verdicts (210/213/217/218) are superseded by this run.
+ * WMP219: run 397 wmplayer (64-bit, 72 modules) had no
+ * msxml module and no visible main window at the single
+ * sample -- judge which layer raises the XML error:
+ * multi-sample module/window census (msxml ever loaded?),
+ * first-run/preferences registry, skin + library files.
+ * No config/file change without that evidence.
+ * SPP219: store hash deterministic, no SPP events,
+ * Operational channel absent (run 397) -- census the
+ * sppsvc process modules, its service registration
+ * (ImagePath/ObjectName/Parameters\ServiceDll) and the
+ * SoftwareProtectionPlatform plugin registration, judging
+ * the store-validation body itself. Office pre-import
+ * stays unimplemented pending user approval. */
+static void RegEnum219(FILE *f, const char *tag, HKEY root,
+                       const WCHAR *path)
+{
+    HKEY hk = NULL;
+    LONG rc = RegOpenKeyExW(root, path, 0, KEY_READ, &hk);
+    DWORD i;
+    EmitLang(f, "COM-PROBE-TF-REG219 REG219-%s open=%ld path=%ls",
+             tag, (long)rc, path);
+    if (hk == NULL) return;
+    for (i = 0; i < 64; i++) {
+        wchar_t name[160]; DWORD nlen = 160;
+        unsigned char data[512]; DWORD dlen = sizeof(data);
+        DWORD typ = 0;
+        LONG rv = RegEnumValueW(hk, i, name, &nlen, NULL, &typ,
+                                data, &dlen);
+        if (rv != 0) break;
+        if (typ == 1 || typ == 2) { /* REG_SZ/EXPAND_SZ */
+            ((wchar_t *)data)[(dlen / 2 < 255) ? dlen / 2 : 255] = 0;
+            EmitLang(f, "COM-PROBE-TF-REG219 REG219-%s val %ls type=%lu data=%ls",
+                     tag, name, (unsigned long)typ, (wchar_t *)data);
+        } else if (typ == 4 && dlen >= 4) { /* REG_DWORD */
+            DWORD v = 0; memcpy(&v, data, 4);
+            EmitLang(f, "COM-PROBE-TF-REG219 REG219-%s val %ls type=%lu dword=%lu",
+                     tag, name, (unsigned long)typ, (unsigned long)v);
+        } else {
+            EmitLang(f, "COM-PROBE-TF-REG219 REG219-%s val %ls type=%lu len=%lu",
+                     tag, name, (unsigned long)typ, (unsigned long)dlen);
+        }
+    }
+    for (i = 0; i < 64; i++) {
+        wchar_t name[160]; DWORD nlen = 160;
+        if (RegEnumKeyExW(hk, i, name, &nlen, NULL, NULL,
+                          NULL, NULL) != 0) break;
+        EmitLang(f, "COM-PROBE-TF-REG219 REG219-%s subkey %ls", tag, name);
+    }
+    RegCloseKey(hk);
+}
+
+static void FilePat219(FILE *f, const char *tag, const WCHAR *pat)
+{
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    int n = 0;
+    if (h == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-FILE219 FILE219-%s pat=%ls ok=0 gle=%lu",
+                 tag, pat, (unsigned long)GetLastError());
+        return;
+    }
+    do {
+        unsigned long long sz =
+            ((unsigned long long)fd.nFileSizeHigh << 32) |
+            fd.nFileSizeLow;
+        if (n < 40)
+            EmitLang(f, "COM-PROBE-TF-FILE219 FILE219-%s %ls dir=%d size=%llu",
+                     tag, fd.cFileName,
+                     (fd.dwFileAttributes &
+                      FILE_ATTRIBUTE_DIRECTORY) != 0, sz);
+        n++;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    EmitLang(f, "COM-PROBE-TF-FILE219 FILE219-%s pat=%ls ok=1 count=%d",
+             tag, pat, n);
+}
+
+struct Proc219 { int found; int total; int msxml; int viswin; };
+static void ProcCensus219(FILE *f, const char *tag,
+                          const WCHAR *exe, int sample,
+                          struct Proc219 *out)
+{
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W pe;
+    out->found = 0; out->total = 0; out->msxml = 0; out->viswin = 0;
+    if (snap == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-PROC219 PROC219-%s sample=%d snap=0 gle=%lu",
+                 tag, sample, (unsigned long)GetLastError());
+        return;
+    }
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            HANDLE msnap; MODULEENTRY32W me;
+            int total = 0, msxml = 0;
+            struct WmpWin218 ctx;
+            if (_wcsicmp(pe.szExeFile, exe) != 0) continue;
+            out->found++;
+            msnap = CreateToolhelp32Snapshot(
+                TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32,
+                pe.th32ProcessID);
+            if (msnap == INVALID_HANDLE_VALUE) {
+                EmitLang(f, "COM-PROBE-TF-PROC219 PROC219-%s sample=%d pid=%lu modsnap=0 gle=%lu",
+                         tag, sample,
+                         (unsigned long)pe.th32ProcessID,
+                         (unsigned long)GetLastError());
+            } else {
+                me.dwSize = sizeof(me);
+                if (Module32FirstW(msnap, &me)) {
+                    do {
+                        wchar_t low[MAX_PATH]; int i;
+                        total++;
+                        for (i = 0; me.szModule[i] &&
+                             i < MAX_PATH - 1; i++)
+                            low[i] = (wchar_t)towlower(me.szModule[i]);
+                        low[i] = 0;
+                        if (wcsstr(low, L"msxml")) msxml++;
+                        if (wcsstr(low, L"msxml") ||
+                            wcsstr(low, L"wmp") ||
+                            wcsstr(low, L"spp") ||
+                            wcsstr(low, L"slc") ||
+                            wcsstr(low, L"clip") ||
+                            wcsstr(low, L"license") ||
+                            wcsstr(low, L"wmvcore"))
+                            EmitLang(f, "COM-PROBE-TF-PROC219 PROC219-%s sample=%d pid=%lu mod=%ls path=%ls",
+                                     tag, sample,
+                                     (unsigned long)pe.th32ProcessID,
+                                     me.szModule, me.szExePath);
+                    } while (Module32NextW(msnap, &me));
+                }
+                CloseHandle(msnap);
+            }
+            out->total = total; out->msxml += msxml;
+            ctx.f = f; ctx.pid = pe.th32ProcessID; ctx.n = 0;
+            EnumWindows(WmpWinCb218, (LPARAM)&ctx);
+            EmitLang(f, "COM-PROBE-TF-PROC219 PROC219-%s sample=%d pid=%lu modules=%d msxml=%d windows=%d",
+                     tag, sample, (unsigned long)pe.th32ProcessID,
+                     total, msxml, ctx.n);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    EmitLang(f, "COM-PROBE-TF-PROC219 PROC219-%s sample=%d found=%d",
+             tag, sample, out->found);
+}
+
+static void RunWmp219(FILE *f)
+{
+    /* Multi-sample: t=0/+5s/+15s relative to probe start
+     * (verifier launches test208.wav ~9s before). msxml
+     * ever-loaded across samples separates "error before
+     * MSXML load" from "loaded then unloaded". */
+    static const int waits219[3] = { 0, 5000, 10000 };
+    int i, msxmlEver = 0, foundEver = 0;
+    struct Proc219 pc;
+    EmitLang(f, "COM-PROBE-TF-WMP219 WMP219-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    for (i = 0; i < 3; i++) {
+        if (waits219[i]) Sleep((DWORD)waits219[i]);
+        ProcCensus219(f, "WMP219", L"wmplayer.exe", i, &pc);
+        if (pc.msxml) msxmlEver = 1;
+        if (pc.found) foundEver = 1;
+    }
+    EmitLang(f, "COM-PROBE-TF-WMP219 WMP219-SUMMARY samples=3 found_ever=%d msxml_ever=%d",
+             foundEver, msxmlEver);
+    RegEnum219(f, "WMP-HKCU-PREF", HKEY_CURRENT_USER,
+               L"Software\\Microsoft\\MediaPlayer\\Preferences");
+    RegEnum219(f, "WMP-HKCU", HKEY_CURRENT_USER,
+               L"Software\\Microsoft\\MediaPlayer");
+    RegEnum219(f, "WMP-HKLM-PREF", HKEY_LOCAL_MACHINE,
+               L"SOFTWARE\\Microsoft\\MediaPlayer\\Preferences");
+    RegEnum219(f, "WMP-HKLM-SETUP", HKEY_LOCAL_MACHINE,
+               L"SOFTWARE\\Microsoft\\MediaPlayer\\Setup");
+    RegEnum219(f, "WMP-HKLM", HKEY_LOCAL_MACHINE,
+               L"SOFTWARE\\Microsoft\\MediaPlayer");
+    FilePat219(f, "WMP-SKINS",
+               L"X:\\Program Files\\Windows Media Player\\Skins\\*");
+    FilePat219(f, "WMP-DIR",
+               L"X:\\Program Files\\Windows Media Player\\*");
+    {
+        wchar_t pat[MAX_PATH];
+        if (ExpandEnvironmentStringsW(
+                L"%USERPROFILE%\\AppData\\Local\\Microsoft\\Media Player\\*",
+                pat, MAX_PATH) > 0)
+            FilePat219(f, "WMP-LIB", pat);
+        if (ExpandEnvironmentStringsW(
+                L"%USERPROFILE%\\AppData\\Local\\Microsoft\\Windows Media\\*",
+                pat, MAX_PATH) > 0)
+            FilePat219(f, "WMP-LIB2", pat);
+    }
+    EmitLang(f, "COM-PROBE-TF-WMP219 WMP219-DONE");
+}
+
+static void RunSpp219(FILE *f)
+{
+    struct Proc219 pc;
+    EmitLang(f, "COM-PROBE-TF-SPP219 SPP219-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    ProcCensus219(f, "SPP219-SPPSVC", L"sppsvc.exe", 0, &pc);
+    RegEnum219(f, "SPP-SVC", HKEY_LOCAL_MACHINE,
+               L"SYSTEM\\CurrentControlSet\\Services\\sppsvc");
+    RegEnum219(f, "SPP-SVC-PARAM", HKEY_LOCAL_MACHINE,
+               L"SYSTEM\\CurrentControlSet\\Services\\sppsvc\\Parameters");
+    RegEnum219(f, "SPP-CLIP-PARAM", HKEY_LOCAL_MACHINE,
+               L"SYSTEM\\CurrentControlSet\\Services\\ClipSVC\\Parameters");
+    RegEnum219(f, "SPP-LICMGR-PARAM", HKEY_LOCAL_MACHINE,
+               L"SYSTEM\\CurrentControlSet\\Services\\LicenseManager\\Parameters");
+    RegEnum219(f, "SPP-PLATFORM", HKEY_LOCAL_MACHINE,
+               L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SoftwareProtectionPlatform");
+    RegEnum219(f, "SPP-PLUGINS", HKEY_LOCAL_MACHINE,
+               L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SoftwareProtectionPlatform\\Plugins");
+    FilePat219(f, "SPP-PLUGIN-FILES",
+               L"X:\\Windows\\System32\\spp\\plugins\\*");
+    FilePat219(f, "SPP-DIR", L"X:\\Windows\\System32\\spp\\*");
+    EmitLang(f, "COM-PROBE-TF-SPP219 SPP219-DONE");
 }
 
 static void RunMedia218(FILE *f)
@@ -6133,16 +6362,20 @@ int main(int argc, char **argv)
      * truncate the x64 probe's file. */
     if (argc > 1 && argv[1] != NULL &&
         (strcmp(argv[1], "media218") == 0 ||
-         strcmp(argv[1], "wmp218") == 0)) {
+         strcmp(argv[1], "media219") == 0 ||
+         strcmp(argv[1], "wmp218") == 0 ||
+         strcmp(argv[1], "wmp219") == 0)) {
         HRESULT hr218 = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
         EmitLang(NULL, "COM-PROBE-TF-MEDIA218 MEDIA218-MODE %s coinit=0x%08X ptrsize=%u",
                  argv[1], (unsigned int)hr218,
                  (unsigned)sizeof(void *));
-        if (strcmp(argv[1], "media218") == 0) {
+        if (strcmp(argv[1], "media218") == 0 ||
+            strcmp(argv[1], "media219") == 0) {
             RunMedia218(NULL);
             RunSpp218(NULL);
+            RunSpp219(NULL);
         } else {
-            Wmp218(NULL);
+            RunWmp219(NULL);
         }
         if (SUCCEEDED(hr218)) CoUninitialize();
         return 0;
@@ -6200,7 +6433,7 @@ int main(int argc, char **argv)
             PFN_Iid213e pIid213e = hOle213e ? (PFN_Iid213e)GetProcAddress(hOle213e, "IIDFromString") : NULL;
             if (pCci213e && pIid213e) {
                 unsigned char clsid213e[16], iid213e[16];
-                pIid213e(L"{00000000-0000-0000-C000-000000000046}", iid213e);
+                pIid213e(L"{2933BF81-7B36-11D2-B20E-00C04F983E60}", iid213e); /* 208ak */
                 pIid213e(L"{88d96a05-f192-11d4-a65f-0040963251e5}", clsid213e);
                 void *dom213e = NULL;
                 EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP cci-dom60-before");
@@ -6235,6 +6468,7 @@ int main(int argc, char **argv)
                     PFN_Rel213e rel213e = *(PFN_Rel213e *)((*(void ***)dom213e) + 2); rel213e(dom213e);
                 }
                 EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-X86MSXML60 dom=0x%08lX loadxml=0x%08lX ok=%d", (unsigned long)hrDom213e, (unsigned long)hrXml213e, (int)ok213e);
+                pIid213e(L"{00000000-0000-0000-C000-000000000046}", iid213e);
                 pIid213e(L"{6BF52A52-394A-11D3-B153-00C04F79FAA6}", clsid213e);
                 void *wmp213e = NULL;
                 EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP cci-wmpocx-before");
@@ -6312,7 +6546,7 @@ int main(int argc, char **argv)
                     long hrDom217m, hrXml217m = -1;
                     short okXml217m = 0;
                     DWORD sehCci217m = 0, sehXml217m = 0;
-                    pIid217m(L"{00000000-0000-0000-C000-000000000046}", iid217m);
+                    pIid217m(L"{2933BF81-7B36-11D2-B20E-00C04F983E60}", iid217m); /* 208ak */
                     pIid217m(cls217m[ci217m], clsid217m);
                     __try {
                         hrDom217m = pCci217m(clsid217m, NULL, 0x1, iid217m, &dom217m);
@@ -6361,6 +6595,7 @@ int main(int argc, char **argv)
          * rescue-guaranteed one). */
         RunMedia218(f);
         RunSpp218(f);
+        RunSpp219(f); /* 208ak */
         /* Repair-14 B, DWM arm (see header): LanguageBar is E_FAIL
          * while ClassicLangBar is S_OK, and msutb.dll delay-loads
          * dwmapi.dll -- report whether DWM composition is live at
