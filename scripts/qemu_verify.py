@@ -1865,6 +1865,13 @@ def gate_shell(frames_dir):
         gates["probe208am_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "WMP221" in ln or "SPP221" in ln)[:2000]
+        # Repair-208ap: SPP222 refusal map + osppsvc face
+        # (evidence only; no gate blindly changed).
+        gates["spp222_slopen_ok"] = (
+            "SPP222-SLOPEN hr=0x00000000" in _m218_all)
+        gates["spp222_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP222" in ln)[:4000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both

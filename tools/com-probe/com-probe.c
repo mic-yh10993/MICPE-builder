@@ -7585,6 +7585,399 @@ static void RunSpp220(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-DONE");
 }
 
+/* Repair-208ap (SPP222): run 402 -- Word (6) persists;
+ * tokens.dat deterministic 16452B, SLOpen 0xC0020036,
+ * ClipSVC-running falsified, store ACL ok, slc policy
+ * reads ok, sppsvc registration ok, spp file tree =
+ * install. Offline 208ap (regipy, PE base vs install):
+ * PE base has NO SoftwareProtectionPlatform key and NO
+ * sppsvc key (builder copies both whole from install,
+ * then LaunchProtected/DelayedAutoStart=0, ObjectName
+ * LocalSystem); ClipSVC/LicenseManager/KeyIso service
+ * keys byte-identical PE vs install (DependOnService
+ * rpcss only); osppsvc + OfficeSoftwareProtection-
+ * Platform absent in BOTH hives (Office setup creates
+ * them; builder creates osppsvc + seeds plugin both
+ * views). No offline evidence for any new file/reg
+ *addition -- probe only. SPP222 maps the refusal surface:
+ * every slc entry point hr (handle may be NULL when
+ * SLOpen refuses -- that shape itself is data), the
+ * osppsvc face (service/registry/ProgramData store/
+ * process modules), DependOnService states, and the
+ * WMI SoftwareLicensingService exact error. Windows
+ * AppId 55c92734-... is from the offline install
+ * hive (GenuineApps/ReferralData), not memory. */
+static void Svc222(FILE *f, SC_HANDLE scm, const WCHAR *name)
+{
+    SC_HANDLE s = scm ? OpenServiceW(scm, name,
+        SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG) : NULL;
+    DWORD gle = GetLastError();
+    DWORD state = 0, pid = 0, win32exit = 0, start = 99;
+    WCHAR deps[256]; deps[0] = 0;
+    if (s != NULL) {
+        unsigned char ss[256]; DWORD need = 0;
+        if (QueryServiceStatusEx(s, SC_STATUS_PROCESS_INFO,
+                ss, sizeof(ss), &need)) {
+            DWORD *dw = (DWORD *)ss;
+            state = dw[1]; win32exit = dw[4]; pid = dw[7];
+        }
+        {
+            unsigned char qc[4096]; DWORD need2 = 0;
+            if (QueryServiceConfigW(s, (LPQUERY_SERVICE_CONFIGW)qc,
+                    sizeof(qc), &need2)) {
+                LPQUERY_SERVICE_CONFIGW c =
+                    (LPQUERY_SERVICE_CONFIGW)qc;
+                const WCHAR *d = c->lpDependencies;
+                size_t off = 0;
+                start = c->dwStartType;
+                if (d != NULL) {
+                    while (*d && off < 240) {
+                        size_t ln = wcslen(d);
+                        if (off) deps[off++] = L',';
+                        memcpy(deps + off, d, ln * sizeof(WCHAR));
+                        off += ln; d += ln + 1;
+                    }
+                }
+                deps[off] = 0;
+                EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-SVC %ls ok=1 state=%lu pid=%lu win32exit=%lu start=%lu account=%ls image=%ls deps=%ls",
+                         name, (unsigned long)state,
+                         (unsigned long)pid,
+                         (unsigned long)win32exit,
+                         (unsigned long)start,
+                         c->lpServiceStartName ?
+                             c->lpServiceStartName : L"(null)",
+                         c->lpBinaryPathName ?
+                             c->lpBinaryPathName : L"(null)",
+                         deps[0] ? deps : L"(none)");
+            } else {
+                EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-SVC %ls ok=1 state=%lu pid=%lu win32exit=%lu qc-gle=%lu",
+                         name, (unsigned long)state,
+                         (unsigned long)pid,
+                         (unsigned long)win32exit,
+                         (unsigned long)GetLastError());
+            }
+        }
+        CloseServiceHandle(s);
+    } else {
+        EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-SVC %ls ok=0 gle=%lu",
+                 name, (unsigned long)gle);
+    }
+    /* dependency states, one level */
+    if (deps[0] && scm != NULL) {
+        WCHAR buf[256]; WCHAR *p = buf;
+        wcscpy(buf, deps);
+        while (*p) {
+            WCHAR *comma = wcschr(p, L',');
+            SC_HANDLE ds; DWORD dst = 0;
+            if (comma) *comma = 0;
+            if (p[0] != L'+' && p[0] != L'-') {
+                ds = OpenServiceW(scm, p, SERVICE_QUERY_STATUS);
+                if (ds != NULL) {
+                    unsigned char ss2[256]; DWORD need3 = 0;
+                    if (QueryServiceStatusEx(ds,
+                            SC_STATUS_PROCESS_INFO, ss2,
+                            sizeof(ss2), &need3))
+                        dst = ((DWORD *)ss2)[1];
+                    CloseServiceHandle(ds);
+                }
+                EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-DEP %ls->%ls state=%lu gle=%lu",
+                         name, p, (unsigned long)dst,
+                         (unsigned long)GetLastError());
+            }
+            if (!comma) break;
+            p = comma + 1;
+        }
+    }
+}
+
+static void Guid222(char *dst, const unsigned char *g)
+{
+    DWORD d1; WORD d2, d3;
+    memcpy(&d1, g, 4); memcpy(&d2, g + 4, 2);
+    memcpy(&d3, g + 6, 2);
+    sprintf(dst, "%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+            (unsigned long)d1, d2, d3, g[8], g[9],
+            g[10], g[11], g[12], g[13], g[14], g[15]);
+}
+
+static void RunSpp222(FILE *f)
+{
+    static const GUID kWinApp222 = {
+        0x55c92734, 0xd682, 0x4d71,
+        {0x98, 0x3e, 0xd6, 0xec, 0x3f, 0x16, 0x05, 0x9f}};
+    static const GUID kZero222 = {0, 0, 0,
+        {0, 0, 0, 0, 0, 0, 0, 0}};
+    SC_HANDLE scm;
+    struct Proc219 pc;
+    EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    {
+        const WCHAR *names[5] = { L"sppsvc", L"ClipSVC",
+            L"LicenseManager", L"osppsvc", L"RpcSs" };
+        int i;
+        for (i = 0; i < 5; i++) Svc222(f, scm, names[i]);
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    /* osppsvc face */
+    RegEnum219(f, "SPP222-OSPP-REG", HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform");
+    RegEnum219(f, "SPP222-OSPP-REG-PLUGINS", HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins");
+    RegEnum219(f, "SPP222-OSPP-REG-WOW", HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\WOW6432Node\\Microsoft\\OfficeSoftwareProtectionPlatform");
+    RegEnum219(f, "SPP222-OSPP-REG-WOW-PLUGINS", HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\WOW6432Node\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins");
+    RegEnum219(f, "SPP222-OSPP-SVC", HKEY_LOCAL_MACHINE,
+        L"SYSTEM\\CurrentControlSet\\Services\\osppsvc");
+    {
+        wchar_t pat[MAX_PATH];
+        if (ExpandEnvironmentStringsW(
+                L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\*",
+                pat, MAX_PATH) > 0)
+            FilePat219(f, "SPP222-OSPP-STORE", pat);
+        if (ExpandEnvironmentStringsW(
+                L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\tokens\\*",
+                pat, MAX_PATH) > 0)
+            FilePat219(f, "SPP222-OSPP-TOKENS", pat);
+    }
+    FilePat219(f, "SPP222-OSPP-STORE-X",
+        L"X:\\ProgramData\\Microsoft\\OfficeSoftwareProtectionPlatform\\*");
+    ProcCensus219(f, "SPP222-OSPPSVC", L"OSPPSVC.EXE", 0, &pc);
+    /* slc refusal map */
+    {
+        typedef long (WINAPI *PFN_Open222)(void **);
+        typedef long (WINAPI *PFN_Close222)(void *);
+        typedef long (WINAPI *PFN_Lic222)(void *, const void *,
+            const void *, const WCHAR *, unsigned int *, void **);
+        typedef long (WINAPI *PFN_Info222)(void *, const void *,
+            const WCHAR *, DWORD *, unsigned int *,
+            unsigned char **);
+        typedef long (WINAPI *PFN_List222)(void *, int,
+            const void *, int, unsigned int *, void **);
+        typedef long (WINAPI *PFN_WinDword222)(const WCHAR *,
+            DWORD *);
+        HMODULE hSlc = LoadLibraryW(L"slc.dll");
+        DWORD gleLoad = GetLastError();
+        PFN_Open222 pOpen = hSlc ? (PFN_Open222)
+            GetProcAddress(hSlc, "SLOpen") : NULL;
+        PFN_Close222 pClose = hSlc ? (PFN_Close222)
+            GetProcAddress(hSlc, "SLClose") : NULL;
+        PFN_Lic222 pLic = hSlc ? (PFN_Lic222)GetProcAddress(
+            hSlc, "SLGetLicensingStatusInformation") : NULL;
+        PFN_Info222 pSku = hSlc ? (PFN_Info222)GetProcAddress(
+            hSlc, "SLGetProductSkuInformation") : NULL;
+        PFN_Info222 pApp = hSlc ? (PFN_Info222)GetProcAddress(
+            hSlc, "SLGetApplicationInformation") : NULL;
+        PFN_List222 pList = hSlc ? (PFN_List222)GetProcAddress(
+            hSlc, "SLGetSLIDList") : NULL;
+        PFN_WinDword222 pWin = hSlc ? (PFN_WinDword222)
+            GetProcAddress(hSlc,
+                "SLGetWindowsInformationDWORD") : NULL;
+        void *hSL = NULL;
+        long hrOpen = -1;
+        DWORD seh = 0;
+        EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-SLC load=%s gle=%lu procs open=%s lic=%s sku=%s app=%s list=%s windword=%s",
+                 hSlc ? "ok" : "null", (unsigned long)gleLoad,
+                 pOpen ? "ok" : "null", pLic ? "ok" : "null",
+                 pSku ? "ok" : "null", pApp ? "ok" : "null",
+                 pList ? "ok" : "null", pWin ? "ok" : "null");
+        if (pWin != NULL) {
+            DWORD v = 0;
+            long hrW = pWin(L"Kernel-ProductInfo", &v);
+            EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-WINDOWSINFO hr=0x%08lX val=%lu",
+                     (unsigned long)hrW, (unsigned long)v);
+        }
+        if (pOpen != NULL) {
+            __try { hrOpen = pOpen(&hSL); }
+            __except (seh = GetExceptionCode(),
+                      EXCEPTION_EXECUTE_HANDLER) {
+                hrOpen = (long)seh;
+            }
+        }
+        EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-SLOPEN hr=0x%08lX h=%s seh=0x%08lX",
+                 (unsigned long)hrOpen, hSL ? "ok" : "null",
+                 (unsigned long)seh);
+        /* licensing status: null ids, then Windows AppId */
+        if (pLic != NULL) {
+            int variant;
+            for (variant = 0; variant < 2; variant++) {
+                unsigned int n = 0; void *st = NULL;
+                long hr; DWORD seh2 = 0;
+                __try {
+                    hr = pLic(hSL, variant ? &kWinApp222 : NULL,
+                              NULL, NULL, &n, &st);
+                } __except (seh2 = GetExceptionCode(),
+                            EXCEPTION_EXECUTE_HANDLER) {
+                    hr = (long)seh2;
+                }
+                EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-LICSTATUS variant=%s hr=0x%08lX n=%u estatus=%lu hrreason=0x%08lX seh=0x%08lX",
+                         variant ? "winapp" : "nullids",
+                         (unsigned long)hr, n,
+                         (hr == 0 && n > 0 && st) ?
+                             (unsigned long)((DWORD *)st)[4] : 0UL,
+                         (hr == 0 && n > 0 && st) ?
+                             (unsigned long)((long *)st)[7] : 0UL,
+                         (unsigned long)seh2);
+                if (st != NULL) LocalFree(st);
+            }
+        }
+        /* SLID lists */
+        {
+            unsigned char firstSku[16];
+            int haveSku = 0;
+            if (pList != NULL) {
+                struct { int q; const void *id; int r;
+                         const char *tag; } q222[4];
+                int qi;
+                q222[0].q = 0; q222[0].id = &kZero222;
+                q222[0].r = 0; q222[0].tag = "app-all";
+                q222[1].q = 0; q222[1].id = NULL;
+                q222[1].r = 0; q222[1].tag = "app-null";
+                q222[2].q = 1; q222[2].id = &kZero222;
+                q222[2].r = 1; q222[2].tag = "sku-all";
+                q222[3].q = 0; q222[3].id = &kWinApp222;
+                q222[3].r = 1; q222[3].tag = "winapp-skus";
+                for (qi = 0; qi < 4; qi++) {
+                    unsigned int n = 0; void *ids = NULL;
+                    long hr; DWORD seh2 = 0;
+                    char g0[64]; g0[0] = 0;
+                    __try {
+                        hr = pList(hSL, q222[qi].q, q222[qi].id,
+                                   q222[qi].r, &n, &ids);
+                    } __except (seh2 = GetExceptionCode(),
+                                EXCEPTION_EXECUTE_HANDLER) {
+                        hr = (long)seh2;
+                    }
+                    if (hr == 0 && n > 0 && ids != NULL) {
+                        Guid222(g0, (unsigned char *)ids);
+                        if (q222[qi].r == 1 && !haveSku) {
+                            memcpy(firstSku, ids, 16);
+                            haveSku = 1;
+                        }
+                    }
+                    EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-SLIDLIST %s hr=0x%08lX n=%u first=%s seh=0x%08lX",
+                             q222[qi].tag, (unsigned long)hr, n,
+                             g0[0] ? g0 : "(none)",
+                             (unsigned long)seh2);
+                    if (ids != NULL) LocalFree(ids);
+                }
+            }
+            /* application / sku information */
+            if (pApp != NULL) {
+                DWORD dt = 0; unsigned int cb = 0;
+                unsigned char *val = NULL;
+                long hr; DWORD seh2 = 0;
+                __try {
+                    hr = pApp(hSL, &kWinApp222, L"Name",
+                              &dt, &cb, &val);
+                } __except (seh2 = GetExceptionCode(),
+                            EXCEPTION_EXECUTE_HANDLER) {
+                    hr = (long)seh2;
+                }
+                EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-APPINFO winapp Name hr=0x%08lX type=%lu cb=%u val=%ls seh=0x%08lX",
+                         (unsigned long)hr, (unsigned long)dt, cb,
+                         (hr == 0 && val && dt == 1) ?
+                             (WCHAR *)val : L"(none)",
+                         (unsigned long)seh2);
+                if (val != NULL) LocalFree(val);
+            }
+            if (pSku != NULL) {
+                int variant;
+                for (variant = 0; variant < 2; variant++) {
+                    DWORD dt = 0; unsigned int cb = 0;
+                    unsigned char *val = NULL;
+                    long hr; DWORD seh2 = 0;
+                    const void *skuId = variant ?
+                        (haveSku ? (const void *)firstSku
+                                 : (const void *)&kZero222)
+                        : NULL;
+                    __try {
+                        hr = pSku(hSL, skuId, L"Name",
+                                  &dt, &cb, &val);
+                    } __except (seh2 = GetExceptionCode(),
+                                EXCEPTION_EXECUTE_HANDLER) {
+                        hr = (long)seh2;
+                    }
+                    EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-SKUINFO variant=%s hr=0x%08lX type=%lu cb=%u val=%ls seh=0x%08lX",
+                             variant ? (haveSku ? "firstsku"
+                                                : "zeroguid")
+                                     : "nullid",
+                             (unsigned long)hr,
+                             (unsigned long)dt, cb,
+                             (hr == 0 && val && dt == 1) ?
+                                 (WCHAR *)val : L"(none)",
+                             (unsigned long)seh2);
+                    if (val != NULL) LocalFree(val);
+                }
+            }
+        }
+        if (hSL != NULL && pClose != NULL) {
+            long hrC = pClose(hSL);
+            EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-SLCLOSE hr=0x%08lX",
+                     (unsigned long)hrC);
+        }
+        if (hSlc != NULL) FreeLibrary(hSlc);
+    }
+    /* WMI SoftwareLicensingService exact error */
+    {
+        static const GUID kLoc222 = {
+            0x4590F811, 0x1D3A, 0x11D0,
+            {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+        static const GUID kIidLoc222 = {
+            0xDC12A687, 0x737F, 0x11CF,
+            {0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+        typedef HRESULT (WINAPI *PFN_Conn222)(void *,
+            const WCHAR *, const WCHAR *, const WCHAR *,
+            const WCHAR *, long, const WCHAR *, void *,
+            void **);
+        typedef HRESULT (WINAPI *PFN_Query222)(void *,
+            const WCHAR *, const WCHAR *, long, void *,
+            void **);
+        typedef HRESULT (WINAPI *PFN_Next222)(void *, long,
+            unsigned long, void **, unsigned long *);
+        void *loc = NULL, *ns = NULL, *en = NULL;
+        HRESULT hr = CoCreateInstance(&kLoc222, NULL,
+            CLSCTX_INPROC_SERVER, &kIidLoc222, &loc);
+        EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-WMI locator hr=0x%08X obj=%s",
+                 (unsigned int)hr, loc ? "nonnull" : "null");
+        if (loc != NULL) {
+            hr = ((PFN_Conn222)(*(void ***)loc)[3])(loc,
+                L"ROOT\\CIMV2", NULL, NULL, NULL, 0, NULL,
+                NULL, &ns);
+            EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-WMI connect hr=0x%08X ns=%s",
+                     (unsigned int)hr, ns ? "nonnull" : "null");
+            if (ns != NULL) {
+                hr = ((PFN_Query222)(*(void ***)ns)[20])(ns,
+                    L"WQL",
+                    L"SELECT * FROM SoftwareLicensingService",
+                    0x20, NULL, &en);
+                EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-WMI query-service hr=0x%08X enum=%s",
+                         (unsigned int)hr,
+                         en ? "nonnull" : "null");
+                if (en != NULL) {
+                    void *obj = NULL; unsigned long got = 0;
+                    HRESULT hrN = ((PFN_Next222)
+                        (*(void ***)en)[4])(en, 10000, 1,
+                                            &obj, &got);
+                    EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-WMI next-service hr=0x%08X got=%lu obj=%s",
+                             (unsigned int)hrN, got,
+                             obj ? "nonnull" : "null");
+                    if (obj != NULL)
+                        ((IUnknown *)obj)->lpVtbl->Release(
+                            (IUnknown *)obj);
+                    ((IUnknown *)en)->lpVtbl->Release(
+                        (IUnknown *)en);
+                    en = NULL;
+                }
+                ((IUnknown *)ns)->lpVtbl->Release((IUnknown *)ns);
+            }
+            ((IUnknown *)loc)->lpVtbl->Release((IUnknown *)loc);
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-DONE");
+}
+
 int main(int argc, char **argv)
 {
     /* Repair-208ag: unbuffered stdout from the first byte.
@@ -7703,6 +8096,7 @@ int main(int argc, char **argv)
                 RunSpp218(NULL);
                 RunSpp219(NULL);
                 RunSpp220(NULL);
+                RunSpp222(NULL); /* 208ap */
             } else {
                 EmitLang(NULL, "COM-PROBE-TF-SPP221 SPP221-SKIP ptrsize=%u x86-spp-face-meaningless",
                          (unsigned)sizeof(void *));
