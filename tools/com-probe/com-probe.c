@@ -180,6 +180,7 @@
 #include <string.h>
 #include <wchar.h> /* repair-208aj: _wcsicmp */
 #include <wctype.h> /* repair-208aj: towlower */
+#include <locale.h> /* repair-208am: UTF-8 %ls emit */
 
 #pragma comment(lib, "ole32.lib")
 /* Repair-145: VARIANT/BSTR helpers for the InstallLicense
@@ -751,11 +752,23 @@ static const GUID kIID_IClassFactory = {
 /* One forensic line, identical on stdout and in the file. */
 static void EmitLang(FILE *f, const char *fmt, ...)
 {
-    char buf[640];
+    char buf[1024];
     va_list ap;
+    int n;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
+    n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
+    if (n < 0) {
+        /* Repair-208am: run 399 -- a %ls argument holding
+         * Chinese text made vsnprintf fail outright in the
+         * C locale, so the whole line vanished (WMP220
+         * dialog TOP/CHILD). main() now sets the UTF-8
+         * locale; if a conversion still fails, emit the
+         * format string itself so the evidence line's
+         * existence and shape survive. */
+        snprintf(buf, sizeof(buf),
+                 "COM-PROBE-EMITFAIL fmt=%.200s", fmt);
+    }
     printf("%s\n", buf);
     fflush(stdout);
     if (f != NULL) {
@@ -765,6 +778,33 @@ static void EmitLang(FILE *f, const char *fmt, ...)
          * with a crash discarding the stdio buffer. */
         fflush(f);
     }
+}
+
+/* Repair-208am: wide -> UTF-8 for the convicted title/
+ * text lines, independent of the CRT locale. Rotating
+ * static buffers so one EmitLang call can convert several
+ * arguments. WideCharToMultiByte is kernel32 (already
+ * linked); CP_UTF8=65001. */
+static const char *Utf8W(const wchar_t *w)
+{
+    static char bufs[4][768];
+    static int slot = 0;
+    char *dst;
+    int n;
+    if (w == NULL) return "";
+    dst = bufs[slot];
+    slot = (slot + 1) & 3;
+    n = WideCharToMultiByte(65001, 0, w, -1, dst,
+                            (int)sizeof(bufs[0]), NULL, NULL);
+    if (n <= 0) {
+        /* Truncation fallback: convert a bounded prefix. */
+        wchar_t tmp[160];
+        lstrcpynW(tmp, w, 160);
+        n = WideCharToMultiByte(65001, 0, tmp, -1, dst,
+                                (int)sizeof(bufs[0]), NULL, NULL);
+        if (n <= 0) dst[0] = 0;
+    }
+    return dst;
 }
 
 /* CLSID subtree read-back: subkey names + every value of the
@@ -6180,9 +6220,10 @@ static BOOL CALLBACK ChildCb220(HWND hwnd, LPARAM lp)
     if (wcsstr(title, L"XML") != NULL) ctx->childXml = 1;
     if (ctx->childEmit && (title[0] != 0 || IsWindowVisible(hwnd)))
         EmitLang(ctx->f,
-                 "COM-PROBE-TF-WMP220 WMP220-CHILD hwnd=%p vis=%d id=%d class=%ls text=%ls",
+                 "COM-PROBE-TF-WMP220 WMP220-CHILD hwnd=%p vis=%d id=%d class=%s text=%s",
                  (void *)hwnd, (int)IsWindowVisible(hwnd),
-                 (int)GetDlgCtrlID(hwnd), cls, title);
+                 (int)GetDlgCtrlID(hwnd), Utf8W(cls),
+                 Utf8W(title));
     return TRUE;
 }
 static BOOL CALLBACK TopCb220(HWND hwnd, LPARAM lp)
@@ -6211,10 +6252,11 @@ static BOOL CALLBACK TopCb220(HWND hwnd, LPARAM lp)
         rc.left = rc.top = rc.right = rc.bottom = 0;
         GetWindowRect(hwnd, &rc);
         EmitLang(ctx->f,
-                 "COM-PROBE-TF-WMP220 WMP220-TOP hwnd=%p pid=%lu exe=%ls vis=%d match=%d rect=%ld,%ld,%ld,%ld class=%ls title=%ls",
-                 (void *)hwnd, (unsigned long)pid, exe, vis,
-                 isMatch, (long)rc.left, (long)rc.top,
-                 (long)rc.right, (long)rc.bottom, cls, title);
+                 "COM-PROBE-TF-WMP220 WMP220-TOP hwnd=%p pid=%lu exe=%s vis=%d match=%d rect=%ld,%ld,%ld,%ld class=%s title=%s",
+                 (void *)hwnd, (unsigned long)pid, Utf8W(exe),
+                 vis, isMatch, (long)rc.left, (long)rc.top,
+                 (long)rc.right, (long)rc.bottom, Utf8W(cls),
+                 Utf8W(title));
         ctx->childEmit = 1;
         EnumChildWindows(hwnd, ChildCb220, (LPARAM)ctx);
         ctx->childEmit = 0;
@@ -6539,9 +6581,9 @@ static void RunWmp220(FILE *f)
         GetClassNameW(fg, fgCls, 96);
         ExeName220(fgPid, fgExe, MAX_PATH);
     }
-    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-FOREGROUND hwnd=%p pid=%lu exe=%ls class=%ls title=%ls",
-             (void *)fg, (unsigned long)fgPid, fgExe, fgCls,
-             fgTitle);
+    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-FOREGROUND hwnd=%p pid=%lu exe=%s class=%s title=%s",
+             (void *)fg, (unsigned long)fgPid, Utf8W(fgExe),
+             Utf8W(fgCls), Utf8W(fgTitle));
     if (ctx.matchPid != 0) ModCensus220(f, ctx.matchPid);
     ProcCensus219(f, "WMP220", L"wmplayer.exe", 0, &pc);
     EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-SUMMARY found_at=%d matchpid=%lu wmplayer_found=%d wmplayer_msxml=%d",
@@ -6572,6 +6614,545 @@ static void RunWmp220(FILE *f)
         }
     }
     EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-DONE");
+}
+
+
+/* Repair-208am (WMP221): run 399 convicted the dialog as
+ * wmplayer's own (matchpid=wmplayer, xmlmods=0) with
+ * CurrentSkin absent in six places and Player\Skins values
+ * unread; Revert.wmz skin XML is netgen.wms; wmp.dll's
+ * import face has no XML DLL. Offline (install.wim
+ * extracts, 2026-12-22): wmp.dll carries the
+ * Msxml2.DOMDocument.3.0 CLSID {F5078F32-...} and
+ * IID_IXMLDOMDocument as binary GUIDs and no msxml/xmllite
+ * DLL name string -- XML goes through COM activation of
+ * DOM30, not a dynamic load. netgen.wms (UTF-16LE BOM,
+ * root THEME, 60676 B) parses clean offline. The install
+ * Default NTUSER has no MediaPlayer key at all, so a
+ * missing CurrentSkin is the normal first-run state and
+ * is NOT by itself evidence for writing registry values.
+ * WMP221 therefore: (1) dumps every value under HKCU/HKLM
+ * Player\Skins (+ Player/Preferences), (2) inflates
+ * netgen.wms in-probe and loadXMLs it through DOM30 and
+ * DOM60 (the exact COM face wmp.dll uses), (3) censuses
+ * wmploc.dll/wmp.dll resource types and probes the
+ * res://wmploc/RT_TEXT/MainAppSkin.wsz default-skin
+ * resource names wmp.dll references. No registry write
+ * without evidence from this face. */
+/* Repair-208am inflate221: minimal raw-DEFLATE (RFC 1951)
+ * decoder for the netgen.wms entry inside Revert.wmz.
+ * The probe has no zlib and cabinet.dll's Compression API
+ * has no raw-deflate algorithm, so the skin XML parse
+ * check needs its own decoder. Bounded: output buffer is
+ * caller-sized (zip central directory uncomp size), any
+ * overrun or bad code returns -1. Locally unit-tested
+ * (gcc, Linux) against netgen.wms + stored/fixed/dynamic
+ * streams before landing; CI cl.exe is the first MSVC
+ * compile. */
+struct Inf221 {
+    const unsigned char *in;
+    unsigned long inLen;
+    unsigned long inPos;
+    unsigned long bitBuf;
+    int bitCnt;
+    unsigned char *out;
+    unsigned long outCap;
+    unsigned long outPos;
+};
+static int InfBits221(struct Inf221 *s, int need)
+{
+    while (s->bitCnt < need) {
+        if (s->inPos >= s->inLen) return -1;
+        s->bitBuf |= (unsigned long)s->in[s->inPos++] << s->bitCnt;
+        s->bitCnt += 8;
+    }
+    {
+        int v = (int)(s->bitBuf & ((1UL << need) - 1UL));
+        s->bitBuf >>= need;
+        s->bitCnt -= need;
+        return v;
+    }
+}
+struct Huff221 {
+    short counts[16];
+    short symbols[288];
+};
+static int HuffBuild221(struct Huff221 *h, const unsigned char *lens,
+                        int n)
+{
+    int i, len, offs[16];
+    for (len = 0; len < 16; len++) h->counts[len] = 0;
+    for (i = 0; i < n; i++) {
+        if (lens[i] > 15) return -1;
+        h->counts[lens[i]]++;
+    }
+    if (h->counts[0] == n) return -1;
+    {
+        int left = 1;
+        for (len = 1; len < 16; len++) {
+            left <<= 1;
+            left -= h->counts[len];
+            if (left < 0) return -1;
+        }
+    }
+    offs[1] = 0;
+    for (len = 1; len < 15; len++)
+        offs[len + 1] = offs[len] + h->counts[len];
+    for (i = 0; i < n; i++)
+        if (lens[i] != 0) h->symbols[offs[lens[i]]++] = (short)i;
+    return 0;
+}
+static int HuffDecode221(struct Inf221 *s, const struct Huff221 *h)
+{
+    int len, code = 0, first = 0, index = 0;
+    for (len = 1; len < 16; len++) {
+        int bit = InfBits221(s, 1);
+        if (bit < 0) return -1;
+        code |= bit;
+        if (code - first < h->counts[len])
+            return h->symbols[index + (code - first)];
+        index += h->counts[len];
+        first = (first + h->counts[len]) << 1;
+        code <<= 1;
+    }
+    return -1;
+}
+static const short kLenBase221[29] = {
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+    35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
+};
+static const unsigned char kLenExtra221[29] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+    3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
+};
+static const short kDistBase221[30] = {
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129,
+    193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097,
+    6145, 8193, 12289, 16385, 24577
+};
+static const unsigned char kDistExtra221[30] = {
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+    7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
+};
+static int InfBlock221(struct Inf221 *s, const struct Huff221 *lit,
+                       const struct Huff221 *dist)
+{
+    for (;;) {
+        int sym = HuffDecode221(s, lit);
+        if (sym < 0) return -1;
+        if (sym < 256) {
+            if (s->outPos >= s->outCap) return -1;
+            s->out[s->outPos++] = (unsigned char)sym;
+        } else if (sym == 256) {
+            return 0;
+        } else {
+            int li = sym - 257;
+            int length, dsym, d;
+            if (li >= 29) return -1;
+            length = kLenBase221[li];
+            if (kLenExtra221[li]) {
+                int e = InfBits221(s, kLenExtra221[li]);
+                if (e < 0) return -1;
+                length += e;
+            }
+            dsym = HuffDecode221(s, dist);
+            if (dsym < 0 || dsym >= 30) return -1;
+            d = kDistBase221[dsym];
+            if (kDistExtra221[dsym]) {
+                int e = InfBits221(s, kDistExtra221[dsym]);
+                if (e < 0) return -1;
+                d += e;
+            }
+            if ((unsigned long)d > s->outPos) return -1;
+            if (s->outPos + (unsigned long)length > s->outCap)
+                return -1;
+            while (length-- > 0) {
+                s->out[s->outPos] = s->out[s->outPos - (unsigned long)d];
+                s->outPos++;
+            }
+        }
+    }
+}
+/* Returns output length, or -1 on any format error. */
+static long Inflate221(const unsigned char *in, unsigned long inLen,
+                       unsigned char *out, unsigned long outCap)
+{
+    struct Inf221 s;
+    int finalBlock = 0;
+    s.in = in; s.inLen = inLen; s.inPos = 0;
+    s.bitBuf = 0; s.bitCnt = 0;
+    s.out = out; s.outCap = outCap; s.outPos = 0;
+    while (!finalBlock) {
+        int type;
+        finalBlock = InfBits221(&s, 1);
+        type = InfBits221(&s, 2);
+        if (finalBlock < 0 || type < 0) return -1;
+        if (type == 0) {
+            unsigned long len;
+            s.bitBuf = 0; s.bitCnt = 0;
+            if (s.inPos + 4 > s.inLen) return -1;
+            len = s.in[s.inPos] | ((unsigned long)s.in[s.inPos + 1] << 8);
+            if (len != (((unsigned long)(s.in[s.inPos + 2] |
+                        ((unsigned long)s.in[s.inPos + 3] << 8)))
+                        ^ 0xFFFFUL))
+                return -1;
+            s.inPos += 4;
+            if (s.inPos + len > s.inLen ||
+                s.outPos + len > s.outCap) return -1;
+            memcpy(s.out + s.outPos, s.in + s.inPos, len);
+            s.outPos += len;
+            s.inPos += len;
+        } else if (type == 1 || type == 2) {
+            unsigned char litLens[288], distLens[32];
+            struct Huff221 lit, dist;
+            int i;
+            if (type == 1) {
+                for (i = 0; i < 144; i++) litLens[i] = 8;
+                for (; i < 256; i++) litLens[i] = 9;
+                for (; i < 280; i++) litLens[i] = 7;
+                for (; i < 288; i++) litLens[i] = 8;
+                for (i = 0; i < 32; i++) distLens[i] = 5;
+            } else {
+                static const unsigned char order221[19] = {
+                    16, 17, 18, 0, 8, 7, 9, 6, 10, 5,
+                    11, 4, 12, 3, 13, 2, 14, 1, 15
+                };
+                unsigned char codeLens[19];
+                struct Huff221 codeHuff;
+                int hlit = InfBits221(&s, 5);
+                int hdist = InfBits221(&s, 5);
+                int hclen = InfBits221(&s, 4);
+                int total;
+                if (hlit < 0 || hdist < 0 || hclen < 0) return -1;
+                hlit += 257; hdist += 1; hclen += 4;
+                if (hlit > 288 || hdist > 32) return -1;
+                for (i = 0; i < 19; i++) codeLens[i] = 0;
+                for (i = 0; i < hclen; i++) {
+                    int v = InfBits221(&s, 3);
+                    if (v < 0) return -1;
+                    codeLens[order221[i]] = (unsigned char)v;
+                }
+                if (HuffBuild221(&codeHuff, codeLens, 19) != 0)
+                    return -1;
+                total = hlit + hdist;
+                i = 0;
+                while (i < total) {
+                    int sym = HuffDecode221(&s, &codeHuff);
+                    if (sym < 0) return -1;
+                    if (sym < 16) {
+                        if (i < hlit) litLens[i] = (unsigned char)sym;
+                        else distLens[i - hlit] = (unsigned char)sym;
+                        i++;
+                    } else if (sym == 16) {
+                        int rep, prev;
+                        if (i == 0) return -1;
+                        rep = InfBits221(&s, 2);
+                        if (rep < 0) return -1;
+                        rep += 3;
+                        prev = (i <= hlit) ? litLens[i - 1]
+                                           : distLens[i - hlit - 1];
+                        if (i + rep > total) return -1;
+                        while (rep-- > 0) {
+                            if (i < hlit) litLens[i] = (unsigned char)prev;
+                            else distLens[i - hlit] = (unsigned char)prev;
+                            i++;
+                        }
+                    } else {
+                        int rep = InfBits221(&s, sym == 17 ? 3 : 7);
+                        if (rep < 0) return -1;
+                        rep += sym == 17 ? 3 : 11;
+                        if (i + rep > total) return -1;
+                        while (rep-- > 0) {
+                            if (i < hlit) litLens[i] = 0;
+                            else distLens[i - hlit] = 0;
+                            i++;
+                        }
+                    }
+                }
+                for (i = hdist; i < 32; i++) distLens[i] = 0;
+            }
+            if (HuffBuild221(&lit, litLens, 288) != 0) return -1;
+            if (HuffBuild221(&dist, distLens, 32) != 0) return -1;
+            if (InfBlock221(&s, &lit, &dist) != 0) return -1;
+        } else {
+            return -1;
+        }
+    }
+    return (long)s.outPos;
+}
+static void Dom221(FILE *f, const char *tag, const WCHAR *clsidStr,
+                   const wchar_t *xml, int xmlChars)
+{
+    typedef long (WINAPI *PFN_Cci221)(const void *, void *,
+                                      unsigned long, const void *,
+                                      void **);
+    typedef long (WINAPI *PFN_Iid221)(const wchar_t *, void *);
+    typedef unsigned long (WINAPI *PFN_Rel221)(void *);
+    typedef long (WINAPI *PFN_LoadXml221)(void *, const wchar_t *,
+                                          short *);
+    typedef long (WINAPI *PFN_PutAsync221)(void *, short);
+    typedef long (WINAPI *PFN_GetErr221)(void *, void **);
+    typedef long (WINAPI *PFN_GetLong221)(void *, long *);
+    typedef long (WINAPI *PFN_GetBstr221)(void *, wchar_t **);
+    typedef wchar_t *(WINAPI *PFN_SysAllocLen221)(const wchar_t *,
+                                                  unsigned int);
+    typedef void (WINAPI *PFN_SysFree221)(wchar_t *);
+    HMODULE hOle = LoadLibraryW(L"ole32.dll");
+    HMODULE hOa = LoadLibraryW(L"oleaut32.dll");
+    PFN_Cci221 pCci = hOle ? (PFN_Cci221)GetProcAddress(hOle, "CoCreateInstance") : NULL;
+    PFN_Iid221 pIid = hOle ? (PFN_Iid221)GetProcAddress(hOle, "IIDFromString") : NULL;
+    PFN_SysAllocLen221 pAlloc = hOa ? (PFN_SysAllocLen221)GetProcAddress(hOa, "SysAllocStringLen") : NULL;
+    PFN_SysFree221 pFree = hOa ? (PFN_SysFree221)GetProcAddress(hOa, "SysFreeString") : NULL;
+    unsigned char clsid[16], iid[16];
+    void *dom = NULL;
+    long hrDom = -1, hrAsync = -1, hrXml = -1, hrErr = -1;
+    long errCode = -999, errLine = -1;
+    short okXml = 0;
+    DWORD sehCci = 0, sehXml = 0, sehErr = 0;
+    wchar_t *reason = NULL;
+    if (pCci && pIid && pAlloc) {
+        pIid(L"{2933BF81-7B36-11D2-B20E-00C04F983E60}", iid);
+        pIid(clsidStr, clsid);
+        __try {
+            hrDom = pCci(clsid, NULL, 0x1, iid, &dom);
+        } __except (sehCci = GetExceptionCode(),
+                    EXCEPTION_EXECUTE_HANDLER) {
+            hrDom = (long)sehCci;
+        }
+        if (hrDom == 0 && dom != NULL) {
+            PFN_PutAsync221 pAsync =
+                *(PFN_PutAsync221 *)((*(void ***)dom) + 63);
+            PFN_LoadXml221 pLoad =
+                *(PFN_LoadXml221 *)((*(void ***)dom) + 65);
+            PFN_GetErr221 pErr =
+                *(PFN_GetErr221 *)((*(void ***)dom) + 60);
+            wchar_t *bstr = pAlloc(xml, (unsigned int)xmlChars);
+            __try {
+                hrAsync = pAsync(dom, 0);
+                hrXml = pLoad(dom, bstr, &okXml);
+            } __except (sehXml = GetExceptionCode(),
+                        EXCEPTION_EXECUTE_HANDLER) {
+                hrXml = (long)sehXml;
+            }
+            if (bstr && pFree) pFree(bstr);
+            {
+                void *perr = NULL;
+                __try {
+                    hrErr = pErr(dom, &perr);
+                    if (hrErr == 0 && perr != NULL) {
+                        PFN_GetLong221 pCode =
+                            *(PFN_GetLong221 *)((*(void ***)perr) + 7);
+                        PFN_GetBstr221 pReason =
+                            *(PFN_GetBstr221 *)((*(void ***)perr) + 9);
+                        PFN_GetLong221 pLine =
+                            *(PFN_GetLong221 *)((*(void ***)perr) + 11);
+                        pCode(perr, &errCode);
+                        pReason(perr, &reason);
+                        pLine(perr, &errLine);
+                    }
+                } __except (sehErr = GetExceptionCode(),
+                            EXCEPTION_EXECUTE_HANDLER) {
+                    hrErr = (long)sehErr;
+                }
+                if (perr != NULL) {
+                    PFN_Rel221 rel =
+                        *(PFN_Rel221 *)((*(void ***)perr) + 2);
+                    DWORD sehRel = 0;
+                    __try { rel(perr); }
+                    __except (sehRel = GetExceptionCode(),
+                              EXCEPTION_EXECUTE_HANDLER) { }
+                }
+            }
+            {
+                PFN_Rel221 rel = *(PFN_Rel221 *)((*(void ***)dom) + 2);
+                DWORD sehRel = 0;
+                __try { rel(dom); }
+                __except (sehRel = GetExceptionCode(),
+                          EXCEPTION_EXECUTE_HANDLER) { }
+                if (sehRel != 0)
+                    EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-%s release-seh=0x%08lX",
+                             tag, (unsigned long)sehRel);
+            }
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-%s dom=0x%08lX async=0x%08lX loadxml=0x%08lX ok=%d sehcci=0x%08lX sehxml=0x%08lX parseerr=0x%08lX errcode=%ld line=%ld",
+             tag, (unsigned long)hrDom, (unsigned long)hrAsync,
+             (unsigned long)hrXml, (int)okXml,
+             (unsigned long)sehCci, (unsigned long)sehXml,
+             (unsigned long)hrErr, errCode, errLine);
+    if (reason != NULL) {
+        EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-%s reason=%s",
+                 tag, Utf8W(reason));
+        if (pFree) pFree(reason);
+    }
+    if (hOa) FreeLibrary(hOa);
+    if (hOle) FreeLibrary(hOle);
+}
+
+static FILE *gRes221File = NULL;
+static const char *gRes221Tag = NULL;
+static BOOL CALLBACK ResTypeCb221(HMODULE h, LPWSTR type, LONG_PTR lp)
+{
+    (void)h; (void)lp;
+    if ((ULONG_PTR)type < 0x10000)
+        EmitLang(gRes221File,
+                 "COM-PROBE-TF-WMP221 WMP221-RES %s type-id=%lu",
+                 gRes221Tag, (unsigned long)(ULONG_PTR)type);
+    else
+        EmitLang(gRes221File,
+                 "COM-PROBE-TF-WMP221 WMP221-RES %s type-name=%s",
+                 gRes221Tag, Utf8W(type));
+    return TRUE;
+}
+static void ResCensus221(FILE *f, const WCHAR *path, const char *tag)
+{
+    /* LOAD_LIBRARY_AS_DATAFILE=0x2 */
+    HMODULE h = LoadLibraryExW(path, NULL, 0x2);
+    static const WCHAR *names221[3] = {
+        L"MainAppSkin.wsz", L"MainAppSkin2.wsz", L"corporate.wms"
+    };
+    static const WCHAR *types221[2] = { L"TEXT", L"RT_TEXT" };
+    int i, j;
+    EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-RES %s load=%d gle=%lu path=%s",
+             tag, h != NULL, (unsigned long)GetLastError(),
+             Utf8W(path));
+    if (h == NULL) return;
+    gRes221File = f; gRes221Tag = tag;
+    EnumResourceTypesW(h, ResTypeCb221, 0);
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 2; j++) {
+            HRSRC r = FindResourceW(h, names221[i], types221[j]);
+            EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-RES %s find name=%s type=%s found=%d size=%lu gle=%lu",
+                     tag, Utf8W(names221[i]), Utf8W(types221[j]),
+                     r != NULL,
+                     r ? (unsigned long)SizeofResource(h, r) : 0UL,
+                     (unsigned long)GetLastError());
+        }
+        {
+            /* RT_HTML=23 as the numeric-type control. */
+            HRSRC r = FindResourceW(h, names221[i],
+                                    MAKEINTRESOURCEW(23));
+            EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-RES %s find name=%s type=23 found=%d size=%lu gle=%lu",
+                     tag, Utf8W(names221[i]), r != NULL,
+                     r ? (unsigned long)SizeofResource(h, r) : 0UL,
+                     (unsigned long)GetLastError());
+        }
+    }
+    FreeLibrary(h);
+}
+
+static void SkinParse221(FILE *f)
+{
+    const WCHAR *wmz =
+        L"X:\\Program Files\\Windows Media Player\\Skins\\Revert.wmz";
+    HANDLE hf = CreateFileW(wmz, GENERIC_READ, FILE_SHARE_READ,
+                            NULL, OPEN_EXISTING, 0, NULL);
+    DWORD size = 0, got = 0, off = 0;
+    unsigned char *buf = NULL;
+    int done = 0;
+    if (hf == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-SKINPARSE open=0 gle=%lu",
+                 (unsigned long)GetLastError());
+        return;
+    }
+    size = GetFileSize(hf, NULL);
+    if (size == 0 || size > 16 * 1024 * 1024) {
+        EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-SKINPARSE size=%lu bad",
+                 (unsigned long)size);
+        CloseHandle(hf);
+        return;
+    }
+    buf = (unsigned char *)malloc(size);
+    if (buf == NULL || !ReadFile(hf, buf, size, &got, NULL) ||
+        got != size) {
+        EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-SKINPARSE read=0 gle=%lu",
+                 (unsigned long)GetLastError());
+        if (buf) free(buf);
+        CloseHandle(hf);
+        return;
+    }
+    CloseHandle(hf);
+    /* Walk local file headers for netgen.wms. */
+    while (!done && off + 30 <= size &&
+           memcmp(buf + off, "PK\x03\x04", 4) == 0) {
+        WORD method = 0, nameLen = 0, extraLen = 0;
+        DWORD comp = 0, uncomp = 0, dataOff;
+        char name[160];
+        memcpy(&method, buf + off + 8, 2);
+        memcpy(&comp, buf + off + 18, 4);
+        memcpy(&uncomp, buf + off + 22, 4);
+        memcpy(&nameLen, buf + off + 26, 2);
+        memcpy(&extraLen, buf + off + 28, 2);
+        if (off + 30 + nameLen > size) break;
+        if (nameLen >= sizeof(name)) break;
+        memcpy(name, buf + off + 30, nameLen);
+        name[nameLen] = 0;
+        dataOff = off + 30 + nameLen + extraLen;
+        if (strcmp(name, "netgen.wms") == 0) {
+            unsigned char *out = NULL;
+            long inflated = -1;
+            EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-SKINPARSE entry=%s method=%u comp=%lu uncomp=%lu dataoff=%lu",
+                     name, method, (unsigned long)comp,
+                     (unsigned long)uncomp, (unsigned long)dataOff);
+            if (uncomp > 0 && uncomp <= 4 * 1024 * 1024 &&
+                dataOff + comp <= size)
+                out = (unsigned char *)malloc(uncomp + 2);
+            if (out != NULL && method == 8)
+                inflated = Inflate221(buf + dataOff, comp,
+                                      out, uncomp);
+            else if (out != NULL && method == 0 && comp == uncomp) {
+                memcpy(out, buf + dataOff, uncomp);
+                inflated = (long)uncomp;
+            }
+            EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-SKINPARSE inflated=%ld bom=%02X%02X",
+                     inflated,
+                     inflated >= 2 ? out[0] : 0,
+                     inflated >= 2 ? out[1] : 0);
+            if (out != NULL && inflated > 2 &&
+                out[0] == 0xFF && out[1] == 0xFE) {
+                int chars = (int)((inflated - 2) / 2);
+                wchar_t *xml = (wchar_t *)(out + 2);
+                out[inflated] = 0;
+                out[inflated + 1] = 0;
+                Dom221(f, "NETGEN-DOM30",
+                       L"{F5078F32-C551-11D3-89B9-0000F81FE221}",
+                       xml, chars);
+                Dom221(f, "NETGEN-DOM60",
+                       L"{88D96A05-F192-11D4-A65F-0040963251E5}",
+                       xml, chars);
+            }
+            if (out) free(out);
+            done = 1;
+            break;
+        }
+        if (comp == 0 && uncomp == 0) break;
+        off = dataOff + comp;
+    }
+    if (!done)
+        EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-SKINPARSE entry=netgen.wms not-found");
+    free(buf);
+}
+
+static void RunWmp221(FILE *f)
+{
+    EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    /* Every value under Player\Skins, both roots, plus the
+     * Player/Preferences faces for context. RegEnum219
+     * emits values + subkey names (REG219- tag). */
+    RegEnum219(f, "WMP221-HKCU-SKINS", HKEY_CURRENT_USER,
+               L"Software\\Microsoft\\MediaPlayer\\Player\\Skins");
+    RegEnum219(f, "WMP221-HKLM-SKINS", HKEY_LOCAL_MACHINE,
+               L"SOFTWARE\\Microsoft\\MediaPlayer\\Player\\Skins");
+    RegEnum219(f, "WMP221-HKCU-PLAYER", HKEY_CURRENT_USER,
+               L"Software\\Microsoft\\MediaPlayer\\Player");
+    RegEnum219(f, "WMP221-HKCU-PREF", HKEY_CURRENT_USER,
+               L"Software\\Microsoft\\MediaPlayer\\Preferences");
+    SkinParse221(f);
+    ResCensus221(f, L"X:\\Windows\\System32\\wmploc.DLL",
+                 "wmploc.dll");
+    ResCensus221(f, L"X:\\Windows\\System32\\wmp.dll", "wmp.dll");
+    EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-DONE");
 }
 
 static void RunMedia218(FILE *f)
@@ -6954,6 +7535,14 @@ int main(int argc, char **argv)
      * printed. EmitLang flushes per line, but the plain
      * printf arms (and any pre-EmitLang death) do not. */
     setvbuf(stdout, NULL, _IONBF, 0);
+    /* Repair-208am: UTF-8 CRT locale so %ls conversions of
+     * Chinese window titles/text emit UTF-8 instead of
+     * failing the whole vsnprintf (run 399 WMP220 TOP/
+     * CHILD lines vanished). UCRT ".UTF-8" needs Win10
+     * 1803+; the PE is 22621. Failure is non-fatal:
+     * EmitLang has a format-string fallback and the
+     * convicted lines convert via Utf8W. */
+    setlocale(LC_ALL, ".UTF-8");
     /* Repair-208ah: first line out of main, before any arch
      * branch. Run 394 x86 probe exited 0xC0000005 with only
      * [BEGIN] + COINIT in com-probe-x86.txt, so the crash is
@@ -7033,22 +7622,37 @@ int main(int argc, char **argv)
         (strcmp(argv[1], "media218") == 0 ||
          strcmp(argv[1], "media219") == 0 ||
          strcmp(argv[1], "media220") == 0 ||
+         strcmp(argv[1], "media221") == 0 ||
          strcmp(argv[1], "wmp218") == 0 ||
          strcmp(argv[1], "wmp219") == 0 ||
-         strcmp(argv[1], "wmp220") == 0)) {
+         strcmp(argv[1], "wmp220") == 0 ||
+         strcmp(argv[1], "wmp221") == 0)) {
         HRESULT hr218 = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
         EmitLang(NULL, "COM-PROBE-TF-MEDIA218 MEDIA218-MODE %s coinit=0x%08X ptrsize=%u",
                  argv[1], (unsigned int)hr218,
                  (unsigned)sizeof(void *));
         if (strcmp(argv[1], "media218") == 0 ||
             strcmp(argv[1], "media219") == 0 ||
-            strcmp(argv[1], "media220") == 0) {
+            strcmp(argv[1], "media220") == 0 ||
+            strcmp(argv[1], "media221") == 0) {
             RunMedia218(NULL);
-            RunSpp218(NULL);
-            RunSpp219(NULL);
-            RunSpp220(NULL);
-        } else if (strcmp(argv[1], "wmp220") == 0) {
+            /* Repair-208am: SPP faces only on x64. Run 399
+             * x86 SPP220 was all gle=3/open=2 (WOW64
+             * redirection to a nonexistent SysWOW64\spp +
+             * WOW registry view) -- noise, not evidence. */
+            if (sizeof(void *) == 8) {
+                RunSpp218(NULL);
+                RunSpp219(NULL);
+                RunSpp220(NULL);
+            } else {
+                EmitLang(NULL, "COM-PROBE-TF-SPP221 SPP221-SKIP ptrsize=%u x86-spp-face-meaningless",
+                         (unsigned)sizeof(void *));
+            }
+        } else if (strcmp(argv[1], "wmp220") == 0 ||
+                   strcmp(argv[1], "wmp221") == 0) {
             RunWmp220(NULL);
+            if (strcmp(argv[1], "wmp221") == 0)
+                RunWmp221(NULL);
         } else {
             RunWmp219(NULL);
         }

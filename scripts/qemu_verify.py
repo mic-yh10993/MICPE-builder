@@ -725,6 +725,7 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      # G0 removed (run 397 convicted).
                      "com-probe-media219.txt", "wmp219.txt",
                      "com-probe-media220.txt", "wmp220.txt",
+                     "com-probe-media221.txt", "wmp221.txt",
                      "spp-events218.txt", "spp-channel218.txt"):
             r = subprocess.run([mcopy, "-i", src, f"::MICPE-LOGS/{name}",
                                 str(dest / name)],
@@ -1074,6 +1075,47 @@ def _ensure_console(qmp, attempt_dir, desktop_png=None):
     return False
 
 
+def _ime_ensure_notepad221(qmp, attempt_dir, frame_name):
+    """Repair-208am: run 399 BIOS IME frames (early+late)
+    showed a covering cmd spewing 拒绝访问/系统找不到指定的
+    路径 in front of notepad; 208al could only *detect*
+    notepad-not-foreground and Alt+Tab, which does not
+    remove the covering console, so the keystrokes never
+    reached notepad and the gate was unjudged. Now: frame
+    + OCR; if notepad is not clearly foreground (no
+    记事本, or console markers present), kill every
+    cmd.exe and relaunch notepad via the Run dialog
+    (start first, then taskkill, so the killer cmd does
+    not kill the launch), re-frame, retry once. Returns
+    True when 记事本 is seen without console markers.
+    Killing cmd.exe matches the existing early-IME wmic
+    terminate step; later stages open fresh consoles."""
+    for _try221 in range(3):
+        _shot221 = qmp.screendump(attempt_dir / frame_name)
+        _text221 = (ocr_text(_shot221, "chi_sim+eng")
+                    or "") if _shot221 else ""
+        _cmd221 = ("拒绝访问" in _text221
+                   or "系统找不到指定的路径" in _text221
+                   or "命令提示符" in _text221
+                   or "Microsoft Windows" in _text221)
+        log(f"ime221: try={_try221} notepad="
+            f"{'记事本' in _text221} covering_cmd={_cmd221}")
+        if "记事本" in _text221 and not _cmd221:
+            return True
+        if _try221 == 2:
+            break
+        # Kill the covering console(s), relaunch notepad.
+        qmp.key_combo(["esc"])
+        time.sleep(1)
+        qmp.key_combo(["meta_l", "r"])
+        time.sleep(3)
+        type_text(qmp, "cmd /c start notepad & "
+                       "taskkill /f /im cmd.exe")
+        qmp.key_combo(["ret"])
+        time.sleep(6)
+    return False
+
+
 def gate_shell(frames_dir):
     """MICPE-Shell v0.5.0 PE acceptance gates (repair-45).
 
@@ -1385,9 +1427,25 @@ def gate_shell(frames_dir):
     # must show the marker text inside an editor window.
     txt_text = ocr_text(frames_dir / "shell-txt-open.png", "chi_sim+eng") or ""
     gates["txt_assoc_ocr_text"] = txt_text[:300]
-    gates["txt_assoc_open_ok"] = ("micpe-txt-marker-204" in txt_text
-                                  or "txt-marker" in txt_text
-                                  or ("记事本" in txt_text and "1.txt" in txt_text))
+    # Repair-208am: run 399 UEFI frame showed notepad open
+    # with the marker, but OCR read "micpe-bx<t-marker-204"
+    # and missed the title -- a pure OCR false negative.
+    # Judge on alphanumeric-normalized text (marker204 /
+    # micpetxtmarker survive single-glyph OCR damage) plus
+    # the title+menu face. The marker string exists only
+    # inside 1.txt, so marker204 in this frame can only
+    # come from the opened editor.
+    import re as _re221txt
+    _txt_norm221 = _re221txt.sub(r"[^a-z0-9]", "", txt_text.lower())
+    gates["txt_assoc_open_ok"] = (
+        "micpe-txt-marker-204" in txt_text
+        or "txt-marker" in txt_text
+        or "marker204" in _txt_norm221
+        or "micpetxtmarker" in _txt_norm221
+        or ("记事本" in txt_text and "1.txt" in txt_text)
+        or ("1txt" in _txt_norm221
+            and ("记事本" in txt_text or "文件" in txt_text
+                 or "编辑" in txt_text)))
     # Repair-208 gates (user run-350 real-PE convictions +
     # PECMD/tools/media rounds).
     _open_log = ""
@@ -1632,7 +1690,8 @@ def gate_shell(frames_dir):
             _x86_218.exists() and _x86_218.stat().st_size > 0)
         _m218_all = _cp214
         for _nm218 in ("com-probe-media219.txt", "wmp219.txt",
-                       "com-probe-media220.txt", "wmp220.txt"):
+                       "com-probe-media220.txt", "wmp220.txt",
+                       "com-probe-media221.txt", "wmp221.txt"):
             _p218 = frames_dir / "rescued-logs" / _nm218
             if _p218.exists():
                 _m218_all += _p218.read_text(
@@ -1661,7 +1720,9 @@ def gate_shell(frames_dir):
         # are superseded). x64 from media219 file, x86
         # from com-probe-x86.txt, judged separately.
         _x64_219 = ""
-        _p219 = frames_dir / "rescued-logs" / "com-probe-media220.txt"
+        _p219 = frames_dir / "rescued-logs" / "com-probe-media221.txt"
+        if not _p219.exists():
+            _p219 = frames_dir / "rescued-logs" / "com-probe-media220.txt"
         if not _p219.exists():
             _p219 = frames_dir / "rescued-logs" / "com-probe-media219.txt"
         if _p219.exists():
@@ -1726,6 +1787,24 @@ def gate_shell(frames_dir):
         gates["probe208al_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "WMP220-SUMMARY" in ln or "SPP220" in ln)[:2000]
+        # Repair-208am: WMP221 (Player\Skins all values,
+        # netgen.wms DOM30/60 loadXML, wmploc/wmp resource
+        # census) + SPP221 x86-skip marker.
+        _w221 = frames_dir / "rescued-logs" / "wmp221.txt"
+        _w221_body = (_w221.read_text(encoding="utf-8",
+                                      errors="replace")
+                      if _w221.exists() else "")
+        gates["wmp221_text"] = " | ".join(
+            ln for ln in _w221_body.splitlines()
+            if "WMP221" in ln or "WMP221-HKCU-SKINS" in ln
+            or "WMP221-HKLM-SKINS" in ln)[:3000]
+        gates["wmp221_netgen_dom30_ok"] = bool(
+            _re208i.search(
+                r"WMP221-NETGEN-DOM30 .*loadxml=0x00000000 ok=-1",
+                _w221_body))
+        gates["probe208am_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "WMP221" in ln or "SPP221" in ln)[:2000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both
@@ -6131,33 +6210,33 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         type_text(
                             qmp,
                             'cmd /v:on /c "%WinDir%\\System32\\'
-                            'com-probe-x86.exe media220 > '
+                            'com-probe-x86.exe media221 > '
                             '%T%\\com-probe-x86.txt 2>&1 & echo '
                             'X86PROBE-EXIT=!ERRORLEVEL! >> '
                             '%T%\\com-probe-x86.txt" & '
                             '%WinDir%\\System32\\com-probe.exe '
-                            'media220 > %T%\\com-probe-media220.txt '
+                            'media221 > %T%\\com-probe-media221.txt '
                             '2>&1 & copy /y %T%\\com-probe-x86.txt '
                             'C:\\MICPE-LOGS\\ & copy /y '
-                            '%T%\\com-probe-media220.txt '
+                            '%T%\\com-probe-media221.txt '
                             'C:\\MICPE-LOGS\\ & findstr /I '
-                            '"MEDIA219-DOM SPP219 SPP220 SPP218-HASH" '
+                            '"MEDIA219-DOM SPP219 SPP220 SPP221 SPP218-HASH" '
                             '%T%\\com-probe-x86.txt '
-                            '%T%\\com-probe-media220.txt')
+                            '%T%\\com-probe-media221.txt')
                         qmp.key_combo(["ret"])
                         # 208ak: SPP219 census added; G0 time
                         # funds the longer bounded wait.
                         # 208al: SPP220 manifest hashes added.
                         time.sleep(50)
                         _m218_shot = qmp.screendump(
-                            attempt_dir / "media220-early.png")
+                            attempt_dir / "media221-early.png")
                         if _m218_shot:
                             _save_frame(_m218_shot,
-                                        "media220-early.png",
+                                        "media221-early.png",
                                         name, summary)
-                        shell_actions["media220_early_shot"] = True
+                        shell_actions["media221_early_shot"] = True
                 except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions media220 stage failed: {exc!r}")
+                    log(f"shell-actions media221 stage failed: {exc!r}")
                 # Repair-208p: txt + 208 producer stages run
                 # FIRST inside shell-actions. (208m anchored
                 # them on the dblclick-failure console_open
@@ -6516,8 +6595,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         type_text(
                             qmp,
                             'start /b cmd /c "%WinDir%\\System32\\'
-                            'com-probe.exe wmp220 > '
-                            '%WinDir%\\Temp\\wmp220.txt 2>&1"')
+                            'com-probe.exe wmp221 > '
+                            '%WinDir%\\Temp\\wmp221.txt 2>&1"')
                         qmp.key_combo(["ret"])
                         time.sleep(2)
                         type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\test208.wav"')
@@ -6532,28 +6611,30 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             # dialog normally appears within
                             # the 9s above, so it finishes
                             # well inside this wait.
-                            time.sleep(45)
+                            # 208am: +10s for the WMP221
+                            # Skins/netgen/resource census.
+                            time.sleep(55)
                             if _ensure_console(qmp, attempt_dir,
                                                desktop_png):
                                 type_text(
                                     qmp,
                                     'copy /y %WinDir%\\Temp'
-                                    '\\wmp220.txt C:\\MICPE-LOGS\\'
+                                    '\\wmp221.txt C:\\MICPE-LOGS\\'
                                     ' & copy /y %WinDir%\\Temp\\'
-                                    'wmp220.txt D:\\MICPE-LOGS\\ & '
+                                    'wmp221.txt D:\\MICPE-LOGS\\ & '
                                     'findstr /I "WMP220-SUMMARY '
-                                    'WMP220-CENSUS WMP220-WATCH" '
-                                    '%WinDir%\\Temp\\wmp220.txt')
+                                    'WMP221-SKINPARSE WMP221-NETGEN" '
+                                    '%WinDir%\\Temp\\wmp221.txt')
                                 qmp.key_combo(["ret"])
                                 time.sleep(4)
                                 _wm220 = qmp.screendump(
-                                    attempt_dir / "shell-wmp220.png")
+                                    attempt_dir / "shell-wmp221.png")
                                 if _wm220:
                                     _save_frame(_wm220,
-                                                "shell-wmp220.png",
+                                                "shell-wmp221.png",
                                                 name, summary)
                         except Exception as exc:  # noqa: BLE001
-                            log(f"wmp220 capture failed: {exc!r}")
+                            log(f"wmp221 capture failed: {exc!r}")
                         qmp.key_combo(["alt", "f4"])
                         time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
@@ -8603,21 +8684,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # poll for the candidate window instead of one
             # fixed 3s wait. Verifier timing only; the IME
             # body is untouched.
-            _pre220 = qmp.screendump(
-                attempt_dir / "ime-notepad-pre.png")
-            _pre220_text = (ocr_text(_pre220, "chi_sim+eng")
-                            or "") if _pre220 else ""
-            if "记事本" not in _pre220_text:
-                log("ime: notepad not foreground pre-typing; "
-                    "alt-tab retry (208al)")
-                qmp.key_combo(["alt", "tab"])
-                time.sleep(3)
-                _pre220 = qmp.screendump(
-                    attempt_dir / "ime-notepad-pre.png")
-                _pre220_text = (ocr_text(_pre220, "chi_sim+eng")
-                                or "") if _pre220 else ""
-            log(f"ime: notepad foreground="
-                f"{'记事本' in _pre220_text} (208al)")
+            # Repair-208am: kill covering cmd + relaunch
+            # notepad before typing (run 399 BIOS).
+            _ime_ensure_notepad221(qmp, attempt_dir,
+                                   "ime-notepad-pre.png")
             qmp.mouse_click(0.50, 0.45)
             time.sleep(2)
             for ch in "nihao":
@@ -8717,22 +8787,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 type_text(qmp, 'start notepad & exit')
                 qmp.key_combo(["ret"])
                 time.sleep(5)
-                _lpre220 = qmp.screendump(
-                    attempt_dir / "ime-late-notepad-pre.png")
-                _lpre220_text = (ocr_text(_lpre220, "chi_sim+eng")
-                                 or "") if _lpre220 else ""
-                if "记事本" not in _lpre220_text:
-                    log("ime late: notepad not foreground; "
-                        "alt-tab retry (208al)")
-                    qmp.key_combo(["alt", "tab"])
-                    time.sleep(3)
-                    _lpre220 = qmp.screendump(
-                        attempt_dir / "ime-late-notepad-pre.png")
-                    _lpre220_text = (
-                        ocr_text(_lpre220, "chi_sim+eng")
-                        or "") if _lpre220 else ""
-                log(f"ime late: notepad foreground="
-                    f"{'记事本' in _lpre220_text} (208al)")
+                # Repair-208am: same covering-cmd kill
+                # for the late retest.
+                _ime_ensure_notepad221(
+                    qmp, attempt_dir,
+                    "ime-late-notepad-pre.png")
                 qmp.mouse_click(0.50, 0.45)
                 time.sleep(2)
                 for attempt178 in range(3):
