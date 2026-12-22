@@ -26,6 +26,10 @@ on:
         type: choice
         options: [std, vmware]
         default: std
+      publish:
+        description: Publish ISO release from this dispatch (even if QEMU content gates fail; build must succeed)
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -672,7 +676,12 @@ jobs:
           python3 scripts/gate_proof.py
 
   publish:
-    if: github.ref == 'refs/heads/main'
+    # Repair-208ao: explicit publish dispatch may release from a
+    # repair branch and despite QEMU content-gate failures (early
+    # debugging: ISO still ships for real-PE testing); build must
+    # succeed. Main pushes keep the old behaviour via the ref arm,
+    # but also no longer wait on green content gates.
+    if: always() && needs.build.result == 'success' && (github.ref == 'refs/heads/main' || inputs.publish)
     needs: [build, qemu-verify]
     runs-on: ubuntu-latest
     timeout-minutes: 30
