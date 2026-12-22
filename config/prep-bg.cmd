@@ -165,16 +165,32 @@ rem restart below, so the trusted store activates with its
 rem licensing neighbours up. Bounded polls only; a failed
 rem start is logged to startnet + prep-verdict, never blocks.
 echo [STEP208ah] spp216-clip-lic-start %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
-start /b sc start ClipSVC >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+rem repair-208ai (SPP217): run 395 prep log shows ClipSVC DID
+rem reach RUNNING here (PID present) and was STOPPED only by
+rem probe time -- started-then-exited/idle-stopped, not a
+rem start failure. Record the real sc start gle (synchronous
+rem sc start, next-line %ERRORLEVEL%), the service config
+rem (sc qc: start type / binary / dependencies) and the full
+rem queryex (exit codes + PID) so the exit is attributable.
+rem prep-bg is detached; a slow sc start delays only prep-bg.
+sc qc ClipSVC >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+sc start ClipSVC >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+set SPP217GLE=%ERRORLEVEL%
+echo SPP217-PREP-CLIPSVC-START-GLE=%SPP217GLE% %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+echo SPP217-PREP-CLIPSVC-START-GLE=%SPP217GLE% >> "%WinDir%\Temp\prep-verdict.txt"
 for /L %%i in (1,1,10) do ( sc query ClipSVC | find "RUNNING" >nul && goto cliprun208ah & ping -n 2 127.0.0.1 >nul )
 :cliprun208ah
-sc query ClipSVC | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+sc queryex ClipSVC >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 sc query ClipSVC | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 echo SPP216-PREP-CLIPSVC-DONE %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
-start /b sc start LicenseManager >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+sc qc LicenseManager >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+sc start LicenseManager >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+set SPP217GLE=%ERRORLEVEL%
+echo SPP217-PREP-LICENSEMANAGER-START-GLE=%SPP217GLE% %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+echo SPP217-PREP-LICENSEMANAGER-START-GLE=%SPP217GLE% >> "%WinDir%\Temp\prep-verdict.txt"
 for /L %%i in (1,1,10) do ( sc query LicenseManager | find "RUNNING" >nul && goto licrun208ah & ping -n 2 127.0.0.1 >nul )
 :licrun208ah
-sc query LicenseManager | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+sc queryex LicenseManager >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 sc query LicenseManager | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 echo SPP216-PREP-LICENSEMANAGER-DONE %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
 echo SPP216-PREP-CLIP-LIC-DONE >> "%WinDir%\Temp\prep-verdict.txt"

@@ -2307,6 +2307,214 @@ static void ReportTfThreadMgr(FILE *f)
                                                     }
                                                     if (hSlc216) FreeLibrary(hSlc216);
                                                 }
+                                                /* Repair-208ai (SPP217):
+                                                 * run 395 prep log
+                                                 * CORRECTS the brief:
+                                                 * ClipSVC reached
+                                                 * RUNNING in prep
+                                                 * (PID present) and was
+                                                 * STOPPED only by probe
+                                                 * time -- started then
+                                                 * exited/idle-stopped,
+                                                 * not a start failure.
+                                                 * LicenseManager stayed
+                                                 * RUNNING, SLOpen still
+                                                 * 0xC0020036, tokens.dat
+                                                 * 16,452 B. Discriminate
+                                                 * the next layer:
+                                                 * (1) census with pid /
+                                                 * win32+service exit
+                                                 * codes; (2) sppsvc
+                                                 * process image;
+                                                 * (3) store dir +
+                                                 * tokens.dat owner/DACL
+                                                 * dump; (4) read-only
+                                                 * SLGetWindowsInforma-
+                                                 * tionDWORD policy
+                                                 * reads (hr pattern vs
+                                                 * SLOpen's 0xC0020036);
+                                                 * (5) restart ClipSVC/
+                                                 * LicenseManager HERE
+                                                 * and SLOpen immediately
+                                                 * while they are
+                                                 * RUNNING -- if SLOpen
+                                                 * still refuses, the
+                                                 * "ClipSVC not running"
+                                                 * hypothesis is falsified
+                                                 * in the same sample.
+                                                 * No files added on
+                                                 * speculation. */
+                                                {
+                                                    SC_HANDLE scm217 = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+                                                    const WCHAR *svc217[3] = { L"sppsvc", L"ClipSVC", L"LicenseManager" };
+                                                    SC_HANDLE h217[3] = { NULL, NULL, NULL };
+                                                    DWORD state217[3] = { 0, 0, 0 };
+                                                    DWORD pid217[3] = { 0, 0, 0 };
+                                                    int si217;
+                                                    for (si217 = 0; si217 < 3; si217++) {
+                                                        DWORD gle217, win32exit217 = 0, svcexit217 = 0, chk217 = 0;
+                                                        h217[si217] = scm217 ? OpenServiceW(scm217, svc217[si217], SERVICE_QUERY_STATUS | SERVICE_START) : NULL;
+                                                        gle217 = GetLastError();
+                                                        if (h217[si217] != NULL) {
+                                                            unsigned char ss217[256]; DWORD need217 = 0;
+                                                            if (QueryServiceStatusEx(h217[si217], SC_STATUS_PROCESS_INFO, ss217, sizeof(ss217), &need217)) {
+                                                                DWORD *dw217 = (DWORD *)ss217;
+                                                                state217[si217] = dw217[1];
+                                                                win32exit217 = dw217[3];
+                                                                svcexit217 = dw217[4];
+                                                                chk217 = dw217[5];
+                                                                pid217[si217] = dw217[7];
+                                                            }
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-SPP217 SPP217-SVC %ls ok=%d state=%lu pid=%lu win32exit=%lu svcexit=%lu checkpoint=%lu gle=%lu",
+                                                                 svc217[si217], h217[si217] != NULL,
+                                                                 (unsigned long)state217[si217],
+                                                                 (unsigned long)pid217[si217],
+                                                                 (unsigned long)win32exit217,
+                                                                 (unsigned long)svcexit217,
+                                                                 (unsigned long)chk217,
+                                                                 (unsigned long)gle217);
+                                                    }
+                                                    /* sppsvc process existence + image */
+                                                    {
+                                                        typedef BOOL (WINAPI *PFN_QF217)(HANDLE, DWORD, LPWSTR, DWORD *);
+                                                        HMODULE hK217 = LoadLibraryW(L"kernel32.dll");
+                                                        PFN_QF217 pQf217 = hK217 ? (PFN_QF217)GetProcAddress(hK217, "QueryFullProcessImageNameW") : NULL;
+                                                        HANDLE hp217 = pid217[0] ? OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, FALSE, pid217[0]) : NULL;
+                                                        WCHAR img217[MAX_PATH];
+                                                        DWORD imgLen217 = MAX_PATH;
+                                                        BOOL imgOk217 = FALSE;
+                                                        img217[0] = 0;
+                                                        if (hp217 != NULL && pQf217 != NULL) imgOk217 = pQf217(hp217, 0, img217, &imgLen217);
+                                                        EmitLang(f, "COM-PROBE-TF-SPP217 SPP217-SPPSVC-PROC pid=%lu open=%d gle=%lu image-ok=%d image=%ls",
+                                                                 (unsigned long)pid217[0], hp217 != NULL,
+                                                                 (unsigned long)GetLastError(),
+                                                                 (int)imgOk217, img217);
+                                                        if (hp217 != NULL) CloseHandle(hp217);
+                                                        if (hK217) FreeLibrary(hK217);
+                                                    }
+                                                    /* store dir + tokens.dat owner/DACL */
+                                                    {
+                                                        typedef DWORD (WINAPI *PFN_GNSI217)(LPCWSTR, int, DWORD, void **, void **, void **, void **, void **);
+                                                        typedef BOOL (WINAPI *PFN_CSID217)(void *, LPWSTR *);
+                                                        HMODULE hAdv217 = LoadLibraryW(L"advapi32.dll");
+                                                        PFN_GNSI217 pGnsi217 = hAdv217 ? (PFN_GNSI217)GetProcAddress(hAdv217, "GetNamedSecurityInfoW") : NULL;
+                                                        PFN_CSID217 pCsid217 = hAdv217 ? (PFN_CSID217)GetProcAddress(hAdv217, "ConvertSidToStringSidW") : NULL;
+                                                        const WCHAR *acl217[2] = {
+                                                            L"X:\\Windows\\System32\\spp\\store\\2.0",
+                                                            L"X:\\Windows\\System32\\spp\\store\\2.0\\tokens.dat" };
+                                                        const char *aclTag217[2] = { "store-dir", "tokens.dat" };
+                                                        int ai217;
+                                                        for (ai217 = 0; ai217 < 2; ai217++) {
+                                                            void *owner217 = NULL, *dacl217 = NULL, *sd217 = NULL;
+                                                            DWORD rc217 = pGnsi217 ? pGnsi217(acl217[ai217], 1 /* SE_FILE_OBJECT */,
+                                                                0x1 /* OWNER_SECURITY_INFORMATION */ | 0x4 /* DACL_SECURITY_INFORMATION */,
+                                                                &owner217, NULL, &dacl217, NULL, &sd217) : 0xFFFFFFFFUL;
+                                                            LPWSTR ownerStr217 = NULL;
+                                                            if (rc217 == 0 && owner217 != NULL && pCsid217 != NULL) pCsid217(owner217, &ownerStr217);
+                                                            EmitLang(f, "COM-PROBE-TF-SPP217 SPP217-ACL %s rc=%lu owner=%ls dacl=%s",
+                                                                     aclTag217[ai217], (unsigned long)rc217,
+                                                                     ownerStr217 ? ownerStr217 : L"(null)",
+                                                                     dacl217 != NULL ? "present" : "null");
+                                                            if (ownerStr217 != NULL) LocalFree(ownerStr217);
+                                                            if (rc217 == 0 && dacl217 != NULL && pCsid217 != NULL) {
+                                                                unsigned char *aclBytes217 = (unsigned char *)dacl217;
+                                                                WORD aceCount217 = *(WORD *)(aclBytes217 + 4);
+                                                                unsigned int off217 = 8;
+                                                                WORD aceIdx217;
+                                                                for (aceIdx217 = 0; aceIdx217 < aceCount217 && aceIdx217 < 12; aceIdx217++) {
+                                                                    unsigned char *ace217 = aclBytes217 + off217;
+                                                                    WORD aceSize217 = *(WORD *)(ace217 + 2);
+                                                                    LPWSTR aceSid217 = NULL;
+                                                                    if (aceSize217 < 8) break;
+                                                                    pCsid217(ace217 + 8, &aceSid217);
+                                                                    EmitLang(f, "COM-PROBE-TF-SPP217 SPP217-ACE %s idx=%u type=%u flags=0x%02X mask=0x%08lX sid=%ls",
+                                                                             aclTag217[ai217], (unsigned)aceIdx217,
+                                                                             (unsigned)ace217[0], (unsigned)ace217[1],
+                                                                             (unsigned long)*(DWORD *)(ace217 + 4),
+                                                                             aceSid217 ? aceSid217 : L"(null)");
+                                                                    if (aceSid217 != NULL) LocalFree(aceSid217);
+                                                                    off217 += aceSize217;
+                                                                }
+                                                                EmitLang(f, "COM-PROBE-TF-SPP217 SPP217-ACL %s acecount=%u", aclTag217[ai217], (unsigned)aceCount217);
+                                                            }
+                                                            if (sd217 != NULL) LocalFree(sd217);
+                                                        }
+                                                        if (hAdv217) FreeLibrary(hAdv217);
+                                                    }
+                                                    /* read-only policy reads + restart-then-SLOpen */
+                                                    {
+                                                        typedef long (WINAPI *PFN_SLWin217)(const WCHAR *, DWORD *);
+                                                        typedef long (WINAPI *PFN_SLOpen217)(void **);
+                                                        typedef long (WINAPI *PFN_SLClose217)(void *);
+                                                        typedef long (WINAPI *PFN_SLGetLic217)(void *, const void *, const void *, const WCHAR *, unsigned int *, void **);
+                                                        HMODULE hSlc217 = LoadLibraryW(L"slc.dll");
+                                                        PFN_SLWin217 pWin217 = hSlc217 ? (PFN_SLWin217)GetProcAddress(hSlc217, "SLGetWindowsInformationDWORD") : NULL;
+                                                        const WCHAR *pol217[3] = { L"Kernel-ProductInfo", L"Kernel-BrandingInfo", L"Security-SPP-GenuineLocalStatus" };
+                                                        int pi217;
+                                                        for (pi217 = 0; pi217 < 3; pi217++) {
+                                                            DWORD val217 = 0;
+                                                            long hrPol217 = pWin217 ? pWin217(pol217[pi217], &val217) : -1;
+                                                            EmitLang(f, "COM-PROBE-TF-SPP217 SPP217-POLICY %ls proc=%s hr=0x%08lX val=%lu",
+                                                                     pol217[pi217], pWin217 ? "ok" : "null",
+                                                                     (unsigned long)hrPol217, (unsigned long)val217);
+                                                        }
+                                                        for (si217 = 1; si217 < 3; si217++) {
+                                                            if (h217[si217] != NULL && state217[si217] != 4 /* SERVICE_RUNNING */) {
+                                                                BOOL started217 = StartServiceW(h217[si217], 0, NULL);
+                                                                DWORD startGle217 = GetLastError();
+                                                                int wait217;
+                                                                for (wait217 = 0; wait217 < 15; wait217++) {
+                                                                    unsigned char ss217b[256]; DWORD need217b = 0;
+                                                                    if (QueryServiceStatusEx(h217[si217], SC_STATUS_PROCESS_INFO, ss217b, sizeof(ss217b), &need217b)) {
+                                                                        DWORD *dw217b = (DWORD *)ss217b;
+                                                                        state217[si217] = dw217b[1];
+                                                                        pid217[si217] = dw217b[7];
+                                                                        if (state217[si217] == 4) break;
+                                                                    }
+                                                                    Sleep(1000);
+                                                                }
+                                                                EmitLang(f, "COM-PROBE-TF-SPP217 SPP217-RESTART %ls started=%d gle=%lu state=%lu pid=%lu",
+                                                                         svc217[si217], (int)started217,
+                                                                         (unsigned long)startGle217,
+                                                                         (unsigned long)state217[si217],
+                                                                         (unsigned long)pid217[si217]);
+                                                            } else {
+                                                                EmitLang(f, "COM-PROBE-TF-SPP217 SPP217-RESTART %ls skipped state=%lu",
+                                                                         svc217[si217], (unsigned long)state217[si217]);
+                                                            }
+                                                        }
+                                                        {
+                                                            PFN_SLOpen217 pOpen217 = hSlc217 ? (PFN_SLOpen217)GetProcAddress(hSlc217, "SLOpen") : NULL;
+                                                            void *hSL217 = NULL;
+                                                            long hr217 = pOpen217 ? pOpen217(&hSL217) : -1;
+                                                            EmitLang(f, "COM-PROBE-TF-SPP217 SPP217-SLOPEN hr=0x%08lX h=%s clipstate=%lu licstate=%lu",
+                                                                     (unsigned long)hr217, hSL217 != NULL ? "ok" : "null",
+                                                                     (unsigned long)state217[1],
+                                                                     (unsigned long)state217[2]);
+                                                            if (hSL217 != NULL) {
+                                                                PFN_SLGetLic217 pLic217 = (PFN_SLGetLic217)GetProcAddress(hSlc217, "SLGetLicensingStatusInformation");
+                                                                if (pLic217 != NULL) {
+                                                                    unsigned int nLic217 = 0;
+                                                                    void *pStatus217 = NULL;
+                                                                    long hrLic217 = pLic217(hSL217, NULL, NULL, NULL, &nLic217, &pStatus217);
+                                                                    EmitLang(f, "COM-PROBE-TF-SPP217 SPP217-LICSTATUS hr=0x%08lX n=%u",
+                                                                             (unsigned long)hrLic217, nLic217);
+                                                                    if (pStatus217 != NULL) LocalFree(pStatus217);
+                                                                }
+                                                                {
+                                                                    PFN_SLClose217 pClose217 = (PFN_SLClose217)GetProcAddress(hSlc217, "SLClose");
+                                                                    if (pClose217) pClose217(hSL217);
+                                                                }
+                                                            }
+                                                        }
+                                                        if (hSlc217) FreeLibrary(hSlc217);
+                                                    }
+                                                    for (si217 = 0; si217 < 3; si217++) {
+                                                        if (h217[si217] != NULL) CloseServiceHandle(h217[si217]);
+                                                    }
+                                                    if (scm217 != NULL) CloseServiceHandle(scm217);
+                                                }
                                                 /* Repair-197: channel-config
                                                  * probe. gle=2 on every query
                                                  * + Logs empty after service
@@ -5454,8 +5662,20 @@ int main(int argc, char **argv)
                         PFN_LoadXml213e pLoad213e = *(PFN_LoadXml213e *)((*(void ***)dom213e) + 65);
                         wchar_t *xml213e = pAlloc213e(L"<a/>");
                         EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP loadxml-before");
-                        hrXml213e = pLoad213e(dom213e, xml213e, &ok213e);
-                        EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP loadxml-after hr=0x%08lX ok=%d", (unsigned long)hrXml213e, (int)ok213e);
+                        /* Repair-208ai: run 395 -- loadXML AV'd
+                         * (0xC0000005) and killed the x86 probe.
+                         * SEH-guard it so the exception code is
+                         * data and MEDIA217 below still runs. */
+                        {
+                            DWORD seh213e = 0;
+                            __try {
+                                hrXml213e = pLoad213e(dom213e, xml213e, &ok213e);
+                            } __except (seh213e = GetExceptionCode(),
+                                        EXCEPTION_EXECUTE_HANDLER) {
+                                hrXml213e = (long)seh213e;
+                            }
+                            EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP loadxml-after hr=0x%08lX ok=%d seh=0x%08lX", (unsigned long)hrXml213e, (int)ok213e, (unsigned long)seh213e);
+                        }
                     }
                     if (hOa213e) FreeLibrary(hOa213e);
                     PFN_Rel213e rel213e = *(PFN_Rel213e *)((*(void ***)dom213e) + 2); rel213e(dom213e);
@@ -5476,6 +5696,111 @@ int main(int argc, char **argv)
 #else
             EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-X86SKIP arch=x64");
 #endif
+        }
+        /* Repair-208ai (MEDIA217): run 395 -- x86 DOMDocument60
+         * created hr=0, loadXML AV'd 0xC0000005; 64-bit WMP
+         * still shows the unspecified XML parse error even
+         * though MEDIA210 (run 386) loadXML hr=0 on x64.
+         * Both arches, early: SEH-guarded create+loadXML for
+         * DOMDocument 3.0 and 6.0, plus a file census of the
+         * msxml3/6 + resource-satellite (msxml3r/msxml6r) +
+         * zh-CN MUI set in System32 and SysWOW64, so a
+         * missing satellite is data, not a guess. DOM30
+         * CLSID {F5078F32-C551-11D3-89B9-0000F81FE221},
+         * DOM60 {88d96a05-f192-11d4-a65f-0040963251e5};
+         * loadXML is vtbl 65 (run 386 x64 hr=0). */
+        {
+            typedef long (WINAPI *PFN_Cci217m)(const void *, void *, unsigned long, const void *, void **);
+            typedef long (WINAPI *PFN_Iid217m)(const wchar_t *, void *);
+            typedef unsigned long (WINAPI *PFN_Rel217m)(void *);
+            typedef long (WINAPI *PFN_LoadXml217m)(void *, const wchar_t *, short *);
+            typedef wchar_t *(WINAPI *PFN_SysAlloc217m)(const wchar_t *);
+            const WCHAR *cls217m[2] = {
+                L"{F5078F32-C551-11D3-89B9-0000F81FE221}",
+                L"{88d96a05-f192-11d4-a65f-0040963251e5}" };
+            const char *tag217m[2] = { "DOM30", "DOM60" };
+            const WCHAR *files217m[12] = {
+                L"X:\\Windows\\System32\\msxml3.dll",
+                L"X:\\Windows\\System32\\msxml6.dll",
+                L"X:\\Windows\\System32\\msxml3r.dll",
+                L"X:\\Windows\\System32\\msxml6r.dll",
+                L"X:\\Windows\\System32\\zh-CN\\msxml3r.dll.mui",
+                L"X:\\Windows\\System32\\zh-CN\\msxml6r.dll.mui",
+                L"X:\\Windows\\SysWOW64\\msxml3.dll",
+                L"X:\\Windows\\SysWOW64\\msxml6.dll",
+                L"X:\\Windows\\SysWOW64\\msxml3r.dll",
+                L"X:\\Windows\\SysWOW64\\msxml6r.dll",
+                L"X:\\Windows\\SysWOW64\\zh-CN\\msxml3r.dll.mui",
+                L"X:\\Windows\\SysWOW64\\zh-CN\\msxml6r.dll.mui" };
+            int fi217m, ci217m;
+            HMODULE hOle217m = LoadLibraryW(L"ole32.dll");
+            HMODULE hOa217m = LoadLibraryW(L"oleaut32.dll");
+            PFN_Cci217m pCci217m = hOle217m ? (PFN_Cci217m)GetProcAddress(hOle217m, "CoCreateInstance") : NULL;
+            PFN_Iid217m pIid217m = hOle217m ? (PFN_Iid217m)GetProcAddress(hOle217m, "IIDFromString") : NULL;
+            PFN_SysAlloc217m pAlloc217m = hOa217m ? (PFN_SysAlloc217m)GetProcAddress(hOa217m, "SysAllocString") : NULL;
+            EmitLang(f, "COM-PROBE-TF-MEDIA217 MEDIA217-ENTRY ptrsize=%u cci=%s alloc=%s",
+                     (unsigned)sizeof(void *),
+                     pCci217m ? "ok" : "null", pAlloc217m ? "ok" : "null");
+            for (fi217m = 0; fi217m < 12; fi217m++) {
+                WIN32_FILE_ATTRIBUTE_DATA fda217m;
+                BOOL ok217m = GetFileAttributesExW(files217m[fi217m],
+                                                   GetFileExInfoStandard,
+                                                   &fda217m);
+                EmitLang(f, "COM-PROBE-TF-MEDIA217 MEDIA217-FILE %ls ok=%d size=%lu gle=%lu",
+                         files217m[fi217m], (int)ok217m,
+                         ok217m ? (unsigned long)fda217m.nFileSizeLow : 0UL,
+                         (unsigned long)GetLastError());
+            }
+            if (pCci217m && pIid217m && pAlloc217m) {
+                for (ci217m = 0; ci217m < 2; ci217m++) {
+                    unsigned char clsid217m[16], iid217m[16];
+                    void *dom217m = NULL;
+                    long hrDom217m, hrXml217m = -1;
+                    short okXml217m = 0;
+                    DWORD sehCci217m = 0, sehXml217m = 0;
+                    pIid217m(L"{00000000-0000-0000-C000-000000000046}", iid217m);
+                    pIid217m(cls217m[ci217m], clsid217m);
+                    __try {
+                        hrDom217m = pCci217m(clsid217m, NULL, 0x1, iid217m, &dom217m);
+                    } __except (sehCci217m = GetExceptionCode(),
+                                EXCEPTION_EXECUTE_HANDLER) {
+                        hrDom217m = (long)sehCci217m;
+                    }
+                    if (hrDom217m == 0 && dom217m != NULL) {
+                        PFN_LoadXml217m pLoad217m =
+                            *(PFN_LoadXml217m *)((*(void ***)dom217m) + 65);
+                        wchar_t *xml217m = pAlloc217m(L"<a/>");
+                        __try {
+                            hrXml217m = pLoad217m(dom217m, xml217m, &okXml217m);
+                        } __except (sehXml217m = GetExceptionCode(),
+                                    EXCEPTION_EXECUTE_HANDLER) {
+                            hrXml217m = (long)sehXml217m;
+                        }
+                        {
+                            PFN_Rel217m rel217m =
+                                *(PFN_Rel217m *)((*(void ***)dom217m) + 2);
+                            DWORD sehRel217m = 0;
+                            __try {
+                                rel217m(dom217m);
+                            } __except (sehRel217m = GetExceptionCode(),
+                                        EXCEPTION_EXECUTE_HANDLER) {
+                            }
+                            if (sehRel217m != 0) {
+                                EmitLang(f, "COM-PROBE-TF-MEDIA217 MEDIA217-%s release-seh=0x%08lX",
+                                         tag217m[ci217m],
+                                         (unsigned long)sehRel217m);
+                            }
+                        }
+                    }
+                    EmitLang(f, "COM-PROBE-TF-MEDIA217 MEDIA217-%s dom=0x%08lX loadxml=0x%08lX ok=%d sehcci=0x%08lX sehxml=0x%08lX",
+                             tag217m[ci217m], (unsigned long)hrDom217m,
+                             (unsigned long)hrXml217m, (int)okXml217m,
+                             (unsigned long)sehCci217m,
+                             (unsigned long)sehXml217m);
+                }
+            }
+            if (hOa217m) FreeLibrary(hOa217m);
+            if (hOle217m) FreeLibrary(hOle217m);
         }
         /* Repair-14 B, DWM arm (see header): LanguageBar is E_FAIL
          * while ClassicLangBar is S_OK, and msutb.dll delay-loads

@@ -423,3 +423,13 @@
 /Windows/System32/zh-CN/WPDSp.dll.mui
 /Windows/System32/zh-CN/wtsapi32.dll.mui
 /Windows/System32/zh-CN/wuaueng.dll.mui
+# Repair-208ai (MEDIA217): run 395 x86 loadXML AV + 64-bit WMP
+# XML parse error. The msxml3r/msxml6r resource satellites and
+# their zh-CN MUI were in neither list for System32 (the WOW
+# pair landed in wow64-files.txt in 208ag/208ah). Extraction
+# skips-and-logs anything install.wim lacks; Build-MICPE.ps1
+# hard-asserts the System32 satellite pair.
+/Windows/System32/msxml3r.dll
+/Windows/System32/msxml6r.dll
+/Windows/System32/zh-CN/msxml3r.dll.mui
+/Windows/System32/zh-CN/msxml6r.dll.mui

@@ -151,6 +151,11 @@
 # (and zh-CN/msxml6r.dll.mui) but this list only had
 # msxml3r.dll. Hard-asserted in Build-MICPE.ps1.
 /Windows/SysWOW64/msxml6r.dll
+# Repair-208ai (MEDIA217): zh-CN MUI for the WOW satellites
+# (install.wim carries zh-CN/msxml6r.dll.mui per 208ah note;
+# extraction skips-and-logs anything absent, probe censuses).
+/Windows/SysWOW64/zh-CN/msxml3r.dll.mui
+/Windows/SysWOW64/zh-CN/msxml6r.dll.mui
 /Windows/SysWOW64/usp10.dll
 /Windows/SysWOW64/oleacc.dll
 /Windows/SysWOW64/clbcatq.dll

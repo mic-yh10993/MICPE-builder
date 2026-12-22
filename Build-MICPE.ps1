@@ -2104,6 +2104,19 @@ foreach ($wmp208ah in @(
         '\Windows\SysWOW64\msxml6r.dll')) {
     if (-not (Test-InFinal $wmp208ah)) { throw "boot.wim repair-208ah assertion failed, missing: $wmp208ah (WMP skin/MSXML closure)" }
 }
+# repair-208ai (MEDIA217): System32 msxml resource satellites
+# (wmp-files.txt) + SysWOW64 zh-CN msxml6r MUI (wow64-files.txt,
+# install.wim presence noted in 208ah). Run 395: x86 loadXML
+# AV, 64-bit WMP XML parse error; the satellites/MUI are the
+# unproven layer, so assert they landed. The remaining MUI
+# entries are probe-censused (MEDIA217-FILE), not asserted,
+# until install.wim presence is proven by a build log.
+foreach ($msxml208ai in @(
+        '\Windows\System32\msxml3r.dll',
+        '\Windows\System32\msxml6r.dll',
+        '\Windows\SysWOW64\zh-CN\msxml6r.dll.mui')) {
+    if (-not (Test-InFinal $msxml208ai)) { throw "boot.wim repair-208ai assertion failed, missing: $msxml208ai (MSXML satellite/MUI closure, run 395 loadXML AV)" }
+}
 # Repair-131: CSppExtComObj LocalServer32 (SppExtComObj.Exe) is
 # the SPP COM server the license-install phase activates; it
 # was never in the image (run 265: store still uninitialized,

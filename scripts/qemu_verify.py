@@ -1604,6 +1604,19 @@ def gate_shell(frames_dir):
         _m216 = [ln for ln in _cp214.splitlines()
                  if "SPP216" in ln or "X86EARLY" in ln]
         gates["probe208ah_text"] = " | ".join(_m216)[:800]
+        # Repair-208ai: SPP217 (exit-code census, store ACL,
+        # policy reads, ClipSVC/LicenseManager restart then
+        # immediate SLOpen) + MEDIA217 (SEH DOM30/60 loadXML
+        # both arches + msxml satellite/MUI census).
+        gates["spp217_slopen_ok"] = "SPP217-SLOPEN hr=0x00000000" in _cp214
+        gates["spp217_licstatus_ok"] = "SPP217-LICSTATUS hr=0x00000000" in _cp214
+        gates["media217_dom30_ok"] = bool(_re208i.search(
+            r"MEDIA217-DOM30 dom=0x00000000 loadxml=0x00000000", _cp214))
+        gates["media217_dom60_ok"] = bool(_re208i.search(
+            r"MEDIA217-DOM60 dom=0x00000000 loadxml=0x00000000", _cp214))
+        _m217 = [ln for ln in _cp214.splitlines()
+                 if "SPP217" in ln or "MEDIA217" in ln]
+        gates["probe208ai_text"] = " | ".join(_m217)[:1200]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ah: GPUI G0 presentation gates (record-only,
@@ -6018,6 +6031,92 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 shell_actions["ran"] = True
                 qmp.key_combo(["esc"])
                 time.sleep(2)
+                # Repair-208ai: G0 runs FIRST inside
+                # shell-actions (desktop already settled,
+                # before the txt/208/theme heavy stages).
+                # Run 395: G0 sat at the stage tail and was
+                # soft-deadline-skipped, zero g0 frames.
+                # Record-only gates unchanged. Cleanup after:
+                # close the launch consoles so the txt stage
+                # sees the desktop (diff-bbox X clicks, never
+                # Alt+F4 -- repair-47).
+                # Repair-208ah: GPUI G0 presentation test
+                # (rust-explorer-gpui-eval REPORT section 7).
+                # Record-only: launch the official v0.8.16 exe
+                # staged at X:\Tools\g0 twice -- default
+                # (DirectComposition on) and with
+                # GPUI_DISABLE_DIRECT_COMPOSITION=1 -- 20s
+                # each, frame both, kill between runs so the
+                # single-instance handoff cannot mask the
+                # second launch. gate_shell judges
+                # g0_dcomp_ok / g0_nodcomp_ok; neither gate is
+                # part of the total pass branch. Skipped (not
+                # bailed) when the shell soft deadline no
+                # longer leaves room for both launches.
+                try:
+                    if time.time() + 100 > shell_deadline:
+                        log("shell-actions G0 stage skipped: "
+                            "shell soft deadline too close")
+                        shell_actions["g0_skipped"] = True
+                    else:
+                        def _g0_launch208ah(env_line, frame_name):
+                            qmp.key_combo(["meta_l", "r"])
+                            time.sleep(3)
+                            type_text(qmp, "cmd")
+                            qmp.key_combo(["ret"])
+                            time.sleep(4)
+                            type_text(
+                                qmp,
+                                "cd /d X:\\Tools\\g0 & dir "
+                                "RustExplorer-0.8.16-windows-x64.exe")
+                            qmp.key_combo(["ret"])
+                            time.sleep(3)
+                            if env_line:
+                                type_text(qmp, env_line)
+                                qmp.key_combo(["ret"])
+                                time.sleep(1)
+                            type_text(
+                                qmp,
+                                "start RustExplorer-0.8.16-"
+                                "windows-x64.exe X:\\")
+                            qmp.key_combo(["ret"])
+                            time.sleep(20)
+                            _g0_shot208ah = qmp.screendump(
+                                attempt_dir / frame_name)
+                            if _g0_shot208ah:
+                                _save_frame(_g0_shot208ah, frame_name,
+                                            name, summary)
+                            return bool(_g0_shot208ah)
+
+                        def _g0_kill208ah():
+                            qmp.key_combo(["meta_l", "r"])
+                            time.sleep(3)
+                            type_text(
+                                qmp,
+                                "cmd /c taskkill /im "
+                                "RustExplorer-0.8.16-windows-x64.exe /f")
+                            qmp.key_combo(["ret"])
+                            time.sleep(4)
+
+                        shell_actions["g0_dcomp_shot"] = _g0_launch208ah(
+                            None, "g0-dcomp.png")
+                        _g0_kill208ah()
+                        shell_actions["g0_nodcomp_shot"] = _g0_launch208ah(
+                            "set GPUI_DISABLE_DIRECT_COMPOSITION=1",
+                            "g0-nodcomp.png")
+                        _g0_kill208ah()
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions G0 stage failed: {exc!r}")
+                try:
+                    for _g0clean208ai in range(3):
+                        if close_covering_window(
+                                qmp, attempt_dir, desktop_png,
+                                "g0-cleanup.png"):
+                            break
+                    qmp.key_combo(["esc"])
+                    time.sleep(1)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions G0 cleanup failed: {exc!r}")
                 # Repair-208p: txt + 208 producer stages run
                 # FIRST inside shell-actions. (208m anchored
                 # them on the dblclick-failure console_open
@@ -7148,7 +7247,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # probe runs), so the probe runs in a nested
                 # cmd /v:on where !ERRORLEVEL! expands after
                 # it exits.
-                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt & cmd /v:on /c "%WinDir%\\System32\\com-probe-x86.exe > %WinDir%\\Temp\\com-probe-x86.txt & echo X86PROBE-EXIT=!ERRORLEVEL! >> %WinDir%\\Temp\\com-probe-x86.txt" & copy /y %WinDir%\\Temp\\com-probe-x86.txt C:\\MICPE-LOGS\\com-probe-x86.txt & findstr /I "MEDIA213 SPP213 SPP215 SPP216 X86EARLY" %WinDir%\\Temp\\com-probe-x86.txt')
+                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt & cmd /v:on /c "%WinDir%\\System32\\com-probe-x86.exe > %WinDir%\\Temp\\com-probe-x86.txt & echo X86PROBE-EXIT=!ERRORLEVEL! >> %WinDir%\\Temp\\com-probe-x86.txt" & copy /y %WinDir%\\Temp\\com-probe-x86.txt C:\\MICPE-LOGS\\com-probe-x86.txt & findstr /I "MEDIA213 MEDIA217 SPP213 SPP215 SPP216 SPP217 X86EARLY" %WinDir%\\Temp\\com-probe-x86.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(30)
                 dwm_shot = qmp.screendump(attempt_dir / "dwm-status.png")
@@ -7560,73 +7659,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions watchdog frame failed: {exc!r}")
-                # Repair-208ah: GPUI G0 presentation test
-                # (rust-explorer-gpui-eval REPORT section 7).
-                # Record-only: launch the official v0.8.16 exe
-                # staged at X:\Tools\g0 twice -- default
-                # (DirectComposition on) and with
-                # GPUI_DISABLE_DIRECT_COMPOSITION=1 -- 20s
-                # each, frame both, kill between runs so the
-                # single-instance handoff cannot mask the
-                # second launch. gate_shell judges
-                # g0_dcomp_ok / g0_nodcomp_ok; neither gate is
-                # part of the total pass branch. Skipped (not
-                # bailed) when the shell soft deadline no
-                # longer leaves room for both launches.
-                try:
-                    if time.time() + 100 > shell_deadline:
-                        log("shell-actions G0 stage skipped: "
-                            "shell soft deadline too close")
-                        shell_actions["g0_skipped"] = True
-                    else:
-                        def _g0_launch208ah(env_line, frame_name):
-                            qmp.key_combo(["meta_l", "r"])
-                            time.sleep(3)
-                            type_text(qmp, "cmd")
-                            qmp.key_combo(["ret"])
-                            time.sleep(4)
-                            type_text(
-                                qmp,
-                                "cd /d X:\\Tools\\g0 & dir "
-                                "RustExplorer-0.8.16-windows-x64.exe")
-                            qmp.key_combo(["ret"])
-                            time.sleep(3)
-                            if env_line:
-                                type_text(qmp, env_line)
-                                qmp.key_combo(["ret"])
-                                time.sleep(1)
-                            type_text(
-                                qmp,
-                                "start RustExplorer-0.8.16-"
-                                "windows-x64.exe X:\\")
-                            qmp.key_combo(["ret"])
-                            time.sleep(20)
-                            _g0_shot208ah = qmp.screendump(
-                                attempt_dir / frame_name)
-                            if _g0_shot208ah:
-                                _save_frame(_g0_shot208ah, frame_name,
-                                            name, summary)
-                            return bool(_g0_shot208ah)
-
-                        def _g0_kill208ah():
-                            qmp.key_combo(["meta_l", "r"])
-                            time.sleep(3)
-                            type_text(
-                                qmp,
-                                "cmd /c taskkill /im "
-                                "RustExplorer-0.8.16-windows-x64.exe /f")
-                            qmp.key_combo(["ret"])
-                            time.sleep(4)
-
-                        shell_actions["g0_dcomp_shot"] = _g0_launch208ah(
-                            None, "g0-dcomp.png")
-                        _g0_kill208ah()
-                        shell_actions["g0_nodcomp_shot"] = _g0_launch208ah(
-                            "set GPUI_DISABLE_DIRECT_COMPOSITION=1",
-                            "g0-nodcomp.png")
-                        _g0_kill208ah()
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions G0 stage failed: {exc!r}")
             except _ShellStageBail:
                 log("shell-actions stage bailed at its soft deadline; "
                     "frames shot so far kept as evidence")
