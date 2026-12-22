@@ -1712,13 +1712,34 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # Repair-208y (MEDIA212): the 208t premise was wrong --
     # {F5078F32} is DOMDocument 3.0 (stock msxml3.dll) and
     # DOMDocument60 is {88d96a05...} (already msxml6.dll);
-    # the F5078Fxx remap is reverted by omission. The real
-    # WMP gap: WOW6432Node\Classes does not exist in the
-    # pre-setup hive at all, so 32-bit WMP cannot activate
-    # any MSXML class (skin parse "XML analysis error").
-    # Mirror every MSXML CLSID + ProgID from the 64-bit
-    # Classes view into WOW6432Node\Classes with the
-    # SysWOW64 server path.
+    # the F5078Fxx remap is reverted by omission.
+    # Repair-208ah offline hive check (install SOFTWARE vs
+    # base PE SOFTWARE, regipy): the 32-bit COM tree is
+    # Classes\WOW6432Node\CLSID (install: 5414 entries,
+    # DOMDocument 3.0 -> %SystemRoot%\System32\msxml3.dll,
+    # DOMDocument60 -> X:\Windows\SysWOW64\msxml6.dll;
+    # base: 61 entries, neither MSXML CLSID present). The
+    # 208y mirror wrote WOW6432Node\Classes\CLSID instead
+    # -- a tree 32-bit COM never consults -- and its
+    # readback read the same wrong tree, so it passed
+    # while changing nothing (run 394 WMP XML error
+    # unchanged after the SysWOW64 msxml3 pair landed).
+    # The later whole-tree Classes\WOW6432Node copy from
+    # install (repair-49 section below) is what actually
+    # registers these classes in the final image; this
+    # mirror now writes the correct tree as well, so the
+    # registration does not depend on copy order. Server
+    # paths after the System32->SysWOW64 rewrite point at
+    # SysWOW64\msxml3.dll / msxml6.dll, both in
+    # wow64-files.txt and hard-asserted in Build-MICPE.ps1.
+    # ProgIDs live in the shared Classes tree (install has
+    # no ProgIDs under Classes\WOW6432Node), so the ProgID
+    # loop below re-asserts them there, not in a WOW tree.
+    # WMPlayer.OCX has no 64-bit CLSID/ProgID in the base
+    # hive to mirror from; it arrives via the whole-tree
+    # copies. SysWOW64\wmp.dll is deliberately NOT added:
+    # it statically imports gdiplus.dll, and SysWOW64
+    # gdiplus.dll is a proven 0xC000021A trigger.
     $wowRoot208y = ($m -replace '^HKLM\\', '')
     $msxmlWowCount208y = 0
     $clsidRoot208y = Open-TargetKeyRead "$wowRoot208y\Classes\CLSID"
@@ -1732,10 +1753,10 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         $clsidKey208y = Open-TargetKeyRead "$wowRoot208y\Classes\CLSID\$clsidName208y"
         $clsidNameVal208y = $clsidKey208y.GetValue('', '')
         $clsidKey208y.Close()
-        $wowClsid208y = Open-TargetKey "$wowRoot208y\WOW6432Node\Classes\CLSID\$clsidName208y"
+        $wowClsid208y = Open-TargetKey "$wowRoot208y\Classes\WOW6432Node\CLSID\$clsidName208y"
         $wowClsid208y.SetValue('', $clsidNameVal208y)
         $wowClsid208y.Close()
-        $wowInproc208y = Open-TargetKey "$wowRoot208y\WOW6432Node\Classes\CLSID\$clsidName208y\InprocServer32"
+        $wowInproc208y = Open-TargetKey "$wowRoot208y\Classes\WOW6432Node\CLSID\$clsidName208y\InprocServer32"
         $wowSrv208y = $srv208y -replace 'System32', 'SysWOW64'
         $wowInproc208y.SetValue('', $wowSrv208y, [Microsoft.Win32.RegistryValueKind]::ExpandString)
         if ($tm208y) { $wowInproc208y.SetValue('ThreadingModel', $tm208y) }
@@ -1749,16 +1770,21 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         $progClsidVal208y = $progClsid208y.GetValue('', '')
         $progClsid208y.Close()
         if (-not $progClsidVal208y) { continue }
-        $wowProg208y = Open-TargetKey "$wowRoot208y\WOW6432Node\Classes\$prog208y\CLSID"
+        $wowProg208y = Open-TargetKey "$wowRoot208y\Classes\$prog208y\CLSID"
         $wowProg208y.SetValue('', $progClsidVal208y)
         $wowProg208y.Close()
     }
-    $wowRead208y = Open-TargetKeyRead "$wowRoot208y\WOW6432Node\Classes\CLSID\{88d96a05-f192-11d4-a65f-0040963251e5}\InprocServer32"
-    if (-not $wowRead208y) { throw 'repair-208y WOW MSXML60 readback key missing' }
-    $wowSrvRead208y = $wowRead208y.GetValue('', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    $wowRead208y.Close()
-    if ($wowSrvRead208y -notmatch 'SysWOW64\\msxml6\.dll') { throw "repair-208y WOW MSXML60 readback failed: '$wowSrvRead208y'" }
-    Write-Host "repair-208y WOW MSXML mirror: $msxmlWowCount208y CLSIDs + ProgIDs, DOMDocument60 -> $wowSrvRead208y"
+    foreach ($wowCheck208ah in @(
+            @{ Clsid = '{88d96a05-f192-11d4-a65f-0040963251e5}'; Dll = 'msxml6\.dll'; Tag = 'DOMDocument60' },
+            @{ Clsid = '{F5078F32-C551-11D3-89B9-0000F81FE221}'; Dll = 'msxml3\.dll'; Tag = 'DOMDocument30' })) {
+        $wowRead208y = Open-TargetKeyRead "$wowRoot208y\Classes\WOW6432Node\CLSID\$($wowCheck208ah.Clsid)\InprocServer32"
+        if (-not $wowRead208y) { throw "repair-208ah WOW $($wowCheck208ah.Tag) readback key missing (Classes\WOW6432Node\CLSID)" }
+        $wowSrvRead208y = $wowRead208y.GetValue('', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $wowRead208y.Close()
+        if ($wowSrvRead208y -notmatch "SysWOW64\\$($wowCheck208ah.Dll)") { throw "repair-208ah WOW $($wowCheck208ah.Tag) readback failed: '$wowSrvRead208y'" }
+        Write-Host "repair-208ah WOW $($wowCheck208ah.Tag) -> $wowSrvRead208y (Classes\WOW6432Node\CLSID)"
+    }
+    Write-Host "repair-208ah WOW MSXML mirror: $msxmlWowCount208y CLSIDs into Classes\WOW6432Node\CLSID + shared Classes ProgIDs"
     # Repair-115: sppsvc binds licenses by EditionId
     # (SppPkeyBindingEditionId in sppsvc strings). The WinPE
     # base carries EditionID=WindowsPE, which has no SKU

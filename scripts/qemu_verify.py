@@ -1484,6 +1484,90 @@ def gate_shell(frames_dir):
     gates["tray_contrast_log_text"] = "; ".join(
         f"lightBar={_lb} nearWhite={_nw} nearBlack={_nb}"
         for _lb, _nw, _nb in _tray208ag[:4])
+    # Repair-208ah (shell v0.7.11): tray double-volume dedup +
+    # blank-icon fallback + tray registration logging into
+    # micpe-open.log. Run 394 (v0.7.10) log carries only
+    # "taskbar: tray contrast check ..." lines -- the v0.7.11
+    # registration line format is not yet known, so parse
+    # loosely: any tray line mentioning register / suppress /
+    # blank / duplicate / volume-class words is evidence.
+    # Gate: a suppression line for the system volume icon, or
+    # the registration census holding exactly one distinct
+    # volume-class registration. With no such log line at
+    # all, fall back to the desktop frame's status-cluster
+    # cells (non-blank count, no blank cell inside the span);
+    # the frame fallback proves no blank slot, it cannot by
+    # itself prove single-volume -- the evidence text says
+    # which path judged.
+    _tray_lines208ah = [
+        ln.strip() for ln in _open_log.splitlines()
+        if "tray" in ln.lower() and _re208i.search(
+            r"register|suppress|blank|duplicate|dedup|volume|sound"
+            r"|sndvol|audio|fallback|抑制|去重|音量|空白", ln, _re208i.I)
+        and "contrast check" not in ln.lower()]
+    _tray_reg208ah = [ln for ln in _tray_lines208ah
+                      if _re208i.search(r"register|注册", ln, _re208i.I)]
+    _tray_sup208ah = [ln for ln in _tray_lines208ah
+                      if _re208i.search(
+                          r"suppress|dedup|duplicate|抑制|去重", ln, _re208i.I)]
+    _tray_blank208ah = [ln for ln in _tray_lines208ah
+                        if _re208i.search(r"blank|fallback|空白|兜底", ln, _re208i.I)]
+    _vol_reg208ah = {
+        _re208i.sub(r"^\S+\s+\[pid=\d+\]\s*", "", ln)
+        for ln in _tray_reg208ah
+        if _re208i.search(r"volume|sound|sndvol|audio|音量", ln, _re208i.I)
+        and not _re208i.search(r"suppress|dedup|duplicate|抑制|去重", ln, _re208i.I)}
+    gates["tray_v0711_register_count"] = len(_tray_reg208ah)
+    gates["tray_v0711_suppress_count"] = len(_tray_sup208ah)
+    gates["tray_v0711_blank_count"] = len(_tray_blank208ah)
+    gates["tray_v0711_volume_reg_count"] = len(_vol_reg208ah)
+    gates["tray_v0711_log_text"] = " | ".join(_tray_lines208ah[:8])[:800]
+    gates["shell_v0711_tray_single_ok"] = bool(
+        _tray_sup208ah or len(_vol_reg208ah) == 1)
+    gates["tray_v0711_frame_nonblank_cells"] = None
+    gates["tray_v0711_frame_blank_cells"] = None
+    if not _tray_lines208ah:
+        try:
+            from PIL import Image as _TrayImg208ah
+            _tray_frame208ah = None
+            for _cand208ah in ("shell-taskicon-before.png",
+                               "desktop-clean.png",
+                               "desktop-settled.png"):
+                if (frames_dir / _cand208ah).exists():
+                    _tray_frame208ah = frames_dir / _cand208ah
+                    break
+            if _tray_frame208ah is not None:
+                with _TrayImg208ah.open(_tray_frame208ah) as _tim208ah:
+                    _tw208ah, _th208ah = _tim208ah.size
+                    _strip208ah = _tim208ah.crop(
+                        (int(_tw208ah * 0.84), int(_th208ah * 0.955),
+                         int(_tw208ah * 0.92), int(_th208ah * 0.995))
+                    ).convert("RGB")
+                _cell208ah = max(8, _strip208ah.width // 6)
+                _nonblank208ah = []
+                for _ci208ah in range(_strip208ah.width // _cell208ah):
+                    _c208ah = _strip208ah.crop(
+                        (_ci208ah * _cell208ah, 0,
+                         (_ci208ah + 1) * _cell208ah, _strip208ah.height))
+                    _ink208ah = sum(
+                        1 for _r, _g, _b in _c208ah.getdata()
+                        if _r + _g + _b < 360
+                        or max(_r, _g, _b) - min(_r, _g, _b) > 40)
+                    _nonblank208ah.append(_ink208ah > 12)
+                _span208ah = [i for i, v in enumerate(_nonblank208ah) if v]
+                _blank_span208ah = (
+                    sum(1 for i in range(_span208ah[0], _span208ah[-1] + 1)
+                        if not _nonblank208ah[i]) if _span208ah else None)
+                gates["tray_v0711_frame_nonblank_cells"] = sum(_nonblank208ah)
+                gates["tray_v0711_frame_blank_cells"] = _blank_span208ah
+                gates["shell_v0711_tray_single_ok"] = bool(
+                    sum(_nonblank208ah) >= 3 and _blank_span208ah == 0)
+                gates["tray_v0711_log_text"] = (
+                    f"frame-fallback {_tray_frame208ah.name} "
+                    f"nonblank={sum(_nonblank208ah)} "
+                    f"blank-in-span={_blank_span208ah}")
+        except Exception as _e208ah:  # noqa: BLE001
+            log(f"tray v0711 frame fallback failed: {_e208ah!r}")
     # Repair-208af: SPP214 / MEDIA213E / MEDIA214 probe
     # verdicts from the rescued probe outputs.
     try:
@@ -1510,8 +1594,58 @@ def gate_shell(frames_dir):
         gates["spp215_licstatus_ok"] = "SPP215-LICSTATUS hr=0x00000000" in _cp214
         _m215 = [ln for ln in _cp214.splitlines() if "SPP215" in ln]
         gates["probe208ag_text"] = " | ".join(_m215)[:600]
+        # Repair-208ah: SPP216 (prep starts ClipSVC +
+        # LicenseManager before the sppsvc restart; probe
+        # censuses all three services, retries SLOpen,
+        # re-checks store sizes, asks licensing status).
+        gates["spp216_slopen_ok"] = bool(_re208i.search(
+            r"SPP216-SLOPEN try=\d+ hr=0x00000000", _cp214))
+        gates["spp216_licstatus_ok"] = "SPP216-LICSTATUS hr=0x00000000" in _cp214
+        _m216 = [ln for ln in _cp214.splitlines()
+                 if "SPP216" in ln or "X86EARLY" in ln]
+        gates["probe208ah_text"] = " | ".join(_m216)[:800]
     except Exception:  # noqa: BLE001
         pass
+    # Repair-208ah: GPUI G0 presentation gates (record-only,
+    # never part of the total pass branch in main()).
+    # g0-dcomp.png / g0-nodcomp.png are shot 20s after launch
+    # by the shell stage; a presented window OCRs explorer
+    # chrome/content markers, differs materially from the
+    # clean desktop, and carries no loader/error dialog.
+    # A black/white swapchain failure OCRs none of the
+    # markers and fails closed.
+    for _g0_key208ah, _g0_file208ah in (
+            ("g0_dcomp", "g0-dcomp.png"),
+            ("g0_nodcomp", "g0-nodcomp.png")):
+        _g0_text208ah = ocr_text(frames_dir / _g0_file208ah,
+                                 "chi_sim+eng") or ""
+        gates[f"{_g0_key208ah}_ocr_text"] = _g0_text208ah[:300]
+        gates[f"{_g0_key208ah}_diff_pct"] = None
+        try:
+            from PIL import Image as _G0Img208ah
+            _g0_path208ah = frames_dir / _g0_file208ah
+            _g0_ref208ah = frames_dir / "desktop-clean.png"
+            if _g0_path208ah.exists() and _g0_ref208ah.exists():
+                with _G0Img208ah.open(_g0_path208ah) as _ga208ah, \
+                        _G0Img208ah.open(_g0_ref208ah) as _gb208ah:
+                    _ga208ah = _ga208ah.convert("L").resize((160, 120))
+                    _gb208ah = _gb208ah.convert("L").resize((160, 120))
+                    _diff208ah = sum(
+                        1 for _x, _y in zip(_ga208ah.getdata(),
+                                            _gb208ah.getdata())
+                        if abs(_x - _y) > 24)
+                    gates[f"{_g0_key208ah}_diff_pct"] = round(
+                        100.0 * _diff208ah / (160 * 120), 2)
+        except Exception:  # noqa: BLE001
+            pass
+        gates[f"{_g0_key208ah}_ok"] = bool(
+            any(_m in _g0_text208ah for _m in (
+                "此电脑", "快速访问", "主页", "Program Files",
+                "Windows", "Rust Explorer", "本地磁盘", "搜索"))
+            and not any(_e in _g0_text208ah for _e in (
+                "无法启动", "找不到", "没有注册类", ".dll",
+                "应用程序错误", "停止工作"))
+            and (gates[f"{_g0_key208ah}_diff_pct"] or 0) > 3.0)
     _sc_text = ocr_text(frames_dir / "shell-shortcuts.png", "chi_sim+eng") or ""
     gates["shortcuts_ok"] = ("命令提示符" in _sc_text and "注册表编辑器" in _sc_text
                              and "Command Prompt" not in _sc_text
@@ -7014,7 +7148,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # probe runs), so the probe runs in a nested
                 # cmd /v:on where !ERRORLEVEL! expands after
                 # it exits.
-                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt & cmd /v:on /c "%WinDir%\\System32\\com-probe-x86.exe > %WinDir%\\Temp\\com-probe-x86.txt & echo X86PROBE-EXIT=!ERRORLEVEL! >> %WinDir%\\Temp\\com-probe-x86.txt" & copy /y %WinDir%\\Temp\\com-probe-x86.txt C:\\MICPE-LOGS\\com-probe-x86.txt & findstr /I "MEDIA213 SPP213 SPP215" %WinDir%\\Temp\\com-probe-x86.txt')
+                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt & cmd /v:on /c "%WinDir%\\System32\\com-probe-x86.exe > %WinDir%\\Temp\\com-probe-x86.txt & echo X86PROBE-EXIT=!ERRORLEVEL! >> %WinDir%\\Temp\\com-probe-x86.txt" & copy /y %WinDir%\\Temp\\com-probe-x86.txt C:\\MICPE-LOGS\\com-probe-x86.txt & findstr /I "MEDIA213 SPP213 SPP215 SPP216 X86EARLY" %WinDir%\\Temp\\com-probe-x86.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(30)
                 dwm_shot = qmp.screendump(attempt_dir / "dwm-status.png")
@@ -7426,6 +7560,73 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions watchdog frame failed: {exc!r}")
+                # Repair-208ah: GPUI G0 presentation test
+                # (rust-explorer-gpui-eval REPORT section 7).
+                # Record-only: launch the official v0.8.16 exe
+                # staged at X:\Tools\g0 twice -- default
+                # (DirectComposition on) and with
+                # GPUI_DISABLE_DIRECT_COMPOSITION=1 -- 20s
+                # each, frame both, kill between runs so the
+                # single-instance handoff cannot mask the
+                # second launch. gate_shell judges
+                # g0_dcomp_ok / g0_nodcomp_ok; neither gate is
+                # part of the total pass branch. Skipped (not
+                # bailed) when the shell soft deadline no
+                # longer leaves room for both launches.
+                try:
+                    if time.time() + 100 > shell_deadline:
+                        log("shell-actions G0 stage skipped: "
+                            "shell soft deadline too close")
+                        shell_actions["g0_skipped"] = True
+                    else:
+                        def _g0_launch208ah(env_line, frame_name):
+                            qmp.key_combo(["meta_l", "r"])
+                            time.sleep(3)
+                            type_text(qmp, "cmd")
+                            qmp.key_combo(["ret"])
+                            time.sleep(4)
+                            type_text(
+                                qmp,
+                                "cd /d X:\\Tools\\g0 & dir "
+                                "RustExplorer-0.8.16-windows-x64.exe")
+                            qmp.key_combo(["ret"])
+                            time.sleep(3)
+                            if env_line:
+                                type_text(qmp, env_line)
+                                qmp.key_combo(["ret"])
+                                time.sleep(1)
+                            type_text(
+                                qmp,
+                                "start RustExplorer-0.8.16-"
+                                "windows-x64.exe X:\\")
+                            qmp.key_combo(["ret"])
+                            time.sleep(20)
+                            _g0_shot208ah = qmp.screendump(
+                                attempt_dir / frame_name)
+                            if _g0_shot208ah:
+                                _save_frame(_g0_shot208ah, frame_name,
+                                            name, summary)
+                            return bool(_g0_shot208ah)
+
+                        def _g0_kill208ah():
+                            qmp.key_combo(["meta_l", "r"])
+                            time.sleep(3)
+                            type_text(
+                                qmp,
+                                "cmd /c taskkill /im "
+                                "RustExplorer-0.8.16-windows-x64.exe /f")
+                            qmp.key_combo(["ret"])
+                            time.sleep(4)
+
+                        shell_actions["g0_dcomp_shot"] = _g0_launch208ah(
+                            None, "g0-dcomp.png")
+                        _g0_kill208ah()
+                        shell_actions["g0_nodcomp_shot"] = _g0_launch208ah(
+                            "set GPUI_DISABLE_DIRECT_COMPOSITION=1",
+                            "g0-nodcomp.png")
+                        _g0_kill208ah()
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions G0 stage failed: {exc!r}")
             except _ShellStageBail:
                 log("shell-actions stage bailed at its soft deadline; "
                     "frames shot so far kept as evidence")

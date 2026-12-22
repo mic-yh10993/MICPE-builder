@@ -2230,6 +2230,83 @@ static void ReportTfThreadMgr(FILE *f)
                                                     if (svc215 != NULL) CloseServiceHandle(svc215);
                                                     if (scm215 != NULL) CloseServiceHandle(scm215);
                                                 }
+                                                /* Repair-208ah (SPP216): run 394 --
+                                                 * sppsvc restart (SPP215) left
+                                                 * SLOpen at 0xC0020036 with
+                                                 * ClipSVC/LicenseManager STOPPED
+                                                 * and tokens.dat ballooned to
+                                                 * 2,768,912 B (.bak 16,452 B).
+                                                 * prep-bg now starts ClipSVC +
+                                                 * LicenseManager before its
+                                                 * sppsvc restart. Census all
+                                                 * three services, retry SLOpen,
+                                                 * re-check store file sizes
+                                                 * (balloon discrimination), and
+                                                 * ask SLGetLicensingStatus-
+                                                 * Information when SLOpen opens.
+                                                 * Observe only here: starting
+                                                 * services is prep's job, so a
+                                                 * STOPPED line convicts prep. */
+                                                {
+                                                    SC_HANDLE scm216 = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+                                                    const WCHAR *svcNames216[3] = { L"sppsvc", L"ClipSVC", L"LicenseManager" };
+                                                    int si216;
+                                                    for (si216 = 0; si216 < 3; si216++) {
+                                                        SC_HANDLE s216 = scm216 ? OpenServiceW(scm216, svcNames216[si216], SERVICE_QUERY_STATUS) : NULL;
+                                                        DWORD gle216 = GetLastError();
+                                                        DWORD st216 = 0;
+                                                        if (s216 != NULL) {
+                                                            unsigned char ss216[256]; DWORD need216 = 0;
+                                                            if (QueryServiceStatusEx(s216, SC_STATUS_PROCESS_INFO, ss216, sizeof(ss216), &need216)) st216 = ((DWORD *)ss216)[1];
+                                                        }
+                                                        EmitLang(f, "COM-PROBE-TF-SPP216 SPP216-SVC %ls ok=%d state=%lu gle=%lu", svcNames216[si216], s216 != NULL, (unsigned long)st216, (unsigned long)gle216);
+                                                        if (s216 != NULL) CloseServiceHandle(s216);
+                                                    }
+                                                    if (scm216 != NULL) CloseServiceHandle(scm216);
+                                                    typedef long (WINAPI *PFN_SLOpen216)(void **);
+                                                    typedef long (WINAPI *PFN_SLClose216)(void *);
+                                                    typedef long (WINAPI *PFN_SLGetLic216)(void *, const void *, const void *, const WCHAR *, unsigned int *, void **);
+                                                    HMODULE hSlc216 = LoadLibraryW(L"slc.dll");
+                                                    PFN_SLOpen216 pOpen216 = hSlc216 ? (PFN_SLOpen216)GetProcAddress(hSlc216, "SLOpen") : NULL;
+                                                    void *hSL216 = NULL;
+                                                    long hr216 = -1;
+                                                    int try216;
+                                                    for (try216 = 1; try216 <= 2; try216++) {
+                                                        hr216 = pOpen216 ? pOpen216(&hSL216) : -1;
+                                                        EmitLang(f, "COM-PROBE-TF-SPP216 SPP216-SLOPEN try=%d hr=0x%08lX h=%s", try216, (unsigned long)hr216, hSL216 != NULL ? "ok" : "null");
+                                                        if (hr216 == 0 && hSL216 != NULL) break;
+                                                        if (try216 < 2) Sleep(3000);
+                                                    }
+                                                    {
+                                                        const WCHAR *store216[4] = { L"tokens.dat", L"tokens.dat.bak", L"data.dat", L"cache" };
+                                                        int fi216;
+                                                        for (fi216 = 0; fi216 < 4; fi216++) {
+                                                            WCHAR path216[MAX_PATH];
+                                                            WIN32_FILE_ATTRIBUTE_DATA fda216;
+                                                            BOOL ok216;
+                                                            wsprintfW(path216, L"X:\\Windows\\System32\\spp\\store\\2.0\\%ls", store216[fi216]);
+                                                            ok216 = GetFileAttributesExW(path216, GetFileExInfoStandard, &fda216);
+                                                            EmitLang(f, "COM-PROBE-TF-SPP216 SPP216-STOREFILE %ls ok=%d size=%lu hi=%lu gle=%lu", store216[fi216], (int)ok216, ok216 ? (unsigned long)fda216.nFileSizeLow : 0UL, ok216 ? (unsigned long)fda216.nFileSizeHigh : 0UL, (unsigned long)GetLastError());
+                                                        }
+                                                    }
+                                                    PFN_SLGetLic216 pLic216 = hSlc216 ? (PFN_SLGetLic216)GetProcAddress(hSlc216, "SLGetLicensingStatusInformation") : NULL;
+                                                    if (hSL216 != NULL && pLic216 != NULL) {
+                                                        unsigned int nLic216 = 0;
+                                                        void *pStatus216 = NULL;
+                                                        long hrLic216 = pLic216(hSL216, NULL, NULL, NULL, &nLic216, &pStatus216);
+                                                        DWORD eStatus216 = (hrLic216 == 0 && nLic216 > 0 && pStatus216 != NULL) ? ((DWORD *)pStatus216)[4] : 0;
+                                                        long hrReason216 = (hrLic216 == 0 && nLic216 > 0 && pStatus216 != NULL) ? ((long *)pStatus216)[7] : 0;
+                                                        EmitLang(f, "COM-PROBE-TF-SPP216 SPP216-LICSTATUS hr=0x%08lX n=%u estatus=%lu hrreason=0x%08lX", (unsigned long)hrLic216, nLic216, (unsigned long)eStatus216, (unsigned long)hrReason216);
+                                                        if (pStatus216 != NULL) LocalFree(pStatus216);
+                                                    } else {
+                                                        EmitLang(f, "COM-PROBE-TF-SPP216 SPP216-LICSTATUS skipped proc=%s h=%s", pLic216 != NULL ? "ok" : "null", hSL216 != NULL ? "ok" : "null");
+                                                    }
+                                                    if (hSL216 != NULL && hSlc216 != NULL) {
+                                                        PFN_SLClose216 pClose216 = (PFN_SLClose216)GetProcAddress(hSlc216, "SLClose");
+                                                        if (pClose216) pClose216(hSL216);
+                                                    }
+                                                    if (hSlc216) FreeLibrary(hSlc216);
+                                                }
                                                 /* Repair-197: channel-config
                                                  * probe. gle=2 on every query
                                                  * + Logs empty after service
@@ -3558,10 +3635,19 @@ static void ReportTfThreadMgr(FILE *f)
                                                 /* Repair-208y (MEDIA212):
                                                  * WOW6432 MSXML registration
                                                  * readback (32-bit WMP
-                                                 * activation view). */
+                                                 * activation view).
+                                                 * Repair-208ah: read the real
+                                                 * 32-bit COM location,
+                                                 * Classes\WOW6432Node\CLSID --
+                                                 * 208y read (and the hive
+                                                 * mirror wrote)
+                                                 * WOW6432Node\Classes\CLSID,
+                                                 * which 32-bit COM never
+                                                 * consults (offline hive
+                                                 * check, install vs base). */
                                                 {
                                                     HKEY hk212 = NULL;
-                                                    LONG rc212 = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Classes\\CLSID\\{88d96a05-f192-11d4-a65f-0040963251e5}\\InprocServer32", 0, KEY_READ, &hk212);
+                                                    LONG rc212 = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Classes\\WOW6432Node\\CLSID\\{88d96a05-f192-11d4-a65f-0040963251e5}\\InprocServer32", 0, KEY_READ, &hk212);
                                                     wchar_t srv212[256]; DWORD len212 = sizeof(srv212); DWORD typ212 = 0;
                                                     LONG rcv212 = hk212 ? RegQueryValueExW(hk212, NULL, NULL, &typ212, (LPBYTE)srv212, &len212) : -1;
                                                     char srvA212[256] = "";
@@ -5233,6 +5319,15 @@ int main(int argc, char **argv)
      * printed. EmitLang flushes per line, but the plain
      * printf arms (and any pre-EmitLang death) do not. */
     setvbuf(stdout, NULL, _IONBF, 0);
+    /* Repair-208ah: first line out of main, before any arch
+     * branch. Run 394 x86 probe exited 0xC0000005 with only
+     * [BEGIN] + COINIT in com-probe-x86.txt, so the crash is
+     * after CoInitialize and before MEDIA213E's first emit;
+     * this stamp (stdout is the redirected x86 file, and
+     * EmitLang flushes) plus the step stamps below bracket
+     * it. ptrsize distinguishes the builds without an
+     * #ifdef, so the line is identical in both probes. */
+    EmitLang(NULL, "COM-PROBE-TF-X86EARLY X86EARLY main-enter argc=%d ptrsize=%u", argc, (unsigned)sizeof(void *));
     char winDir[MAX_PATH];
     char outPath[MAX_PATH];
     FILE *f = NULL;
@@ -5307,10 +5402,13 @@ int main(int argc, char **argv)
 
     printf("[BEGIN com-probe]\n");
     if (f != NULL) { fprintf(f, "[BEGIN com-probe]\n"); }
+    EmitLang(f, "COM-PROBE-TF-X86EARLY X86EARLY file-open ok=%d", f != NULL);
 
     /* STA matches the Apartment in-proc servers (ClassicLangBar /
      * Language bar) and the way ctfmon itself initializes COM. */
+    EmitLang(f, "COM-PROBE-TF-X86EARLY X86EARLY coinit-before");
     hrInit = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    EmitLang(f, "COM-PROBE-TF-X86EARLY X86EARLY coinit-after hr=0x%08X", (unsigned int)hrInit);
     printf("COM-PROBE COINIT %s hr=0x%08X (%d) %s\n",
            SUCCEEDED(hrInit) ? "OK" : "ERR",
            (unsigned int)hrInit, (int)hrInit, HrName(hrInit));
@@ -5328,11 +5426,14 @@ int main(int argc, char **argv)
          * was never discriminated. Emit early, keep the late
          * MEDIA213 block as a second sample. */
         {
+            EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP entry ptrsize=%u", (unsigned)sizeof(void *));
 #ifdef _M_IX86
             typedef long (WINAPI *PFN_Cci213e)(const void *, void *, unsigned long, const void *, void **);
             typedef long (WINAPI *PFN_Iid213e)(const wchar_t *, void *);
             typedef unsigned long (WINAPI *PFN_Rel213e)(void *);
+            EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP load-ole32-before");
             HMODULE hOle213e = LoadLibraryW(L"ole32.dll");
+            EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP load-ole32-after h=%s gle=%lu", hOle213e != NULL ? "ok" : "null", (unsigned long)GetLastError());
             PFN_Cci213e pCci213e = hOle213e ? (PFN_Cci213e)GetProcAddress(hOle213e, "CoCreateInstance") : NULL;
             PFN_Iid213e pIid213e = hOle213e ? (PFN_Iid213e)GetProcAddress(hOle213e, "IIDFromString") : NULL;
             if (pCci213e && pIid213e) {
@@ -5340,7 +5441,9 @@ int main(int argc, char **argv)
                 pIid213e(L"{00000000-0000-0000-C000-000000000046}", iid213e);
                 pIid213e(L"{88d96a05-f192-11d4-a65f-0040963251e5}", clsid213e);
                 void *dom213e = NULL;
+                EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP cci-dom60-before");
                 long hrDom213e = pCci213e(clsid213e, NULL, 0x1, iid213e, &dom213e);
+                EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP cci-dom60-after hr=0x%08lX obj=%s", (unsigned long)hrDom213e, dom213e != NULL ? "nonnull" : "null");
                 long hrXml213e = -1; short ok213e = 0;
                 if (hrDom213e == 0 && dom213e != NULL) {
                     typedef long (WINAPI *PFN_LoadXml213e)(void *, const wchar_t *, short *);
@@ -5350,7 +5453,9 @@ int main(int argc, char **argv)
                     if (pAlloc213e) {
                         PFN_LoadXml213e pLoad213e = *(PFN_LoadXml213e *)((*(void ***)dom213e) + 65);
                         wchar_t *xml213e = pAlloc213e(L"<a/>");
+                        EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP loadxml-before");
                         hrXml213e = pLoad213e(dom213e, xml213e, &ok213e);
+                        EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP loadxml-after hr=0x%08lX ok=%d", (unsigned long)hrXml213e, (int)ok213e);
                     }
                     if (hOa213e) FreeLibrary(hOa213e);
                     PFN_Rel213e rel213e = *(PFN_Rel213e *)((*(void ***)dom213e) + 2); rel213e(dom213e);
@@ -5358,7 +5463,9 @@ int main(int argc, char **argv)
                 EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-X86MSXML60 dom=0x%08lX loadxml=0x%08lX ok=%d", (unsigned long)hrDom213e, (unsigned long)hrXml213e, (int)ok213e);
                 pIid213e(L"{6BF52A52-394A-11D3-B153-00C04F79FAA6}", clsid213e);
                 void *wmp213e = NULL;
+                EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP cci-wmpocx-before");
                 long hrWmp213e = pCci213e(clsid213e, NULL, 0x1, iid213e, &wmp213e);
+                EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-STEP cci-wmpocx-after hr=0x%08lX obj=%s", (unsigned long)hrWmp213e, wmp213e != NULL ? "nonnull" : "null");
                 EmitLang(f, "COM-PROBE-TF-MEDIA213E MEDIA213E-X86WMPOCX hr=0x%08lX obj=%s", (unsigned long)hrWmp213e, wmp213e != NULL ? "nonnull" : "null");
                 if (wmp213e != NULL) { PFN_Rel213e rel213e = *(PFN_Rel213e *)((*(void ***)wmp213e) + 2); rel213e(wmp213e); }
                 HMODULE hMsxml213e = LoadLibraryW(L"msxml6.dll");

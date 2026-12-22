@@ -329,6 +329,28 @@ foreach ($line in (Get-Content -LiteralPath (Join-Path $config 'micpe-tools-mani
     $toolsCount++
 }
 Log "MICPE tools installed: $toolsCount files under Program Files\MICPE-Tools (repair-208)"
+# Repair-208ah: GPUI G0 test payload. build.yml downloads
+# the official Mingcodeingmiao/rust-explorer v0.8.16 exe
+# into $root\g0 (SHA256SUMS-verified there, failure only
+# logged) plus the x64 VC runtime DLLs it statically
+# imports; stage whatever landed under Tools\g0 in the
+# image (X:\Tools\g0 in PE). Absent payload = G0 stage in
+# the verifier frames a missing exe and the record-only
+# g0 gates fail closed; the build itself never blocks.
+$g0Src208ah = Join-Path $root 'g0'
+$g0Exe208ah = Join-Path $g0Src208ah 'RustExplorer-0.8.16-windows-x64.exe'
+if (Test-Path -LiteralPath $g0Exe208ah) {
+    $g0Dst208ah = Join-Path $overlay 'Tools\g0'
+    New-Item -ItemType Directory -Force -Path $g0Dst208ah | Out-Null
+    $g0Count208ah = 0
+    foreach ($g0File208ah in @(Get-ChildItem -LiteralPath $g0Src208ah -File)) {
+        Copy-Item -LiteralPath $g0File208ah.FullName -Destination $g0Dst208ah -Force
+        $g0Count208ah++
+    }
+    Log "GPUI G0 payload staged: $g0Count208ah files under Tools\g0, exe SHA256 $(Get-Sha256 $g0Exe208ah) (repair-208ah)"
+} else {
+    Log 'GPUI G0 payload absent (g0\RustExplorer-0.8.16-windows-x64.exe not downloaded); G0 gates will fail closed (repair-208ah)'
+}
 # PECMD runtime: the GhostCGI-bundled PECMD 4.0 x64 build,
 # pinned by hash, becomes System32\PECMD.exe; PECMD.ini is
 # written GBK (PECMD ANSI parsing of Chinese shortcut names).
@@ -2061,6 +2083,26 @@ foreach ($sppPlug208af in @('sppobjs.dll','sppwinob.dll','Clipc.dll','cryptbase.
 # pair landed so the registration can never dangle again.
 foreach ($msxml208ag in @('msxml3.dll','msxml3r.dll')) {
     if (-not (Test-InFinal "\Windows\SysWOW64\$msxml208ag")) { throw "boot.wim repair-208ag assertion failed, missing: \Windows\SysWOW64\$msxml208ag (DOMDocument 3.0 WOW server, run 393 WMP XML error)" }
+}
+# repair-208ah: WMP skin/MSXML closure hard assertions.
+# Offline check (install.wim dir + final boot.wim dir):
+# skin payload is Skins\Revert.wmz (no .wsz / loose skin
+# XML exists in install.wim); the launched player is the
+# 64-bit %ProgramFiles% wmplayer.exe, whose MSXML servers
+# are System32\msxml3.dll / msxml6.dll and whose localized
+# strings ride wmploc.DLL + zh-CN\wmploc.DLL.mui. The WOW
+# servers (Classes\WOW6432Node\CLSID, repair-208ah hive
+# fix) need the SysWOW64 msxml6 pair as well as msxml3.
+foreach ($wmp208ah in @(
+        '\Program Files\Windows Media Player\wmplayer.exe',
+        '\Program Files\Windows Media Player\Skins\Revert.wmz',
+        '\Windows\System32\msxml3.dll',
+        '\Windows\System32\msxml6.dll',
+        '\Windows\System32\wmploc.DLL',
+        '\Windows\System32\zh-CN\wmploc.DLL.mui',
+        '\Windows\SysWOW64\msxml6.dll',
+        '\Windows\SysWOW64\msxml6r.dll')) {
+    if (-not (Test-InFinal $wmp208ah)) { throw "boot.wim repair-208ah assertion failed, missing: $wmp208ah (WMP skin/MSXML closure)" }
 }
 # Repair-131: CSppExtComObj LocalServer32 (SppExtComObj.Exe) is
 # the SPP COM server the license-install phase activates; it

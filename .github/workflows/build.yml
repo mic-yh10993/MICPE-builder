@@ -546,6 +546,53 @@ jobs:
           if (-not (Test-Path $out)) { throw "dlg-watch exe missing after cl.exe exit 0: $out" }
           Write-Host "dlg-watch.exe: $((Get-Item $out).Length) bytes"
 
+      # Repair-208ah: GPUI G0 payload (rust-explorer-gpui-eval
+      # REPORT section 7). Download the official
+      # Mingcodeingmiao/rust-explorer v0.8.16 exe and verify
+      # it against the release SHA256SUMS.txt; Build-MICPE.ps1
+      # stages g0\ into the image at Tools\g0 (X:\Tools\g0).
+      # Record-only experiment: any failure here is logged
+      # and the build continues without the payload (the
+      # verifier g0 gates then fail closed). A hash mismatch
+      # deletes the exe -- an unverified binary never ships.
+      # The x64 VC runtime DLLs the exe statically imports
+      # (MSVCP140/VCRUNTIME140/VCRUNTIME140_1, absent from
+      # install.wim System32) are copied app-local from the
+      # runner; dcomp.dll/icuuc.dll already land in the
+      # image (dwm-files Files tier / PE base).
+      - name: Download GPUI G0 payload (repair-208ah, non-blocking)
+        shell: pwsh
+        run: |
+          try {
+            $g0Dir = 'g0'
+            New-Item -ItemType Directory -Force -Path $g0Dir | Out-Null
+            $g0Base = 'https://github.com/Mingcodeingmiao/rust-explorer/releases/download/v0.8.16'
+            $g0Exe = 'RustExplorer-0.8.16-windows-x64.exe'
+            Invoke-WebRequest -Uri "$g0Base/$g0Exe" -OutFile "$g0Dir/$g0Exe"
+            Invoke-WebRequest -Uri "$g0Base/SHA256SUMS.txt" -OutFile "$g0Dir/SHA256SUMS.txt"
+            $g0Sums = Get-Content -LiteralPath "$g0Dir/SHA256SUMS.txt" -Raw
+            $g0Match = [regex]::Match($g0Sums, '(?im)^([0-9a-f]{64})\s+\*?' + [regex]::Escape($g0Exe) + '\s*$')
+            if (-not $g0Match.Success) { throw "SHA256SUMS.txt has no entry for $g0Exe" }
+            $g0Hash = (Get-FileHash -LiteralPath "$g0Dir/$g0Exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($g0Hash -ne $g0Match.Groups[1].Value.ToLowerInvariant()) {
+              Remove-Item -LiteralPath "$g0Dir/$g0Exe" -Force
+              throw "G0 exe SHA256 mismatch: $g0Hash vs SHA256SUMS $($g0Match.Groups[1].Value); exe deleted, not staged"
+            }
+            Write-Host "GPUI G0 exe verified: $g0Exe $((Get-Item "$g0Dir/$g0Exe").Length) bytes SHA256 $g0Hash"
+            foreach ($g0Dll in @('MSVCP140.dll', 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll')) {
+              $g0DllSrc = Join-Path $env:SystemRoot "System32\$g0Dll"
+              if (Test-Path -LiteralPath $g0DllSrc) {
+                Copy-Item -LiteralPath $g0DllSrc -Destination $g0Dir -Force
+                Write-Host "GPUI G0 VC runtime staged app-local: $g0Dll"
+              } else {
+                Write-Host "GPUI G0 VC runtime missing on runner: $g0Dll (exe may fail to load in PE; recorded, not blocking)"
+              }
+            }
+          } catch {
+            Write-Host "GPUI G0 payload download/verify failed (non-blocking, build continues): $($_.Exception.Message)"
+          }
+          exit 0
+
       - name: Build MICPE
         shell: pwsh
         env:

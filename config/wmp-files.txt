@@ -2,7 +2,19 @@
 # 2026-12-20; file list derived from WimBuilder2 WMP component
 # reference, self-written list). Files already in the PE base are
 # skipped by the extraction filter; nothing overwrites the base.
+# Repair-208ah offline check (install.wim dir): the skin
+# payload is Skins/Revert.wmz -- there is no .wsz and no
+# loose skin .xml in install.wim (skin XML rides inside
+# the .wmz / wmploc resources); wmploc.DLL + zh-CN
+# wmploc.DLL.mui are listed below. The directory entry
+# already extracts the whole tree; the explicit lines
+# make the skin/player files visible in the list and
+# hard-asserted in Build-MICPE.ps1 instead of depending
+# on directory recursion alone.
 /Program Files/Windows Media Player
+/Program Files/Windows Media Player/wmplayer.exe
+/Program Files/Windows Media Player/Skins/Revert.wmz
+/Program Files/Windows Media Player/zh-CN/wmplayer.exe.mui
 /Windows/System32/aepic.dll
 /Windows/System32/amcompat.tlb
 /Windows/System32/amsi.dll

@@ -156,6 +156,28 @@ if exist "%WinDir%\System32\spp\store\2.0\tokens.dat" (
   echo INSLIC208-SKIP-STORE-DOWN %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
   echo INSLIC208-SKIP-STORE-DOWN >> "%WinDir%\Temp\prep-verdict.txt"
 )
+rem repair-208ah (SPP216): run 394 SPP215 -- sppsvc restart
+rem alone did not clear SLOpen 0xC0020036; ClipSVC and
+rem LicenseManager were both STOPPED (state=1) and
+rem tokens.dat had ballooned to 2,768,912 B. Start ClipSVC
+rem then LicenseManager BEFORE the 208ag sppsvc/osppsvc
+rem restart below, so the trusted store activates with its
+rem licensing neighbours up. Bounded polls only; a failed
+rem start is logged to startnet + prep-verdict, never blocks.
+echo [STEP208ah] spp216-clip-lic-start %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+start /b sc start ClipSVC >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query ClipSVC | find "RUNNING" >nul && goto cliprun208ah & ping -n 2 127.0.0.1 >nul )
+:cliprun208ah
+sc query ClipSVC | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+sc query ClipSVC | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo SPP216-PREP-CLIPSVC-DONE %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+start /b sc start LicenseManager >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+for /L %%i in (1,1,10) do ( sc query LicenseManager | find "RUNNING" >nul && goto licrun208ah & ping -n 2 127.0.0.1 >nul )
+:licrun208ah
+sc query LicenseManager | find "STATE" >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
+sc query LicenseManager | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+echo SPP216-PREP-LICENSEMANAGER-DONE %TIME% >> "%WinDir%\Temp\MICPE-startnet.log"
+echo SPP216-PREP-CLIP-LIC-DONE >> "%WinDir%\Temp\prep-verdict.txt"
 rem repair-208ag (SPP215): run 393 tokens.dat now generates
 rem (size=16452) yet SLOpen stays 0xC0020036 -- sppsvc may be
 rem holding its pre-store uninitialized state. Restart sppsvc
