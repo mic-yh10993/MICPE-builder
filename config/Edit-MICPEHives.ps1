@@ -1589,6 +1589,36 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         if ($osppMf -ne $osppManifest) { throw "repair-57 OSPP ManifestFile readback failed in $osppView : '$osppMf'" }
     }
     Write-Host 'Office SPP registry (OSPP key + osppobjs plugin, both views) written + read back (repair-57)'
+    # Repair-208aq: OSppProvider WMI CLSID registration.
+    # Offline (regipy + OSPPWMI.MOF): OSppProvider CLSID
+    # {9E390D9E-7641-4819-BF38-8EEE08964681}
+    # HostingModel=NetworkServiceHost, class
+    # OfficeSoftwareProtectionService; the CLSID is absent
+    # from install.wim and PE base alike (Office setup
+    # registers it via OSPPWMI.DLL DllRegisterServer) and
+    # the builder never seeded it, so the WMI provider
+    # load must fail WBEM_E_PROVIDER_LOAD_FAILURE even
+    # though OSPPWMI.DLL ships and prep mofcomps the MOF.
+    # osppwmi.dll is 32-bit: seed both WOW views, mirroring
+    # install's SppProvider shape (InprocServer32 default +
+    # ThreadingModel Apartment). SPP223 discriminates.
+    $osppProvClsid = '{9E390D9E-7641-4819-BF38-8EEE08964681}'
+    $osppProvDll = 'X:\Program Files (x86)\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.DLL'
+    foreach ($osppProvView in @("WOW6432Node\Classes\CLSID\$osppProvClsid", "Classes\WOW6432Node\CLSID\$osppProvClsid")) {
+        $osppProvRel = "$($m -replace '^HKLM\\', '')\$osppProvView"
+        $osppProvKey = Open-TargetKey $osppProvRel
+        try { $osppProvKey.SetValue('', 'OSppProvider', [Microsoft.Win32.RegistryValueKind]::String) } finally { $osppProvKey.Dispose() }
+        $osppProvInproc = Open-TargetKey "$osppProvRel\InprocServer32"
+        try {
+            $osppProvInproc.SetValue('', $osppProvDll, [Microsoft.Win32.RegistryValueKind]::String)
+            $osppProvInproc.SetValue('ThreadingModel', 'Apartment', [Microsoft.Win32.RegistryValueKind]::String)
+        } finally { $osppProvInproc.Dispose() }
+        $osppProvRead = Open-TargetKeyRead "$osppProvRel\InprocServer32"
+        if (-not $osppProvRead) { throw "repair-208aq OSppProvider InprocServer32 missing on read-back: $osppProvView" }
+        try { $osppProvVal = $osppProvRead.GetValue('', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $osppProvRead.Dispose() }
+        if ($osppProvVal -ne $osppProvDll) { throw "repair-208aq OSppProvider InprocServer32 readback failed in $osppProvView : '$osppProvVal'" }
+    }
+    Write-Host 'OSppProvider WMI CLSID seeded both WOW views + read back (repair-208aq)'
     # Repair-74: the seeded OSPP keys carry the default hive
     # ACL; osppsvc (LocalSystem) is unaffected, but the SL
     # client path and sppsvc's Office-app handling touch this
@@ -1876,6 +1906,20 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     $clsidCount = @(Get-ChildItem -Path "Registry::$m\Classes\CLSID" -ErrorAction SilentlyContinue).Count
     if ($clsidCount -lt 6000) { throw "repair-49 Classes\CLSID tree readback failed: only $clsidCount CLSID keys landed (install.wim carries ~6857)" }
     Write-Host "Classes\CLSID tree copied + read back: $clsidCount classes (repair-49)"
+    # Repair-208aq: SppProvider WMI CLSID must ride the
+    # whole-tree copy (offline install: Classes\CLSID\
+    # {6ACB028E-48C0-4A44-964C-E14567C578BA}\InprocServer32
+    # = %SystemRoot%\System32\sppwmi.dll, Apartment; PE
+    # base lacks it). Run 403 WMI query still returned
+    # WBEM_E_PROVIDER_LOAD_FAILURE, so assert the copied
+    # registration explicitly -- SPP223 then separates
+    # registry presence from host/DLL load failure.
+    $sppProvRel = "$($m -replace '^HKLM\\', '')\Classes\CLSID\{6ACB028E-48C0-4A44-964C-E14567C578BA}\InprocServer32"
+    $sppProvRead = Open-TargetKeyRead $sppProvRel
+    if (-not $sppProvRead) { throw 'repair-208aq SppProvider InprocServer32 missing after Classes\CLSID copy' }
+    try { $sppProvVal = $sppProvRead.GetValue('', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $sppProvRead.Dispose() }
+    if ($sppProvVal -notmatch 'sppwmi\.dll') { throw "repair-208aq SppProvider InprocServer32 unexpected: '$sppProvVal'" }
+    Write-Host "SppProvider WMI CLSID present after copy: $sppProvVal (repair-208aq)"
     # repair-122: cross-process COM marshaling registrations.
     # Run 256: every QI on the out-of-proc ChsIME TIP object
     # returned E_NOINTERFACE (IUnknown OK, six TF interfaces

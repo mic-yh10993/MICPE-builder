@@ -7978,6 +7978,393 @@ static void RunSpp222(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP222 SPP222-DONE");
 }
 
+/* Repair-208aq (SPP223): run 403 SPP222 -- SLOpen itself
+ * refuses 0xC0020036 h=null; WMI SoftwareLicensingService
+ * query hr=0x80041013 WBEM_E_PROVIDER_LOAD_FAILURE is an
+ * independent second refusal face; osppsvc ran once
+ * (ServiceSessionId written) but ProgramData OSPP holds
+ * only cache\, no tokens store, process gone at probe.
+ * Offline 208aq: sppwmi.mof (install.wim) registers
+ * SppProvider CLSID {6ACB028E-48C0-4A44-964C-
+ * E14567C578BA} HostingModel=NetworkServiceHost;
+ * OSPPWMI.MOF registers OSppProvider {9E390D9E-7641-
+ * 4819-BF38-8EEE08964681} also NetworkServiceHost.
+ * sppwmi.dll (in spp-files.txt) imports SLC/sppc/
+ * sppcext (sppcext in spp-files) + api-ms set;
+ * OSPPSVC.EXE (ospp32) imports only ADVAPI32/KERNEL32/
+ * msvcrt/RPCRT4/ntdll/ole32 -- no exotic closure.
+ * SPP223 discriminates: provider CLSID registry census
+ * (3 views), host DLL LoadLibrary gle, CoCreateInstance
+ * provider CLSID in-proc hr, ordinary-class WMI query
+ * (Win32_OperatingSystem) vs SPP/OSPP class queries,
+ * __Win32Provider readback, WmiPrvSE census; osppsvc
+ * foreground StartService + immediate/+15s census +
+ * cache/tokens listing + Application event-source
+ * census; SLOpen timed with sppsvc pid before/after
+ * (crash-restart check). Probe only, no image change. */
+static void SvcState223(FILE *f, const char *tag,
+                        const WCHAR *name,
+                        DWORD *pidOut)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+        SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, name,
+        SERVICE_QUERY_STATUS) : NULL;
+    DWORD state = 0, pid = 0, exitc = 0, spec = 0;
+    if (s != NULL) {
+        unsigned char ss[256]; DWORD need = 0;
+        if (QueryServiceStatusEx(s, SC_STATUS_PROCESS_INFO,
+                ss, sizeof(ss), &need)) {
+            DWORD *dw = (DWORD *)ss;
+            state = dw[1]; exitc = dw[4]; spec = dw[5];
+            pid = dw[7];
+        }
+        CloseServiceHandle(s);
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    if (pidOut != NULL) *pidOut = pid;
+    EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-SVC %s %ls state=%lu pid=%lu win32exit=%lu svcexit=%lu gle=%lu",
+             tag, name, (unsigned long)state,
+             (unsigned long)pid, (unsigned long)exitc,
+             (unsigned long)spec,
+             (unsigned long)GetLastError());
+}
+
+static void RegCensus223(FILE *f, const char *tag,
+                         const WCHAR *path)
+{
+    HKEY hk = NULL;
+    LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0,
+                            KEY_READ, &hk);
+    DWORD i;
+    EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-REG %s open=%ld path=%ls",
+             tag, (long)rc, path);
+    if (hk == NULL) return;
+    for (i = 0; i < 32; i++) {
+        wchar_t name[160]; DWORD nlen = 160;
+        unsigned char data[1024]; DWORD dlen = sizeof(data);
+        DWORD typ = 0;
+        if (RegEnumValueW(hk, i, name, &nlen, NULL, &typ,
+                          data, &dlen) != 0) break;
+        if (typ == 1 || typ == 2) {
+            ((wchar_t *)data)[(dlen / 2 < 511) ?
+                dlen / 2 : 511] = 0;
+            EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-REG %s val %ls type=%lu data=%ls",
+                     tag, name[0] ? name : L"(default)",
+                     (unsigned long)typ, (wchar_t *)data);
+        } else if (typ == 4 && dlen >= 4) {
+            DWORD v = 0; memcpy(&v, data, 4);
+            EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-REG %s val %ls type=%lu dword=%lu",
+                     tag, name[0] ? name : L"(default)",
+                     (unsigned long)typ, (unsigned long)v);
+        } else {
+            EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-REG %s val %ls type=%lu len=%lu",
+                     tag, name[0] ? name : L"(default)",
+                     (unsigned long)typ, (unsigned long)dlen);
+        }
+    }
+    for (i = 0; i < 32; i++) {
+        wchar_t name[160]; DWORD nlen = 160;
+        if (RegEnumKeyExW(hk, i, name, &nlen, NULL, NULL,
+                          NULL, NULL) != 0) break;
+        EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-REG %s subkey %ls",
+                 tag, name);
+    }
+    RegCloseKey(hk);
+}
+
+static void Slopen223(FILE *f, const char *tag)
+{
+    typedef long (WINAPI *PFN_Open223)(void **);
+    typedef long (WINAPI *PFN_Close223)(void *);
+    HMODULE hSlc = LoadLibraryW(L"slc.dll");
+    PFN_Open223 pOpen = hSlc ? (PFN_Open223)
+        GetProcAddress(hSlc, "SLOpen") : NULL;
+    PFN_Close223 pClose = hSlc ? (PFN_Close223)
+        GetProcAddress(hSlc, "SLClose") : NULL;
+    void *hSL = NULL;
+    long hr = -1; DWORD seh = 0;
+    DWORD pidBefore = 0, pidAfter = 0;
+    ULONGLONG t0, t1;
+    SvcState223(f, tag, L"sppsvc", &pidBefore);
+    t0 = GetTickCount64();
+    if (pOpen != NULL) {
+        __try { hr = pOpen(&hSL); }
+        __except (seh = GetExceptionCode(),
+                  EXCEPTION_EXECUTE_HANDLER) {
+            hr = (long)seh;
+        }
+    }
+    t1 = GetTickCount64();
+    SvcState223(f, tag, L"sppsvc", &pidAfter);
+    EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-SLOPEN %s hr=0x%08lX h=%s seh=0x%08lX ms=%llu sppsvc-pid-before=%lu after=%lu",
+             tag, (unsigned long)hr, hSL ? "ok" : "null",
+             (unsigned long)seh,
+             (unsigned long long)(t1 - t0),
+             (unsigned long)pidBefore,
+             (unsigned long)pidAfter);
+    if (hSL != NULL && pClose != NULL) pClose(hSL);
+    if (hSlc != NULL) FreeLibrary(hSlc);
+}
+
+static void WmiQuery223(FILE *f, void *ns, const char *tag,
+                        const WCHAR *wql,
+                        const WCHAR *prop1,
+                        const WCHAR *prop2)
+{
+    typedef HRESULT (WINAPI *PFN_Query223)(void *,
+        const WCHAR *, const WCHAR *, long, void *,
+        void **);
+    typedef HRESULT (WINAPI *PFN_Next223)(void *, long,
+        unsigned long, void **, unsigned long *);
+    typedef HRESULT (WINAPI *PFN_Get223)(void *,
+        const WCHAR *, long, VARIANT *, long *, long *);
+    void *en = NULL;
+    HRESULT hr = ((PFN_Query223)(*(void ***)ns)[20])(ns,
+        L"WQL", wql, 0x20, NULL, &en);
+    EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-WMI %s query hr=0x%08X enum=%s",
+             tag, (unsigned int)hr, en ? "nonnull" : "null");
+    if (en == NULL) return;
+    {
+        void *obj = NULL; unsigned long got = 0;
+        HRESULT hrN = ((PFN_Next223)(*(void ***)en)[4])(en,
+            15000, 1, &obj, &got);
+        EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-WMI %s next hr=0x%08X got=%lu obj=%s",
+                 tag, (unsigned int)hrN, got,
+                 obj ? "nonnull" : "null");
+        if (obj != NULL) {
+            const WCHAR *props[2];
+            int i;
+            props[0] = prop1; props[1] = prop2;
+            for (i = 0; i < 2; i++) {
+                VARIANT v; HRESULT hrG;
+                if (props[i] == NULL) continue;
+                VariantInit(&v);
+                hrG = ((PFN_Get223)(*(void ***)obj)[4])(obj,
+                    props[i], 0, &v, NULL, NULL);
+                EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-WMI %s prop %ls hr=0x%08X vt=%u val=%ls",
+                         tag, props[i], (unsigned int)hrG,
+                         (unsigned)v.vt,
+                         (hrG == 0 && v.vt == VT_BSTR &&
+                          v.bstrVal) ? v.bstrVal : L"(none)");
+                VariantClear(&v);
+            }
+            ((IUnknown *)obj)->lpVtbl->Release(
+                (IUnknown *)obj);
+        }
+        ((IUnknown *)en)->lpVtbl->Release((IUnknown *)en);
+    }
+}
+
+static void RunSpp223(FILE *f)
+{
+    static const GUID kSppProv223 = {
+        0x6ACB028E, 0x48C0, 0x4A44,
+        {0x96, 0x4C, 0xE1, 0x45, 0x67, 0xC5, 0x78, 0xBA}};
+    static const GUID kOsppProv223 = {
+        0x9E390D9E, 0x7641, 0x4819,
+        {0xBF, 0x38, 0x8E, 0xEE, 0x08, 0x96, 0x46, 0x81}};
+    static const GUID kIidUnk223 = {
+        0x00000000, 0x0000, 0x0000,
+        {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+    struct Proc219 pc;
+    EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    Slopen223(f, "before");
+    /* provider CLSID registry census, three views */
+    RegCensus223(f, "sppprov-clsid",
+        L"SOFTWARE\\Classes\\CLSID\\{6ACB028E-48C0-4A44-964C-E14567C578BA}");
+    RegCensus223(f, "sppprov-inproc",
+        L"SOFTWARE\\Classes\\CLSID\\{6ACB028E-48C0-4A44-964C-E14567C578BA}\\InprocServer32");
+    RegCensus223(f, "sppprov-wow",
+        L"SOFTWARE\\WOW6432Node\\Classes\\CLSID\\{6ACB028E-48C0-4A44-964C-E14567C578BA}\\InprocServer32");
+    RegCensus223(f, "sppprov-clswow",
+        L"SOFTWARE\\Classes\\WOW6432Node\\CLSID\\{6ACB028E-48C0-4A44-964C-E14567C578BA}\\InprocServer32");
+    RegCensus223(f, "osppprov-inproc",
+        L"SOFTWARE\\Classes\\CLSID\\{9E390D9E-7641-4819-BF38-8EEE08964681}\\InprocServer32");
+    RegCensus223(f, "osppprov-wow",
+        L"SOFTWARE\\WOW6432Node\\Classes\\CLSID\\{9E390D9E-7641-4819-BF38-8EEE08964681}\\InprocServer32");
+    /* host DLL load + in-proc activation (probe = SYSTEM;
+     * WMI host is NetworkService -- contrast is data) */
+    {
+        HMODULE h1 = LoadLibraryW(
+            L"X:\\Windows\\System32\\sppwmi.dll");
+        DWORD gle1 = GetLastError();
+        void *gco = h1 ? (void *)GetProcAddress(h1,
+            "DllGetClassObject") : NULL;
+        EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-DLL sppwmi load=%s gle=%lu DllGetClassObject=%s",
+                 h1 ? "ok" : "null", (unsigned long)gle1,
+                 gco ? "ok" : "null");
+        if (h1 != NULL) FreeLibrary(h1);
+    }
+    {
+        void *obj = NULL;
+        HRESULT hr = CoCreateInstance(&kSppProv223, NULL,
+            CLSCTX_INPROC_SERVER, &kIidUnk223, &obj);
+        EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-COCREATE sppprov inproc hr=0x%08X obj=%s",
+                 (unsigned int)hr, obj ? "nonnull" : "null");
+        if (obj != NULL)
+            ((IUnknown *)obj)->lpVtbl->Release(
+                (IUnknown *)obj);
+    }
+    {
+        void *obj = NULL;
+        HRESULT hr = CoCreateInstance(&kOsppProv223, NULL,
+            CLSCTX_INPROC_SERVER, &kIidUnk223, &obj);
+        EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-COCREATE osppprov inproc hr=0x%08X obj=%s",
+                 (unsigned int)hr, obj ? "nonnull" : "null");
+        if (obj != NULL)
+            ((IUnknown *)obj)->lpVtbl->Release(
+                (IUnknown *)obj);
+    }
+    ProcCensus219(f, "SPP223-WMIPRVSE", L"WmiPrvSE.exe",
+                  0, &pc);
+    /* WMI queries: ordinary class vs SPP/OSPP classes */
+    {
+        static const GUID kLoc223 = {
+            0x4590F811, 0x1D3A, 0x11D0,
+            {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E,
+             0x24}};
+        static const GUID kIidLoc223 = {
+            0xDC12A687, 0x737F, 0x11CF,
+            {0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E,
+             0x24}};
+        typedef HRESULT (WINAPI *PFN_Conn223)(void *,
+            const WCHAR *, const WCHAR *, const WCHAR *,
+            const WCHAR *, long, const WCHAR *, void *,
+            void **);
+        void *loc = NULL, *ns = NULL;
+        HRESULT hr = CoCreateInstance(&kLoc223, NULL,
+            CLSCTX_INPROC_SERVER, &kIidLoc223, &loc);
+        EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-WMI locator hr=0x%08X obj=%s",
+                 (unsigned int)hr, loc ? "nonnull" : "null");
+        if (loc != NULL) {
+            hr = ((PFN_Conn223)(*(void ***)loc)[3])(loc,
+                L"ROOT\\CIMV2", NULL, NULL, NULL, 0, NULL,
+                NULL, &ns);
+            EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-WMI connect hr=0x%08X ns=%s",
+                     (unsigned int)hr,
+                     ns ? "nonnull" : "null");
+            if (ns != NULL) {
+                WmiQuery223(f, ns, "os",
+                    L"SELECT Caption,Version FROM Win32_OperatingSystem",
+                    L"Caption", L"Version");
+                WmiQuery223(f, ns, "prov-spp",
+                    L"SELECT Name,ClsId,HostingModel FROM __Win32Provider WHERE Name='SppProvider'",
+                    L"ClsId", L"HostingModel");
+                WmiQuery223(f, ns, "prov-ospp",
+                    L"SELECT Name,ClsId,HostingModel FROM __Win32Provider WHERE Name='OSppProvider'",
+                    L"ClsId", L"HostingModel");
+                WmiQuery223(f, ns, "svc-spp",
+                    L"SELECT * FROM SoftwareLicensingService",
+                    L"Version", NULL);
+                WmiQuery223(f, ns, "svc-ospp",
+                    L"SELECT * FROM OfficeSoftwareProtectionService",
+                    L"Version", NULL);
+                ((IUnknown *)ns)->lpVtbl->Release(
+                    (IUnknown *)ns);
+            }
+            ((IUnknown *)loc)->lpVtbl->Release(
+                (IUnknown *)loc);
+        }
+    }
+    /* osppsvc foreground discrimination */
+    SvcState223(f, "ospp-before", L"osppsvc", NULL);
+    {
+        SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+            SC_MANAGER_CONNECT);
+        SC_HANDLE s = scm ? OpenServiceW(scm, L"osppsvc",
+            SERVICE_START | SERVICE_QUERY_STATUS) : NULL;
+        BOOL started = FALSE;
+        DWORD gle = GetLastError();
+        if (s != NULL) {
+            started = StartServiceW(s, 0, NULL);
+            gle = GetLastError();
+            CloseServiceHandle(s);
+        }
+        if (scm != NULL) CloseServiceHandle(scm);
+        EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-OSPP-START started=%d gle=%lu",
+                 started ? 1 : 0, (unsigned long)gle);
+    }
+    SvcState223(f, "ospp-immediate", L"osppsvc", NULL);
+    ProcCensus219(f, "SPP223-OSPPSVC-0", L"OSPPSVC.EXE",
+                  0, &pc);
+    Sleep(15000);
+    SvcState223(f, "ospp-15s", L"osppsvc", NULL);
+    ProcCensus219(f, "SPP223-OSPPSVC-15", L"OSPPSVC.EXE",
+                  15, &pc);
+    {
+        wchar_t pat[MAX_PATH];
+        if (ExpandEnvironmentStringsW(
+                L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\*",
+                pat, MAX_PATH) > 0)
+            FilePat219(f, "SPP223-OSPP-STORE", pat);
+        if (ExpandEnvironmentStringsW(
+                L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\cache\\*",
+                pat, MAX_PATH) > 0)
+            FilePat219(f, "SPP223-OSPP-CACHE", pat);
+        if (ExpandEnvironmentStringsW(
+                L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\tokens\\*",
+                pat, MAX_PATH) > 0)
+            FilePat219(f, "SPP223-OSPP-TOKENS", pat);
+    }
+    /* Application event-source census (legacy API) */
+    {
+        HANDLE hLog = OpenEventLogW(NULL, L"Application");
+        DWORD gle = GetLastError();
+        int scanned = 0, matched = 0, shown = 0;
+        EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-EVTLOG open=%s gle=%lu",
+                 hLog ? "ok" : "null", (unsigned long)gle);
+        if (hLog != NULL) {
+            static unsigned char buf[65536];
+            DWORD read = 0, need = 0;
+            while (scanned < 2000 &&
+                   ReadEventLogW(hLog,
+                       EVENTLOG_BACKWARDS_READ |
+                       EVENTLOG_SEQUENTIAL_READ,
+                       0, buf, sizeof(buf), &read, &need)) {
+                DWORD off = 0;
+                while (off + sizeof(EVENTLOGRECORD) <= read) {
+                    EVENTLOGRECORD *rec =
+                        (EVENTLOGRECORD *)(buf + off);
+                    const WCHAR *src;
+                    wchar_t low[128];
+                    int i;
+                    if (rec->Length == 0) break;
+                    src = (const WCHAR *)((unsigned char *)
+                        rec + sizeof(EVENTLOGRECORD));
+                    for (i = 0; src[i] && i < 127; i++)
+                        low[i] = (wchar_t)towlower(src[i]);
+                    low[i] = 0;
+                    scanned++;
+                    if (wcsstr(low, L"ospp") ||
+                        wcsstr(low, L"office") ||
+                        wcsstr(low, L"spp") ||
+                        wcsstr(low, L"licens")) {
+                        matched++;
+                        if (shown < 10) {
+                            shown++;
+                            EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-EVTLOG match src=%ls id=%lu type=%u time=%lu",
+                                     src,
+                                     (unsigned long)(rec->EventID & 0xFFFF),
+                                     (unsigned)rec->EventType,
+                                     (unsigned long)rec->TimeGenerated);
+                        }
+                    }
+                    off += rec->Length;
+                }
+                if (read == 0) break;
+            }
+            EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-EVTLOG scanned=%d matched=%d gle=%lu",
+                     scanned, matched,
+                     (unsigned long)GetLastError());
+            CloseEventLog(hLog);
+        }
+    }
+    Slopen223(f, "after-ospp");
+    EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-DONE");
+}
+
 int main(int argc, char **argv)
 {
     /* Repair-208ag: unbuffered stdout from the first byte.
@@ -8097,6 +8484,7 @@ int main(int argc, char **argv)
                 RunSpp219(NULL);
                 RunSpp220(NULL);
                 RunSpp222(NULL); /* 208ap */
+                RunSpp223(NULL); /* 208aq */
             } else {
                 EmitLang(NULL, "COM-PROBE-TF-SPP221 SPP221-SKIP ptrsize=%u x86-spp-face-meaningless",
                          (unsigned)sizeof(void *));
