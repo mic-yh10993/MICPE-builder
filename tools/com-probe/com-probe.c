@@ -7041,6 +7041,61 @@ static void ResCensus221(FILE *f, const WCHAR *path, const char *tag)
     FreeLibrary(h);
 }
 
+/* Repair-208an (WMP222): offline PE resource scan of the
+ * install.wim extracts (2026-12-23) convicted the carrier:
+ * System32 wmploc.DLL is a 12K stub (MUI+version), its
+ * zh-CN MUI carries types MUI/4/5/6/9/16/23 only, and
+ * wmp.dll has no skin resources. The res://wmploc/RT_TEXT
+ * default skins live in SystemResources\wmploc.DLL.mun
+ * (9,069,056 B) under numeric type 256 (RT_TEXT in the
+ * res: protocol; 257 = RT_IMAGE): MAINAPPSKIN2.WSZ
+ * (76,847 B, lang 1033), PLAYER.WSZ, CORPORATE.WSZ.
+ * There is no MAINAPPSKIN.WSZ / corporate.wms resource
+ * in the .mun -- those wmp.dll strings are legacy names.
+ * 208an lists the .mun in wmp-files.txt + hard-asserts
+ * it; this census re-judges in PE: file presence/size,
+ * type census, and FindResourceEx type=256 lang 1033/0
+ * for the real names on both the .mun (direct datafile
+ * load) and the System32 stub (loader .mun redirect). */
+static void Res222(FILE *f, const WCHAR *path, const char *tag)
+{
+    static const WCHAR *names222[5] = {
+        L"MAINAPPSKIN2.WSZ", L"PLAYER.WSZ", L"CORPORATE.WSZ",
+        L"MainAppSkin.wsz", L"corporate.wms"
+    };
+    static const WORD langs222[2] = { 1033, 0 };
+    HANDLE hf = CreateFileW(path, GENERIC_READ,
+                            FILE_SHARE_READ, NULL,
+                            OPEN_EXISTING, 0, NULL);
+    DWORD fsize = (hf == INVALID_HANDLE_VALUE)
+        ? 0 : GetFileSize(hf, NULL);
+    DWORD fgle = (hf == INVALID_HANDLE_VALUE)
+        ? GetLastError() : 0;
+    HMODULE h;
+    int i, j;
+    if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+    EmitLang(f, "COM-PROBE-TF-WMP222 WMP222-RES %s file=%d size=%lu gle=%lu path=%s",
+             tag, hf != INVALID_HANDLE_VALUE,
+             (unsigned long)fsize, (unsigned long)fgle,
+             Utf8W(path));
+    h = LoadLibraryExW(path, NULL, 0x2 /* DATAFILE */);
+    EmitLang(f, "COM-PROBE-TF-WMP222 WMP222-RES %s load=%d gle=%lu",
+             tag, h != NULL, (unsigned long)GetLastError());
+    if (h == NULL) return;
+    for (i = 0; i < 5; i++) {
+        for (j = 0; j < 2; j++) {
+            HRSRC r = FindResourceExW(h, MAKEINTRESOURCEW(256),
+                                      names222[i], langs222[j]);
+            EmitLang(f, "COM-PROBE-TF-WMP222 WMP222-RES %s find name=%s type=256 lang=%u found=%d size=%lu gle=%lu",
+                     tag, Utf8W(names222[i]),
+                     (unsigned)langs222[j], r != NULL,
+                     r ? (unsigned long)SizeofResource(h, r) : 0UL,
+                     (unsigned long)GetLastError());
+        }
+    }
+    FreeLibrary(h);
+}
+
 static void SkinParse221(FILE *f)
 {
     const WCHAR *wmz =
@@ -7152,6 +7207,10 @@ static void RunWmp221(FILE *f)
     ResCensus221(f, L"X:\\Windows\\System32\\wmploc.DLL",
                  "wmploc.dll");
     ResCensus221(f, L"X:\\Windows\\System32\\wmp.dll", "wmp.dll");
+    Res222(f, L"X:\\Windows\\SystemResources\\wmploc.DLL.mun",
+           "wmploc.mun");
+    Res222(f, L"X:\\Windows\\System32\\wmploc.DLL",
+           "wmploc.dll");
     EmitLang(f, "COM-PROBE-TF-WMP221 WMP221-DONE");
 }
 

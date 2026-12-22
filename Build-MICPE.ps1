@@ -2082,6 +2082,11 @@ foreach ($wmp208ah in @(
         '\Windows\System32\msxml3.dll',
         '\Windows\System32\msxml6.dll',
         '\Windows\System32\wmploc.DLL',
+        # repair-208an: default-skin RT_TEXT (type 256)
+        # resources live in the .mun carrier, not the
+        # System32 stub / zh-CN MUI (offline resource scan
+        # of install.wim extracts; run 400 census found=0).
+        '\Windows\SystemResources\wmploc.DLL.mun',
         '\Windows\System32\zh-CN\wmploc.DLL.mui',
         '\Windows\SysWOW64\msxml6.dll',
         '\Windows\SysWOW64\msxml6r.dll')) {

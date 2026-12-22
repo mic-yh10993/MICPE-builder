@@ -3,10 +3,19 @@
 # reference, self-written list). Files already in the PE base are
 # skipped by the extraction filter; nothing overwrites the base.
 # Repair-208ah offline check (install.wim dir): the skin
-# payload is Skins/Revert.wmz -- there is no .wsz and no
-# loose skin .xml in install.wim (skin XML rides inside
-# the .wmz / wmploc resources); wmploc.DLL + zh-CN
-# wmploc.DLL.mui are listed below. The directory entry
+# payload is Skins/Revert.wmz -- there is no loose .wsz
+# file in install.wim. Repair-208an correction (offline
+# PE resource scan of install.wim extracts, 2026-12-23):
+# the default-skin resources wmp.dll references as
+# res://wmploc/RT_TEXT/*.wsz live in
+# /Windows/SystemResources/wmploc.DLL.mun (9,069,056 B,
+# type 256 = RT_TEXT: MAINAPPSKIN2.WSZ 76,847 B,
+# PLAYER.WSZ, CORPORATE.WSZ; type 257 = RT_IMAGE PNGs),
+# NOT in the 12K System32 wmploc.DLL stub (MUI+version
+# only) nor its zh-CN MUI (types MUI/4/5/6/9/16/23, no
+# RT_TEXT). Run 400 PE census found=0 for every skin
+# name because the .mun was never listed here. The
+# directory entry
 # already extracts the whole tree; the explicit lines
 # make the skin/player files visible in the list and
 # hard-asserted in Build-MICPE.ps1 instead of depending
@@ -205,6 +214,7 @@
 /Windows/System32/wmpdxm.dll
 /Windows/System32/wmpeffects.dll
 /Windows/System32/wmploc.DLL
+/Windows/SystemResources/wmploc.DLL.mun
 /Windows/System32/wmpps.dll
 /Windows/System32/wmpshell.dll
 /Windows/System32/WMSPDMOD.DLL

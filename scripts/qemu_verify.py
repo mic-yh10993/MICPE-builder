@@ -1116,6 +1116,43 @@ def _ime_ensure_notepad221(qmp, attempt_dir, frame_name):
     return False
 
 
+def _close_consoles222(qmp, attempt_dir, frame_name):
+    """Repair-208an: run 400 txt frames showed the media221
+    findstr console covering the desktop (1.txt icon not
+    visible, txt unjudged on both firmwares) because the
+    txt stage opened its own cmd behind/inside the still
+    foreground media console and typed exit into it.
+    Kill every cmd.exe via the Run dialog (no console of
+    our own to cover the desktop), frame + OCR, retry
+    once. Returns True when no console markers remain.
+    Later stages open fresh consoles via _ensure_console.
+    """
+    for _try222 in range(3):
+        _shot222 = qmp.screendump(attempt_dir / frame_name)
+        _text222 = (ocr_text(_shot222, "chi_sim+eng")
+                    or "") if _shot222 else ""
+        _cmd222 = ("命令提示符" in _text222
+                   or "Microsoft Windows" in _text222
+                   or "MEDIA219" in _text222
+                   or "findstr" in _text222)
+        log(f"close-consoles222: try={_try222} "
+            f"covering_cmd={_cmd222}")
+        if not _cmd222:
+            return True
+        if _try222 == 2:
+            break
+        qmp.key_combo(["esc"])
+        time.sleep(1)
+        qmp.key_combo(["meta_l", "r"])
+        time.sleep(3)
+        type_text(qmp, "taskkill /f /im cmd.exe")
+        qmp.key_combo(["ret"])
+        time.sleep(5)
+        qmp.key_combo(["meta_l", "d"])
+        time.sleep(2)
+    return False
+
+
 def gate_shell(frames_dir):
     """MICPE-Shell v0.5.0 PE acceptance gates (repair-45).
 
@@ -1764,10 +1801,20 @@ def gate_shell(frames_dir):
         # SPP220 store-content face (tokens.dat header,
         # plugin-manifests-signed hashes, Plugins registry
         # entries vs the files they name).
-        _w220 = frames_dir / "rescued-logs" / "wmp220.txt"
-        _w220_body = (_w220.read_text(encoding="utf-8",
-                                      errors="replace")
-                      if _w220.exists() else "")
+        # Repair-208an: the watcher output was renamed
+        # wmp220.txt -> wmp221.txt in 208am but this gate
+        # kept reading the old name (run 400: dialog found
+        # in wmp221.txt, gate False). Read the current
+        # name first, fall back to the old one; the file
+        # name stays wmp221.txt from here on so the gate
+        # cannot drift from the producer again.
+        _w220_body = ""
+        for _wname220 in ("wmp221.txt", "wmp220.txt"):
+            _w220 = frames_dir / "rescued-logs" / _wname220
+            if _w220.exists():
+                _w220_body = _w220.read_text(
+                    encoding="utf-8", errors="replace")
+                break
         _m220 = _re208i.search(
             r"WMP220-SUMMARY found_at=(-?\d+) matchpid=(\d+)",
             _w220_body)
@@ -1802,6 +1849,19 @@ def gate_shell(frames_dir):
             _re208i.search(
                 r"WMP221-NETGEN-DOM30 .*loadxml=0x00000000 ok=-1",
                 _w221_body))
+        # Repair-208an: WMP222 .mun carrier census. The
+        # default-skin RT_TEXT (type 256) resources live
+        # in SystemResources\\wmploc.DLL.mun (offline scan);
+        # gate = MAINAPPSKIN2.WSZ found type=256 on either
+        # the .mun datafile load or the System32 stub
+        # (loader .mun redirect).
+        gates["wmp222_mun_skin_found"] = bool(
+            _re208i.search(
+                r"WMP222-RES \S+ find name=MAINAPPSKIN2\.WSZ "
+                r"type=256 lang=1033 found=1", _w221_body))
+        gates["wmp222_text"] = " | ".join(
+            ln for ln in _w221_body.splitlines()
+            if "WMP222" in ln)[:2000]
         gates["probe208am_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "WMP221" in ln or "SPP221" in ln)[:2000]
@@ -6185,7 +6245,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # (run 377: the 2400s shell deadline plus legacy retries
             # ate the whole attempt; content stages produced zero
             # frames and read as product failures).
-            shell_deadline = min(time.time() + 2400, attempt_deadline - 1800)
+            # Repair-208an: reserve 40 min (was 30) for the
+            # ime-search/office/ime-notepad/sndvol/netaudio
+            # tail -- run 400 produced no ime frame on either
+            # firmware (shell stage ate the tail; UEFI capped
+            # before netaudio). Shell frames are evidence,
+            # IME Chinese is a content gate.
+            shell_deadline = min(time.time() + 2400, attempt_deadline - 2400)
             try:
                 shell_actions["ran"] = True
                 qmp.key_combo(["esc"])
@@ -6254,18 +6320,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     qmp.key_combo(["esc"])
                     time.sleep(2)
                     _txt_xy = ocr_find_word(desktop_png, "chi_sim+eng", ("1.txt",)) if desktop_png else None
-                    # Create the file through the console first.
+                    # Repair-208an: close the media221 console
+                    # covering the desktop first (run 400 txt
+                    # unjudged both firmwares), then create
+                    # the marker with a one-shot cmd /c from
+                    # Run -- no interactive console is left
+                    # foreground to cover the desktop icon
+                    # or the editor frame.
+                    _close_consoles222(
+                        qmp, attempt_dir,
+                        "shell-txt-preclose.png")
                     qmp.key_combo(["meta_l", "r"])
                     time.sleep(2)
-                    type_text(qmp, "cmd")
+                    type_text(qmp, "cmd /c echo micpe-txt-marker-204> %USERPROFILE%\\Desktop\\1.txt")
                     qmp.key_combo(["ret"])
                     time.sleep(4)
-                    type_text(qmp, "echo micpe-txt-marker-204> %USERPROFILE%\\Desktop\\1.txt")
-                    qmp.key_combo(["ret"])
+                    qmp.key_combo(["meta_l", "d"])
                     time.sleep(2)
-                    type_text(qmp, "exit")
-                    qmp.key_combo(["ret"])
-                    time.sleep(3)
                     _desk204 = qmp.screendump(attempt_dir / "shell-txt-desktop.png")
                     if _desk204:
                         _save_frame(_desk204, "shell-txt-desktop.png", name, summary)
@@ -6287,8 +6358,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         # ShellExecute association chain via
                         # start; the gate still requires the
                         # marker text inside an editor window.
-                        if _ensure_console(qmp, attempt_dir, desktop_png):
-                            type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\1.txt"')
+                        # Repair-208an: open via Run directly;
+                        # a console here covers the editor
+                        # frame (run 400 failure shape).
+                        _close_consoles222(
+                            qmp, attempt_dir,
+                            "shell-txt-preclose2.png")
+                        if True:
+                            qmp.key_combo(["meta_l", "r"])
+                            time.sleep(2)
+                            type_text(qmp, '"%USERPROFILE%\\Desktop\\1.txt"')
                             qmp.key_combo(["ret"])
                             time.sleep(8)
                             _txt_shot = qmp.screendump(attempt_dir / "shell-txt-open.png")
@@ -7853,6 +7932,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # Repair-9 stage check (60s reserve: type + 1 shot).
         _check_attempt_cap(attempt_deadline, "ime-search-frame", reserve_s=60)
         try:
+            # Repair-208an: a leftover shell-stage console
+            # covering the desktop eats the Start-search
+            # keystrokes (same shape as run 400 txt).
+            _close_consoles222(qmp, attempt_dir,
+                               "ime-search-preclose.png")
             qmp.key_combo(["meta_l"])
             time.sleep(4)
             for ch in "nihao":
