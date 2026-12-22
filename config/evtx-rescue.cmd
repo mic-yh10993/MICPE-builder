@@ -41,6 +41,8 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     copy /y "%WinDir%\Temp\com-probe-x86.txt" %%D:\MICPE-LOGS\com-probe-x86.txt >nul 2>&1
     copy /y "%WinDir%\Temp\com-probe-media219.txt" %%D:\MICPE-LOGS\com-probe-media219.txt >nul 2>&1
     copy /y "%WinDir%\Temp\wmp219.txt" %%D:\MICPE-LOGS\wmp219.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\com-probe-media220.txt" %%D:\MICPE-LOGS\com-probe-media220.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\wmp220.txt" %%D:\MICPE-LOGS\wmp220.txt >nul 2>&1
     rem repair-208aj (SPP218): SPP217 falsified ClipSVC-not-
     rem running; export the SPP provider events (Application
     rem log) and the Security-SPP operational channel state

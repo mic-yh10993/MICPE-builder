@@ -6114,6 +6114,466 @@ static void RunSpp219(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP219 SPP219-DONE");
 }
 
+/* Repair-208al (WMP220/SPP220): run 398 -- wmplayer had
+ * 72 modules, msxml_ever=0, 7 top-level windows of which
+ * only 5 were emitted (the census skipped empty-title
+ * invisible windows and only looked at wmplayer's pid),
+ * while the frame showed the "XML parse error" dialog
+ * (title = legacy WMP name, body child = XML error text).
+ * A visible titled dialog owned by wmplayer would have
+ * been emitted, so either another process owns it or the
+ * verifier's _ensure_console closed it before the census
+ * (close_covering_window X-clicks the covering window).
+ * WMP220 therefore runs as a background watcher started
+ * BEFORE the .wav launch: it samples ALL top-level
+ * windows (visible + invisible) plus their children every
+ * 2s until a window whose title/child text contains
+ * "XML" appears, then emits the full census with the
+ * owner pid/exe/class, the owner's module list, the
+ * CurrentSkin registry face, the Revert.wmz skin package
+ * entries (skin XML source), and wmp.dll/wmplayer.exe
+ * import+delay-load XML-related function names (static
+ * load-chain face). No file/config change without that
+ * evidence. SPP220 is below RunSpp218. */
+
+/* WM_GETTEXT with a timeout: a hung window must not hang
+ * the watcher (GetWindowText blocks on the owner thread). */
+static void Text220(HWND hwnd, wchar_t *buf, int cap)
+{
+    DWORD_PTR res = 0;
+    buf[0] = 0;
+    /* WM_GETTEXT=0x000D, SMTO_ABORTIFHUNG=0x0002. */
+    SendMessageTimeoutW(hwnd, 0x000D, (WPARAM)cap, (LPARAM)buf,
+                        0x0002, 200, &res);
+    buf[cap - 1] = 0;
+}
+
+static void ExeName220(DWORD pid, wchar_t *buf, int cap)
+{
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W pe;
+    buf[0] = 0;
+    if (snap == INVALID_HANDLE_VALUE) return;
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == pid) {
+                lstrcpynW(buf, pe.szExeFile, cap);
+                break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+}
+
+struct Win220 {
+    FILE *f; int emit; int total; int vis; int match;
+    DWORD matchPid; int childXml; int childEmit;
+};
+static BOOL CALLBACK ChildCb220(HWND hwnd, LPARAM lp)
+{
+    struct Win220 *ctx = (struct Win220 *)lp;
+    wchar_t title[200], cls[96];
+    title[0] = 0; cls[0] = 0;
+    Text220(hwnd, title, 200);
+    GetClassNameW(hwnd, cls, 96);
+    if (wcsstr(title, L"XML") != NULL) ctx->childXml = 1;
+    if (ctx->childEmit && (title[0] != 0 || IsWindowVisible(hwnd)))
+        EmitLang(ctx->f,
+                 "COM-PROBE-TF-WMP220 WMP220-CHILD hwnd=%p vis=%d id=%d class=%ls text=%ls",
+                 (void *)hwnd, (int)IsWindowVisible(hwnd),
+                 (int)GetDlgCtrlID(hwnd), cls, title);
+    return TRUE;
+}
+static BOOL CALLBACK TopCb220(HWND hwnd, LPARAM lp)
+{
+    struct Win220 *ctx = (struct Win220 *)lp;
+    DWORD pid = 0;
+    wchar_t title[200], cls[96], exe[MAX_PATH];
+    RECT rc;
+    int vis, isMatch;
+    GetWindowThreadProcessId(hwnd, &pid);
+    title[0] = 0; cls[0] = 0;
+    Text220(hwnd, title, 200);
+    GetClassNameW(hwnd, cls, 96);
+    vis = IsWindowVisible(hwnd) ? 1 : 0;
+    ctx->total++;
+    if (vis) ctx->vis++;
+    ctx->childXml = 0; ctx->childEmit = 0;
+    EnumChildWindows(hwnd, ChildCb220, (LPARAM)ctx);
+    isMatch = (wcsstr(title, L"XML") != NULL) || ctx->childXml;
+    if (isMatch) {
+        ctx->match++;
+        if (ctx->matchPid == 0) ctx->matchPid = pid;
+    }
+    if (ctx->emit && (vis || isMatch || title[0] != 0)) {
+        ExeName220(pid, exe, MAX_PATH);
+        rc.left = rc.top = rc.right = rc.bottom = 0;
+        GetWindowRect(hwnd, &rc);
+        EmitLang(ctx->f,
+                 "COM-PROBE-TF-WMP220 WMP220-TOP hwnd=%p pid=%lu exe=%ls vis=%d match=%d rect=%ld,%ld,%ld,%ld class=%ls title=%ls",
+                 (void *)hwnd, (unsigned long)pid, exe, vis,
+                 isMatch, (long)rc.left, (long)rc.top,
+                 (long)rc.right, (long)rc.bottom, cls, title);
+        ctx->childEmit = 1;
+        EnumChildWindows(hwnd, ChildCb220, (LPARAM)ctx);
+        ctx->childEmit = 0;
+    }
+    return TRUE;
+}
+static void ModCensus220(FILE *f, DWORD pid)
+{
+    HANDLE msnap = CreateToolhelp32Snapshot(
+        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    MODULEENTRY32W me;
+    int total = 0, xml = 0;
+    if (msnap == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-OWNERMOD pid=%lu snap=0 gle=%lu",
+                 (unsigned long)pid,
+                 (unsigned long)GetLastError());
+        return;
+    }
+    me.dwSize = sizeof(me);
+    if (Module32FirstW(msnap, &me)) {
+        do {
+            wchar_t low[MAX_PATH]; int i;
+            total++;
+            for (i = 0; me.szModule[i] && i < MAX_PATH - 1; i++)
+                low[i] = (wchar_t)towlower(me.szModule[i]);
+            low[i] = 0;
+            if (wcsstr(low, L"xml")) xml++;
+            EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-OWNERMOD pid=%lu mod=%ls path=%ls",
+                     (unsigned long)pid, me.szModule,
+                     me.szExePath);
+        } while (Module32NextW(msnap, &me));
+    }
+    CloseHandle(msnap);
+    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-OWNERMOD pid=%lu total=%d xmlmods=%d",
+             (unsigned long)pid, total, xml);
+}
+
+/* Import + delay-load function names matching xml /
+ * cocreate / loadlibrary (static XML load-chain face). */
+static int NameHit220(const char *s)
+{
+    char low[160]; int i;
+    for (i = 0; s[i] && i < 159; i++)
+        low[i] = (char)tolower((unsigned char)s[i]);
+    low[i] = 0;
+    return strstr(low, "xml") != NULL ||
+           strstr(low, "cocreate") != NULL ||
+           strstr(low, "loadlibrary") != NULL;
+}
+static void PeFunc220(FILE *f, const WCHAR *path, const char *tag)
+{
+    HANDLE hf = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ,
+                            NULL, OPEN_EXISTING, 0, NULL);
+    DWORD size = 0, got = 0, peOff = 0, secOff = 0;
+    unsigned char *buf = NULL;
+    int nSec = 0, kind, hits = 0, dlls = 0;
+    if (hf == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-PEFUNC %s open=0 gle=%lu",
+                 tag, (unsigned long)GetLastError());
+        return;
+    }
+    size = GetFileSize(hf, NULL);
+    if (size == 0 || size > 32 * 1024 * 1024) {
+        EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-PEFUNC %s size=%lu bad",
+                 tag, (unsigned long)size);
+        CloseHandle(hf);
+        return;
+    }
+    buf = (unsigned char *)malloc(size);
+    if (buf == NULL || !ReadFile(hf, buf, size, &got, NULL) ||
+        got != size) {
+        EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-PEFUNC %s read=0 gle=%lu",
+                 tag, (unsigned long)GetLastError());
+        if (buf) free(buf);
+        CloseHandle(hf);
+        return;
+    }
+    CloseHandle(hf);
+    if (size < 0x40 || buf[0] != 'M' || buf[1] != 'Z') goto done220;
+    memcpy(&peOff, buf + 0x3C, 4);
+    if (peOff + 24 > size || memcmp(buf + peOff, "PE\0\0", 4) != 0)
+        goto done220;
+    {
+        WORD nSecW = 0, optSize = 0, magic = 0;
+        DWORD dirBase;
+        int thunkSz;
+        memcpy(&nSecW, buf + peOff + 6, 2);
+        memcpy(&optSize, buf + peOff + 20, 2);
+        nSec = nSecW;
+        secOff = peOff + 24 + optSize;
+        memcpy(&magic, buf + peOff + 24, 2);
+        thunkSz = (magic == 0x20B) ? 8 : 4;
+        dirBase = peOff + 24 + (magic == 0x20B ? 112 : 96);
+        for (kind = 0; kind < 2; kind++) {
+            DWORD dirIdx = kind == 0 ? 1 : 13;
+            DWORD descSize = kind == 0 ? 20 : 32;
+            DWORD rva = 0, off, di;
+            if (dirBase + dirIdx * 8 + 8 > size) continue;
+            memcpy(&rva, buf + dirBase + dirIdx * 8, 4);
+            if (rva == 0) continue;
+            off = RvaToOff218(buf, size, rva, secOff, nSec);
+            for (di = 0; di < 256; di++) {
+                DWORD nameRva = 0, nameOff, thunkRva = 0, tOff, ti;
+                const char *dll;
+                if (off + di * descSize + descSize > size) break;
+                memcpy(&nameRva,
+                       buf + off + di * descSize +
+                           (kind == 0 ? 12 : 4), 4);
+                if (nameRva == 0) break;
+                nameOff = RvaToOff218(buf, size, nameRva,
+                                      secOff, nSec);
+                if (nameOff == 0 || nameOff >= size) break;
+                dll = (const char *)(buf + nameOff);
+                dlls++;
+                if (NameHit220(dll)) {
+                    hits++;
+                    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-PEFUNC %s %s dll=%s",
+                             tag, kind == 0 ? "import" : "delay",
+                             dll);
+                }
+                /* INT: import desc +0, delay desc +16;
+                 * fall back to IAT (+16 / +12). */
+                memcpy(&thunkRva,
+                       buf + off + di * descSize +
+                           (kind == 0 ? 0 : 16), 4);
+                if (thunkRva == 0)
+                    memcpy(&thunkRva,
+                           buf + off + di * descSize +
+                               (kind == 0 ? 16 : 12), 4);
+                if (thunkRva == 0) continue;
+                tOff = RvaToOff218(buf, size, thunkRva,
+                                   secOff, nSec);
+                for (ti = 0; ti < 4096; ti++) {
+                    unsigned long long tv = 0;
+                    DWORD fnOff;
+                    const char *fn;
+                    if (tOff + ti * (DWORD)thunkSz +
+                            (DWORD)thunkSz > size) break;
+                    memcpy(&tv, buf + tOff + ti * thunkSz,
+                           thunkSz);
+                    if (tv == 0) break;
+                    if (tv & (thunkSz == 8
+                                  ? 0x8000000000000000ULL
+                                  : 0x80000000ULL)) continue;
+                    fnOff = RvaToOff218(buf, size,
+                                        (DWORD)(tv & 0x7FFFFFFF),
+                                        secOff, nSec);
+                    if (fnOff == 0 || fnOff + 2 >= size) continue;
+                    fn = (const char *)(buf + fnOff + 2);
+                    if (NameHit220(fn)) {
+                        hits++;
+                        EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-PEFUNC %s %s %s!%s",
+                                 tag,
+                                 kind == 0 ? "import" : "delay",
+                                 dll, fn);
+                    }
+                }
+            }
+        }
+    }
+done220:
+    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-PEFUNC %s size=%lu dlls=%d hits=%d",
+             tag, (unsigned long)size, dlls, hits);
+    free(buf);
+}
+
+/* Revert.wmz skin package: central-directory entries.
+ * .wmz is a zip; the skin definition (.wms, XML) rides
+ * inside it. Entry method/sizes show whether the XML is
+ * stored or deflated and how large it is. */
+static void SkinZip220(FILE *f, const WCHAR *path)
+{
+    HANDLE hf = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ,
+                            NULL, OPEN_EXISTING, 0, NULL);
+    DWORD size = 0, got = 0, i, cdOff = 0;
+    unsigned char *buf = NULL;
+    int entries = 0;
+    if (hf == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-SKINZIP open=0 gle=%lu path=%ls",
+                 (unsigned long)GetLastError(), path);
+        return;
+    }
+    size = GetFileSize(hf, NULL);
+    if (size == 0 || size > 16 * 1024 * 1024) {
+        EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-SKINZIP size=%lu bad",
+                 (unsigned long)size);
+        CloseHandle(hf);
+        return;
+    }
+    buf = (unsigned char *)malloc(size);
+    if (buf == NULL || !ReadFile(hf, buf, size, &got, NULL) ||
+        got != size) {
+        EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-SKINZIP read=0 gle=%lu",
+                 (unsigned long)GetLastError());
+        if (buf) free(buf);
+        CloseHandle(hf);
+        return;
+    }
+    CloseHandle(hf);
+    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-SKINZIP size=%lu magic=%02X%02X%02X%02X",
+             (unsigned long)size, buf[0], buf[1], buf[2], buf[3]);
+    /* End-of-central-directory record scan (last 64K). */
+    for (i = size >= 22 ? size - 22 : 0;; i--) {
+        if (memcmp(buf + i, "PK\x05\x06", 4) == 0) {
+            memcpy(&cdOff, buf + i + 16, 4);
+            break;
+        }
+        if (i == 0 || size - i > 65558) break;
+    }
+    if (cdOff != 0 && cdOff < size) {
+        DWORD off = cdOff;
+        while (off + 46 <= size &&
+               memcmp(buf + off, "PK\x01\x02", 4) == 0) {
+            WORD method = 0, nameLen = 0, extraLen = 0,
+                 commentLen = 0;
+            DWORD comp = 0, uncomp = 0;
+            char name[160];
+            memcpy(&method, buf + off + 10, 2);
+            memcpy(&comp, buf + off + 20, 4);
+            memcpy(&uncomp, buf + off + 24, 4);
+            memcpy(&nameLen, buf + off + 28, 2);
+            memcpy(&extraLen, buf + off + 30, 2);
+            memcpy(&commentLen, buf + off + 32, 2);
+            if (off + 46 + nameLen > size) break;
+            if (nameLen >= sizeof(name)) nameLen = sizeof(name) - 1;
+            memcpy(name, buf + off + 46, nameLen);
+            name[nameLen] = 0;
+            EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-SKINZIP entry=%s method=%u comp=%lu uncomp=%lu",
+                     name, method, (unsigned long)comp,
+                     (unsigned long)uncomp);
+            entries++;
+            off += 46 + nameLen + extraLen + commentLen;
+            if (entries > 200) break;
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-SKINZIP entries=%d cdoff=%lu",
+             entries, (unsigned long)cdOff);
+    free(buf);
+}
+
+static void SkinReg220(FILE *f)
+{
+    const struct { HKEY root; const WCHAR *path; } keys220[6] = {
+        { HKEY_CURRENT_USER, L"Software\\Microsoft\\MediaPlayer\\Preferences" },
+        { HKEY_CURRENT_USER, L"Software\\Microsoft\\MediaPlayer\\Player" },
+        { HKEY_CURRENT_USER, L"Software\\Microsoft\\MediaPlayer" },
+        { HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\MediaPlayer\\Preferences" },
+        { HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\MediaPlayer\\Player" },
+        { HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\MediaPlayer" }
+    };
+    static const WCHAR *vals220[4] = {
+        L"CurrentSkin", L"Skin", L"DefaultSkin", L"SkinsDir"
+    };
+    int i, j;
+    for (i = 0; i < 6; i++) {
+        HKEY hk = NULL;
+        LONG rc = RegOpenKeyExW(keys220[i].root, keys220[i].path,
+                                0, KEY_READ, &hk);
+        for (j = 0; j < 4; j++) {
+            wchar_t data[300]; DWORD len = sizeof(data);
+            DWORD typ = 0; LONG rv = -1;
+            data[0] = 0;
+            if (hk != NULL)
+                rv = RegQueryValueExW(hk, vals220[j], NULL, &typ,
+                                      (LPBYTE)data, &len);
+            if (rv == 0 && (typ == 1 || typ == 2))
+                data[(len / 2 < 299) ? len / 2 : 299] = 0;
+            else
+                data[0] = 0;
+            EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-SKINREG root=%s path=%ls val=%ls open=%ld rc=%ld type=%lu data=%ls",
+                     keys220[i].root == HKEY_CURRENT_USER
+                         ? "HKCU" : "HKLM",
+                     keys220[i].path, vals220[j], (long)rc,
+                     (long)rv, (unsigned long)typ, data);
+        }
+        if (hk != NULL) RegCloseKey(hk);
+    }
+    RegEnum219(f, "WMP-HKCU-PLAYER", HKEY_CURRENT_USER,
+               L"Software\\Microsoft\\MediaPlayer\\Player");
+    RegEnum219(f, "WMP-HKLM-PLAYER", HKEY_LOCAL_MACHINE,
+               L"SOFTWARE\\Microsoft\\MediaPlayer\\Player");
+}
+
+static void RunWmp220(FILE *f)
+{
+    struct Win220 ctx;
+    struct Proc219 pc;
+    int sample, foundAt = -1;
+    HWND fg;
+    DWORD fgPid = 0;
+    wchar_t fgTitle[200], fgCls[96], fgExe[MAX_PATH];
+    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    /* Watch phase: started before the .wav launch by the
+     * verifier. 25 samples x 2s; stop at first XML dialog. */
+    for (sample = 0; sample < 25; sample++) {
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.f = f;
+        EnumWindows(TopCb220, (LPARAM)&ctx);
+        EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-SAMPLE sample=%d total=%d vis=%d match=%d matchpid=%lu",
+                 sample, ctx.total, ctx.vis, ctx.match,
+                 (unsigned long)ctx.matchPid);
+        if (ctx.match > 0) { foundAt = sample; break; }
+        Sleep(2000);
+    }
+    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-WATCH found_at=%d matchpid=%lu",
+             foundAt, (unsigned long)ctx.matchPid);
+    /* Full census while the dialog is (hopefully) still up:
+     * every top-level window that is visible, titled, or
+     * matching, plus all their children. */
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.f = f; ctx.emit = 1;
+    EnumWindows(TopCb220, (LPARAM)&ctx);
+    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-CENSUS total=%d vis=%d match=%d matchpid=%lu",
+             ctx.total, ctx.vis, ctx.match,
+             (unsigned long)ctx.matchPid);
+    fg = GetForegroundWindow();
+    fgTitle[0] = 0; fgCls[0] = 0; fgExe[0] = 0;
+    if (fg != NULL) {
+        GetWindowThreadProcessId(fg, &fgPid);
+        Text220(fg, fgTitle, 200);
+        GetClassNameW(fg, fgCls, 96);
+        ExeName220(fgPid, fgExe, MAX_PATH);
+    }
+    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-FOREGROUND hwnd=%p pid=%lu exe=%ls class=%ls title=%ls",
+             (void *)fg, (unsigned long)fgPid, fgExe, fgCls,
+             fgTitle);
+    if (ctx.matchPid != 0) ModCensus220(f, ctx.matchPid);
+    ProcCensus219(f, "WMP220", L"wmplayer.exe", 0, &pc);
+    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-SUMMARY found_at=%d matchpid=%lu wmplayer_found=%d wmplayer_msxml=%d",
+             foundAt, (unsigned long)ctx.matchPid, pc.found,
+             pc.msxml);
+    SkinReg220(f);
+    SkinZip220(f, L"X:\\Program Files\\Windows Media Player\\Skins\\Revert.wmz");
+    PeFunc220(f, L"X:\\Windows\\System32\\wmp.dll", "sys32-wmp.dll");
+    PeFunc220(f, L"X:\\Program Files\\Windows Media Player\\wmplayer.exe",
+              "wmplayer.exe");
+    PeFunc220(f, L"X:\\Windows\\System32\\WmpDui.dll",
+              "sys32-WmpDui.dll");
+    {
+        static const WCHAR *xmlFiles220[6] = {
+            L"X:\\Windows\\System32\\xmllite.dll",
+            L"X:\\Windows\\System32\\msxml3.dll",
+            L"X:\\Windows\\System32\\msxml6.dll",
+            L"X:\\Windows\\SysWOW64\\xmllite.dll",
+            L"X:\\Windows\\SysWOW64\\msxml3.dll",
+            L"X:\\Windows\\SysWOW64\\msxml6.dll"
+        };
+        int i;
+        for (i = 0; i < 6; i++) {
+            DWORD attr = GetFileAttributesW(xmlFiles220[i]);
+            EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-XMLFILE %ls present=%d",
+                     xmlFiles220[i],
+                     attr != INVALID_FILE_ATTRIBUTES);
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-WMP220 WMP220-DONE");
+}
+
 static void RunMedia218(FILE *f)
 {
     static const struct { const char *tag; const WCHAR *path; }
@@ -6276,6 +6736,215 @@ static void RunSpp218(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP218 SPP218-DONE");
 }
 
+/* Repair-208al (SPP220): run 398 registration face all
+ * normal, sppsvc module census PPL-refused (gle=5), the
+ * store-validation body itself unjudged. Judge the store
+ * contents: tokens.dat/data.dat header bytes + printable
+ * strings, plugin-manifests-signed inventory with SHA256
+ * per file (hash chain vs the deterministic tokens.dat
+ * hash from SPP218), and the Plugins registry Modules/
+ * Objects entries each checked against the file it names
+ * (plugin load evidence). No blind file adds; Office
+ * pre-import stays unimplemented pending user approval. */
+static void HexHead220(FILE *f, const WCHAR *path, const char *tag)
+{
+    HANDLE hf = CreateFileW(path, GENERIC_READ,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            NULL, OPEN_EXISTING, 0, NULL);
+    unsigned char buf[4096];
+    DWORD got = 0, i;
+    unsigned long long size = 0;
+    int strs = 0;
+    if (hf == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-HEAD %s open=0 gle=%lu path=%ls",
+                 tag, (unsigned long)GetLastError(), path);
+        return;
+    }
+    {
+        DWORD hi = 0, lo = GetFileSize(hf, &hi);
+        size = ((unsigned long long)hi << 32) | lo;
+    }
+    if (!ReadFile(hf, buf, sizeof(buf), &got, NULL)) got = 0;
+    CloseHandle(hf);
+    EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-HEAD %s size=%llu read=%lu",
+             tag, size, (unsigned long)got);
+    for (i = 0; i < got && i < 128; i += 16) {
+        char hex[64]; int j, n = 0;
+        for (j = 0; j < 16 && i + (DWORD)j < got; j++)
+            n += snprintf(hex + n, sizeof(hex) - n, "%02X ",
+                          buf[i + j]);
+        hex[n] = 0;
+        EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-HEX %s off=%lu %s",
+                 tag, (unsigned long)i, hex);
+    }
+    /* Printable ASCII strings >= 6 in the first 4K. */
+    for (i = 0; i < got && strs < 24;) {
+        DWORD start;
+        if (buf[i] < 0x20 || buf[i] > 0x7E) { i++; continue; }
+        start = i;
+        while (i < got && buf[i] >= 0x20 && buf[i] <= 0x7E) i++;
+        if (i - start >= 6) {
+            char s[120]; DWORD len = i - start;
+            if (len >= sizeof(s)) len = sizeof(s) - 1;
+            memcpy(s, buf + start, len);
+            s[len] = 0;
+            EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-STR %s off=%lu %s",
+                     tag, (unsigned long)start, s);
+            strs++;
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-HEAD %s strings=%d",
+             tag, strs);
+}
+
+static void Manifest220(FILE *f)
+{
+    const WCHAR *dir =
+        L"X:\\Windows\\System32\\spp\\plugin-manifests-signed";
+    WCHAR pat[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    int files = 0, dirs = 0;
+    unsigned long long bytes = 0;
+    pat[0] = 0;
+    lstrcatW(pat, dir);
+    lstrcatW(pat, L"\\*");
+    h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-MANIFEST dir ok=0 gle=%lu",
+                 (unsigned long)GetLastError());
+        return;
+    }
+    do {
+        unsigned long long sz =
+            ((unsigned long long)fd.nFileSizeHigh << 32) |
+            fd.nFileSizeLow;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (fd.cFileName[0] != L'.') dirs++;
+            continue;
+        }
+        files++;
+        bytes += sz;
+        EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-MANIFEST file=%ls size=%llu",
+                 fd.cFileName, sz);
+        {
+            WCHAR full[MAX_PATH];
+            char tagA[MAX_PATH];
+            full[0] = 0;
+            lstrcatW(full, dir);
+            lstrcatW(full, L"\\");
+            lstrcatW(full, fd.cFileName);
+            WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1,
+                                tagA, sizeof(tagA), NULL, NULL);
+            SppHash218(f, full, tagA);
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-MANIFEST files=%d dirs=%d bytes=%llu",
+             files, dirs, bytes);
+}
+
+static void PluginKey220(FILE *f, const WCHAR *path,
+                         const char *tag)
+{
+    HKEY hk = NULL;
+    LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0,
+                            KEY_READ, &hk);
+    DWORD i;
+    EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-PLUGINS %s open=%ld path=%ls",
+             tag, (long)rc, path);
+    if (hk == NULL) return;
+    for (i = 0; i < 64; i++) {
+        wchar_t sub[160]; DWORD slen = 160;
+        WCHAR subPath[512];
+        HKEY sk = NULL;
+        DWORD j;
+        if (RegEnumKeyExW(hk, i, sub, &slen, NULL, NULL,
+                          NULL, NULL) != 0) break;
+        subPath[0] = 0;
+        lstrcatW(subPath, path);
+        lstrcatW(subPath, L"\\");
+        lstrcatW(subPath, sub);
+        EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-PLUGINS %s entry=%ls",
+                 tag, sub);
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subPath, 0,
+                          KEY_READ, &sk) != 0 || sk == NULL)
+            continue;
+        for (j = 0; j < 32; j++) {
+            wchar_t name[160]; DWORD nlen = 160;
+            unsigned char data[512]; DWORD dlen = sizeof(data);
+            DWORD typ = 0;
+            if (RegEnumValueW(sk, j, name, &nlen, NULL, &typ,
+                              data, &dlen) != 0) break;
+            if (typ == 1 || typ == 2) {
+                wchar_t *val = (wchar_t *)data;
+                val[(dlen / 2 < 255) ? dlen / 2 : 255] = 0;
+                EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-PLUGINS %s entry=%ls val %ls=%ls",
+                         tag, sub, name, val);
+                /* A value naming a .dll: does the file it
+                 * names exist where sppsvc would load it? */
+                {
+                    size_t vl = wcslen(val);
+                    if (vl > 4 &&
+                        _wcsicmp(val + vl - 4, L".dll") == 0) {
+                        WCHAR cand[MAX_PATH];
+                        DWORD a1, a2, a3;
+                        cand[0] = 0;
+                        lstrcatW(cand, L"X:\\Windows\\System32\\");
+                        lstrcatW(cand, val);
+                        a1 = GetFileAttributesW(cand);
+                        cand[0] = 0;
+                        lstrcatW(cand,
+                                 L"X:\\Windows\\System32\\spp\\");
+                        lstrcatW(cand, val);
+                        a2 = GetFileAttributesW(cand);
+                        a3 = GetFileAttributesW(val);
+                        EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-PLUGINFILE %s entry=%ls dll=%ls in_system32=%d in_spp=%d as_given=%d",
+                                 tag, sub, val,
+                                 a1 != INVALID_FILE_ATTRIBUTES,
+                                 a2 != INVALID_FILE_ATTRIBUTES,
+                                 a3 != INVALID_FILE_ATTRIBUTES);
+                    }
+                }
+            } else if (typ == 4 && dlen >= 4) {
+                DWORD v = 0; memcpy(&v, data, 4);
+                EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-PLUGINS %s entry=%ls val %ls dword=%lu",
+                         tag, sub, name, (unsigned long)v);
+            } else {
+                EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-PLUGINS %s entry=%ls val %ls type=%lu len=%lu",
+                         tag, sub, name, (unsigned long)typ,
+                         (unsigned long)dlen);
+            }
+        }
+        RegCloseKey(sk);
+    }
+    RegCloseKey(hk);
+}
+
+static void RunSpp220(FILE *f)
+{
+    EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    HexHead220(f, L"X:\\Windows\\System32\\spp\\store\\2.0\\tokens.dat",
+               "tokens.dat");
+    HexHead220(f, L"X:\\Windows\\System32\\spp\\store\\2.0\\data.dat",
+               "data.dat");
+    Manifest220(f);
+    PluginKey220(f,
+        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SoftwareProtectionPlatform\\Plugins\\Modules",
+        "Modules");
+    PluginKey220(f,
+        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SoftwareProtectionPlatform\\Plugins\\Objects",
+        "Objects");
+    FilePat219(f, "SPP220-TOKENS",
+               L"X:\\Windows\\System32\\spp\\tokens\\*");
+    FilePat219(f, "SPP220-TOKENS-SKUS",
+               L"X:\\Windows\\System32\\spp\\tokens\\skus\\*");
+    FilePat219(f, "SPP220-STORE-CACHE",
+               L"X:\\Windows\\System32\\spp\\store\\2.0\\cache\\*");
+    EmitLang(f, "COM-PROBE-TF-SPP220 SPP220-DONE");
+}
+
 int main(int argc, char **argv)
 {
     /* Repair-208ag: unbuffered stdout from the first byte.
@@ -6363,17 +7032,23 @@ int main(int argc, char **argv)
     if (argc > 1 && argv[1] != NULL &&
         (strcmp(argv[1], "media218") == 0 ||
          strcmp(argv[1], "media219") == 0 ||
+         strcmp(argv[1], "media220") == 0 ||
          strcmp(argv[1], "wmp218") == 0 ||
-         strcmp(argv[1], "wmp219") == 0)) {
+         strcmp(argv[1], "wmp219") == 0 ||
+         strcmp(argv[1], "wmp220") == 0)) {
         HRESULT hr218 = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
         EmitLang(NULL, "COM-PROBE-TF-MEDIA218 MEDIA218-MODE %s coinit=0x%08X ptrsize=%u",
                  argv[1], (unsigned int)hr218,
                  (unsigned)sizeof(void *));
         if (strcmp(argv[1], "media218") == 0 ||
-            strcmp(argv[1], "media219") == 0) {
+            strcmp(argv[1], "media219") == 0 ||
+            strcmp(argv[1], "media220") == 0) {
             RunMedia218(NULL);
             RunSpp218(NULL);
             RunSpp219(NULL);
+            RunSpp220(NULL);
+        } else if (strcmp(argv[1], "wmp220") == 0) {
+            RunWmp220(NULL);
         } else {
             RunWmp219(NULL);
         }
