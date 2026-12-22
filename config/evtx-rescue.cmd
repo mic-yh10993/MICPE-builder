@@ -32,6 +32,27 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     rem text never reached the rescue volume).
     copy /y "%WinDir%\Temp\com-probe.txt" %%D:\MICPE-LOGS\com-probe.txt >nul 2>&1
     copy /y "%WinDir%\Temp\com-probe-dwm190b.txt" %%D:\MICPE-LOGS\com-probe-dwm190b.txt >nul 2>&1
+    rem repair-208aj: x86/media218/G0/SPP218 evidence. Run 396
+    rem com-probe-x86.txt never reached rescue: this copy list
+    rem lacked it, the verifier's direct copy only targeted
+    rem C:, and the late dwm stage that runs the x86 probe
+    rem was truncated. The verifier now also runs media218
+    rem early; this loop is the guarantee either way.
+    copy /y "%WinDir%\Temp\com-probe-x86.txt" %%D:\MICPE-LOGS\com-probe-x86.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\com-probe-media218.txt" %%D:\MICPE-LOGS\com-probe-media218.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\wmp218.txt" %%D:\MICPE-LOGS\wmp218.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\g0-dcomp-tasklist.txt" %%D:\MICPE-LOGS\g0-dcomp-tasklist.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\g0-nodcomp-tasklist.txt" %%D:\MICPE-LOGS\g0-nodcomp-tasklist.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\g0-dcomp-run.log" %%D:\MICPE-LOGS\g0-dcomp-run.log >nul 2>&1
+    copy /y "%WinDir%\Temp\g0-nodcomp-run.log" %%D:\MICPE-LOGS\g0-nodcomp-run.log >nul 2>&1
+    rem repair-208aj (SPP218): SPP217 falsified ClipSVC-not-
+    rem running; export the SPP provider events (Application
+    rem log) and the Security-SPP operational channel state
+    rem every loop so the store-validation verdict is in
+    rem rescue even if the late verifier stages truncate.
+    wevtutil qe Application /q:"*[System[Provider[@Name='Microsoft-Windows-Security-SPP']]]" /c:50 /f:text /rd:true > %%D:\MICPE-LOGS\spp-events218.txt 2>&1
+    wevtutil gl Microsoft-Windows-Security-SPP/Operational > %%D:\MICPE-LOGS\spp-channel218.txt 2>&1
+    wevtutil qe Microsoft-Windows-Security-SPP/Operational /c:50 /f:text /rd:true >> %%D:\MICPE-LOGS\spp-channel218.txt 2>&1
     copy /y "%WinDir%\Temp\shell-watch.log" %%D:\MICPE-LOGS\shell-watch.log >nul 2>&1
     copy /y "%WinDir%\Temp\pecmd208.log" %%D:\MICPE-LOGS\pecmd208.log >nul 2>&1
     rem repair-208h: new-folder dir listing text (gate reads

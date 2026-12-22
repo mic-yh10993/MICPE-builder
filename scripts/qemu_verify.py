@@ -719,7 +719,14 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      "shortcuts-list.txt", "wevtutil-el.txt",
                      "wevtutil-gl-system.txt", "wevtutil-ep.txt",
                      "wevtutil-gl-setup.txt", "wevtutil-gl-kboot.txt",
-                     "sc-eventlog.txt"):
+                     "sc-eventlog.txt",
+                     # Repair-208aj: media218/x86/G0/SPP218
+                     # evidence (evtx-rescue copies/exports).
+                     "com-probe-media218.txt", "wmp218.txt",
+                     "g0-dcomp-tasklist.txt",
+                     "g0-nodcomp-tasklist.txt",
+                     "g0-dcomp-run.log", "g0-nodcomp-run.log",
+                     "spp-events218.txt", "spp-channel218.txt"):
             r = subprocess.run([mcopy, "-i", src, f"::MICPE-LOGS/{name}",
                                 str(dest / name)],
                                capture_output=True, text=True, timeout=60)
@@ -1617,6 +1624,37 @@ def gate_shell(frames_dir):
         _m217 = [ln for ln in _cp214.splitlines()
                  if "SPP217" in ln or "MEDIA217" in ln]
         gates["probe208ai_text"] = " | ".join(_m217)[:1200]
+        # Repair-208aj: MEDIA218 (registry views, import
+        # closure, DOM30/60 parseError) + SPP218 store
+        # census/hash + x86 rescue presence. The x86 file is
+        # judged on its own: run 396 it never reached rescue.
+        _x86_218 = frames_dir / "rescued-logs" / "com-probe-x86.txt"
+        gates["x86_probe_rescued_ok"] = bool(
+            _x86_218.exists() and _x86_218.stat().st_size > 0)
+        _m218_all = _cp214
+        for _nm218 in ("com-probe-media218.txt", "wmp218.txt"):
+            _p218 = frames_dir / "rescued-logs" / _nm218
+            if _p218.exists():
+                _m218_all += _p218.read_text(
+                    encoding="utf-8", errors="replace")
+        gates["media218_dom30_ok"] = bool(_re208i.search(
+            r"MEDIA218-DOM30 dom=0x00000000 .*loadxml=0x00000000 ok=-1",
+            _m218_all))
+        gates["media218_dom60_ok"] = bool(_re208i.search(
+            r"MEDIA218-DOM60 dom=0x00000000 .*loadxml=0x00000000 ok=-1",
+            _m218_all))
+        gates["media218_wmp_msxml_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "MEDIA218-WMP" in ln)[:600]
+        gates["spp218_store_hash_ok"] = bool(_re208i.search(
+            r"SPP218-HASH tokens\.dat ok=1 sha256=[0-9a-f]{64}",
+            _m218_all))
+        _spp_ev218 = frames_dir / "rescued-logs" / "spp-events218.txt"
+        gates["spp218_events_rescued_ok"] = bool(
+            _spp_ev218.exists() and _spp_ev218.stat().st_size > 0)
+        _m218 = [ln for ln in _m218_all.splitlines()
+                 if "MEDIA218" in ln or "SPP218" in ln]
+        gates["probe208aj_text"] = " | ".join(_m218)[:1500]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ah: GPUI G0 presentation gates (record-only,
@@ -1651,8 +1689,38 @@ def gate_shell(frames_dir):
                         100.0 * _diff208ah / (160 * 120), 2)
         except Exception:  # noqa: BLE001
             pass
+        # Repair-208aj: run 396 both G0 frames held only the
+        # launch cmd (no GPUI window) yet diff+OCR passed --
+        # cmd-window diff false positive. The launch now
+        # records tasklist before/after the wait and the
+        # child exit code, and the launcher cmd exits before
+        # the frame. OK now requires the process alive in
+        # the second tasklist sample, no G0EXIT line (still
+        # running at frame time), frame diff, and explorer
+        # markers; each state judged on its own files.
+        _g0_state218 = _g0_key208ah.replace("g0_", "")
+        _g0_tl218 = ""
+        _g0_run218 = ""
+        for _g0_nm218, _g0_attr218 in (
+                (f"g0-{_g0_state218}-tasklist.txt", "tl"),
+                (f"g0-{_g0_state218}-run.log", "run")):
+            _g0_p218 = frames_dir / "rescued-logs" / _g0_nm218
+            if _g0_p218.exists():
+                _g0_body218 = _g0_p218.read_text(
+                    encoding="utf-8", errors="replace")
+                if _g0_attr218 == "tl":
+                    _g0_tl218 = _g0_body218
+                else:
+                    _g0_run218 = _g0_body218
+        gates[f"{_g0_key208ah}_process_alive"] = bool(
+            _g0_tl218.count("RustExplorer-0.8.16-windows-x64.exe") >= 2
+            and "G0EXIT=" not in _g0_run218)
+        gates[f"{_g0_key208ah}_exit_text"] = (
+            _g0_run218.strip()[-200:] if _g0_run218 else "")
+        gates[f"{_g0_key208ah}_tasklist_text"] = _g0_tl218[:400]
         gates[f"{_g0_key208ah}_ok"] = bool(
-            any(_m in _g0_text208ah for _m in (
+            gates[f"{_g0_key208ah}_process_alive"]
+            and any(_m in _g0_text208ah for _m in (
                 "此电脑", "快速访问", "主页", "Program Files",
                 "Windows", "Rust Explorer", "本地磁盘", "搜索"))
             and not any(_e in _g0_text208ah for _e in (
@@ -6054,12 +6122,29 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # bailed) when the shell soft deadline no
                 # longer leaves room for both launches.
                 try:
-                    if time.time() + 100 > shell_deadline:
+                    if time.time() + 320 > shell_deadline:
                         log("shell-actions G0 stage skipped: "
                             "shell soft deadline too close")
                         shell_actions["g0_skipped"] = True
                     else:
                         def _g0_launch208ah(env_line, frame_name):
+                            # Repair-208aj: run 396 frames held
+                            # only the launch cmd (no GPUI
+                            # window; process liveness unjudged)
+                            # and the diff gate false-passed.
+                            # Launch detached minimized with
+                            # stdout/stderr + exit code captured
+                            # (start /min cmd /v:on), sample
+                            # tasklist (list format: table format
+                            # truncates the 35-char image name)
+                            # right after start and again after
+                            # the wait, copy both evidence files
+                            # to C:/D: MICPE-LOGS (evtx-rescue
+                            # also copies them), then exit the
+                            # launcher cmd so the frame holds
+                            # desktop + GPUI window only.
+                            _g0_state218 = ("nodcomp" if env_line
+                                            else "dcomp")
                             qmp.key_combo(["meta_l", "r"])
                             time.sleep(3)
                             type_text(qmp, "cmd")
@@ -6077,10 +6162,56 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 time.sleep(1)
                             type_text(
                                 qmp,
-                                "start RustExplorer-0.8.16-"
-                                "windows-x64.exe X:\\")
+                                "set T=%WinDir%\\Temp& set G0S="
+                                + _g0_state218)
                             qmp.key_combo(["ret"])
-                            time.sleep(20)
+                            time.sleep(1)
+                            type_text(
+                                qmp,
+                                "start /min cmd /v:on /c \""
+                                "RustExplorer-0.8.16-windows-x64.exe"
+                                " X:\\ > %T%\\g0-%G0S%-run.log 2>&1"
+                                " & echo G0EXIT=!ERRORLEVEL! >> "
+                                "%T%\\g0-%G0S%-run.log\"")
+                            qmp.key_combo(["ret"])
+                            time.sleep(6)
+                            type_text(
+                                qmp,
+                                "echo G0-TASKLIST-1 > %T%\\g0-%G0S%"
+                                "-tasklist.txt & tasklist /fi "
+                                "\"imagename eq RustExplorer-0.8.16-"
+                                "windows-x64.exe\" /fo list >> "
+                                "%T%\\g0-%G0S%-tasklist.txt")
+                            qmp.key_combo(["ret"])
+                            time.sleep(14)
+                            type_text(
+                                qmp,
+                                "echo G0-TASKLIST-2 >> %T%\\g0-%G0S%"
+                                "-tasklist.txt & tasklist /fi "
+                                "\"imagename eq RustExplorer-0.8.16-"
+                                "windows-x64.exe\" /fo list >> "
+                                "%T%\\g0-%G0S%-tasklist.txt & "
+                                "type %T%\\g0-%G0S%-tasklist.txt & "
+                                "type %T%\\g0-%G0S%-run.log & "
+                                "copy /y %T%\\g0-%G0S%-tasklist.txt "
+                                "C:\\MICPE-LOGS\\ & copy /y "
+                                "%T%\\g0-%G0S%-run.log "
+                                "C:\\MICPE-LOGS\\")
+                            qmp.key_combo(["ret"])
+                            time.sleep(6)
+                            _g0_tl_shot218 = qmp.screendump(
+                                attempt_dir / (
+                                    "g0-" + _g0_state218
+                                    + "-tasklist.png"))
+                            if _g0_tl_shot218:
+                                _save_frame(
+                                    _g0_tl_shot218,
+                                    "g0-" + _g0_state218
+                                    + "-tasklist.png",
+                                    name, summary)
+                            type_text(qmp, "exit")
+                            qmp.key_combo(["ret"])
+                            time.sleep(3)
                             _g0_shot208ah = qmp.screendump(
                                 attempt_dir / frame_name)
                             if _g0_shot208ah:
@@ -6117,6 +6248,46 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     time.sleep(1)
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions G0 cleanup failed: {exc!r}")
+                # Repair-208aj: MEDIA218 early, both arches.
+                # Run 396 the x86 probe only ran in the late
+                # dwm stage (truncated) and evtx-rescue lacked
+                # com-probe-x86.txt, so the x86 DOM30/60 face
+                # was unjudged. media218 mode is stdout-only
+                # and bounded (registry/imports/DOM/WMP/SPP
+                # census); run it here, copy to C:/D:, and let
+                # evtx-rescue's loop guarantee rescue.
+                try:
+                    if _ensure_console(qmp, attempt_dir, desktop_png):
+                        type_text(qmp, "set T=%WinDir%\\Temp")
+                        qmp.key_combo(["ret"])
+                        time.sleep(1)
+                        type_text(
+                            qmp,
+                            'cmd /v:on /c "%WinDir%\\System32\\'
+                            'com-probe-x86.exe media218 > '
+                            '%T%\\com-probe-x86.txt 2>&1 & echo '
+                            'X86PROBE-EXIT=!ERRORLEVEL! >> '
+                            '%T%\\com-probe-x86.txt" & '
+                            '%WinDir%\\System32\\com-probe.exe '
+                            'media218 > %T%\\com-probe-media218.txt '
+                            '2>&1 & copy /y %T%\\com-probe-x86.txt '
+                            'C:\\MICPE-LOGS\\ & copy /y '
+                            '%T%\\com-probe-media218.txt '
+                            'C:\\MICPE-LOGS\\ & findstr /I '
+                            '"MEDIA218-DOM MEDIA218-PROGID SPP218-HASH" '
+                            '%T%\\com-probe-x86.txt '
+                            '%T%\\com-probe-media218.txt')
+                        qmp.key_combo(["ret"])
+                        time.sleep(25)
+                        _m218_shot = qmp.screendump(
+                            attempt_dir / "media218-early.png")
+                        if _m218_shot:
+                            _save_frame(_m218_shot,
+                                        "media218-early.png",
+                                        name, summary)
+                        shell_actions["media218_early_shot"] = True
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions media218 stage failed: {exc!r}")
                 # Repair-208p: txt + 208 producer stages run
                 # FIRST inside shell-actions. (208m anchored
                 # them on the dblclick-failure console_open
@@ -6467,6 +6638,33 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         _wm = qmp.screendump(attempt_dir / "shell-wmp.png")
                         if _wm:
                             _save_frame(_wm, "shell-wmp.png", name, summary)
+                        # Repair-208aj: which MSXML did WMP
+                        # actually load? Census wmplayer.exe
+                        # modules/windows while it is still up
+                        # (wmp218 mode), before closing it.
+                        try:
+                            if _ensure_console(qmp, attempt_dir,
+                                               desktop_png):
+                                type_text(
+                                    qmp,
+                                    '%WinDir%\\System32\\'
+                                    'com-probe.exe wmp218 > '
+                                    '%WinDir%\\Temp\\wmp218.txt '
+                                    '2>&1 & copy /y %WinDir%\\Temp'
+                                    '\\wmp218.txt C:\\MICPE-LOGS\\'
+                                    ' & copy /y %WinDir%\\Temp\\'
+                                    'wmp218.txt D:\\MICPE-LOGS\\ & '
+                                    'type %WinDir%\\Temp\\wmp218.txt')
+                                qmp.key_combo(["ret"])
+                                time.sleep(8)
+                                _wm218 = qmp.screendump(
+                                    attempt_dir / "shell-wmp218.png")
+                                if _wm218:
+                                    _save_frame(_wm218,
+                                                "shell-wmp218.png",
+                                                name, summary)
+                        except Exception as exc:  # noqa: BLE001
+                            log(f"wmp218 capture failed: {exc!r}")
                         qmp.key_combo(["alt", "f4"])
                         time.sleep(2)
                 except Exception as exc:  # noqa: BLE001
@@ -7247,7 +7445,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # probe runs), so the probe runs in a nested
                 # cmd /v:on where !ERRORLEVEL! expands after
                 # it exits.
-                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt & cmd /v:on /c "%WinDir%\\System32\\com-probe-x86.exe > %WinDir%\\Temp\\com-probe-x86.txt & echo X86PROBE-EXIT=!ERRORLEVEL! >> %WinDir%\\Temp\\com-probe-x86.txt" & copy /y %WinDir%\\Temp\\com-probe-x86.txt C:\\MICPE-LOGS\\com-probe-x86.txt & findstr /I "MEDIA213 MEDIA217 SPP213 SPP215 SPP216 SPP217 X86EARLY" %WinDir%\\Temp\\com-probe-x86.txt')
+                type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt & cmd /v:on /c "%WinDir%\\System32\\com-probe-x86.exe > %WinDir%\\Temp\\com-probe-x86.txt & echo X86PROBE-EXIT=!ERRORLEVEL! >> %WinDir%\\Temp\\com-probe-x86.txt" & copy /y %WinDir%\\Temp\\com-probe-x86.txt C:\\MICPE-LOGS\\com-probe-x86.txt & copy /y %WinDir%\\Temp\\com-probe-x86.txt D:\\MICPE-LOGS\\com-probe-x86.txt & findstr /I "MEDIA213 MEDIA217 MEDIA218 SPP213 SPP215 SPP216 SPP217 SPP218 X86EARLY" %WinDir%\\Temp\\com-probe-x86.txt')
                 qmp.key_combo(["ret"])
                 time.sleep(30)
                 dwm_shot = qmp.screendump(attempt_dir / "dwm-status.png")

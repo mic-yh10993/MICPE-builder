@@ -178,6 +178,8 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
+#include <wchar.h> /* repair-208aj: _wcsicmp */
+#include <wctype.h> /* repair-208aj: towlower */
 
 #pragma comment(lib, "ole32.lib")
 /* Repair-145: VARIANT/BSTR helpers for the InstallLicense
@@ -5518,6 +5520,533 @@ static void RunShellDiscrim(FILE *f)
     }
 }
 
+/* Repair-208aj (MEDIA218/SPP218/WMP218): run 396 -- x64
+ * DOMDocument60 loadXML hr=0 but ok=0 (parse failure with
+ * no parseError readback), DOMDocument30 loadXML SEH
+ * 0xC0000005, x86 probe output never reached rescue (the
+ * dwm stage that runs it was truncated and evtx-rescue's
+ * copy list lacked com-probe-x86.txt), WMP still shows the
+ * unspecified XML parse error with the actual MSXML
+ * version it loaded unknown. SPP217 falsified the
+ * ClipSVC-not-running theory (restart to RUNNING, SLOpen
+ * still 0xC0020036, store ACL clean, policy reads hr=0).
+ * This block, callable standalone (`com-probe.exe
+ * media218` / `wmp218`, stdout only, no com-probe.txt
+ * truncation) and from the main flow, records:
+ *  - DOM30/DOM60 InprocServer32 + ThreadingModel in both
+ *    registry trees (Classes\CLSID and
+ *    Classes\WOW6432Node\CLSID) under both registry views
+ *    (KEY_WOW64_64KEY / KEY_WOW64_32KEY), plus the
+ *    Msxml2.DOMDocument[.3.0/.6.0] ProgID -> CLSID map as
+ *    registered and as CLSIDFromProgID resolves it;
+ *  - the static + delay import closure of msxml3/msxml6
+ *    in System32 and SysWOW64 (PE import directory parsed
+ *    from the file, so the other arch is readable too),
+ *    each import checked for presence in both dirs --
+ *    a missing dependency is data before any file add;
+ *  - DOM30/DOM60 create + put_async(FALSE) + loadXML
+ *    (vtbl 65; IXMLDOMNode incl. ownerDocument is 36
+ *    methods after IDispatch, document methods start at
+ *    43: load=58, parseError=60, async get/put=62/63,
+ *    abort=64, loadXML=65) under SEH, then parseError
+ *    (vtbl 60) errorCode/reason/line (IXMLDOMParseError
+ *    slots 7/9/11) under SEH;
+ *  - wmplayer.exe process census: pid, loaded modules
+ *    matching msxml/wmp, top-level window title/class --
+ *    which MSXML WMP actually loaded (WMP218);
+ *  - SPP store census: every file under spp\store\2.0
+ *    (name/size) + SHA256 of tokens.dat/data.dat/cache
+ *    files, judging store-content corruption without
+ *    blindly adding files (SPP218). The SPP event export
+ *    rides evtx-rescue.cmd (wevtutil, every loop). */
+static void Reg218(FILE *f, const char *tag, const WCHAR *path,
+                   DWORD view, const char *viewName)
+{
+    HKEY hk = NULL;
+    LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0,
+                            KEY_READ | view, &hk);
+    wchar_t srv[300]; DWORD len = sizeof(srv); DWORD typ = 0;
+    wchar_t tm[64]; DWORD tlen = sizeof(tm); DWORD ttyp = 0;
+    LONG rcv = -1, rct = -1;
+    char srvA[300] = "", tmA[64] = "";
+    if (hk != NULL) {
+        rcv = RegQueryValueExW(hk, NULL, NULL, &typ,
+                               (LPBYTE)srv, &len);
+        rct = RegQueryValueExW(hk, L"ThreadingModel", NULL,
+                               &ttyp, (LPBYTE)tm, &tlen);
+        RegCloseKey(hk);
+    }
+    if (rcv == 0) WideCharToMultiByte(CP_UTF8, 0, srv, -1,
+                                      srvA, sizeof(srvA), NULL, NULL);
+    if (rct == 0) WideCharToMultiByte(CP_UTF8, 0, tm, -1,
+                                      tmA, sizeof(tmA), NULL, NULL);
+    EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-REG %s view=%s open=%ld val=%ld type=%lu srv=%s tm=%s",
+             tag, viewName, (long)rc, (long)rcv,
+             (unsigned long)typ, srvA, tmA);
+}
+
+static DWORD RvaToOff218(const unsigned char *base, DWORD size,
+                         DWORD rva, DWORD secOff, int nSec)
+{
+    int i;
+    for (i = 0; i < nSec; i++) {
+        const unsigned char *sec = base + secOff + i * 40;
+        DWORD va, vsz, raw, rawsz;
+        if (secOff + i * 40 + 40 > size) break;
+        memcpy(&vsz, sec + 8, 4); memcpy(&va, sec + 12, 4);
+        memcpy(&rawsz, sec + 16, 4); memcpy(&raw, sec + 20, 4);
+        if (rva >= va && rva < va + (vsz > rawsz ? vsz : rawsz))
+            return raw + (rva - va);
+    }
+    return rva < size ? rva : 0;
+}
+
+static void PeImports218(FILE *f, const WCHAR *path, const char *tag)
+{
+    HANDLE hf = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ,
+                            NULL, OPEN_EXISTING, 0, NULL);
+    DWORD size = 0, got = 0, peOff = 0, secOff = 0;
+    unsigned char *buf = NULL;
+    int nSec = 0, kind;
+    if (hf == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-IMPORT %s open=0 gle=%lu",
+                 tag, (unsigned long)GetLastError());
+        return;
+    }
+    size = GetFileSize(hf, NULL);
+    if (size == 0 || size > 16 * 1024 * 1024) {
+        EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-IMPORT %s size=%lu bad",
+                 tag, (unsigned long)size);
+        CloseHandle(hf);
+        return;
+    }
+    buf = (unsigned char *)malloc(size);
+    if (buf == NULL || !ReadFile(hf, buf, size, &got, NULL) ||
+        got != size) {
+        EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-IMPORT %s read=0 gle=%lu",
+                 tag, (unsigned long)GetLastError());
+        if (buf) free(buf);
+        CloseHandle(hf);
+        return;
+    }
+    CloseHandle(hf);
+    if (size < 0x40 || buf[0] != 'M' || buf[1] != 'Z') goto bad218;
+    memcpy(&peOff, buf + 0x3C, 4);
+    if (peOff + 24 > size || memcmp(buf + peOff, "PE\0\0", 4) != 0)
+        goto bad218;
+    {
+        WORD nSecW = 0, optSize = 0, magic = 0;
+        DWORD dirBase;
+        memcpy(&nSecW, buf + peOff + 6, 2);
+        memcpy(&optSize, buf + peOff + 20, 2);
+        nSec = nSecW;
+        secOff = peOff + 24 + optSize;
+        if (peOff + 24 + 2 > size) goto bad218;
+        memcpy(&magic, buf + peOff + 24, 2);
+        /* Data directories: PE32 opt+96, PE32+ opt+112. */
+        dirBase = peOff + 24 + (magic == 0x20B ? 112 : 96);
+        EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-IMPORT %s size=%lu magic=0x%X sections=%d",
+                 tag, (unsigned long)size, magic, nSec);
+        for (kind = 0; kind < 2; kind++) {
+            /* kind 0 = import dir (1), kind 1 = delay (13);
+             * delay descriptor is 32 bytes, name at +4. */
+            DWORD dirIdx = kind == 0 ? 1 : 13;
+            DWORD descSize = kind == 0 ? 20 : 32;
+            DWORD rva = 0, off, di;
+            if (dirBase + dirIdx * 8 + 8 > size) continue;
+            memcpy(&rva, buf + dirBase + dirIdx * 8, 4);
+            if (rva == 0) {
+                EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-IMPORT %s %s none",
+                         tag, kind == 0 ? "import" : "delay");
+                continue;
+            }
+            off = RvaToOff218(buf, size, rva, secOff, nSec);
+            for (di = 0; di < 128; di++) {
+                DWORD nameRva = 0, nameOff;
+                const char *name;
+                char p32[MAX_PATH], p64[MAX_PATH];
+                DWORD a32, a64;
+                if (off + di * descSize + descSize > size) break;
+                memcpy(&nameRva,
+                       buf + off + di * descSize + (kind == 0 ? 12 : 4), 4);
+                if (nameRva == 0) break;
+                nameOff = RvaToOff218(buf, size, nameRva, secOff, nSec);
+                if (nameOff == 0 || nameOff >= size) break;
+                name = (const char *)(buf + nameOff);
+                snprintf(p64, sizeof(p64),
+                         "X:\\Windows\\System32\\%s", name);
+                snprintf(p32, sizeof(p32),
+                         "X:\\Windows\\SysWOW64\\%s", name);
+                a64 = GetFileAttributesA(p64);
+                a32 = GetFileAttributesA(p32);
+                EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-IMPORT %s %s %s in64=%d in32=%d",
+                         tag, kind == 0 ? "import" : "delay", name,
+                         a64 != INVALID_FILE_ATTRIBUTES,
+                         a32 != INVALID_FILE_ATTRIBUTES);
+            }
+        }
+    }
+    free(buf);
+    return;
+bad218:
+    EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-IMPORT %s badpe size=%lu",
+             tag, (unsigned long)size);
+    free(buf);
+}
+
+static void Dom218(FILE *f, const char *tag, const WCHAR *clsidStr)
+{
+    typedef long (WINAPI *PFN_Cci218)(const void *, void *,
+                                      unsigned long, const void *,
+                                      void **);
+    typedef long (WINAPI *PFN_Iid218)(const wchar_t *, void *);
+    typedef unsigned long (WINAPI *PFN_Rel218)(void *);
+    typedef long (WINAPI *PFN_LoadXml218)(void *, const wchar_t *,
+                                          short *);
+    typedef long (WINAPI *PFN_PutAsync218)(void *, short);
+    typedef long (WINAPI *PFN_GetErr218)(void *, void **);
+    typedef long (WINAPI *PFN_GetLong218)(void *, long *);
+    typedef long (WINAPI *PFN_GetBstr218)(void *, wchar_t **);
+    typedef wchar_t *(WINAPI *PFN_SysAlloc218)(const wchar_t *);
+    typedef void (WINAPI *PFN_SysFree218)(wchar_t *);
+    HMODULE hOle = LoadLibraryW(L"ole32.dll");
+    HMODULE hOa = LoadLibraryW(L"oleaut32.dll");
+    PFN_Cci218 pCci = hOle ? (PFN_Cci218)GetProcAddress(hOle, "CoCreateInstance") : NULL;
+    PFN_Iid218 pIid = hOle ? (PFN_Iid218)GetProcAddress(hOle, "IIDFromString") : NULL;
+    PFN_SysAlloc218 pAlloc = hOa ? (PFN_SysAlloc218)GetProcAddress(hOa, "SysAllocString") : NULL;
+    PFN_SysFree218 pFree = hOa ? (PFN_SysFree218)GetProcAddress(hOa, "SysFreeString") : NULL;
+    unsigned char clsid[16], iid[16];
+    void *dom = NULL;
+    long hrDom = -1, hrAsync = -1, hrXml = -1, hrErr = -1;
+    long errCode = -999, errLine = -1;
+    short okXml = 0;
+    DWORD sehCci = 0, sehXml = 0, sehErr = 0;
+    wchar_t *reason = NULL;
+    if (pCci && pIid && pAlloc) {
+        pIid(L"{00000000-0000-0000-C000-000000000046}", iid);
+        pIid(clsidStr, clsid);
+        __try {
+            hrDom = pCci(clsid, NULL, 0x1, iid, &dom);
+        } __except (sehCci = GetExceptionCode(),
+                    EXCEPTION_EXECUTE_HANDLER) {
+            hrDom = (long)sehCci;
+        }
+        if (hrDom == 0 && dom != NULL) {
+            PFN_PutAsync218 pAsync =
+                *(PFN_PutAsync218 *)((*(void ***)dom) + 63);
+            PFN_LoadXml218 pLoad =
+                *(PFN_LoadXml218 *)((*(void ***)dom) + 65);
+            PFN_GetErr218 pErr =
+                *(PFN_GetErr218 *)((*(void ***)dom) + 60);
+            wchar_t *xml = pAlloc(L"<a><b>1</b></a>");
+            __try {
+                hrAsync = pAsync(dom, 0);
+                hrXml = pLoad(dom, xml, &okXml);
+            } __except (sehXml = GetExceptionCode(),
+                        EXCEPTION_EXECUTE_HANDLER) {
+                hrXml = (long)sehXml;
+            }
+            if (xml && pFree) pFree(xml);
+            {
+                void *perr = NULL;
+                __try {
+                    hrErr = pErr(dom, &perr);
+                    if (hrErr == 0 && perr != NULL) {
+                        PFN_GetLong218 pCode =
+                            *(PFN_GetLong218 *)((*(void ***)perr) + 7);
+                        PFN_GetBstr218 pReason =
+                            *(PFN_GetBstr218 *)((*(void ***)perr) + 9);
+                        PFN_GetLong218 pLine =
+                            *(PFN_GetLong218 *)((*(void ***)perr) + 11);
+                        pCode(perr, &errCode);
+                        pReason(perr, &reason);
+                        pLine(perr, &errLine);
+                    }
+                } __except (sehErr = GetExceptionCode(),
+                            EXCEPTION_EXECUTE_HANDLER) {
+                    hrErr = (long)sehErr;
+                }
+                if (perr != NULL) {
+                    PFN_Rel218 rel =
+                        *(PFN_Rel218 *)((*(void ***)perr) + 2);
+                    DWORD sehRel = 0;
+                    __try { rel(perr); }
+                    __except (sehRel = GetExceptionCode(),
+                              EXCEPTION_EXECUTE_HANDLER) { }
+                }
+            }
+            {
+                PFN_Rel218 rel = *(PFN_Rel218 *)((*(void ***)dom) + 2);
+                DWORD sehRel = 0;
+                __try { rel(dom); }
+                __except (sehRel = GetExceptionCode(),
+                          EXCEPTION_EXECUTE_HANDLER) { }
+                if (sehRel != 0)
+                    EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-%s release-seh=0x%08lX",
+                             tag, (unsigned long)sehRel);
+            }
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-%s dom=0x%08lX async=0x%08lX loadxml=0x%08lX ok=%d sehcci=0x%08lX sehxml=0x%08lX parseerr=0x%08lX errcode=%ld line=%ld",
+             tag, (unsigned long)hrDom, (unsigned long)hrAsync,
+             (unsigned long)hrXml, (int)okXml,
+             (unsigned long)sehCci, (unsigned long)sehXml,
+             (unsigned long)hrErr, errCode, errLine);
+    if (reason != NULL) {
+        EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-%s reason=%ls",
+                 tag, reason);
+        if (pFree) pFree(reason);
+    }
+    if (hOa) FreeLibrary(hOa);
+    if (hOle) FreeLibrary(hOle);
+}
+
+struct WmpWin218 { FILE *f; DWORD pid; int n; };
+static BOOL CALLBACK WmpWinCb218(HWND hwnd, LPARAM lp)
+{
+    struct WmpWin218 *ctx = (struct WmpWin218 *)lp;
+    DWORD pid = 0;
+    wchar_t title[160], cls[96];
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != ctx->pid) return TRUE;
+    title[0] = 0; cls[0] = 0;
+    GetWindowTextW(hwnd, title, 160);
+    GetClassNameW(hwnd, cls, 96);
+    if (title[0] == 0 && !IsWindowVisible(hwnd)) return TRUE;
+    ctx->n++;
+    EmitLang(ctx->f, "COM-PROBE-TF-MEDIA218 MEDIA218-WMPWIN pid=%lu vis=%d class=%ls title=%ls",
+             (unsigned long)pid, (int)IsWindowVisible(hwnd),
+             cls, title);
+    return TRUE;
+}
+
+static void Wmp218(FILE *f)
+{
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W pe;
+    int found = 0;
+    EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-WMP-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    if (snap == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-WMP snap=0 gle=%lu",
+                 (unsigned long)GetLastError());
+        return;
+    }
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            HANDLE msnap;
+            MODULEENTRY32W me;
+            int total = 0, shown = 0;
+            struct WmpWin218 ctx;
+            if (_wcsicmp(pe.szExeFile, L"wmplayer.exe") != 0)
+                continue;
+            found++;
+            EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-WMP pid=%lu exe=%ls",
+                     (unsigned long)pe.th32ProcessID, pe.szExeFile);
+            msnap = CreateToolhelp32Snapshot(
+                TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32,
+                pe.th32ProcessID);
+            if (msnap == INVALID_HANDLE_VALUE) {
+                EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-WMPMOD pid=%lu snap=0 gle=%lu",
+                         (unsigned long)pe.th32ProcessID,
+                         (unsigned long)GetLastError());
+            } else {
+                me.dwSize = sizeof(me);
+                if (Module32FirstW(msnap, &me)) {
+                    do {
+                        wchar_t low[MAX_PATH];
+                        int i;
+                        total++;
+                        for (i = 0; me.szModule[i] && i < MAX_PATH - 1; i++)
+                            low[i] = (wchar_t)towlower(me.szModule[i]);
+                        low[i] = 0;
+                        if (wcsstr(low, L"msxml") || wcsstr(low, L"wmp") ||
+                            wcsstr(low, L"wmvcore") ||
+                            wcsstr(low, L"wmnetmgr")) {
+                            shown++;
+                            EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-WMPMOD pid=%lu mod=%ls path=%ls",
+                                     (unsigned long)pe.th32ProcessID,
+                                     me.szModule, me.szExePath);
+                        }
+                    } while (Module32NextW(msnap, &me));
+                }
+                CloseHandle(msnap);
+            }
+            EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-WMPMOD pid=%lu total=%d shown=%d",
+                     (unsigned long)pe.th32ProcessID, total, shown);
+            ctx.f = f; ctx.pid = pe.th32ProcessID; ctx.n = 0;
+            EnumWindows(WmpWinCb218, (LPARAM)&ctx);
+            EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-WMPWIN pid=%lu count=%d",
+                     (unsigned long)pe.th32ProcessID, ctx.n);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-WMP found=%d", found);
+}
+
+static void RunMedia218(FILE *f)
+{
+    static const struct { const char *tag; const WCHAR *path; }
+    regs218[] = {
+        { "DOM30-64tree", L"SOFTWARE\\Classes\\CLSID\\{F5078F32-C551-11D3-89B9-0000F81FE221}\\InprocServer32" },
+        { "DOM60-64tree", L"SOFTWARE\\Classes\\CLSID\\{88d96a05-f192-11d4-a65f-0040963251e5}\\InprocServer32" },
+        { "DOM30-wowtree", L"SOFTWARE\\Classes\\WOW6432Node\\CLSID\\{F5078F32-C551-11D3-89B9-0000F81FE221}\\InprocServer32" },
+        { "DOM60-wowtree", L"SOFTWARE\\Classes\\WOW6432Node\\CLSID\\{88d96a05-f192-11d4-a65f-0040963251e5}\\InprocServer32" },
+        { "PROG30", L"SOFTWARE\\Classes\\Msxml2.DOMDocument.3.0\\CLSID" },
+        { "PROG60", L"SOFTWARE\\Classes\\Msxml2.DOMDocument.6.0\\CLSID" },
+        { "PROG", L"SOFTWARE\\Classes\\Msxml2.DOMDocument\\CLSID" },
+        { "PROG30-wow", L"SOFTWARE\\Classes\\WOW6432Node\\Msxml2.DOMDocument.3.0\\CLSID" },
+        { "PROG60-wow", L"SOFTWARE\\Classes\\WOW6432Node\\Msxml2.DOMDocument.6.0\\CLSID" },
+    };
+    size_t i;
+    EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    for (i = 0; i < sizeof(regs218) / sizeof(regs218[0]); i++) {
+        Reg218(f, regs218[i].tag, regs218[i].path,
+               KEY_WOW64_64KEY, "64");
+        Reg218(f, regs218[i].tag, regs218[i].path,
+               KEY_WOW64_32KEY, "32");
+    }
+    {
+        typedef long (WINAPI *PFN_Prog218)(const wchar_t *, void *);
+        typedef long (WINAPI *PFN_Str218)(const void *, wchar_t **);
+        typedef void (WINAPI *PFN_Free218)(void *);
+        static const WCHAR *progs218[3] = {
+            L"Msxml2.DOMDocument.3.0", L"Msxml2.DOMDocument.6.0",
+            L"Msxml2.DOMDocument" };
+        HMODULE hOle = LoadLibraryW(L"ole32.dll");
+        PFN_Prog218 pProg = hOle ? (PFN_Prog218)GetProcAddress(hOle, "CLSIDFromProgID") : NULL;
+        PFN_Str218 pStr = hOle ? (PFN_Str218)GetProcAddress(hOle, "StringFromCLSID") : NULL;
+        PFN_Free218 pFree = hOle ? (PFN_Free218)GetProcAddress(hOle, "CoTaskMemFree") : NULL;
+        for (i = 0; i < 3; i++) {
+            unsigned char clsid[16];
+            wchar_t *s = NULL;
+            long hr = pProg ? pProg(progs218[i], clsid) : -1;
+            if (hr == 0 && pStr) pStr(clsid, &s);
+            EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-PROGID %ls hr=0x%08lX clsid=%ls",
+                     progs218[i], (unsigned long)hr, s ? s : L"");
+            if (s && pFree) pFree(s);
+        }
+        if (hOle) FreeLibrary(hOle);
+    }
+    PeImports218(f, L"X:\\Windows\\System32\\msxml3.dll", "sys32-msxml3");
+    PeImports218(f, L"X:\\Windows\\System32\\msxml6.dll", "sys32-msxml6");
+    PeImports218(f, L"X:\\Windows\\SysWOW64\\msxml3.dll", "wow64-msxml3");
+    PeImports218(f, L"X:\\Windows\\SysWOW64\\msxml6.dll", "wow64-msxml6");
+    Dom218(f, "DOM30", L"{F5078F32-C551-11D3-89B9-0000F81FE221}");
+    Dom218(f, "DOM60", L"{88d96a05-f192-11d4-a65f-0040963251e5}");
+    Wmp218(f);
+    EmitLang(f, "COM-PROBE-TF-MEDIA218 MEDIA218-DONE ptrsize=%u",
+             (unsigned)sizeof(void *));
+}
+
+static void SppHash218(FILE *f, const WCHAR *path, const char *tag)
+{
+    typedef int (WINAPI *PFN_Acq218)(void **, const wchar_t *,
+                                     void *, DWORD, DWORD);
+    typedef int (WINAPI *PFN_Hash218)(void *, unsigned int,
+                                      void *, DWORD, void **);
+    typedef int (WINAPI *PFN_Data218)(void *, const unsigned char *,
+                                      DWORD, DWORD);
+    typedef int (WINAPI *PFN_Param218)(void *, DWORD,
+                                       unsigned char *, DWORD *, DWORD);
+    typedef int (WINAPI *PFN_Destroy218)(void *);
+    typedef int (WINAPI *PFN_Rel218b)(void *, DWORD);
+    HMODULE hAdv = LoadLibraryW(L"advapi32.dll");
+    PFN_Acq218 pAcq = hAdv ? (PFN_Acq218)GetProcAddress(hAdv, "CryptAcquireContextW") : NULL;
+    PFN_Hash218 pHash = hAdv ? (PFN_Hash218)GetProcAddress(hAdv, "CryptCreateHash") : NULL;
+    PFN_Data218 pData = hAdv ? (PFN_Data218)GetProcAddress(hAdv, "CryptHashData") : NULL;
+    PFN_Param218 pParam = hAdv ? (PFN_Param218)GetProcAddress(hAdv, "CryptGetHashParam") : NULL;
+    PFN_Destroy218 pDestroy = hAdv ? (PFN_Destroy218)GetProcAddress(hAdv, "CryptDestroyHash") : NULL;
+    PFN_Rel218b pRel = hAdv ? (PFN_Rel218b)GetProcAddress(hAdv, "CryptReleaseContext") : NULL;
+    void *prov = NULL, *hash = NULL;
+    HANDLE hf;
+    unsigned char buf[8192], digest[32];
+    DWORD got = 0, dlen = sizeof(digest);
+    char hex[65];
+    int i, ok = 0;
+    hf = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                     OPEN_EXISTING, 0, NULL);
+    if (hf == INVALID_HANDLE_VALUE || !pAcq || !pHash || !pData ||
+        !pParam) {
+        EmitLang(f, "COM-PROBE-TF-SPP218 SPP218-HASH %s ok=0 gle=%lu",
+                 tag, (unsigned long)GetLastError());
+        if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+        if (hAdv) FreeLibrary(hAdv);
+        return;
+    }
+    /* PROV_RSA_AES=24, CRYPT_VERIFYCONTEXT=0xF0000000,
+     * CALG_SHA_256=0x800C, HP_HASHVAL=2. */
+    if (pAcq(&prov, NULL, NULL, 24, 0xF0000000UL) &&
+        pHash(prov, 0x800C, NULL, 0, &hash)) {
+        ok = 1;
+        while (ReadFile(hf, buf, sizeof(buf), &got, NULL) && got > 0) {
+            if (!pData(hash, buf, got, 0)) { ok = 0; break; }
+        }
+        if (ok && !pParam(hash, 2, digest, &dlen, 0)) ok = 0;
+    }
+    CloseHandle(hf);
+    if (ok) {
+        for (i = 0; i < 32; i++)
+            snprintf(hex + i * 2, 3, "%02x", digest[i]);
+        hex[64] = 0;
+        EmitLang(f, "COM-PROBE-TF-SPP218 SPP218-HASH %s ok=1 sha256=%s",
+                 tag, hex);
+    } else {
+        EmitLang(f, "COM-PROBE-TF-SPP218 SPP218-HASH %s ok=0 gle=%lu",
+                 tag, (unsigned long)GetLastError());
+    }
+    if (hash && pDestroy) pDestroy(hash);
+    if (prov && pRel) pRel(prov, 0);
+    if (hAdv) FreeLibrary(hAdv);
+}
+
+static void RunSpp218(FILE *f)
+{
+    static const WCHAR *dirs218[2] = {
+        L"X:\\Windows\\System32\\spp\\store\\2.0",
+        L"X:\\Windows\\System32\\spp\\store" };
+    int di;
+    EmitLang(f, "COM-PROBE-TF-SPP218 SPP218-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    for (di = 0; di < 2; di++) {
+        WCHAR pat[MAX_PATH];
+        WIN32_FIND_DATAW fd;
+        HANDLE h;
+        int n = 0;
+        pat[0] = 0;
+        lstrcatW(pat, dirs218[di]);
+        lstrcatW(pat, L"\\*");
+        h = FindFirstFileW(pat, &fd);
+        if (h == INVALID_HANDLE_VALUE) {
+            EmitLang(f, "COM-PROBE-TF-SPP218 SPP218-DIR %ls ok=0 gle=%lu",
+                     dirs218[di], (unsigned long)GetLastError());
+            continue;
+        }
+        do {
+            unsigned long long sz =
+                ((unsigned long long)fd.nFileSizeHigh << 32) |
+                fd.nFileSizeLow;
+            n++;
+            EmitLang(f, "COM-PROBE-TF-SPP218 SPP218-FILE %ls\\%ls dir=%d size=%llu attr=0x%lX",
+                     dirs218[di], fd.cFileName,
+                     (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0,
+                     sz, (unsigned long)fd.dwFileAttributes);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        EmitLang(f, "COM-PROBE-TF-SPP218 SPP218-DIR %ls ok=1 count=%d",
+                 dirs218[di], n);
+    }
+    SppHash218(f, L"X:\\Windows\\System32\\spp\\store\\2.0\\tokens.dat",
+               "tokens.dat");
+    SppHash218(f, L"X:\\Windows\\System32\\spp\\store\\2.0\\data.dat",
+               "data.dat");
+    SppHash218(f, L"X:\\Windows\\System32\\spp\\store\\2.0\\cache\\cache.dat",
+               "cache.dat");
+    EmitLang(f, "COM-PROBE-TF-SPP218 SPP218-DONE");
+}
+
 int main(int argc, char **argv)
 {
     /* Repair-208ag: unbuffered stdout from the first byte.
@@ -5592,6 +6121,31 @@ int main(int argc, char **argv)
         if (sid209g != NULL) LocalFree(sid209g);
         if (hAdv209g != NULL) FreeLibrary(hAdv209g);
         return grant209g == 0 ? 0 : 1;
+    }
+
+    /* Repair-208aj standalone modes: `media218` (registry
+     * views + import closure + DOM30/60 parseError + WMP
+     * census) and `wmp218` (WMP census only), stdout only.
+     * Run 396: the x86 probe only ran in the late dwm stage,
+     * which was truncated, so no x86 output reached rescue;
+     * the verifier now runs media218 early in shell-actions.
+     * No com-probe.txt open here: the x86 build must not
+     * truncate the x64 probe's file. */
+    if (argc > 1 && argv[1] != NULL &&
+        (strcmp(argv[1], "media218") == 0 ||
+         strcmp(argv[1], "wmp218") == 0)) {
+        HRESULT hr218 = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+        EmitLang(NULL, "COM-PROBE-TF-MEDIA218 MEDIA218-MODE %s coinit=0x%08X ptrsize=%u",
+                 argv[1], (unsigned int)hr218,
+                 (unsigned)sizeof(void *));
+        if (strcmp(argv[1], "media218") == 0) {
+            RunMedia218(NULL);
+            RunSpp218(NULL);
+        } else {
+            Wmp218(NULL);
+        }
+        if (SUCCEEDED(hr218)) CoUninitialize();
+        return 0;
     }
 
     /* Output file: %WinDir%\Temp\com-probe.txt. WinDir comes from the
@@ -5802,6 +6356,11 @@ int main(int argc, char **argv)
             if (hOa217m) FreeLibrary(hOa217m);
             if (hOle217m) FreeLibrary(hOle217m);
         }
+        /* Repair-208aj: MEDIA218/SPP218 in the main flow too
+         * (second sample; the early media218 mode run is the
+         * rescue-guaranteed one). */
+        RunMedia218(f);
+        RunSpp218(f);
         /* Repair-14 B, DWM arm (see header): LanguageBar is E_FAIL
          * while ClassicLangBar is S_OK, and msutb.dll delay-loads
          * dwmapi.dll -- report whether DWM composition is live at
