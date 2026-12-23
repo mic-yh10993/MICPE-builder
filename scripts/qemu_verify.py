@@ -1928,6 +1928,12 @@ def gate_shell(frames_dir):
         gates["spp228_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "SPP228" in ln)[:20000]
+        # Repair-208aw: SPP229 SID/required-privileges
+        # arms + RPC IfId/server-interface discrimination.
+        gates["spp229_done_ok"] = "SPP229-DONE" in _m218_all
+        gates["spp229_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP229" in ln)[:20000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both

@@ -10926,6 +10926,591 @@ static void RunSpp228x86(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP228 SPP228X-DONE");
 }
 
+/* Repair-208aw (SPP229): run 409 -- SPP228 four variants
+ * all failed to heal osppsvc plugin load; RPC census showed
+ * ncalrpc:[SPPCTransportEndpoint-00001] always registered
+ * yet SLOpen still 0xC0020036, census IfId printed
+ * 00000000-0000-0000-AC7D-B60A2C3520E1 v1.0. Offline
+ * (spp229-offline/FINDINGS.txt):
+ *  - sppsvc.exe MIDL InterfaceId is
+ *    9435CC56-1D9C-4924-AC7D-B60A2C3520E1 v1.0 (Data4 hit
+ *    unique, NDR transfer syntax follows). Census Data4 /
+ *    version / binding / annotation are real; Data1..3
+ *    zeroed is either the mapper element's true shape or
+ *    a probe parse offset -- unjudged.
+ *  - SPP228 SVCCFG2 level=6 misparse: the required-
+ *    privileges info struct holds an LPWSTR pointer, not
+ *    an inline string; SPP228 printed pointer bytes.
+ *    "osppsvc required-privileges empty" is unjudged.
+ *    Level=5 SID type is an inline DWORD: osppsvc=0,
+ *    sppsvc=1 stands.
+ * SPP229 (x64, after SPP228): correct level=5/6 census +
+ * registry raw values for osppsvc/sppsvc; RPC raw-IfId
+ * census + match-by-if (expected vs zero-head UUID) +
+ * RpcMgmtInqIfIds server interface list on the SPP
+ * binding; osppsvc variants with restore -- arm A SID
+ * type=1, arm B SID type=1 + required-privileges copied
+ * from sppsvc's own list -- each start + poll modules /
+ * plugmods / store / exit codes / token / OSPP endpoint
+ * while running. A healing arm is next round's baked
+ * seed; nothing is baked on speculation. */
+static void SvcCfg229(FILE *f, const WCHAR *name)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+        SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, name,
+        SERVICE_QUERY_CONFIG) : NULL;
+    if (s != NULL) {
+        unsigned char b5[64]; DWORD need5 = 0;
+        BOOL ok5 = QueryServiceConfig2W(s, 5, b5,
+            sizeof(b5), &need5);
+        DWORD gle5 = GetLastError();
+        DWORD sidType = 0xFFFFFFFFUL;
+        if (ok5 && need5 >= 4) memcpy(&sidType, b5, 4);
+        EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-SID %ls ok=%d gle=%lu need=%lu sidtype=%lu",
+                 name, ok5 ? 1 : 0, (unsigned long)gle5,
+                 (unsigned long)need5,
+                 (unsigned long)sidType);
+        {
+            unsigned char b6[4096]; DWORD need6 = 0;
+            BOOL ok6 = QueryServiceConfig2W(s, 6, b6,
+                sizeof(b6), &need6);
+            DWORD gle6 = GetLastError();
+            const WCHAR *msz = NULL;
+            int entries = 0;
+            if (ok6 && need6 >= sizeof(void *))
+                memcpy(&msz, b6, sizeof(void *));
+            EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-PRIV %ls ok=%d gle=%lu need=%lu ptr=%s",
+                     name, ok6 ? 1 : 0,
+                     (unsigned long)gle6,
+                     (unsigned long)need6,
+                     msz ? "nonnull" : "null");
+            if (msz != NULL) {
+                const WCHAR *p = msz;
+                while (*p != 0 && entries < 32) {
+                    EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-PRIV %ls entry=%d value=%s",
+                             name, entries, Utf8W(p));
+                    entries++;
+                    p += wcslen(p) + 1;
+                }
+            }
+            EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-PRIV %ls entries=%d",
+                     name, entries);
+        }
+        CloseServiceHandle(s);
+    } else {
+        EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-SID %ls open=0 gle=%lu",
+                 name, (unsigned long)GetLastError());
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    {
+        wchar_t key[256];
+        HKEY hk = NULL;
+        LONG rc;
+        _snwprintf(key, 255,
+            L"SYSTEM\\CurrentControlSet\\Services\\%s",
+            name);
+        key[255] = 0;
+        rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, key, 0,
+            KEY_READ, &hk);
+        if (hk != NULL) {
+            DWORD v = 0, vlen = sizeof(v), typ = 0;
+            LONG rc2 = RegQueryValueExW(hk,
+                L"ServiceSidType", NULL, &typ,
+                (unsigned char *)&v, &vlen);
+            wchar_t data[2048];
+            DWORD dlen = sizeof(data), dtyp = 0;
+            LONG rc3;
+            int entries = 0;
+            data[0] = 0;
+            rc3 = RegQueryValueExW(hk,
+                L"RequiredPrivileges", NULL, &dtyp,
+                (unsigned char *)data, &dlen);
+            EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-REG %ls open=%ld sidtype-rc=%ld sidtype=%lu priv-rc=%ld priv-type=%lu priv-len=%lu",
+                     name, (long)rc, (long)rc2,
+                     (unsigned long)v, (long)rc3,
+                     (unsigned long)dtyp,
+                     (unsigned long)dlen);
+            if (rc3 == 0 && dlen >= 2) {
+                const wchar_t *p = data;
+                const wchar_t *end = data + dlen / 2;
+                data[2047] = 0;
+                while (p < end && *p != 0 &&
+                       entries < 32) {
+                    EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-REG %ls priv-entry=%d value=%s",
+                             name, entries, Utf8W(p));
+                    entries++;
+                    p += wcslen(p) + 1;
+                }
+            }
+            EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-REG %ls priv-entries=%d",
+                     name, entries);
+            RegCloseKey(hk);
+        } else {
+            EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-REG %ls open=%ld",
+                     name, (long)rc);
+        }
+    }
+}
+
+/* Copy sppsvc required-privileges multi-sz bytes.
+ * Returns byte count including final double NUL, 0 on
+ * failure/empty. */
+static DWORD GetPriv229(const WCHAR *name, WCHAR *out,
+                        DWORD capWchars)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+        SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, name,
+        SERVICE_QUERY_CONFIG) : NULL;
+    DWORD bytes = 0;
+    if (s != NULL) {
+        unsigned char b6[4096]; DWORD need6 = 0;
+        if (QueryServiceConfig2W(s, 6, b6, sizeof(b6),
+                &need6) && need6 >= sizeof(void *)) {
+            const WCHAR *msz = NULL;
+            memcpy(&msz, b6, sizeof(void *));
+            if (msz != NULL && *msz != 0) {
+                const WCHAR *p = msz;
+                DWORD total = 1;
+                while (*p != 0) {
+                    total += (DWORD)wcslen(p) + 1;
+                    p += wcslen(p) + 1;
+                }
+                if (total <= capWchars) {
+                    memcpy(out, msz,
+                        total * sizeof(WCHAR));
+                    bytes = total * sizeof(WCHAR);
+                }
+            }
+        }
+        CloseServiceHandle(s);
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    return bytes;
+}
+
+static void SetSid229(FILE *f, const char *tag,
+                      DWORD sidType)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+        SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, L"osppsvc",
+        SERVICE_CHANGE_CONFIG) : NULL;
+    BOOL ok = FALSE;
+    DWORD gle = GetLastError();
+    if (s != NULL) {
+        DWORD v = sidType;
+        ok = ChangeServiceConfig2W(s, 5, &v);
+        gle = GetLastError();
+        CloseServiceHandle(s);
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-SETSID %s sidtype=%lu ok=%d gle=%lu",
+             tag, (unsigned long)sidType, ok ? 1 : 0,
+             (unsigned long)gle);
+}
+
+static void SetPriv229(FILE *f, const char *tag,
+                       WCHAR *msz)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+        SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, L"osppsvc",
+        SERVICE_CHANGE_CONFIG) : NULL;
+    BOOL ok = FALSE;
+    DWORD gle = GetLastError();
+    if (s != NULL) {
+        WCHAR *p = msz;
+        ok = ChangeServiceConfig2W(s, 6, &p);
+        gle = GetLastError();
+        CloseServiceHandle(s);
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-SETPRIV %s ok=%d gle=%lu",
+             tag, ok ? 1 : 0, (unsigned long)gle);
+}
+
+static void SvcExit229(FILE *f, const char *tag,
+                       const WCHAR *name)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+        SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, name,
+        SERVICE_QUERY_STATUS) : NULL;
+    unsigned char buf[sizeof(SERVICE_STATUS_PROCESS)];
+    DWORD need = 0;
+    BOOL ok = FALSE;
+    DWORD gle = GetLastError();
+    if (s != NULL) {
+        ok = QueryServiceStatusEx(s,
+            SC_STATUS_PROCESS_INFO, buf, sizeof(buf),
+            &need);
+        gle = GetLastError();
+        CloseServiceHandle(s);
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    if (ok) {
+        SERVICE_STATUS_PROCESS *ssp =
+            (SERVICE_STATUS_PROCESS *)buf;
+        EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-EXIT %s %ls state=%lu pid=%lu win32exit=%lu svcexit=%lu checkpoint=%lu waithint=%lu",
+                 tag, name,
+                 (unsigned long)ssp->dwCurrentState,
+                 (unsigned long)ssp->dwProcessId,
+                 (unsigned long)ssp->dwWin32ExitCode,
+                 (unsigned long)
+                     ssp->dwServiceSpecificExitCode,
+                 (unsigned long)ssp->dwCheckPoint,
+                 (unsigned long)ssp->dwWaitHint);
+    } else {
+        EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-EXIT %s %ls ok=0 gle=%lu",
+                 tag, name, (unsigned long)gle);
+    }
+}
+
+typedef long (WINAPI *PFN_EpBegin229)(void *,
+    unsigned long, void *, unsigned long,
+    unsigned char *, void **);
+typedef long (WINAPI *PFN_EpNext229)(void *, void *,
+    void **, unsigned char **, WCHAR **);
+typedef long (WINAPI *PFN_BindStr229)(void *, WCHAR **);
+typedef long (WINAPI *PFN_StrFree229)(WCHAR **);
+typedef long (WINAPI *PFN_BindFree229)(void **);
+typedef long (WINAPI *PFN_EpDone229)(void **);
+typedef long (WINAPI *PFN_BindFromStr229)(WCHAR *,
+    void **);
+typedef long (WINAPI *PFN_Listening229)(void *);
+typedef long (WINAPI *PFN_InqIfIds229)(void *,
+    void **);
+
+struct IfId229 { GUID Uuid; unsigned short VersMajor;
+                 unsigned short VersMinor; };
+
+static void Rpc229(FILE *f, const char *tag)
+{
+    HMODULE hrpc = LoadLibraryW(L"rpcrt4.dll");
+    PFN_EpBegin229 pBegin = hrpc ? (PFN_EpBegin229)
+        GetProcAddress(hrpc, "RpcMgmtEpEltInqBegin")
+        : NULL;
+    PFN_EpNext229 pNext = hrpc ? (PFN_EpNext229)
+        GetProcAddress(hrpc, "RpcMgmtEpEltInqNextW")
+        : NULL;
+    PFN_BindStr229 pBindStr = hrpc ? (PFN_BindStr229)
+        GetProcAddress(hrpc,
+            "RpcBindingToStringBindingW") : NULL;
+    PFN_StrFree229 pStrFree = hrpc ? (PFN_StrFree229)
+        GetProcAddress(hrpc, "RpcStringFreeW") : NULL;
+    PFN_BindFree229 pBindFree = hrpc ?
+        (PFN_BindFree229)GetProcAddress(hrpc,
+            "RpcBindingFree") : NULL;
+    PFN_EpDone229 pDone = hrpc ? (PFN_EpDone229)
+        GetProcAddress(hrpc, "RpcMgmtEpEltInqDone")
+        : NULL;
+    PFN_BindFromStr229 pBindFrom = hrpc ?
+        (PFN_BindFromStr229)GetProcAddress(hrpc,
+            "RpcBindingFromStringBindingW") : NULL;
+    PFN_Listening229 pListen = hrpc ?
+        (PFN_Listening229)GetProcAddress(hrpc,
+            "RpcMgmtIsServerListening") : NULL;
+    PFN_InqIfIds229 pInqIf = hrpc ?
+        (PFN_InqIfIds229)GetProcAddress(hrpc,
+            "RpcMgmtInqIfIds") : NULL;
+    /* Raw census: matched element + first 3 ncalrpc
+     * samples, IfId as raw hex (parse-offset check). */
+    if (pBegin != NULL && pNext != NULL) {
+        void *ctx = NULL;
+        long rc = pBegin(NULL, 0, NULL, 0, NULL, &ctx);
+        int total = 0, samples = 0, matched = 0;
+        EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-RPCEP %s begin rc=%ld",
+                 tag, rc);
+        if (ctx != NULL) {
+            int guard;
+            for (guard = 0; guard < 512; guard++) {
+                struct IfId229 ifid;
+                void *binding = NULL;
+                unsigned char *objUuid = NULL;
+                WCHAR *annot = NULL;
+                WCHAR *bindStr = NULL;
+                long rcN;
+                int isMatch, isNcal;
+                memset(&ifid, 0xA5, sizeof(ifid));
+                rcN = pNext(ctx, &ifid, &binding,
+                            &objUuid, &annot);
+                if (rcN != 0) {
+                    EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-RPCEP %s next-end rc=%ld total=%d matched=%d",
+                             tag, rcN, total, matched);
+                    break;
+                }
+                total++;
+                if (binding != NULL && pBindStr != NULL)
+                    pBindStr(binding, &bindStr);
+                isNcal = bindStr != NULL &&
+                    wcsstr(bindStr, L"ncalrpc") != NULL;
+                isMatch = (annot != NULL &&
+                    (wcsstr(annot, L"SPP") != NULL ||
+                     wcsstr(annot, L"OSPP") != NULL)) ||
+                    (bindStr != NULL &&
+                    (wcsstr(bindStr, L"SPP") != NULL ||
+                     wcsstr(bindStr, L"OSPP") != NULL));
+                if (isMatch) matched++;
+                if (isMatch || (isNcal && samples < 3)) {
+                    unsigned char *raw =
+                        (unsigned char *)&ifid;
+                    if (!isMatch) samples++;
+                    EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-RPCEP %s %s raw=%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X if=%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X v=%u.%u binding=%s annot=%s obj=%s",
+                             tag,
+                             isMatch ? "match" : "sample",
+                             raw[0], raw[1], raw[2],
+                             raw[3], raw[4], raw[5],
+                             raw[6], raw[7], raw[8],
+                             raw[9], raw[10], raw[11],
+                             raw[12], raw[13], raw[14],
+                             raw[15], raw[16], raw[17],
+                             raw[18], raw[19],
+                             (unsigned long)
+                                 ifid.Uuid.Data1,
+                             ifid.Uuid.Data2,
+                             ifid.Uuid.Data3,
+                             ifid.Uuid.Data4[0],
+                             ifid.Uuid.Data4[1],
+                             ifid.Uuid.Data4[2],
+                             ifid.Uuid.Data4[3],
+                             ifid.Uuid.Data4[4],
+                             ifid.Uuid.Data4[5],
+                             ifid.Uuid.Data4[6],
+                             ifid.Uuid.Data4[7],
+                             ifid.VersMajor,
+                             ifid.VersMinor,
+                             Utf8W(bindStr ? bindStr :
+                                 L"(null)"),
+                             Utf8W(annot ? annot :
+                                 L"(null)"),
+                             objUuid ? "nonnull" :
+                                 "null");
+                }
+                if (bindStr != NULL && pStrFree != NULL)
+                    pStrFree(&bindStr);
+                if (annot != NULL && pStrFree != NULL)
+                    pStrFree(&annot);
+                if (binding != NULL &&
+                    pBindFree != NULL)
+                    pBindFree(&binding);
+            }
+            if (pDone != NULL) pDone(&ctx);
+        }
+    }
+    /* Match-by-if: expected MIDL UUID vs zero-head shape
+     * as printed by SPP228. RPC_C_EP_MATCH_BY_IF=1. */
+    if (pBegin != NULL && pNext != NULL) {
+        static const struct IfId229 kExpect229 = {
+            { 0x9435CC56UL, 0x1D9C, 0x4924,
+              { 0xAC, 0x7D, 0xB6, 0x0A, 0x2C, 0x35,
+                0x20, 0xE1 } }, 1, 0 };
+        static const struct IfId229 kZero229 = {
+            { 0x00000000UL, 0x0000, 0x0000,
+              { 0xAC, 0x7D, 0xB6, 0x0A, 0x2C, 0x35,
+                0x20, 0xE1 } }, 1, 0 };
+        const struct IfId229 *queries[2];
+        const char *qtags[2];
+        int qi;
+        queries[0] = &kExpect229; qtags[0] = "expected";
+        queries[1] = &kZero229; qtags[1] = "zerohead";
+        for (qi = 0; qi < 2; qi++) {
+            void *ctx = NULL;
+            long rc = pBegin(NULL, 1,
+                (void *)queries[qi], 0, NULL, &ctx);
+            int found = 0;
+            long rcN = -1;
+            WCHAR *bindStr = NULL;
+            WCHAR *annot = NULL;
+            if (ctx != NULL) {
+                struct IfId229 ifid;
+                void *binding = NULL;
+                unsigned char *objUuid = NULL;
+                memset(&ifid, 0, sizeof(ifid));
+                rcN = pNext(ctx, &ifid, &binding,
+                            &objUuid, &annot);
+                if (rcN == 0) {
+                    found = 1;
+                    if (binding != NULL &&
+                        pBindStr != NULL)
+                        pBindStr(binding, &bindStr);
+                }
+                if (binding != NULL &&
+                    pBindFree != NULL)
+                    pBindFree(&binding);
+                if (pDone != NULL) pDone(&ctx);
+            }
+            EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-MATCHIF %s %s begin-rc=%ld next-rc=%ld found=%d binding=%s annot=%s",
+                     tag, qtags[qi], rc, rcN, found,
+                     Utf8W(bindStr ? bindStr :
+                         L"(null)"),
+                     Utf8W(annot ? annot : L"(null)"));
+            if (bindStr != NULL && pStrFree != NULL)
+                pStrFree(&bindStr);
+            if (annot != NULL && pStrFree != NULL)
+                pStrFree(&annot);
+        }
+    }
+    /* Server-side interface list on both bindings:
+     * mapper registration vs RpcServerRegisterIf. */
+    if (pBindFrom != NULL) {
+        static const WCHAR *eps229[2] = {
+            L"ncalrpc:[SPPCTransportEndpoint-00001]",
+            L"ncalrpc:[OSPPCTransportEndpoint-00001]" };
+        static const char *etags229[2] = { "spp",
+                                           "ospp" };
+        int ei;
+        for (ei = 0; ei < 2; ei++) {
+            void *binding = NULL;
+            long rcB = pBindFrom(
+                (WCHAR *)eps229[ei], &binding);
+            long rcL = -1, rcI = -1;
+            int ifCount = -1;
+            if (binding != NULL && pListen != NULL)
+                rcL = pListen(binding);
+            if (binding != NULL && pInqIf != NULL) {
+                void *vec = NULL;
+                rcI = pInqIf(binding, &vec);
+                if (rcI == 0 && vec != NULL) {
+                    /* RPC_IF_ID_VECTOR: ULONG Count;
+                     * RPC_IF_ID *IfId[1]; */
+                    unsigned long count = 0;
+                    void **arr;
+                    unsigned long ii;
+                    memcpy(&count, vec, 4);
+                    ifCount = (int)count;
+                    arr = (void **)((unsigned char *)vec
+                        + sizeof(void *));
+                    for (ii = 0; ii < count &&
+                         ii < 32; ii++) {
+                        struct IfId229 *one =
+                            (struct IfId229 *)arr[ii];
+                        if (one != NULL)
+                            EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-SERVERIF %s %s idx=%lu if=%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X v=%u.%u",
+                                     tag, etags229[ei],
+                                     ii,
+                                     (unsigned long)
+                                         one->Uuid.Data1,
+                                     one->Uuid.Data2,
+                                     one->Uuid.Data3,
+                                     one->Uuid.Data4[0],
+                                     one->Uuid.Data4[1],
+                                     one->Uuid.Data4[2],
+                                     one->Uuid.Data4[3],
+                                     one->Uuid.Data4[4],
+                                     one->Uuid.Data4[5],
+                                     one->Uuid.Data4[6],
+                                     one->Uuid.Data4[7],
+                                     one->VersMajor,
+                                     one->VersMinor);
+                    }
+                    /* RPC_IF_ID_VECTOR free via
+                     * RpcMgmtInqIfIds counterpart is
+                     * RpcIfInqIdFree in some SDKs; leak
+                     * the small vector in-probe. */
+                }
+            }
+            EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-SERVERIF %s %s bind-rc=%ld listening-rc=%ld inqif-rc=%ld ifcount=%d",
+                     tag, etags229[ei], rcB, rcL, rcI,
+                     ifCount);
+            if (binding != NULL && pBindFree != NULL)
+                pBindFree(&binding);
+        }
+    }
+    if (hrpc != NULL) FreeLibrary(hrpc);
+}
+
+static void OsppVariant229(FILE *f, const char *tag)
+{
+    SC_HANDLE scm;
+    SC_HANDLE s;
+    BOOL started = FALSE;
+    DWORD gle = 0;
+    int i, everPlug = 0, maxMods = 0, censused = 0;
+    WaitStopped228(f, tag);
+    SvcExit229(f, tag, L"osppsvc");
+    scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    s = scm ? OpenServiceW(scm, L"osppsvc",
+        SERVICE_START | SERVICE_QUERY_STATUS) : NULL;
+    if (s != NULL) {
+        started = StartServiceW(s, 0, NULL);
+        gle = GetLastError();
+        CloseServiceHandle(s);
+    } else {
+        gle = GetLastError();
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-VARIANT %s start started=%d gle=%lu",
+             tag, started ? 1 : 0, (unsigned long)gle);
+    for (i = 0; i < 10; i++) {
+        DWORD st2 = 0;
+        DWORD pid2 = SvcPid224(L"osppsvc", &st2);
+        int plug = 0;
+        int mods = pid2 ? ModCount225(pid2, &plug) : -1;
+        if (plug > everPlug) everPlug = plug;
+        if (mods > maxMods) maxMods = mods;
+        EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-VARIANT %s poll=%d state=%lu pid=%lu modules=%d plugmods=%d",
+                 tag, i, (unsigned long)st2,
+                 (unsigned long)pid2, mods, plug);
+        if (pid2 != 0 && !censused) {
+            censused = 1;
+            ProcCmd225(f, tag, L"OSPPSVC.EXE");
+            Token228(f, tag, pid2);
+            Rpc229(f, tag);
+        }
+        if (st2 == 1 && i >= 3) break;
+        Sleep(1000);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-VARIANT %s poll-summary maxmods=%d everplugmods=%d",
+             tag, maxMods, everPlug);
+    WaitStopped228(f, tag);
+    SvcExit229(f, tag, L"osppsvc");
+    {
+        wchar_t pat[MAX_PATH];
+        if (ExpandEnvironmentStringsW(
+                L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\*",
+                pat, MAX_PATH) > 0)
+            FilePat219(f, "SPP229-OSPP-STORE", pat);
+    }
+}
+
+static void RunSpp229(FILE *f)
+{
+    static WCHAR privCopy229[2048];
+    static WCHAR privEmpty229[2] = { 0, 0 };
+    DWORD privBytes;
+    EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    SvcCfg229(f, L"osppsvc");
+    SvcCfg229(f, L"sppsvc");
+    SvcExit229(f, "229-pre", L"osppsvc");
+    SvcExit229(f, "229-pre", L"sppsvc");
+    Rpc229(f, "229-pre");
+    /* Arm A: SID type=1 only, restore 0. */
+    SetSid229(f, "229-armA", 1);
+    SvcCfg229(f, L"osppsvc");
+    OsppVariant229(f, "229-sid1");
+    SetSid229(f, "229-armA-restore", 0);
+    SvcCfg229(f, L"osppsvc");
+    /* Arm B: SID type=1 + sppsvc required-privileges
+     * copied byte-for-byte, restore both. */
+    privBytes = GetPriv229(L"sppsvc", privCopy229, 2048);
+    EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-PRIVCOPY sppsvc-bytes=%lu",
+             (unsigned long)privBytes);
+    SetSid229(f, "229-armB", 1);
+    if (privBytes > 0)
+        SetPriv229(f, "229-armB", privCopy229);
+    SvcCfg229(f, L"osppsvc");
+    OsppVariant229(f, "229-sid1priv");
+    SetPriv229(f, "229-armB-restore", privEmpty229);
+    SetSid229(f, "229-armB-restore", 0);
+    SvcCfg229(f, L"osppsvc");
+    Rpc229(f, "229-final");
+    Slopen223(f, "229-final");
+    EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-DONE");
+}
+
 static void RunSpp224(FILE *f)
 {
     static const GUID kLoc224 = {
@@ -11180,6 +11765,7 @@ int main(int argc, char **argv)
              * (no earlier probe round started it). */
             if (sizeof(void *) == 8) {
                 RunSpp228(NULL); /* 208av: before 226 */
+                RunSpp229(NULL); /* 208aw: SID/priv arms */
                 RunSpp226(NULL); /* 208au: was last, 208at */
             } else {
                 RunSpp228x86(NULL); /* 208av */
