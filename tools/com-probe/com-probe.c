@@ -12514,7 +12514,7 @@ static DWORD g231_sppPid, g231_osppPid, g231_selfPid;
 static volatile long g231_total, g231_imgLoad, g231_dc;
 static volatile long g231_sppHits, g231_osppHits;
 static volatile long g231_selfHits, g231_plugHits;
-struct Ent231 { DWORD pid; DWORD opcode; WCHAR name[160]; };
+struct Ent231 { DWORD pid; DWORD opcode; int plug; WCHAR name[160]; };
 static struct Ent231 g231_ents[512];
 static volatile long g231_nent;
 
@@ -12561,12 +12561,20 @@ static void WINAPI EtwCb231(EVENT_RECORD *rec)
             InterlockedIncrement(&g231_osppHits);
         if (pid == g231_selfPid && pid)
             InterlockedIncrement(&g231_selfHits);
-        if (isPlug || (pid && (pid == g231_sppPid ||
-                               pid == g231_selfPid))) {
+        /* Repair-208az: also store every non-DC load/
+         * unload (opcode 10/2) so osppsvc's modules are
+         * captured even before the poll learns its pid;
+         * run 412 plug entries were truncated away by
+         * the 80-entry print cap. */
+        if (isPlug || opcode == 10 || opcode == 2 ||
+            (pid && (pid == g231_sppPid ||
+                     pid == g231_selfPid ||
+                     pid == g231_osppPid))) {
             long idx = InterlockedIncrement(&g231_nent) - 1;
             if (idx < 512) {
                 g231_ents[idx].pid = pid;
                 g231_ents[idx].opcode = opcode;
+                g231_ents[idx].plug = isPlug;
                 wcscpy(g231_ents[idx].name, nm);
             }
         }
@@ -12949,13 +12957,30 @@ static void RunSpp231(FILE *f)
         unsigned char *buf = NULL;
         LONG st = -1;
         if (pQsi != NULL) {
-            /* SystemExtendedHandleInformation = 64 */
+            /* SystemExtendedHandleInformation = 64.
+             * Repair-208az retry loop: run 412 single
+             * shot st=0xC0000004 (length race); grow
+             * the buffer and retry up to 8 times. */
+            int attempt231;
+            unsigned long cap231 = 0;
             st = pQsi(64, NULL, 0, &need);
-            if (need > 0 && need < 64 * 1024 * 1024) {
-                buf = (unsigned char *)malloc(need + 65536);
-                if (buf != NULL)
-                    st = pQsi(64, buf, need + 65536,
-                              &need);
+            for (attempt231 = 0; attempt231 < 8;
+                 attempt231++) {
+                if (need == 0 ||
+                    need >= 64 * 1024 * 1024)
+                    break;
+                cap231 = need + 65536 +
+                         attempt231 * 262144;
+                free(buf);
+                buf = (unsigned char *)malloc(cap231);
+                if (buf == NULL) break;
+                st = pQsi(64, buf, cap231, &need);
+                EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-HANDLES attempt=%d st=0x%08lX need=%lu cap=%lu",
+                         attempt231,
+                         (unsigned long)st, need,
+                         cap231);
+                if (st == 0) break;
+                if (st != (LONG)0xC0000004) break;
             }
         }
         EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-HANDLES qsi st=0x%08lX need=%lu buf=%s",
@@ -13122,18 +13147,51 @@ static void RunSpp231(FILE *f)
                      g231_selfHits, g231_plugHits,
                      g231_nent);
             {
+                /* Repair-208az plug-priority print: plug
+                 * entries first, then osppsvc pid, sppsvc
+                 * pid, self pid, rest; cap 200 (run 412
+                 * osppsvc plug names never printed). */
+                static char printed231[512];
                 long i, shown = 0;
-                for (i = 0; i < g231_nent && i < 512;
-                     i++) {
-                    if (shown >= 80) break;
-                    EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ETW ent pid=%lu opcode=%lu name=%ls",
-                             (unsigned long)
-                             g231_ents[i].pid,
-                             (unsigned long)
-                             g231_ents[i].opcode,
-                             g231_ents[i].name);
-                    shown++;
+                int pass;
+                memset(printed231, 0, sizeof(printed231));
+                for (pass = 0; pass < 5; pass++) {
+                    for (i = 0; i < g231_nent && i < 512;
+                         i++) {
+                        int take = 0;
+                        if (printed231[i]) continue;
+                        if (pass == 0)
+                            take = g231_ents[i].plug;
+                        else if (pass == 1)
+                            take = g231_osppPid &&
+                                g231_ents[i].pid ==
+                                g231_osppPid;
+                        else if (pass == 2)
+                            take = g231_sppPid &&
+                                g231_ents[i].pid ==
+                                g231_sppPid;
+                        else if (pass == 3)
+                            take = g231_ents[i].pid ==
+                                g231_selfPid;
+                        else
+                            take = 1;
+                        if (!take) continue;
+                        if (shown >= 200) break;
+                        printed231[i] = 1;
+                        EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ETW ent pass=%d plug=%d pid=%lu opcode=%lu name=%ls",
+                                 pass,
+                                 g231_ents[i].plug,
+                                 (unsigned long)
+                                 g231_ents[i].pid,
+                                 (unsigned long)
+                                 g231_ents[i].opcode,
+                                 g231_ents[i].name);
+                        shown++;
+                    }
                 }
+                EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ETW ent-shown=%ld nent=%ld ospppid=%lu",
+                         shown, g231_nent,
+                         (unsigned long)g231_osppPid);
             }
         }
         if (hAdv) FreeLibrary(hAdv);
@@ -13165,6 +13223,460 @@ static void RunSpp231x86(FILE *f)
     Evt231(f, "x86-app-ospp", L"Application",
         L"*[System[Provider[@Name='Office Software Protection Platform Service']]]", 4);
     EmitLang(f, "COM-PROBE-TF-SPP231 SPP231X-DONE");
+}
+
+/* Repair-208az SPP232: SecureTokenStore backend variant
+ * ladder. Run 412 (both firmwares): sppsvc plugin images
+ * ARE mapped (ETW rundown sppobjs/sppwinob/Clipc), yet
+ * RpcMgmtInqIfIds rc=1717 and SLOpen 0xC0020036 -- init
+ * dies after plugin load, in the plugin-object/token-store
+ * segment. Backend census: MachineKeys empty but writable,
+ * NetworkService RSA/Protect dirs missing, SystemKeys
+ * missing, SYSTEM\WPA zero values; sppsvc/osppsvc run as
+ * LocalSystem in PE while install sppsvc is NetworkService
+ * (spp222-offline install dump). Cumulative ladder, each
+ * arm restarts sppsvc and re-checks interface registration
+ * (Rpc229 InqIfIds) + SLOpen + osppsvc poll; the arm that
+ * heals names the missing backend piece. Everything is
+ * restored at the end (account, dirs, keyset, WPA subkey)
+ * and a final pristine restart re-checks the baseline --
+ * a healing arm is recorded only, baked next round.
+ * Office pre-import still waits for user approval. */
+static void DirCount232(FILE *f, const char *tag,
+                        const WCHAR *path)
+{
+    WCHAR pat[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    int n = 0;
+    _snwprintf(pat, MAX_PATH - 1, L"%s\\*", path);
+    pat[MAX_PATH - 1] = 0;
+    h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-DIR %s open=0 gle=%lu path=%ls",
+                 tag, (unsigned long)GetLastError(), path);
+        return;
+    }
+    do {
+        if (wcscmp(fd.cFileName, L".") != 0 &&
+            wcscmp(fd.cFileName, L"..") != 0) {
+            if (n < 8)
+                EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-DIR %s entry=%ls size=%llu dir=%d",
+                         tag, fd.cFileName,
+                         ((unsigned long long)
+                          fd.nFileSizeHigh << 32) |
+                         fd.nFileSizeLow,
+                         (fd.dwFileAttributes &
+                          FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0);
+            n++;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-DIR %s count=%d path=%ls",
+             tag, n, path);
+}
+
+static void Census232(FILE *f, const char *tag)
+{
+    static const WCHAR *dirs232[6] = {
+        L"%ProgramData%\\Microsoft\\Crypto\\RSA\\MachineKeys",
+        L"%SystemRoot%\\ServiceProfiles\\NetworkService\\AppData\\Roaming\\Microsoft\\Crypto\\RSA",
+        L"%SystemRoot%\\ServiceProfiles\\NetworkService\\AppData\\Roaming\\Microsoft\\Protect",
+        L"%ProgramData%\\Microsoft\\Crypto\\SystemKeys",
+        L"%SystemRoot%\\System32\\config\\systemprofile\\AppData\\Roaming\\Microsoft\\Crypto\\RSA",
+        L"%SystemRoot%\\System32\\config\\systemprofile\\AppData\\Roaming\\Microsoft\\Protect" };
+    static const char *dtags232[6] = {
+        "machinekeys", "netservice-rsa",
+        "netservice-protect", "systemkeys",
+        "systemprofile-rsa", "systemprofile-protect" };
+    int i;
+    HKEY hk = NULL;
+    for (i = 0; i < 6; i++) {
+        WCHAR p[MAX_PATH];
+        char t232[64];
+        ExpandEnvironmentStringsW(dirs232[i], p, MAX_PATH);
+        _snprintf(t232, sizeof(t232) - 1, "%s-%s", tag,
+                  dtags232[i]);
+        t232[sizeof(t232) - 1] = 0;
+        DirCount232(f, t232, p);
+    }
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\WPA",
+                      0, KEY_READ, &hk) == 0) {
+        DWORD sub = 0, vals = 0, idx;
+        RegQueryInfoKeyW(hk, NULL, NULL, NULL, &sub,
+                         NULL, NULL, &vals, NULL, NULL,
+                         NULL, NULL);
+        EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-WPA %s subkeys=%lu values=%lu",
+                 tag, (unsigned long)sub,
+                 (unsigned long)vals);
+        for (idx = 0; idx < sub && idx < 8; idx++) {
+            WCHAR name[256];
+            DWORD nl = 256;
+            if (RegEnumKeyExW(hk, idx, name, &nl, NULL,
+                              NULL, NULL, NULL) == 0)
+                EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-WPA %s subkey=%ls",
+                         tag, name);
+        }
+        RegCloseKey(hk);
+    } else {
+        EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-WPA %s open=0 gle=%lu",
+                 tag, (unsigned long)GetLastError());
+    }
+}
+
+static int MkDir232(FILE *f, const char *tag,
+                    const WCHAR *path)
+{
+    typedef BOOL (WINAPI *PFN_Sddl232)(const WCHAR *,
+        DWORD, void **, unsigned long *);
+    HMODULE hAdv = LoadLibraryW(L"advapi32.dll");
+    PFN_Sddl232 pSddl = hAdv ? (PFN_Sddl232)
+        GetProcAddress(hAdv,
+            "ConvertStringSecurityDescriptorToSecurityDescriptorW")
+        : NULL;
+    void *sd = NULL;
+    SECURITY_ATTRIBUTES sa;
+    BOOL ok;
+    DWORD gle;
+    memset(&sa, 0, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    if (pSddl != NULL &&
+        pSddl(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;NS)(A;OICI;FA;;;BA)",
+              1, &sd, NULL))
+        sa.lpSecurityDescriptor = sd;
+    ok = CreateDirectoryW(path, sd ? &sa : NULL);
+    gle = GetLastError();
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-MKDIR %s ok=%d gle=%lu sddl=%s path=%ls",
+             tag, ok ? 1 : 0, (unsigned long)gle,
+             sd ? "ok" : "null", path);
+    if (sd != NULL) LocalFree(sd);
+    if (hAdv != NULL) FreeLibrary(hAdv);
+    return ok || gle == 183; /* ERROR_ALREADY_EXISTS */
+}
+
+static int RmTree232(const WCHAR *path)
+{
+    WCHAR pat[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    int removed = 0;
+    _snwprintf(pat, MAX_PATH - 1, L"%s\\*", path);
+    pat[MAX_PATH - 1] = 0;
+    h = FindFirstFileW(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            WCHAR child[MAX_PATH];
+            if (wcscmp(fd.cFileName, L".") == 0 ||
+                wcscmp(fd.cFileName, L"..") == 0)
+                continue;
+            _snwprintf(child, MAX_PATH - 1, L"%s\\%s",
+                       path, fd.cFileName);
+            child[MAX_PATH - 1] = 0;
+            if (fd.dwFileAttributes &
+                FILE_ATTRIBUTE_DIRECTORY)
+                removed += RmTree232(child);
+            else if (DeleteFileW(child))
+                removed++;
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    if (RemoveDirectoryW(path)) removed++;
+    return removed;
+}
+
+static void RestartSpp232(FILE *f, const char *tag)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+                                   SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, L"sppsvc",
+        SERVICE_STOP | SERVICE_START |
+        SERVICE_QUERY_STATUS) : NULL;
+    SERVICE_STATUS ctl;
+    BOOL ok;
+    DWORD gle, state = 0, pid;
+    int i;
+    memset(&ctl, 0, sizeof(ctl));
+    ok = s ? ControlService(s, SERVICE_CONTROL_STOP,
+                            &ctl) : FALSE;
+    gle = GetLastError();
+    for (i = 0; i < 40 && s != NULL; i++) {
+        unsigned char ss[256];
+        DWORD need = 0;
+        if (QueryServiceStatusEx(s,
+                SC_STATUS_PROCESS_INFO, ss, sizeof(ss),
+                &need))
+            state = ((DWORD *)ss)[1];
+        if (state == SERVICE_STOPPED) break;
+        Sleep(500);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-ARM %s sppsvc-stop ok=%d gle=%lu state=%lu waits=%d",
+             tag, ok ? 1 : 0, (unsigned long)gle,
+             (unsigned long)state, i);
+    ok = s ? StartServiceW(s, 0, NULL) : FALSE;
+    gle = GetLastError();
+    state = 0;
+    for (i = 0; i < 60 && s != NULL; i++) {
+        unsigned char ss[256];
+        DWORD need = 0;
+        if (QueryServiceStatusEx(s,
+                SC_STATUS_PROCESS_INFO, ss, sizeof(ss),
+                &need))
+            state = ((DWORD *)ss)[1];
+        if (state == SERVICE_RUNNING) break;
+        Sleep(500);
+    }
+    if (s != NULL) CloseServiceHandle(s);
+    if (scm != NULL) CloseServiceHandle(scm);
+    Sleep(6000); /* init segment runs past plugin load */
+    pid = SvcPid224(L"sppsvc", &state);
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-ARM %s sppsvc-start ok=%d gle=%lu state=%lu pid=%lu waits=%d",
+             tag, ok ? 1 : 0, (unsigned long)gle,
+             (unsigned long)state, (unsigned long)pid, i);
+    Rpc229(f, tag);
+    Slopen223(f, tag);
+}
+
+static void OsppPoll232(FILE *f, const char *tag)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+                                   SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, L"osppsvc",
+        SERVICE_START | SERVICE_QUERY_STATUS) : NULL;
+    BOOL started = s ? StartServiceW(s, 0, NULL) : FALSE;
+    DWORD gle = GetLastError();
+    int i, everPlug = 0, maxMods = 0;
+    if (s != NULL) CloseServiceHandle(s);
+    if (scm != NULL) CloseServiceHandle(scm);
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-ARM %s osppsvc-start started=%d gle=%lu",
+             tag, started ? 1 : 0, (unsigned long)gle);
+    for (i = 0; i < 8; i++) {
+        DWORD st2 = 0;
+        DWORD pid2 = SvcPid224(L"osppsvc", &st2);
+        int plug = 0;
+        int mods = pid2 ? ModCount225(pid2, &plug) : -1;
+        if (plug > everPlug) everPlug = plug;
+        if (mods > maxMods) maxMods = mods;
+        EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-ARM %s ospp-poll=%d state=%lu pid=%lu modules=%d plugmods=%d",
+                 tag, i, (unsigned long)st2,
+                 (unsigned long)pid2, mods, plug);
+        if (st2 == 1 && i >= 3) break;
+        Sleep(1000);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-ARM %s ospp-summary maxmods=%d everplugmods=%d",
+             tag, maxMods, everPlug);
+    {
+        WCHAR p[MAX_PATH];
+        char t232[64];
+        ExpandEnvironmentStringsW(
+            L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform",
+            p, MAX_PATH);
+        _snprintf(t232, sizeof(t232) - 1, "%s-osppstore",
+                  tag);
+        t232[sizeof(t232) - 1] = 0;
+        DirCount232(f, t232, p);
+    }
+}
+
+static void SetAcct232(FILE *f, const char *tag,
+                       const WCHAR *svc,
+                       const WCHAR *acct)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+                                   SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, svc,
+        SERVICE_CHANGE_CONFIG |
+        SERVICE_QUERY_CONFIG) : NULL;
+    BOOL ok = FALSE;
+    DWORD gle = GetLastError();
+    if (s != NULL) {
+        ok = ChangeServiceConfigW(s, SERVICE_NO_CHANGE,
+            SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, NULL,
+            NULL, NULL, NULL, acct, NULL, NULL);
+        gle = GetLastError();
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-ACCT %s %ls to=%ls ok=%d gle=%lu",
+             tag, svc, acct, ok ? 1 : 0,
+             (unsigned long)gle);
+    if (s != NULL) {
+        unsigned char buf[4096];
+        DWORD need = 0;
+        if (QueryServiceConfigW(s,
+                (QUERY_SERVICE_CONFIGW *)buf, sizeof(buf),
+                &need)) {
+            QUERY_SERVICE_CONFIGW *cfg =
+                (QUERY_SERVICE_CONFIGW *)buf;
+            EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-ACCT %s %ls readback account=%ls",
+                     tag, svc,
+                     cfg->lpServiceStartName ?
+                     cfg->lpServiceStartName : L"(null)");
+        }
+        CloseServiceHandle(s);
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+}
+
+static void MachineKey232(FILE *f, const char *tag,
+                          int create)
+{
+    typedef BOOL (WINAPI *PFN_CryptCtx232)(
+        unsigned long long *, const WCHAR *,
+        const WCHAR *, DWORD, DWORD);
+    typedef BOOL (WINAPI *PFN_CryptRel232)(
+        unsigned long long, DWORD);
+    typedef BOOL (WINAPI *PFN_CryptGen232)(
+        unsigned long long, DWORD, DWORD,
+        unsigned long long *);
+    typedef BOOL (WINAPI *PFN_CryptDestroy232)(
+        unsigned long long);
+    HMODULE hAdv = LoadLibraryW(L"advapi32.dll");
+    PFN_CryptCtx232 pCtx = hAdv ? (PFN_CryptCtx232)
+        GetProcAddress(hAdv, "CryptAcquireContextW")
+        : NULL;
+    PFN_CryptRel232 pRel = hAdv ? (PFN_CryptRel232)
+        GetProcAddress(hAdv, "CryptReleaseContext")
+        : NULL;
+    PFN_CryptGen232 pGen = hAdv ? (PFN_CryptGen232)
+        GetProcAddress(hAdv, "CryptGenKey") : NULL;
+    PFN_CryptDestroy232 pDes = hAdv ?
+        (PFN_CryptDestroy232)GetProcAddress(hAdv,
+            "CryptDestroyKey") : NULL;
+    unsigned long long prov = 0, key = 0;
+    BOOL ok = FALSE;
+    DWORD gle = 0;
+    if (pCtx != NULL) {
+        /* PROV_RSA_AES=24, MACHINE_KEYSET=0x20,
+         * NEWKEYSET=0x8, DELETEKEYSET=0x10 */
+        ok = pCtx(&prov, L"MICPE-SPP232-SEED",
+            L"Microsoft Enhanced RSA and AES Cryptographic Provider",
+            24, 0x20 | (create ? 0x8 : 0x10));
+        gle = GetLastError();
+        EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-MACHINEKEY %s %s ok=%d gle=%lu",
+                 tag, create ? "create" : "delete",
+                 ok ? 1 : 0, (unsigned long)gle);
+        if (ok && create && pGen != NULL) {
+            /* AT_KEYEXCHANGE=1: materialize the keyset
+             * file in MachineKeys (run 412 create+delete
+             * without genkey left count=0). */
+            BOOL gok = pGen(prov, 1, 0, &key);
+            EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-MACHINEKEY %s genkey ok=%d gle=%lu",
+                     tag, gok ? 1 : 0,
+                     (unsigned long)GetLastError());
+            if (key && pDes != NULL) pDes(key);
+        }
+        if (ok && create && pRel != NULL) pRel(prov, 0);
+    }
+    if (hAdv != NULL) FreeLibrary(hAdv);
+}
+
+static void RunSpp232(FILE *f)
+{
+    WCHAR base[MAX_PATH], p[MAX_PATH];
+    int i;
+    static const WCHAR *chain232[7] = {
+        L"AppData",
+        L"AppData\\Roaming",
+        L"AppData\\Roaming\\Microsoft",
+        L"AppData\\Roaming\\Microsoft\\Crypto",
+        L"AppData\\Roaming\\Microsoft\\Crypto\\RSA",
+        L"AppData\\Roaming\\Microsoft\\Protect",
+        L"AppData\\Local" };
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    Census232(f, "232-base");
+    Rpc229(f, "232-base");
+    Slopen223(f, "232-base");
+    /* Arm A: NetworkService profile RSA+Protect chain. */
+    ExpandEnvironmentStringsW(
+        L"%SystemRoot%\\ServiceProfiles\\NetworkService",
+        base, MAX_PATH);
+    for (i = 0; i < 7; i++) {
+        _snwprintf(p, MAX_PATH - 1, L"%s\\%s", base,
+                   chain232[i]);
+        p[MAX_PATH - 1] = 0;
+        MkDir232(f, "232-armA-netprofile", p);
+    }
+    RestartSpp232(f, "232-armA-netdirs");
+    Census232(f, "232-armA");
+    OsppPoll232(f, "232-armA");
+    /* Arm B: + SystemKeys. */
+    ExpandEnvironmentStringsW(
+        L"%ProgramData%\\Microsoft\\Crypto\\SystemKeys",
+        p, MAX_PATH);
+    MkDir232(f, "232-armB-systemkeys", p);
+    RestartSpp232(f, "232-armB-systemkeys");
+    Census232(f, "232-armB");
+    OsppPoll232(f, "232-armB");
+    /* Arm C: + materialized machine keyset. */
+    MachineKey232(f, "232-armC", 1);
+    Census232(f, "232-armC-pre");
+    RestartSpp232(f, "232-armC-machinekey");
+    Census232(f, "232-armC");
+    OsppPoll232(f, "232-armC");
+    /* Arm D: + empty WPA subkey (existence face only;
+     * no fabricated WPA data). */
+    {
+        HKEY hk = NULL;
+        LONG rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE,
+            L"SYSTEM\\WPA\\{6D696370-652D-3435-3233-320000000001}",
+            0, NULL, 0, KEY_WRITE, NULL, &hk, NULL);
+        EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-WPA 232-armD create-subkey rc=%ld",
+                 rc);
+        if (hk != NULL) RegCloseKey(hk);
+    }
+    RestartSpp232(f, "232-armD-wpa");
+    Census232(f, "232-armD");
+    OsppPoll232(f, "232-armD");
+    /* Arm E: sppsvc account = NetworkService (install
+     * shape), backend dirs from arms A-D still present. */
+    SetAcct232(f, "232-armE", L"sppsvc",
+               L"NT AUTHORITY\\NetworkService");
+    RestartSpp232(f, "232-armE-sppnetacct");
+    Census232(f, "232-armE");
+    OsppPoll232(f, "232-armE");
+    /* Arm F: sppsvc back to LocalSystem, osppsvc
+     * account = NetworkService (dirs still present;
+     * run 228 tested the account without the dirs). */
+    SetAcct232(f, "232-armF-restore-spp", L"sppsvc",
+               L"LocalSystem");
+    SetAcct232(f, "232-armF", L"osppsvc",
+               L"NT AUTHORITY\\NetworkService");
+    RestartSpp232(f, "232-armF-osppnetacct");
+    OsppPoll232(f, "232-armF");
+    Census232(f, "232-armF");
+    /* Restore everything, final pristine re-check. */
+    SetAcct232(f, "232-restore", L"osppsvc",
+               L"LocalSystem");
+    SetAcct232(f, "232-restore", L"sppsvc",
+               L"LocalSystem");
+    MachineKey232(f, "232-restore", 0);
+    {
+        LONG rc = RegDeleteKeyW(HKEY_LOCAL_MACHINE,
+            L"SYSTEM\\WPA\\{6D696370-652D-3435-3233-320000000001}");
+        EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-WPA 232-restore delete-subkey rc=%ld",
+                 rc);
+    }
+    ExpandEnvironmentStringsW(
+        L"%SystemRoot%\\ServiceProfiles\\NetworkService\\AppData",
+        p, MAX_PATH);
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-RESTORE netprofile-appdata removed=%d",
+             RmTree232(p));
+    ExpandEnvironmentStringsW(
+        L"%ProgramData%\\Microsoft\\Crypto\\SystemKeys",
+        p, MAX_PATH);
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-RESTORE systemkeys removed=%d",
+             RmTree232(p));
+    RestartSpp232(f, "232-restored");
+    Census232(f, "232-restored");
+    OsppPoll232(f, "232-restored");
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232-DONE");
+}
+
+static void RunSpp232x86(FILE *f)
+{
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232X-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    Census232(f, "232x");
+    EmitLang(f, "COM-PROBE-TF-SPP232 SPP232X-DONE");
 }
 
 static void RunSpp230(FILE *f)
@@ -13640,12 +14152,14 @@ int main(int argc, char **argv)
              * (no earlier probe round started it). */
             if (sizeof(void *) == 8) {
                 RunSpp231(NULL); /* 208ay: common-init */
+                RunSpp232(NULL); /* 208az: token-store ladder */
                 RunSpp230(NULL); /* 208ax: internal-init */
                 RunSpp228(NULL); /* 208av: before 226 */
                 RunSpp229(NULL); /* 208aw: SID/priv arms */
                 RunSpp226(NULL); /* 208au: was last, 208at */
             } else {
                 RunSpp231x86(NULL); /* 208ay */
+                RunSpp232x86(NULL); /* 208az */
                 RunSpp230x86(NULL); /* 208ax */
                 RunSpp228x86(NULL); /* 208av */
                 RunSpp226x86(NULL); /* 208au + SPP227 */

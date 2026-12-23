@@ -4494,6 +4494,23 @@ def _check_shell_deadline(shell_deadline):
         raise _ShellStageBail()
 
 
+def _guest_alive_or_bail(qmp, stage):
+    """Repair-208az: run 412 both firmwares QEMU died
+    mid-shell-stage (QMP BrokenPipe; -no-reboot, so a
+    guest shutdown/reboot exits QEMU) and the suite then
+    ran ~35 min of content stages against the dead
+    machine, producing no Word/IME/sndvol frames.
+    Marker-log every substage entry and bail the shell
+    stage the moment the guest is gone, so the death is
+    attributed to a named substage and content stages
+    fail closed immediately instead of empty-running.
+    Gate criteria unchanged."""
+    log(f"shell-actions substage enter: {stage} "
+        f"guest_dead={bool(getattr(qmp, 'dead', False))}")
+    if getattr(qmp, "dead", False):
+        raise _ShellStageBail()
+
+
 class _AttemptTimeout(Exception):
     """Raised at a stage entry when the per-attempt hard cap is hit.
 
@@ -6408,6 +6425,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                     "media221-early.png",
                                     name, summary)
                     shell_actions["media221_early_shot"] = True
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions media221 stage failed: {exc!r}")
                 # Repair-208p: txt + 208 producer stages run
@@ -6490,6 +6509,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # resize, quick settings, theme sync, search
                 # consistency, Photo Viewer, WMP.
                 try:
+                    _guest_alive_or_bail(qmp, "208-shortcuts")
                     if _ensure_console(qmp, attempt_dir, desktop_png):
                         type_text(qmp, 'cls & dir /b /s "%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs" & dir /b /s "%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs" & dir /b "%USERPROFILE%\\Desktop"')
                         qmp.key_combo(["ret"])
@@ -6538,6 +6558,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         _hn = qmp.screendump(attempt_dir / "shell-hostname.png")
                         if _hn:
                             _save_frame(_hn, "shell-hostname.png", name, summary)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 shortcuts stage failed: {exc!r}")
                 try:
@@ -6550,6 +6572,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         ("shell-tool-keyboard.png", '%ProgramFiles%\\MICPE-Tools\\KeyBoard\\KeyBoard.exe'),
                     ]
                     for _tframe, _tpath in _tools208:
+                        _guest_alive_or_bail(qmp, "208-tools")
                         if not _ensure_console(qmp, attempt_dir, desktop_png):
                             break
                         type_text(qmp, f'start "" "{_tpath}"')
@@ -6562,6 +6585,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         time.sleep(2)
                         qmp.key_combo(["esc"])
                         time.sleep(1)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 tools stage failed: {exc!r}")
                 try:
@@ -6599,6 +6624,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     if "任务管理器" in _sas2_text208 or "进程" in _sas2_text208:
                         qmp.key_combo(["alt", "f4"])
                         time.sleep(2)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 sas stage failed: {exc!r}")
                 try:
@@ -6674,6 +6701,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         _save_frame(_wr, "shell-window-resized.png", name, summary)
                     qmp.key_combo(["alt", "f4"])
                     time.sleep(2)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 submenu/resize stage failed: {exc!r}")
                 try:
@@ -6691,6 +6720,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         _save_frame(_qs, "shell-qs.png", name, summary)
                     qmp.key_combo(["esc"])
                     time.sleep(1)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 qs stage failed: {exc!r}")
                 try:
@@ -6753,6 +6784,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 _save_frame(_sb, "shell-search-start.png", name, summary)
                     qmp.key_combo(["esc"])
                     time.sleep(1)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 search stage failed: {exc!r}")
                 try:
@@ -6823,6 +6856,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             log(f"wmp221 capture failed: {exc!r}")
                         qmp.key_combo(["alt", "f4"])
                         time.sleep(2)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 media stage failed: {exc!r}")
                 try:
@@ -7037,6 +7072,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     _close_settings208(qmp, attempt_dir)
                     qmp.key_combo(["alt", "f4"])
                     time.sleep(2)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 theme stage failed: {exc!r}")
                 try:
@@ -7091,6 +7128,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     _close_settings208(qmp, attempt_dir)
                     qmp.key_combo(["alt", "f4"])
                     time.sleep(2)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208i about stage failed: {exc!r}")
                 # Close the This PC window the double-click stage
@@ -7607,6 +7646,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 dwm_shot = qmp.screendump(attempt_dir / "dwm-status.png")
                 if dwm_shot:
                     _save_frame(dwm_shot, "dwm-status.png", name, summary)
+                _guest_alive_or_bail(qmp, "dwm-manual-start")
                 type_text(qmp, 'start dwm.exe & echo DWM190-MANUAL-STARTED')
                 qmp.key_combo(["ret"])
                 time.sleep(12)
@@ -7642,6 +7682,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # console (notepad opened behind it). Exit the
                 # console in the same line so notepad is
                 # foreground (repair-74 pattern).
+                _guest_alive_or_bail(qmp, "late-ime")
                 type_text(qmp, 'start notepad & exit')
                 qmp.key_combo(["ret"])
                 time.sleep(4)
@@ -7822,6 +7863,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # `taskmgr` resolves System32\taskmgr.exe, the
                 # hard link to MICPE-TaskMgr.exe (repair-45), so
                 # this also proves the alias chain end to end.
+                _guest_alive_or_bail(qmp, "taskmgr-start")
                 type_text(qmp, "start taskmgr")
                 qmp.key_combo(["ret"])
                 time.sleep(6)
@@ -8020,6 +8062,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 log("shell-actions stage bailed at its soft deadline; "
                     "frames shot so far kept as evidence")
                 qmp.key_combo(["esc"])
+            except _ShellStageBail:
+                raise
             except Exception as exc:  # noqa: BLE001
                 log(f"shell-actions stage failed: {exc!r}")
                 shell_actions["error"] = repr(exc)
@@ -8040,6 +8084,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # IME evidence: type pinyin into the Start search box and capture the
         # candidate window if the IME is alive. Recorded, not gated.
         # Repair-9 stage check (60s reserve: type + 1 shot).
+        if getattr(qmp, "dead", False):
+            log("guest dead before content stages; "
+                "Word/IME/sndvol unjudged this attempt, "
+                "ending without empty-running (208az)")
+            raise _AttemptTimeout("guest-dead-content")
         _check_attempt_cap(attempt_deadline, "ime-search-frame", reserve_s=60)
         try:
             # Repair-208an: a leftover shell-stage console
