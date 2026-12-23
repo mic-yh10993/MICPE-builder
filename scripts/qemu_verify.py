@@ -1879,7 +1879,7 @@ def gate_shell(frames_dir):
             in _m218_all)
         gates["spp223_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
-            if "SPP223" in ln)[:6000]
+            if "SPP223" in ln)[:12000]
         # Repair-208ar: SPP224 WMI host + osppsvc store
         # + sppsvc handles (evidence only).
         gates["spp224_slopen_ok"] = (
@@ -1888,6 +1888,15 @@ def gate_shell(frames_dir):
         gates["spp224_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "SPP224" in ln)[:8000]
+        # Repair-208as: SPP225 WMI host grading + osppsvc
+        # plugin (PluginFile seed) + sppsvc handles
+        # (evidence only).
+        gates["spp225_slopen_ok"] = (
+            "SPP223-SLOPEN 225-after hr=0x00000000"
+            in _m218_all)
+        gates["spp225_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP225" in ln)[:12000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both

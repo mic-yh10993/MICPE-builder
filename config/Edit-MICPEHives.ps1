@@ -1574,6 +1574,18 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # cannot idle-stop between prep and the Word launch.
     $osppGuid = '{ba38975c-7786-44bc-b924-147c77920328}'
     $osppManifest = 'X:\Program Files (x86)\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\osppobjs-spp-plugin-manifest-signed.xrm-ms'
+    # Repair-208as: PluginFile. Run 405 osppsvc module census:
+    # osppobjs/osppc/osppcext never load, service clean-exits,
+    # no store. Offline: OSPPSVC.EXE strings carry BOTH
+    # ManifestFile and PluginFile value names and no plugin
+    # DLL filename string; the Windows SPP analog
+    # (install hive Plugins\Modules\<guid>) carries both
+    # ManifestFile and PluginFile. The seed only ever wrote
+    # ManifestFile, so the loader has no DLL path. Seed
+    # PluginFile (32-bit OSPPOBJS.DLL; osppsvc is 32-bit
+    # whichever view it reads, mirroring the manifest seed)
+    # in both views + hard read-back below.
+    $osppPluginFile = 'X:\Program Files (x86)\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPOBJS.DLL'
     foreach ($osppView in @('Microsoft\OfficeSoftwareProtectionPlatform', 'WOW6432Node\Microsoft\OfficeSoftwareProtectionPlatform')) {
         $osppBaseRel = "$($m -replace '^HKLM\\', '')\$osppView"
         $osppBase = Open-TargetKey $osppBaseRel
@@ -1582,11 +1594,18 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         $osppPlug = Open-TargetKey $osppPlugRel
         try { $osppPlug.SetValue('ActivePlugins', [string[]]@($osppGuid), [Microsoft.Win32.RegistryValueKind]::MultiString) } finally { $osppPlug.Dispose() }
         $osppEntry = Open-TargetKey "$osppPlugRel\$osppGuid"
-        try { $osppEntry.SetValue('ManifestFile', $osppManifest, [Microsoft.Win32.RegistryValueKind]::String) } finally { $osppEntry.Dispose() }
+        try {
+            $osppEntry.SetValue('ManifestFile', $osppManifest, [Microsoft.Win32.RegistryValueKind]::String)
+            $osppEntry.SetValue('PluginFile', $osppPluginFile, [Microsoft.Win32.RegistryValueKind]::String)
+        } finally { $osppEntry.Dispose() }
         $osppEntryRead = Open-TargetKeyRead "$osppPlugRel\$osppGuid"
         if (-not $osppEntryRead) { throw "repair-57 OSPP plugin key missing on read-back: $osppView" }
-        try { $osppMf = $osppEntryRead.GetValue('ManifestFile', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $osppEntryRead.Dispose() }
+        try {
+            $osppMf = $osppEntryRead.GetValue('ManifestFile', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $osppPf = $osppEntryRead.GetValue('PluginFile', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        } finally { $osppEntryRead.Dispose() }
         if ($osppMf -ne $osppManifest) { throw "repair-57 OSPP ManifestFile readback failed in $osppView : '$osppMf'" }
+        if ($osppPf -ne $osppPluginFile) { throw "repair-208as OSPP PluginFile readback failed in $osppView : '$osppPf'" }
     }
     Write-Host 'Office SPP registry (OSPP key + osppobjs plugin, both views) written + read back (repair-57)'
     # Repair-208aq: OSppProvider WMI CLSID registration.
