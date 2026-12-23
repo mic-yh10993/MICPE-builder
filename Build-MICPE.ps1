@@ -1928,6 +1928,11 @@ if (-not (Test-InFinal '\Windows\System32\wow64con.dll')) { throw 'boot.wim WOW6
 # untouched. Verified present in install.wim index 1 as PE32,
 # SHA256 b8ec7760e9d1f7b9dc33744a3a61df3ef5ea0e9b105f10dea429ac1a12a97daf.
 if (-not (Test-InFinal '\Windows\SysWOW64\msvcp_win.dll')) { throw 'boot.wim WOW64 assertion failed, missing: \Windows\SysWOW64\msvcp_win.dll (run 142: loader names it as the next missing DLL; charmap.exe system dialog "由于找不到 msvcp_win.dll")' }
+# repair-208au: SysWOW64\WinSCard.dll hard assertion (wow64-files.txt
+# entry added this round; OSPPCEXT32 import, run 407 gle=126 both
+# firmwares -- see wow64-files.txt). Listed-but-skipped must fail the
+# build here, not silently ship the same broken OSPP chain.
+if (-not (Test-InFinal '\Windows\SysWOW64\WinSCard.dll')) { throw 'boot.wim repair-208au assertion failed, missing: \Windows\SysWOW64\WinSCard.dll (OSPPCEXT32 static import; run 407 altered load gle=126)' }
 # (repair-13 worker-a, E2) Hard ban: the two SysWOW64 bluescreen
 # triggers must NEVER land in the final boot.wim, even though the
 # WinSxS GdiPlus assembly copies are added this round. The ban is on

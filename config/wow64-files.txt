@@ -77,6 +77,14 @@
 /Windows/SysWOW64/version.dll
 /Windows/SysWOW64/wininet.dll
 /Windows/SysWOW64/winhttp.dll
+# repair-208au: WinSCard.dll (32-bit smartcard client) -- OSPPCEXT.DLL
+# (Office SPP plugin extension, ospp32) statically imports WinSCard.dll
+# + WINHTTP + osppc.dll; altered-search-path load gle=126 on both
+# firmwares in run 407, winhttp32 already listed above, WinSCard32 was
+# cut by the 2026-12-07 wow64 trim (smartcard) and in no file list.
+# OSPPWMI.DLL imports OSPPCEXT, so the 32-bit OSPP WMI provider chain
+# is broken without it. Census + load verdict: SPP227 in com-probe x86.
+/Windows/SysWOW64/WinSCard.dll
 /Windows/SysWOW64/urlmon.dll
 /Windows/SysWOW64/iertutil.dll
 /Windows/SysWOW64/ws2_32.dll

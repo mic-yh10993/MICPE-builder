@@ -10176,6 +10176,32 @@ static void RunSpp226(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-DONE");
 }
 
+/* Repair-208au (SPP227): osppcext32 altered-search-path
+ * load still gle=126 in run 407 (both firmwares), so the
+ * missing module is a real dependency, not a probe search
+ * path artifact. Offline import face: OSPPCEXT imports
+ * WinSCard.dll + WINHTTP + osppc.dll; winhttp32 is in
+ * wow64-files.txt, WinSCard32 was cut by the wow64 trim
+ * (smartcard) and is in no file list. 208au adds
+ * SysWOW64\\WinSCard.dll to wow64-files.txt with a hard
+ * final-image assertion; this census verifies the landing
+ * in-machine and itemizes the import-closure candidates
+ * so a still-126 load names the next missing module
+ * instead of guessing. */
+static void FileCensus227(FILE *f, const char *tag,
+                          const WCHAR *path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA fd;
+    BOOL ok = GetFileAttributesExW(path,
+        GetFileExInfoStandard, &fd);
+    DWORD gle = GetLastError();
+    unsigned long long size = ok ?
+        (((unsigned long long)fd.nFileSizeHigh << 32) |
+         fd.nFileSizeLow) : 0;
+    EmitLang(f, "COM-PROBE-TF-SPP227 SPP227-CENSUS %s present=%d size=%llu gle=%lu",
+             tag, ok ? 1 : 0, size, (unsigned long)gle);
+}
+
 static void RunSpp226x86(FILE *f)
 {
     /* x86 arm: osppcext32 gle=126 in run 406 was plain
@@ -10191,6 +10217,48 @@ static void RunSpp226x86(FILE *f)
     int i;
     EmitLang(f, "COM-PROBE-TF-SPP226 SPP226X-ENTRY ptrsize=%u",
              (unsigned)sizeof(void *));
+    /* Repair-208au SPP227 census, before any load. */
+    {
+        static const WCHAR *cpaths[18] = {
+            L"X:\\Windows\\SysWOW64\\WinSCard.dll",
+            L"X:\\Windows\\Sysnative\\WinSCard.dll",
+            L"X:\\Windows\\SysWOW64\\winhttp.dll",
+            L"X:\\Windows\\SysWOW64\\kernel32.dll",
+            L"X:\\Windows\\SysWOW64\\KernelBase.dll",
+            L"X:\\Windows\\SysWOW64\\advapi32.dll",
+            L"X:\\Windows\\SysWOW64\\sechost.dll",
+            L"X:\\Windows\\SysWOW64\\rpcrt4.dll",
+            L"X:\\Windows\\SysWOW64\\crypt32.dll",
+            L"X:\\Windows\\SysWOW64\\secur32.dll",
+            L"X:\\Windows\\SysWOW64\\sspicli.dll",
+            L"X:\\Windows\\SysWOW64\\wtsapi32.dll",
+            L"X:\\Windows\\SysWOW64\\bcrypt.dll",
+            L"X:\\Windows\\SysWOW64\\ncrypt.dll",
+            L"X:\\Windows\\SysWOW64\\msvcrt.dll",
+            L"X:\\Windows\\SysWOW64\\ucrtbase.dll",
+            L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPCEXT.DLL",
+            L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPWMI.DLL" };
+        static const char *ctags[18] = {
+            "winscard32", "winscard64-sysnative",
+            "winhttp32", "kernel32-32", "kernelbase32",
+            "advapi32-32", "sechost32", "rpcrt4-32",
+            "crypt32-32", "secur32-32", "sspicli32",
+            "wtsapi32-32", "bcrypt32", "ncrypt32",
+            "msvcrt32", "ucrtbase32", "osppcext32-file",
+            "osppwmi32-file" };
+        int ci;
+        for (ci = 0; ci < 18; ci++)
+            FileCensus227(f, ctags[ci], cpaths[ci]);
+        {
+            HMODULE hw227 = LoadLibraryW(L"WinSCard.dll");
+            DWORD gle227 = GetLastError();
+            EmitLang(f, "COM-PROBE-TF-SPP227 SPP227-LOAD winscard32 load=%s gle=%lu",
+                     hw227 ? "ok" : "null",
+                     (unsigned long)gle227);
+            if (hw227 != NULL) FreeLibrary(hw227);
+        }
+        EmitLang(f, "COM-PROBE-TF-SPP227 SPP227-DONE");
+    }
     for (i = 0; i < 3; i++) {
         HMODULE h = LoadLibraryExW(loads[i], NULL,
             0x8 /*LOAD_WITH_ALTERED_SEARCH_PATH*/);
@@ -10425,10 +10493,42 @@ int main(int argc, char **argv)
         EmitLang(NULL, "COM-PROBE-TF-MEDIA218 MEDIA218-MODE %s coinit=0x%08X ptrsize=%u",
                  argv[1], (unsigned int)hr218,
                  (unsigned)sizeof(void *));
+        /* Repair-208au: detach from the launching console.
+         * Run 407 the media221 console was taskkill'ed by
+         * the txt stage (_close_consoles222) after a 50s
+         * wait; the console close event killed the probe
+         * mid-SPP223/224 and SPP225/226 x64 produced zero
+         * lines on both firmwares. stdout is already
+         * redirected to the Temp file (unbuffered, flushed
+         * per line) and evtx-rescue copies that file to
+         * the rescue volume every ~60s, so FreeConsole
+         * makes the probe survive console teardown and
+         * finish in the background; MEDIA221-DONE below
+         * is the completion marker that makes any future
+         * truncation decidable. */
+        {
+            BOOL fc227 = FreeConsole();
+            EmitLang(NULL, "COM-PROBE-TF-SPP227 SPP227-DETACH freeconsole=%d gle=%lu ptrsize=%u",
+                     fc227 ? 1 : 0,
+                     (unsigned long)GetLastError(),
+                     (unsigned)sizeof(void *));
+        }
         if (strcmp(argv[1], "media218") == 0 ||
             strcmp(argv[1], "media219") == 0 ||
             strcmp(argv[1], "media220") == 0 ||
             strcmp(argv[1], "media221") == 0) {
+            /* Repair-208au: SPP226 discrimination runs
+             * FIRST (blanket matrix, OSPP class before/
+             * after osppsvc start, osppsvc plugin/store
+             * poll -- the three run-407 unjudged items),
+             * before Media218 and the SPP218-225 tail, so
+             * even a truncated probe yields the headline
+             * evidence. osppsvc pre-state is then pristine
+             * (no earlier probe round started it). */
+            if (sizeof(void *) == 8)
+                RunSpp226(NULL); /* 208au: was last, 208at */
+            else
+                RunSpp226x86(NULL); /* 208au + SPP227 */
             RunMedia218(NULL);
             /* Repair-208am: SPP faces only on x64. Run 399
              * x86 SPP220 was all gle=3/open=2 (WOW64
@@ -10442,12 +10542,10 @@ int main(int argc, char **argv)
                 RunSpp223(NULL); /* 208aq */
                 RunSpp224(NULL); /* 208ar */
                 RunSpp225(NULL); /* 208as */
-                RunSpp226(NULL); /* 208at */
             } else {
                 EmitLang(NULL, "COM-PROBE-TF-SPP221 SPP221-SKIP ptrsize=%u x86-spp-face-meaningless",
                          (unsigned)sizeof(void *));
                 RunSpp225x86(NULL); /* 208as */
-                RunSpp226x86(NULL); /* 208at */
             }
         } else if (strcmp(argv[1], "wmp220") == 0 ||
                    strcmp(argv[1], "wmp221") == 0) {
@@ -10457,6 +10555,11 @@ int main(int argc, char **argv)
         } else {
             RunWmp219(NULL);
         }
+        /* Repair-208au completion marker: absence in the
+         * rescued file = probe truncated/killed, and the
+         * last SPP line present names where it stopped. */
+        EmitLang(NULL, "COM-PROBE-TF-SPP227 MEDIA221-DONE mode=%s ptrsize=%u",
+                 argv[1], (unsigned)sizeof(void *));
         if (SUCCEEDED(hr218)) CoUninitialize();
         return 0;
     }

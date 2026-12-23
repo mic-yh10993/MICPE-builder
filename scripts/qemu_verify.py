@@ -1906,6 +1906,17 @@ def gate_shell(frames_dir):
         gates["spp226_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "SPP226" in ln)[:16000]
+        # Repair-208au: probe survival (FreeConsole detach
+        # + SPP226 first) completion markers + SPP227
+        # WinSCard32 census (evidence only). SPP226-DONE /
+        # MEDIA221-DONE absence = truncated probe, never
+        # read as a negative discrimination result.
+        gates["spp226_done_ok"] = "SPP226-DONE" in _m218_all
+        gates["media221_done_ok"] = (
+            "MEDIA221-DONE" in _m218_all)
+        gates["spp227_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP227" in ln)[:6000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both
@@ -6314,16 +6325,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         type_text(qmp, "set T=%WinDir%\\Temp")
                         qmp.key_combo(["ret"])
                         time.sleep(1)
+                        # Repair-208au: x64 probe FIRST (its
+                        # SPP226 blanket/OSPP/osppsvc
+                        # discrimination is the headline;
+                        # run 407 it started only after the
+                        # whole x86 probe and was killed by
+                        # console teardown mid-SPP223/224).
+                        # Both probes FreeConsole-detach and
+                        # write unbuffered Temp files that
+                        # evtx-rescue copies every ~60s, so
+                        # _close_consoles222 taskkill'ing
+                        # cmd.exe no longer truncates them;
+                        # MEDIA221-DONE marks completion.
                         type_text(
                             qmp,
-                            'cmd /v:on /c "%WinDir%\\System32\\'
+                            '%WinDir%\\System32\\com-probe.exe '
+                            'media221 > %T%\\com-probe-media221.txt '
+                            '2>&1 & cmd /v:on /c "%WinDir%\\System32\\'
                             'com-probe-x86.exe media221 > '
                             '%T%\\com-probe-x86.txt 2>&1 & echo '
                             'X86PROBE-EXIT=!ERRORLEVEL! >> '
                             '%T%\\com-probe-x86.txt" & '
-                            '%WinDir%\\System32\\com-probe.exe '
-                            'media221 > %T%\\com-probe-media221.txt '
-                            '2>&1 & copy /y %T%\\com-probe-x86.txt '
+                            'copy /y %T%\\com-probe-x86.txt '
                             'C:\\MICPE-LOGS\\ & copy /y '
                             '%T%\\com-probe-media221.txt '
                             'C:\\MICPE-LOGS\\ & findstr /I '
@@ -6334,7 +6357,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         # 208ak: SPP219 census added; G0 time
                         # funds the longer bounded wait.
                         # 208al: SPP220 manifest hashes added.
-                        time.sleep(50)
+                        # 208au: 50 -> 90s, aligned with the
+                        # SPP226-first segment (blanket
+                        # matrix + osppsvc poll <=15s); the
+                        # detached tail finishes during the
+                        # shell stages and rescue guarantees
+                        # the file, so this wait no longer
+                        # bounds probe lifetime.
+                        time.sleep(90)
                         _m218_shot = qmp.screendump(
                             attempt_dir / "media221-early.png")
                         if _m218_shot:
