@@ -11511,6 +11511,1202 @@ static void RunSpp229(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP229 SPP229-DONE");
 }
 
+/* Repair-208ax (SPP230): run 410 convicted the layer --
+ * sppsvc endpoint in the mapper with the correct IfId,
+ * but RpcMgmtIsServerListening/InqIfIds on the SPP
+ * binding always rc=1717 (server interface never registered),
+ * osppsvc running registers the same interface rc=0 yet
+ * plugin modules always 0 and win32exit=2 on self-exit.
+ * SID/privileges/account/braces/ActivePlugins-shape/
+ * Modules-Objects-shape all excluded. SPP230 (x64 first,
+ * before SPP228/229/226 so osppsvc state is pristine;
+ * x86 arm for 32-bit plugin loads) discriminates the
+ * internal-init layer, in-machine only, nothing baked:
+ *  1. sppsvc process face: SeDebug + OpenProcess masks,
+ *     Toolhelp module snapshot, exclusive-share file test
+ *     on sppobjs/sppwinob/clipc (loaded image sections
+ *     refuse share=0; shell32 = loaded control, a file
+ *     the probe itself holds = method control),
+ *     NtQuerySystemInformation process/thread census
+ *     (self row validates the offsets), token census.
+ *  2. Seed shape compact census: SPP + OSPP both views
+ *     (base values, Plugins values, Modules entries with
+ *     expanded Manifest/Plugin file existence+size,
+ *     Objects leaf count / IsService=1 count / distinct
+ *     ModuleIds) -- shape vs install, one screen.
+ *  3. Service config full (QueryServiceConfig + config2
+ *     description/failure/delayed/preshutdown).
+ *  4. Store/file face: SPP TokenStore/CacheStore dirs,
+ *     profile-path variants, OSPP store tree, ACL owner
+ *     + DACL ACEs on store/plugin paths, env vars +
+ *     Session Manager Environment values.
+ *  5. PE import census in-machine for sppsvc/sppobjs/
+ *     sppwinob/OSPPSVC/OSPPOBJS/OSPPC (each imported DLL
+ *     presence in own dir / System32 / SysWOW64) +
+ *     LoadLibraryEx altered-search tests (x64 sppobjs/
+ *     sppwinob/clipc; x86 osppobjs/osppc/osppcext):
+ *     gle=126 names a missing dependency directly.
+ *  6. osppsvc baseline run with FULL module list while
+ *     running + thread census + token, then SAM-dir
+ *     pre-create variant (OSPPSVC strings carry
+ *     %ALLUSERSPROFILE%\...\SAM\ and Cache\; store has
+ *     only cache, SAM absent gle=3 run 410; pre-creating
+ *     SAM was never tried -- tokens-dir was, SPP224).
+ *     Created SAM removed again if still empty; a healing
+ *     variant is recorded only, baked next round.
+ *  7. Direct console launch of OSPPSVC.EXE (import-load
+ *     failure would surface as 0xC0000135 exit, dispatcher
+ *     failure as 1063) + Rpc229 census + SLOpen retry. */
+
+static DWORD Expand230(const WCHAR *in, WCHAR *out,
+                       DWORD cap)
+{
+    DWORD n = ExpandEnvironmentStringsW(in, out, cap);
+    if (n == 0 || n > cap) {
+        lstrcpynW(out, in, (int)cap);
+        return 0;
+    }
+    return n;
+}
+
+static void FileInfo230(FILE *f, const char *tag,
+                        const WCHAR *path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA ad;
+    BOOL ok = GetFileAttributesExW(path,
+        GetFileExInfoStandard, &ad);
+    DWORD gle = GetLastError();
+    unsigned long long sz = ok ?
+        (((unsigned long long)ad.nFileSizeHigh << 32) |
+         ad.nFileSizeLow) : 0;
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-FILE %s ok=%d gle=%lu attr=0x%08lX size=%llu path=%ls",
+             tag, ok ? 1 : 0, (unsigned long)gle,
+             ok ? (unsigned long)ad.dwFileAttributes : 0UL,
+             sz, path);
+}
+
+static void DirList230(FILE *f, const char *tag,
+                       const WCHAR *dir)
+{
+    WCHAR pat[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    int n = 0;
+    _snwprintf(pat, MAX_PATH - 1, L"%s\\*", dir);
+    pat[MAX_PATH - 1] = 0;
+    h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-DIR %s ok=0 gle=%lu dir=%ls",
+                 tag, (unsigned long)GetLastError(), dir);
+        return;
+    }
+    do {
+        unsigned long long sz =
+            ((unsigned long long)fd.nFileSizeHigh << 32) |
+            fd.nFileSizeLow;
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-DIR %s entry=%ls dir=%d size=%llu",
+                 tag, fd.cFileName,
+                 (fd.dwFileAttributes &
+                  FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0, sz);
+        n++;
+    } while (n < 60 && FindNextFileW(h, &fd));
+    FindClose(h);
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-DIR %s ok=1 count=%d dir=%ls",
+             tag, n, dir);
+}
+
+static void ShareTest230(FILE *f, const char *label,
+                         const WCHAR *path)
+{
+    HANDLE h0 = CreateFileW(path, GENERIC_READ, 0, NULL,
+                            OPEN_EXISTING, 0, NULL);
+    DWORD g0 = GetLastError();
+    HANDLE h1;
+    DWORD g1;
+    if (h0 != INVALID_HANDLE_VALUE) CloseHandle(h0);
+    h1 = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ,
+                     NULL, OPEN_EXISTING, 0, NULL);
+    g1 = GetLastError();
+    if (h1 != INVALID_HANDLE_VALUE) CloseHandle(h1);
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SHARE %s share0-ok=%d share0-gle=%lu shareRead-ok=%d shareRead-gle=%lu path=%ls",
+             label,
+             h0 != INVALID_HANDLE_VALUE ? 1 : 0,
+             (unsigned long)g0,
+             h1 != INVALID_HANDLE_VALUE ? 1 : 0,
+             (unsigned long)g1, path);
+}
+
+static void Acl230(FILE *f, const char *tag,
+                   const WCHAR *path)
+{
+    typedef DWORD (WINAPI *PFN_Gnsi230)(const WCHAR *,
+        int, DWORD, void **, void **, void **, void **,
+        void **);
+    typedef BOOL (WINAPI *PFN_Csid230)(void *, WCHAR **);
+    HMODULE hAdv = LoadLibraryW(L"advapi32.dll");
+    PFN_Gnsi230 pGnsi = hAdv ? (PFN_Gnsi230)
+        GetProcAddress(hAdv, "GetNamedSecurityInfoW")
+        : NULL;
+    PFN_Csid230 pCsid = hAdv ? (PFN_Csid230)
+        GetProcAddress(hAdv, "ConvertSidToStringSidW")
+        : NULL;
+    void *owner = NULL, *dacl = NULL, *sd = NULL;
+    DWORD rc = pGnsi ? pGnsi(path, 1 /*SE_FILE_OBJECT*/,
+        0x00000001 | 0x00000004 /*OWNER|DACL*/,
+        &owner, NULL, &dacl, NULL, &sd) : 0xFFFFFFFFUL;
+    WCHAR ownerStr[128];
+    int aceCount = -1, i;
+    ownerStr[0] = 0;
+    if (rc == 0 && owner != NULL && pCsid != NULL) {
+        WCHAR *s = NULL;
+        if (pCsid(owner, &s) && s != NULL) {
+            lstrcpynW(ownerStr, s, 128);
+            LocalFree(s);
+        }
+    }
+    if (rc == 0 && dacl != NULL)
+        aceCount = (int)*(unsigned short *)
+            ((unsigned char *)dacl + 4);
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-ACL %s rc=%lu owner=%ls aces=%d path=%ls",
+             tag, (unsigned long)rc, ownerStr, aceCount,
+             path);
+    if (rc == 0 && dacl != NULL && aceCount > 0) {
+        unsigned char *ace = (unsigned char *)dacl + 8;
+        for (i = 0; i < aceCount && i < 16; i++) {
+            unsigned char type = ace[0];
+            unsigned char flags = ace[1];
+            unsigned short size =
+                *(unsigned short *)(ace + 2);
+            DWORD mask = *(DWORD *)(ace + 4);
+            WCHAR sidStr[128];
+            sidStr[0] = 0;
+            if (pCsid != NULL) {
+                WCHAR *s = NULL;
+                if (pCsid(ace + 8, &s) && s != NULL) {
+                    lstrcpynW(sidStr, s, 128);
+                    LocalFree(s);
+                }
+            }
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-ACL %s ace=%d type=%u flags=0x%02X mask=0x%08lX sid=%ls",
+                     tag, i, (unsigned)type,
+                     (unsigned)flags,
+                     (unsigned long)mask, sidStr);
+            if (size < 8) break;
+            ace += size;
+        }
+    }
+    if (sd != NULL) LocalFree(sd);
+    if (hAdv != NULL) FreeLibrary(hAdv);
+}
+
+static void RegVals230(FILE *f, const char *label,
+                       HKEY hk)
+{
+    DWORD idx;
+    for (idx = 0; idx < 32; idx++) {
+        WCHAR name[128];
+        DWORD nameLen = 128, type = 0, len = 1024;
+        static unsigned char data[1024];
+        LONG rc = RegEnumValueW(hk, idx, name, &nameLen,
+                                NULL, &type, data, &len);
+        if (rc != 0) break;
+        if (type == 1 || type == 2) {
+            ((WCHAR *)data)[511] = 0;
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-REG %s val=%ls type=%lu data=%ls",
+                     label, name, (unsigned long)type,
+                     (WCHAR *)data);
+        } else if (type == 7) {
+            ((WCHAR *)data)[511] = 0;
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-REG %s val=%ls type=7 first=%ls len=%lu",
+                     label, name, (WCHAR *)data,
+                     (unsigned long)len);
+        } else if (type == 4 && len >= 4) {
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-REG %s val=%ls type=4 dword=%lu",
+                     label, name,
+                     (unsigned long)*(DWORD *)data);
+        } else {
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-REG %s val=%ls type=%lu len=%lu",
+                     label, name, (unsigned long)type,
+                     (unsigned long)len);
+        }
+    }
+}
+
+static int ObjWalk230(HKEY hk, int depth, int *svc1,
+                      WCHAR (*ids)[64], int *nIds)
+{
+    DWORD idx;
+    int leaves = 0;
+    DWORD type = 0, len = 4, isSvc = 0xFFFFFFFFUL;
+    WCHAR modId[64];
+    DWORD modLen = sizeof(modId);
+    LONG rcSvc = RegQueryValueExW(hk, L"IsService", NULL,
+                                  &type,
+                                  (unsigned char *)&isSvc,
+                                  &len);
+    LONG rcMod = RegQueryValueExW(hk, L"ModuleId", NULL,
+                                  &type,
+                                  (unsigned char *)modId,
+                                  &modLen);
+    if (rcSvc == 0 && rcMod == 0) {
+        int i, seen = 0;
+        modId[63] = 0;
+        leaves++;
+        if (isSvc == 1) (*svc1)++;
+        for (i = 0; i < *nIds; i++)
+            if (_wcsicmp(ids[i], modId) == 0) seen = 1;
+        if (!seen && *nIds < 8) {
+            lstrcpynW(ids[*nIds], modId, 64);
+            (*nIds)++;
+        }
+    }
+    if (depth >= 8) return leaves;
+    for (idx = 0; idx < 64; idx++) {
+        WCHAR sub[128];
+        DWORD subLen = 128;
+        HKEY hSub = NULL;
+        if (RegEnumKeyExW(hk, idx, sub, &subLen, NULL,
+                          NULL, NULL, NULL) != 0)
+            break;
+        if (RegOpenKeyExW(hk, sub, 0, KEY_READ,
+                          &hSub) == 0) {
+            leaves += ObjWalk230(hSub, depth + 1, svc1,
+                                 ids, nIds);
+            RegCloseKey(hSub);
+        }
+    }
+    return leaves;
+}
+
+static void SeedCensus230(FILE *f, const char *label,
+                          const WCHAR *base)
+{
+    HKEY hk = NULL, hPlug = NULL, hMod = NULL,
+         hObj = NULL;
+    WCHAR path[MAX_PATH];
+    LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, base, 0,
+                            KEY_READ, &hk);
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SEED %s base-open=%ld path=%ls",
+             label, (long)rc, base);
+    if (rc != 0) return;
+    RegVals230(f, label, hk);
+    _snwprintf(path, MAX_PATH - 1, L"%s\\Plugins", base);
+    path[MAX_PATH - 1] = 0;
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0,
+                       KEY_READ, &hPlug);
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SEED %s plugins-open=%ld",
+             label, (long)rc);
+    if (rc == 0) {
+        char lab2[64];
+        DWORD idx;
+        snprintf(lab2, sizeof(lab2), "%s-plugins", label);
+        RegVals230(f, lab2, hPlug);
+        for (idx = 0; idx < 16; idx++) {
+            WCHAR sub[128];
+            DWORD subLen = 128;
+            if (RegEnumKeyExW(hPlug, idx, sub, &subLen,
+                              NULL, NULL, NULL,
+                              NULL) != 0)
+                break;
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SEED %s plugins-subkey=%ls",
+                     label, sub);
+        }
+    }
+    _snwprintf(path, MAX_PATH - 1,
+               L"%s\\Plugins\\Modules", base);
+    path[MAX_PATH - 1] = 0;
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0,
+                       KEY_READ, &hMod);
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SEED %s modules-open=%ld",
+             label, (long)rc);
+    if (rc == 0) {
+        DWORD idx;
+        for (idx = 0; idx < 16; idx++) {
+            WCHAR sub[128];
+            DWORD subLen = 128;
+            HKEY hEntry = NULL;
+            if (RegEnumKeyExW(hMod, idx, sub, &subLen,
+                              NULL, NULL, NULL,
+                              NULL) != 0)
+                break;
+            if (RegOpenKeyExW(hMod, sub, 0, KEY_READ,
+                              &hEntry) == 0) {
+                const WCHAR *names[2];
+                int ni;
+                names[0] = L"ManifestFile";
+                names[1] = L"PluginFile";
+                for (ni = 0; ni < 2; ni++) {
+                    WCHAR val[MAX_PATH], exp[MAX_PATH];
+                    DWORD type = 0;
+                    DWORD len = sizeof(val);
+                    LONG qrc = RegQueryValueExW(hEntry,
+                        names[ni], NULL, &type,
+                        (unsigned char *)val, &len);
+                    if (qrc == 0) {
+                        WIN32_FILE_ATTRIBUTE_DATA ad;
+                        BOOL ok;
+                        val[MAX_PATH - 1] = 0;
+                        Expand230(val, exp, MAX_PATH);
+                        ok = GetFileAttributesExW(exp,
+                            GetFileExInfoStandard, &ad);
+                        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SEED %s module=%ls %ls=%ls expanded=%ls exists=%d gle=%lu size=%lu",
+                                 label, sub, names[ni],
+                                 val, exp, ok ? 1 : 0,
+                                 (unsigned long)
+                                     GetLastError(),
+                                 ok ? (unsigned long)
+                                     ad.nFileSizeLow : 0UL);
+                    } else {
+                        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SEED %s module=%ls %ls query-rc=%ld",
+                                 label, sub, names[ni],
+                                 (long)qrc);
+                    }
+                }
+                RegCloseKey(hEntry);
+            }
+        }
+    }
+    _snwprintf(path, MAX_PATH - 1,
+               L"%s\\Plugins\\Objects", base);
+    path[MAX_PATH - 1] = 0;
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0,
+                       KEY_READ, &hObj);
+    if (rc == 0) {
+        static WCHAR ids[8][64];
+        int svc1 = 0, nIds = 0, leaves, i;
+        leaves = ObjWalk230(hObj, 0, &svc1, ids, &nIds);
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SEED %s objects-open=0 leaves=%d isservice1=%d distinct-moduleids=%d",
+                 label, leaves, svc1, nIds);
+        for (i = 0; i < nIds; i++)
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SEED %s objects-moduleid=%ls",
+                     label, ids[i]);
+    } else {
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SEED %s objects-open=%ld",
+                 label, (long)rc);
+    }
+    if (hObj != NULL) RegCloseKey(hObj);
+    if (hMod != NULL) RegCloseKey(hMod);
+    if (hPlug != NULL) RegCloseKey(hPlug);
+    RegCloseKey(hk);
+}
+
+static void SvcConfig230(FILE *f, const WCHAR *name)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+                                   SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, name,
+        SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS)
+        : NULL;
+    static unsigned char buf[8192];
+    DWORD need = 0;
+    BOOL ok = FALSE;
+    if (s != NULL)
+        ok = QueryServiceConfigW(s,
+            (QUERY_SERVICE_CONFIGW *)buf, sizeof(buf),
+            &need);
+    if (ok) {
+        QUERY_SERVICE_CONFIGW *c =
+            (QUERY_SERVICE_CONFIGW *)buf;
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SVCCFG %ls type=%lu start=%lu errctl=%lu image=%ls group=%ls tag=%lu deps=%ls account=%ls display=%ls",
+                 name,
+                 (unsigned long)c->dwServiceType,
+                 (unsigned long)c->dwStartType,
+                 (unsigned long)c->dwErrorControl,
+                 c->lpBinaryPathName ?
+                     c->lpBinaryPathName : L"(null)",
+                 c->lpLoadOrderGroup ?
+                     c->lpLoadOrderGroup : L"(null)",
+                 (unsigned long)c->dwTagId,
+                 c->lpDependencies ?
+                     c->lpDependencies : L"(null)",
+                 c->lpServiceStartName ?
+                     c->lpServiceStartName : L"(null)",
+                 c->lpDisplayName ?
+                     c->lpDisplayName : L"(null)");
+    } else {
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SVCCFG %ls ok=0 gle=%lu need=%lu",
+                 name, (unsigned long)GetLastError(),
+                 (unsigned long)need);
+    }
+    if (s != NULL) {
+        static const DWORD levels[4] = { 1, 2, 3, 7 };
+        int i;
+        for (i = 0; i < 4; i++) {
+            DWORD need2 = 0;
+            BOOL ok2 = QueryServiceConfig2W(s, levels[i],
+                buf, sizeof(buf), &need2);
+            DWORD gle = GetLastError();
+            if (ok2 && levels[i] == 1) {
+                WCHAR *desc = *(WCHAR **)buf;
+                EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SVCCFG2 %ls level=1 desc=%.120ls",
+                         name, desc ? desc : L"(null)");
+            } else if (ok2 && levels[i] == 2) {
+                DWORD *dw = (DWORD *)buf;
+                EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SVCCFG2 %ls level=2 resetperiod=%lu actions=%lu",
+                         name, (unsigned long)dw[0],
+                         (unsigned long)dw[3]);
+            } else {
+                EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SVCCFG2 %ls level=%lu ok=%d gle=%lu firstdword=%lu need=%lu",
+                         name, (unsigned long)levels[i],
+                         ok2 ? 1 : 0,
+                         (unsigned long)gle,
+                         ok2 ? (unsigned long)
+                             *(DWORD *)buf : 0UL,
+                         (unsigned long)need2);
+            }
+        }
+        CloseServiceHandle(s);
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+}
+
+static void SvcExit230(FILE *f, const char *tag,
+                       const WCHAR *name)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+                                   SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, name,
+        SERVICE_QUERY_STATUS) : NULL;
+    unsigned char ss[256];
+    DWORD need = 0;
+    BOOL ok = FALSE;
+    if (s != NULL) {
+        ok = QueryServiceStatusEx(s,
+            SC_STATUS_PROCESS_INFO, ss, sizeof(ss), &need);
+        CloseServiceHandle(s);
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    if (ok) {
+        DWORD *dw = (DWORD *)ss;
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-EXIT %s %ls state=%lu pid=%lu win32exit=%lu svcexit=%lu checkpoint=%lu waithint=%lu",
+                 tag, name, (unsigned long)dw[1],
+                 (unsigned long)dw[7],
+                 (unsigned long)dw[4],
+                 (unsigned long)dw[5],
+                 (unsigned long)dw[8],
+                 (unsigned long)dw[9]);
+    } else {
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-EXIT %s %ls ok=0 gle=%lu",
+                 tag, name,
+                 (unsigned long)GetLastError());
+    }
+}
+
+static void ProcSys230(FILE *f, const char *label,
+                       DWORD pid)
+{
+    typedef long (WINAPI *PFN_Qsi230)(int, void *,
+        unsigned long, unsigned long *);
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    PFN_Qsi230 pQsi = nt ? (PFN_Qsi230)GetProcAddress(
+        nt, "NtQuerySystemInformation") : NULL;
+    unsigned long cap = 4UL << 20, need = 0;
+    unsigned char *buf = (unsigned char *)HeapAlloc(
+        GetProcessHeap(), 0, cap);
+    long st = -1;
+    int found = 0;
+    if (pQsi != NULL && buf != NULL)
+        st = pQsi(5 /*SystemProcessInformation*/, buf,
+                  cap, &need);
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-PROC %s pid=%lu qsi-status=0x%08lX need=%lu",
+             label, (unsigned long)pid,
+             (unsigned long)st, need);
+    if (st == 0 && buf != NULL) {
+        unsigned char *p = buf;
+        int guard = 0;
+        while (guard++ < 4096) {
+            DWORD next = *(DWORD *)p;
+            DWORD threads = *(DWORD *)(p + 4);
+            unsigned long long createT =
+                *(unsigned long long *)(p + 32);
+            unsigned long long userT =
+                *(unsigned long long *)(p + 40);
+            unsigned long long kernelT =
+                *(unsigned long long *)(p + 48);
+            unsigned short nameLen =
+                *(unsigned short *)(p + 56);
+            WCHAR *nameBuf = *(WCHAR **)(p + 64);
+            long basePrio = *(long *)(p + 72);
+            DWORD thisPid = (DWORD)(ULONG_PTR)
+                *(void **)(p + 80);
+            DWORD parent = (DWORD)(ULONG_PTR)
+                *(void **)(p + 88);
+            DWORD handles = *(DWORD *)(p + 96);
+            DWORD session = *(DWORD *)(p + 100);
+            unsigned long long ws =
+                *(unsigned long long *)(p + 144);
+            unsigned long long priv =
+                *(unsigned long long *)(p + 200);
+            unsigned long long rdOps =
+                *(unsigned long long *)(p + 208);
+            unsigned long long wrOps =
+                *(unsigned long long *)(p + 216);
+            unsigned long long rdBytes =
+                *(unsigned long long *)(p + 232);
+            unsigned long long wrBytes =
+                *(unsigned long long *)(p + 240);
+            if (thisPid == pid) {
+                WCHAR name[64];
+                DWORD ti;
+                found = 1;
+                name[0] = 0;
+                if (nameBuf != NULL && nameLen > 0) {
+                    int nch = nameLen / 2;
+                    if (nch > 63) nch = 63;
+                    memcpy(name, nameBuf,
+                           (size_t)nch * sizeof(WCHAR));
+                    name[nch] = 0;
+                }
+                EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-PROC %s image=%ls parent=%lu threads=%lu handles=%lu session=%lu baseprio=%ld create=%llu user100ns=%llu kernel100ns=%llu ws=%llu private=%llu rdops=%llu wrops=%llu rdbytes=%llu wrbytes=%llu",
+                         label, name,
+                         (unsigned long)parent,
+                         (unsigned long)threads,
+                         (unsigned long)handles,
+                         (unsigned long)session, basePrio,
+                         createT, userT, kernelT, ws, priv,
+                         rdOps, wrOps, rdBytes, wrBytes);
+                for (ti = 0; ti < threads && ti < 24;
+                     ti++) {
+                    unsigned char *t = p + 256 +
+                        (size_t)ti * 80;
+                    unsigned long long tKernel =
+                        *(unsigned long long *)t;
+                    unsigned long long tUser =
+                        *(unsigned long long *)(t + 8);
+                    DWORD waitTime = *(DWORD *)(t + 24);
+                    void *startAddr = *(void **)(t + 32);
+                    DWORD tPid = (DWORD)(ULONG_PTR)
+                        *(void **)(t + 40);
+                    DWORD tTid = (DWORD)(ULONG_PTR)
+                        *(void **)(t + 48);
+                    long prio = *(long *)(t + 56);
+                    DWORD ctxSw = *(DWORD *)(t + 64);
+                    DWORD tState = *(DWORD *)(t + 68);
+                    DWORD waitReason =
+                        *(DWORD *)(t + 72);
+                    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-THREAD %s idx=%lu tid=%lu tpid=%lu state=%lu waitreason=%lu prio=%ld ctxsw=%lu waittime=%lu start=0x%p user100ns=%llu kernel100ns=%llu",
+                             label, (unsigned long)ti,
+                             (unsigned long)tTid,
+                             (unsigned long)tPid,
+                             (unsigned long)tState,
+                             (unsigned long)waitReason,
+                             prio, (unsigned long)ctxSw,
+                             (unsigned long)waitTime,
+                             startAddr, tUser, tKernel);
+                }
+                break;
+            }
+            if (next == 0) break;
+            p += next;
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-PROC %s found=%d",
+             label, found);
+    if (buf != NULL) HeapFree(GetProcessHeap(), 0, buf);
+}
+
+static void ModList230(FILE *f, const char *label,
+                       DWORD pid)
+{
+    HANDLE snap = CreateToolhelp32Snapshot(
+        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    DWORD gle = GetLastError();
+    MODULEENTRY32W me;
+    int n = 0, plug = 0;
+    if (snap == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-MODS %s pid=%lu snap=0 gle=%lu",
+                 label, (unsigned long)pid,
+                 (unsigned long)gle);
+        return;
+    }
+    me.dwSize = sizeof(me);
+    if (Module32FirstW(snap, &me)) {
+        do {
+            WCHAR low[MAX_PATH];
+            int i;
+            for (i = 0; me.szModule[i] &&
+                 i < MAX_PATH - 1; i++)
+                low[i] = (WCHAR)towlower(me.szModule[i]);
+            low[i] = 0;
+            if (wcsstr(low, L"sppobjs") ||
+                wcsstr(low, L"sppwinob") ||
+                wcsstr(low, L"osppobjs") ||
+                wcsstr(low, L"osppc") ||
+                wcsstr(low, L"clipc"))
+                plug++;
+            if (n < 80)
+                EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-MODS %s mod=%ls path=%ls",
+                         label, me.szModule, me.szExePath);
+            n++;
+        } while (Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-MODS %s pid=%lu modules=%d plugmods=%d",
+             label, (unsigned long)pid, n, plug);
+}
+
+static void Token230(FILE *f, const char *label,
+                     DWORD pid)
+{
+    typedef BOOL (WINAPI *PFN_Csid230)(void *, WCHAR **);
+    HMODULE hAdv = LoadLibraryW(L"advapi32.dll");
+    PFN_Csid230 pCsid = hAdv ? (PFN_Csid230)
+        GetProcAddress(hAdv, "ConvertSidToStringSidW")
+        : NULL;
+    HANDLE hTok = NULL;
+    BOOL lookOk = FALSE, adjOk = FALSE;
+    DWORD adjGle = 0;
+    LUID luid;
+    static const DWORD masks[3] = {
+        0x1000 /*QUERY_LIMITED*/,
+        0x0400 | 0x0010 /*QUERY_INFORMATION|VM_READ*/,
+        0x1FFFFF /*ALL_ACCESS-ish*/ };
+    int mi;
+    if (OpenProcessToken(GetCurrentProcess(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+            &hTok)) {
+        lookOk = LookupPrivilegeValueW(NULL,
+            L"SeDebugPrivilege", &luid);
+        if (lookOk) {
+            TOKEN_PRIVILEGES tp;
+            tp.PrivilegeCount = 1;
+            tp.Privileges[0].Luid = luid;
+            tp.Privileges[0].Attributes =
+                SE_PRIVILEGE_ENABLED;
+            adjOk = AdjustTokenPrivileges(hTok, FALSE,
+                        &tp, 0, NULL, NULL);
+            adjGle = GetLastError();
+        }
+        CloseHandle(hTok);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-TOKEN %s sedebug look=%d adjust=%d gle=%lu",
+             label, lookOk ? 1 : 0, adjOk ? 1 : 0,
+             (unsigned long)adjGle);
+    for (mi = 0; mi < 3; mi++) {
+        HANDLE hp = pid ? OpenProcess(masks[mi], FALSE,
+                                      pid) : NULL;
+        DWORD gle = GetLastError();
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-TOKEN %s openproc mask=0x%08lX ok=%d gle=%lu",
+                 label, (unsigned long)masks[mi],
+                 hp ? 1 : 0, (unsigned long)gle);
+        if (hp != NULL) {
+            HANDLE ht = NULL;
+            BOOL tokOk = OpenProcessToken(hp, TOKEN_QUERY,
+                                          &ht);
+            DWORD tokGle = GetLastError();
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-TOKEN %s opentoken ok=%d gle=%lu",
+                     label, tokOk ? 1 : 0,
+                     (unsigned long)tokGle);
+            if (tokOk && ht != NULL) {
+                static unsigned char buf[8192];
+                DWORD len = 0;
+                if (GetTokenInformation(ht, TokenUser,
+                        buf, sizeof(buf), &len)) {
+                    void *sid = *(void **)buf;
+                    WCHAR *s = NULL;
+                    if (pCsid && sid && pCsid(sid, &s) &&
+                        s) {
+                        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-TOKEN %s user=%ls",
+                                 label, s);
+                        LocalFree(s);
+                    }
+                }
+                len = 0;
+                if (GetTokenInformation(ht, TokenGroups,
+                        buf, sizeof(buf), &len)) {
+                    DWORD n = *(DWORD *)buf, i;
+                    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-TOKEN %s groups=%lu",
+                             label, (unsigned long)n);
+                    for (i = 0; i < n && i < 16; i++) {
+                        void *sid = *(void **)(buf + 8 +
+                            (size_t)i * 16);
+                        DWORD attr = *(DWORD *)(buf + 8 +
+                            (size_t)i * 16 + 8);
+                        WCHAR *s = NULL;
+                        if (pCsid && sid &&
+                            pCsid(sid, &s) && s) {
+                            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-TOKEN %s group=%ls attr=0x%08lX",
+                                     label, s,
+                                     (unsigned long)attr);
+                            LocalFree(s);
+                        }
+                    }
+                }
+                len = 0;
+                if (GetTokenInformation(ht,
+                        TokenPrivileges, buf, sizeof(buf),
+                        &len)) {
+                    DWORD n = *(DWORD *)buf, i;
+                    int enabled = 0;
+                    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-TOKEN %s privs=%lu",
+                             label, (unsigned long)n);
+                    for (i = 0; i < n && i < 64; i++) {
+                        LUID pl;
+                        DWORD attr;
+                        WCHAR pname[128];
+                        DWORD plen = 128;
+                        memcpy(&pl, buf + 4 +
+                               (size_t)i * 12, 8);
+                        memcpy(&attr, buf + 4 +
+                               (size_t)i * 12 + 8, 4);
+                        if (attr & SE_PRIVILEGE_ENABLED)
+                            enabled++;
+                        if (LookupPrivilegeNameW(NULL, &pl,
+                                pname, &plen))
+                            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-TOKEN %s priv=%ls attr=0x%08lX",
+                                     label, pname,
+                                     (unsigned long)attr);
+                    }
+                    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-TOKEN %s priv-enabled=%d",
+                             label, enabled);
+                }
+                CloseHandle(ht);
+            }
+            CloseHandle(hp);
+            break;
+        }
+    }
+    if (hAdv != NULL) FreeLibrary(hAdv);
+}
+
+static DWORD RvaOff230(const unsigned char *d, DWORD size,
+                       DWORD rva, DWORD secOff,
+                       int nsec, DWORD optSize)
+{
+    int i;
+    (void)size;
+    for (i = 0; i < nsec; i++) {
+        const unsigned char *s = d + secOff +
+            (size_t)i * 40;
+        DWORD vs = *(const DWORD *)(s + 8);
+        DWORD va = *(const DWORD *)(s + 12);
+        DWORD rs = *(const DWORD *)(s + 16);
+        DWORD rp = *(const DWORD *)(s + 20);
+        DWORD span = vs > rs ? vs : rs;
+        (void)optSize;
+        if (rva >= va && rva < va + span)
+            return rp + (rva - va);
+    }
+    return 0;
+}
+
+static void ImportCensus230(FILE *f, const char *label,
+                            const WCHAR *path)
+{
+    HANDLE h = CreateFileW(path, GENERIC_READ,
+        FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD gle = GetLastError();
+    DWORD size = 0, got = 0;
+    unsigned char *d = NULL;
+    WCHAR dir[MAX_PATH], sysDir[MAX_PATH],
+          wowDir[MAX_PATH];
+    int i, nImp = 0, nMissing = 0;
+    if (h == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-IMPORT %s open=0 gle=%lu path=%ls",
+                 label, (unsigned long)gle, path);
+        return;
+    }
+    size = GetFileSize(h, NULL);
+    if (size == 0 || size > (16UL << 20)) {
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-IMPORT %s size=%lu skip=1 path=%ls",
+                 label, (unsigned long)size, path);
+        CloseHandle(h);
+        return;
+    }
+    d = (unsigned char *)HeapAlloc(GetProcessHeap(), 0,
+                                   size);
+    if (d == NULL || !ReadFile(h, d, size, &got, NULL) ||
+        got != size) {
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-IMPORT %s read=0 gle=%lu path=%ls",
+                 label, (unsigned long)GetLastError(),
+                 path);
+        if (d != NULL) HeapFree(GetProcessHeap(), 0, d);
+        CloseHandle(h);
+        return;
+    }
+    CloseHandle(h);
+    lstrcpynW(dir, path, MAX_PATH);
+    for (i = lstrlenW(dir) - 1; i > 0; i--)
+        if (dir[i] == L'\\') { dir[i] = 0; break; }
+    Expand230(L"%SystemRoot%\\System32", sysDir, MAX_PATH);
+    Expand230(L"%SystemRoot%\\SysWOW64", wowDir, MAX_PATH);
+    if (size > 0x40 && d[0] == 'M' && d[1] == 'Z') {
+        DWORD pe = *(DWORD *)(d + 0x3c);
+        if (pe + 24 < size &&
+            memcmp(d + pe, "PE\0\0", 4) == 0) {
+            int nsec = *(unsigned short *)(d + pe + 6);
+            DWORD optSize =
+                *(unsigned short *)(d + pe + 20);
+            DWORD opt = pe + 24;
+            unsigned short magic =
+                *(unsigned short *)(d + opt);
+            DWORD dd = opt + (magic == 0x20b ? 112 : 96);
+            DWORD secOff = opt + optSize;
+            static const int dirIdx[2] = { 1, 13 };
+            int di;
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-IMPORT %s pe=1 magic=0x%04X sections=%d size=%lu path=%ls",
+                     label, (unsigned)magic, nsec,
+                     (unsigned long)size, path);
+            for (di = 0; di < 2; di++) {
+                DWORD rva = *(DWORD *)(d + dd +
+                    dirIdx[di] * 8);
+                DWORD off = rva ? RvaOff230(d, size, rva,
+                    secOff, nsec, optSize) : 0;
+                DWORD entSize = di == 0 ? 20 : 32;
+                DWORD nameOff = di == 0 ? 12 : 4;
+                int guard = 0;
+                if (off == 0) continue;
+                while (guard++ < 96 &&
+                       off + entSize <= size) {
+                    DWORD nameRva = *(DWORD *)(d + off +
+                                               nameOff);
+                    DWORD nameFileOff;
+                    char dllA[128];
+                    WCHAR dllW[128], cand[MAX_PATH];
+                    int inDir, inSys, inWow, apiset;
+                    if (nameRva == 0) break;
+                    nameFileOff = RvaOff230(d, size,
+                        nameRva, secOff, nsec, optSize);
+                    if (nameFileOff == 0 ||
+                        nameFileOff >= size)
+                        break;
+                    lstrcpynA(dllA,
+                        (const char *)(d + nameFileOff),
+                        128);
+                    MultiByteToWideChar(65001, 0, dllA,
+                        -1, dllW, 128);
+                    apiset = (_strnicmp(dllA, "api-ms-",
+                                        7) == 0 ||
+                              _strnicmp(dllA, "ext-ms-",
+                                        7) == 0);
+                    _snwprintf(cand, MAX_PATH - 1,
+                               L"%s\\%s", dir, dllW);
+                    cand[MAX_PATH - 1] = 0;
+                    inDir = GetFileAttributesW(cand) !=
+                        INVALID_FILE_ATTRIBUTES;
+                    _snwprintf(cand, MAX_PATH - 1,
+                               L"%s\\%s", sysDir, dllW);
+                    cand[MAX_PATH - 1] = 0;
+                    inSys = GetFileAttributesW(cand) !=
+                        INVALID_FILE_ATTRIBUTES;
+                    _snwprintf(cand, MAX_PATH - 1,
+                               L"%s\\%s", wowDir, dllW);
+                    cand[MAX_PATH - 1] = 0;
+                    inWow = GetFileAttributesW(cand) !=
+                        INVALID_FILE_ATTRIBUTES;
+                    nImp++;
+                    if (!apiset && !inDir && !inSys &&
+                        !inWow)
+                        nMissing++;
+                    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-IMPORT %s %s dll=%s apiset=%d indir=%d insys32=%d insyswow64=%d",
+                             label,
+                             di == 0 ? "import" : "delay",
+                             dllA, apiset, inDir, inSys,
+                             inWow);
+                    off += entSize;
+                }
+            }
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-IMPORT %s summary imports=%d missing-nonapiset=%d",
+             label, nImp, nMissing);
+    HeapFree(GetProcessHeap(), 0, d);
+}
+
+static void LoadTest230(FILE *f, const char *label,
+                        const WCHAR *path)
+{
+    HMODULE h = LoadLibraryExW(path, NULL,
+        LOAD_WITH_ALTERED_SEARCH_PATH);
+    DWORD gle = GetLastError();
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-LOAD %s load=%s gle=%lu path=%ls",
+             label, h ? "ok" : "null",
+             (unsigned long)gle, path);
+    if (h != NULL) FreeLibrary(h);
+}
+
+static void OsppRun230(FILE *f, const char *tag)
+{
+    SC_HANDLE scm;
+    SC_HANDLE s;
+    BOOL started = FALSE;
+    DWORD gle = 0;
+    int i, everPlug = 0, maxMods = 0, censused = 0;
+    WCHAR storeDir[MAX_PATH];
+    WaitStopped228(f, tag);
+    SvcExit230(f, tag, L"osppsvc");
+    Expand230(L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform",
+              storeDir, MAX_PATH);
+    DirList230(f, tag, storeDir);
+    scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    s = scm ? OpenServiceW(scm, L"osppsvc",
+        SERVICE_START | SERVICE_QUERY_STATUS) : NULL;
+    if (s != NULL) {
+        started = StartServiceW(s, 0, NULL);
+        gle = GetLastError();
+        CloseServiceHandle(s);
+    } else {
+        gle = GetLastError();
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-OSPP %s start started=%d gle=%lu",
+             tag, started ? 1 : 0, (unsigned long)gle);
+    for (i = 0; i < 10; i++) {
+        DWORD st2 = 0;
+        DWORD pid2 = SvcPid224(L"osppsvc", &st2);
+        int plug = 0;
+        int mods = pid2 ? ModCount225(pid2, &plug) : -1;
+        if (plug > everPlug) everPlug = plug;
+        if (mods > maxMods) maxMods = mods;
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-OSPP %s poll=%d state=%lu pid=%lu modules=%d plugmods=%d",
+                 tag, i, (unsigned long)st2,
+                 (unsigned long)pid2, mods, plug);
+        if (pid2 != 0 && !censused) {
+            censused = 1;
+            ModList230(f, tag, pid2);
+            ProcSys230(f, tag, pid2);
+            Token230(f, tag, pid2);
+        }
+        if (st2 == 1 && i >= 3) break;
+        Sleep(1000);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-OSPP %s poll-summary maxmods=%d everplugmods=%d",
+             tag, maxMods, everPlug);
+    WaitStopped228(f, tag);
+    SvcExit230(f, tag, L"osppsvc");
+    DirList230(f, tag, storeDir);
+    {
+        WCHAR sub[MAX_PATH];
+        _snwprintf(sub, MAX_PATH - 1, L"%s\\cache",
+                   storeDir);
+        sub[MAX_PATH - 1] = 0;
+        DirList230(f, tag, sub);
+        _snwprintf(sub, MAX_PATH - 1, L"%s\\SAM",
+                   storeDir);
+        sub[MAX_PATH - 1] = 0;
+        DirList230(f, tag, sub);
+    }
+}
+
+static void RunSpp230(FILE *f)
+{
+    WCHAR p1[MAX_PATH], p2[MAX_PATH], p3[MAX_PATH];
+    DWORD sppPid, sppState = 0;
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    /* Environment face. */
+    {
+        static const WCHAR *envNames[8] = {
+            L"ALLUSERSPROFILE", L"ProgramData",
+            L"USERPROFILE", L"SystemRoot", L"windir",
+            L"ProgramFiles", L"ProgramFiles(x86)",
+            L"CommonProgramFiles" };
+        int i;
+        HKEY hk = NULL;
+        for (i = 0; i < 8; i++) {
+            WCHAR val[MAX_PATH];
+            DWORD n = GetEnvironmentVariableW(
+                envNames[i], val, MAX_PATH);
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-ENV %ls len=%lu value=%ls",
+                     envNames[i], (unsigned long)n,
+                     n ? val : L"(unset)");
+        }
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+                0, KEY_READ, &hk) == 0) {
+            RegVals230(f, "session-env", hk);
+            RegCloseKey(hk);
+        } else {
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-ENV session-env open-fail");
+        }
+    }
+    SvcConfig230(f, L"sppsvc");
+    SvcConfig230(f, L"osppsvc");
+    SvcExit230(f, "230-pre", L"sppsvc");
+    SvcExit230(f, "230-pre", L"osppsvc");
+    SeedCensus230(f, "spp",
+        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SoftwareProtectionPlatform");
+    SeedCensus230(f, "ospp64",
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform");
+    SeedCensus230(f, "ospp32",
+        L"SOFTWARE\\WOW6432Node\\Microsoft\\OfficeSoftwareProtectionPlatform");
+    /* Store / profile paths. */
+    Expand230(L"%SystemRoot%\\System32\\spp\\store\\2.0",
+              p1, MAX_PATH);
+    DirList230(f, "spp-store", p1);
+    _snwprintf(p2, MAX_PATH - 1, L"%s\\cache", p1);
+    p2[MAX_PATH - 1] = 0;
+    DirList230(f, "spp-store-cache", p2);
+    Expand230(L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform",
+              p1, MAX_PATH);
+    DirList230(f, "ospp-store", p1);
+    Acl230(f, "ospp-store", p1);
+    _snwprintf(p2, MAX_PATH - 1, L"%s\\cache", p1);
+    p2[MAX_PATH - 1] = 0;
+    Acl230(f, "ospp-store-cache", p2);
+    Expand230(L"%SystemRoot%\\System32\\spp\\store\\2.0",
+              p2, MAX_PATH);
+    Acl230(f, "spp-store", p2);
+    Expand230(L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform",
+              p1, MAX_PATH);
+    DirList230(f, "ospp32-dir", p1);
+    Acl230(f, "ospp32-dir", p1);
+    _snwprintf(p2, MAX_PATH - 1,
+               L"%s\\osppobjs-spp-plugin-manifest-signed.xrm-ms",
+               p1);
+    p2[MAX_PATH - 1] = 0;
+    Acl230(f, "ospp-manifest", p2);
+    _snwprintf(p2, MAX_PATH - 1, L"%s\\OSPPOBJS.DLL", p1);
+    p2[MAX_PATH - 1] = 0;
+    Acl230(f, "osppobjs-dll", p2);
+    Expand230(L"%SystemRoot%\\System32\\config\\systemprofile\\AppData\\Roaming\\Microsoft\\SoftwareProtectionPlatform",
+              p1, MAX_PATH);
+    FileInfo230(f, "sysprofile-spp", p1);
+    Expand230(L"%SystemRoot%\\ServiceProfiles\\NetworkService\\AppData\\Roaming\\Microsoft\\SoftwareProtectionPlatform",
+              p1, MAX_PATH);
+    FileInfo230(f, "netservice-profile-spp", p1);
+    Expand230(L"%SystemRoot%\\ServiceProfiles\\NetworkService",
+              p1, MAX_PATH);
+    FileInfo230(f, "netservice-profile", p1);
+    /* Loaded-image share test + controls. */
+    Expand230(L"%SystemRoot%\\System32\\sppobjs.dll",
+              p1, MAX_PATH);
+    ShareTest230(f, "sppobjs", p1);
+    Expand230(L"%SystemRoot%\\System32\\sppwinob.dll",
+              p1, MAX_PATH);
+    ShareTest230(f, "sppwinob", p1);
+    Expand230(L"%SystemRoot%\\System32\\Clipc.dll",
+              p1, MAX_PATH);
+    ShareTest230(f, "clipc", p1);
+    Expand230(L"%SystemRoot%\\System32\\shell32.dll",
+              p1, MAX_PATH);
+    ShareTest230(f, "shell32-control-loaded", p1);
+    Expand230(L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPOBJS.DLL",
+              p1, MAX_PATH);
+    ShareTest230(f, "osppobjs32", p1);
+    {
+        HANDLE hold;
+        Expand230(L"%SystemRoot%\\Temp\\spp230-hold.bin",
+                  p1, MAX_PATH);
+        hold = CreateFileW(p1, GENERIC_READ |
+            GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0,
+            NULL);
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SHARE self-hold create-ok=%d gle=%lu",
+                 hold != INVALID_HANDLE_VALUE ? 1 : 0,
+                 (unsigned long)GetLastError());
+        ShareTest230(f, "self-held-control", p1);
+        if (hold != INVALID_HANDLE_VALUE)
+            CloseHandle(hold);
+        DeleteFileW(p1);
+    }
+    /* sppsvc process face. */
+    sppPid = SvcPid224(L"sppsvc", &sppState);
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SPPSVC state=%lu pid=%lu",
+             (unsigned long)sppState,
+             (unsigned long)sppPid);
+    ProcSys230(f, "self", GetCurrentProcessId());
+    if (sppPid != 0) {
+        ProcSys230(f, "sppsvc", sppPid);
+        ModList230(f, "sppsvc", sppPid);
+        Token230(f, "sppsvc", sppPid);
+    }
+    /* Import census + load tests. */
+    Expand230(L"%SystemRoot%\\System32\\sppsvc.exe",
+              p1, MAX_PATH);
+    ImportCensus230(f, "sppsvc-exe", p1);
+    Expand230(L"%SystemRoot%\\System32\\sppobjs.dll",
+              p1, MAX_PATH);
+    ImportCensus230(f, "sppobjs", p1);
+    LoadTest230(f, "sppobjs", p1);
+    Expand230(L"%SystemRoot%\\System32\\sppwinob.dll",
+              p1, MAX_PATH);
+    ImportCensus230(f, "sppwinob", p1);
+    LoadTest230(f, "sppwinob", p1);
+    Expand230(L"%SystemRoot%\\System32\\Clipc.dll",
+              p1, MAX_PATH);
+    LoadTest230(f, "clipc", p1);
+    Expand230(L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPSVC.EXE",
+              p1, MAX_PATH);
+    ImportCensus230(f, "osppsvc32-exe", p1);
+    Expand230(L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPOBJS.DLL",
+              p1, MAX_PATH);
+    ImportCensus230(f, "osppobjs32", p1);
+    Expand230(L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPC.DLL",
+              p1, MAX_PATH);
+    ImportCensus230(f, "osppc32", p1);
+    Rpc229(f, "230-pre");
+    /* osppsvc baseline + SAM variant. */
+    OsppRun230(f, "230-base");
+    Expand230(L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\SAM",
+              p3, MAX_PATH);
+    {
+        BOOL made = CreateDirectoryW(p3, NULL);
+        DWORD gle = GetLastError();
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SAM create ok=%d gle=%lu path=%ls",
+                 made ? 1 : 0, (unsigned long)gle, p3);
+        OsppRun230(f, "230-sam");
+        if (made) {
+            BOOL removed = RemoveDirectoryW(p3);
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-SAM remove-if-empty ok=%d gle=%lu",
+                     removed ? 1 : 0,
+                     (unsigned long)GetLastError());
+        }
+    }
+    /* Direct console launch. */
+    {
+        STARTUPINFOW si;
+        PROCESS_INFORMATION pi;
+        BOOL ok;
+        Expand230(L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPSVC.EXE",
+                  p1, MAX_PATH);
+        memset(&si, 0, sizeof(si));
+        si.cb = sizeof(si);
+        memset(&pi, 0, sizeof(pi));
+        ok = CreateProcessW(p1, NULL, NULL, NULL, FALSE,
+                            0, NULL, NULL, &si, &pi);
+        EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-DIRECT create ok=%d gle=%lu",
+                 ok ? 1 : 0,
+                 (unsigned long)GetLastError());
+        if (ok) {
+            DWORD waitRc = WaitForSingleObject(pi.hProcess,
+                                               4000);
+            DWORD exitCode = 0xFFFFFFFFUL;
+            if (waitRc == WAIT_TIMEOUT) {
+                TerminateProcess(pi.hProcess, 0x230);
+                WaitForSingleObject(pi.hProcess, 2000);
+            }
+            GetExitCodeProcess(pi.hProcess, &exitCode);
+            EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-DIRECT wait=%lu exit=0x%08lX (%lu)",
+                     (unsigned long)waitRc,
+                     (unsigned long)exitCode,
+                     (unsigned long)exitCode);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+    }
+    SvcExit230(f, "230-final", L"sppsvc");
+    SvcExit230(f, "230-final", L"osppsvc");
+    Slopen223(f, "230-final");
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230-DONE");
+}
+
+static void RunSpp230x86(FILE *f)
+{
+    WCHAR p1[MAX_PATH];
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230X-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    Expand230(L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPOBJS.DLL",
+              p1, MAX_PATH);
+    LoadTest230(f, "osppobjs32", p1);
+    Expand230(L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPC.DLL",
+              p1, MAX_PATH);
+    LoadTest230(f, "osppc32", p1);
+    Expand230(L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPCEXT.DLL",
+              p1, MAX_PATH);
+    LoadTest230(f, "osppcext32", p1);
+    EmitLang(f, "COM-PROBE-TF-SPP230 SPP230X-DONE");
+}
+
 static void RunSpp224(FILE *f)
 {
     static const GUID kLoc224 = {
@@ -11764,10 +12960,12 @@ int main(int argc, char **argv)
              * evidence. osppsvc pre-state is then pristine
              * (no earlier probe round started it). */
             if (sizeof(void *) == 8) {
+                RunSpp230(NULL); /* 208ax: internal-init */
                 RunSpp228(NULL); /* 208av: before 226 */
                 RunSpp229(NULL); /* 208aw: SID/priv arms */
                 RunSpp226(NULL); /* 208au: was last, 208at */
             } else {
+                RunSpp230x86(NULL); /* 208ax */
                 RunSpp228x86(NULL); /* 208av */
                 RunSpp226x86(NULL); /* 208au + SPP227 */
             }
