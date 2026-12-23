@@ -1130,22 +1130,20 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
         if (-not $fileVal -or $fileVal -notmatch 'winevt') { throw "repair-165 EventLog $logName File readback failed: '$fileVal'" }
     }
     Write-Host 'EventLog classic log configs pinned (repair-165)'
-    # Repair-75: sppsvc still dies WIN32_EXIT_CODE=5 after the
-    # token-store dir grants (63/72), the SPP registry-key
-    # grant (67) and the service-key grants (74). The
-    # remaining ACCESS_DENIED surface is the NetworkService
-    # account itself: SPP creates global named objects and
-    # touches machine-key crypto, which need privileges the
-    # PE's default account policy may not grant
-    # NetworkService. WinPE has no PPL/ELAM posture to
-    # protect (repair-51 already cleared LaunchProtected);
-    # run sppsvc as LocalSystem like osppsvc. Decisive test
-    # of the account/privilege theory: exit 5 gone = account
-    # layer; exit 5 persists = init logic layer.
-    New-ItemProperty -Path $sppPath -Name 'ObjectName' -Value 'LocalSystem' -PropertyType String -Force | Out-Null
+    # Repair-75 set ObjectName=LocalSystem (exit-5 theory);
+    # superseded by repair-208ba. Run 413 (both firmwares):
+    # with the A-D backend dirs present, switching sppsvc to
+    # NT AUTHORITY\NetworkService (the install shape) healed
+    # SLOpen 0xC0020036 -> hr=0; restoring LocalSystem
+    # re-broke it. Bake the healed account at build time
+    # (registry import in CI, hard readback). Whether the
+    # A-D directory chain is also required is judged by the
+    # SPP233 baseline SLOpen in the guest: account-only is
+    # baked here, no profile/SystemKeys dirs are baked.
+    New-ItemProperty -Path $sppPath -Name 'ObjectName' -Value 'NT AUTHORITY\NetworkService' -PropertyType String -Force | Out-Null
     $sppAcct = (Get-ItemProperty -Path $sppPath -Name 'ObjectName' -ErrorAction SilentlyContinue).ObjectName
-    if ($sppAcct -ne 'LocalSystem') { throw "repair-75 sppsvc ObjectName readback failed: '$sppAcct'" }
-    Write-Host 'sppsvc ObjectName set to LocalSystem (repair-75)'
+    if ($sppAcct -ne 'NT AUTHORITY\NetworkService') { throw "repair-208ba sppsvc ObjectName readback failed: '$sppAcct'" }
+    Write-Host 'sppsvc ObjectName set to NT AUTHORITY\NetworkService (repair-208ba)'
     # Repair-54: osppsvc service (Office licensing). Created
     # (not copied -- install.wim has no osppsvc; Office setup
     # registers it). ImagePath matches the Build-MICPE staging

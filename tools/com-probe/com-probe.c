@@ -13679,6 +13679,261 @@ static void RunSpp232x86(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP232 SPP232X-DONE");
 }
 
+/* Repair-208ba SPP233: run 413 arm E healed SLOpen
+ * (0xC0020036 -> hr=0, both firmwares) by switching
+ * sppsvc to NT AUTHORITY\NetworkService with the A-D
+ * backend dirs cumulatively present; restoring
+ * LocalSystem re-broke it. This round bakes the account
+ * alone at build time (Edit-MICPEHives repair-208ba,
+ * hard readback; no profile/SystemKeys dirs baked).
+ * SPP233 judges the minimal set in the guest:
+ *  - baseline: census + SLOpen as-baked (account only).
+ *    hr=0 => directory chain NOT required.
+ *  - only if baseline fails: cumulative A-D arms exactly
+ *    as SPP232 (netprofile dirs, SystemKeys, machine
+ *    keyset, WPA subkey), restart+SLOpen each; the first
+ *    healing arm names the extra required piece.
+ *  - osppsvc discrimination under healed sppsvc: seed
+ *    census (service config, Office SPP registry trees
+ *    both views, store/cache/tokens dirs) + two account
+ *    arms (LocalSystem as-baked, then NetworkService),
+ *    poll each; osppsvc account restored to LocalSystem
+ *    (its baked shape) afterwards.
+ * The healed state is NEVER restored to the broken one:
+ * sppsvc stays NetworkService, and any A-D pieces added
+ * stay in place, so the Word/Office content stages
+ * behind this probe run against the healed shape.
+ * SPP232 is not run this round (its restore-to-
+ * LocalSystem tail would re-break SLOpen). Office
+ * pre-import still waits for user approval. */
+static long Slopen233(FILE *f, const char *tag)
+{
+    typedef long (WINAPI *PFN_Open233)(void **);
+    typedef long (WINAPI *PFN_Close233)(void *);
+    HMODULE hSlc = LoadLibraryW(L"slc.dll");
+    PFN_Open233 pOpen = hSlc ? (PFN_Open233)
+        GetProcAddress(hSlc, "SLOpen") : NULL;
+    PFN_Close233 pClose = hSlc ? (PFN_Close233)
+        GetProcAddress(hSlc, "SLClose") : NULL;
+    void *hSL = NULL;
+    long hr = -1; DWORD seh = 0;
+    DWORD pidBefore = 0, pidAfter = 0;
+    ULONGLONG t0, t1;
+    SvcState223(f, tag, L"sppsvc", &pidBefore);
+    t0 = GetTickCount64();
+    if (pOpen != NULL) {
+        __try { hr = pOpen(&hSL); }
+        __except (seh = GetExceptionCode(),
+                  EXCEPTION_EXECUTE_HANDLER) {
+            hr = (long)seh;
+        }
+    }
+    t1 = GetTickCount64();
+    SvcState223(f, tag, L"sppsvc", &pidAfter);
+    EmitLang(f, "COM-PROBE-TF-SPP233 SPP233-SLOPEN %s hr=0x%08lX h=%s seh=0x%08lX ms=%llu sppsvc-pid-before=%lu after=%lu",
+             tag, (unsigned long)hr, hSL ? "ok" : "null",
+             (unsigned long)seh,
+             (unsigned long long)(t1 - t0),
+             (unsigned long)pidBefore,
+             (unsigned long)pidAfter);
+    if (hSL != NULL && pClose != NULL) pClose(hSL);
+    if (hSlc != NULL) FreeLibrary(hSlc);
+    return hr;
+}
+
+static long RestartSpp233(FILE *f, const char *tag)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+                                   SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, L"sppsvc",
+        SERVICE_STOP | SERVICE_START |
+        SERVICE_QUERY_STATUS) : NULL;
+    SERVICE_STATUS ctl;
+    BOOL ok;
+    DWORD gle, state = 0, pid;
+    int i;
+    memset(&ctl, 0, sizeof(ctl));
+    ok = s ? ControlService(s, SERVICE_CONTROL_STOP,
+                            &ctl) : FALSE;
+    gle = GetLastError();
+    for (i = 0; i < 40 && s != NULL; i++) {
+        unsigned char ss[256];
+        DWORD need = 0;
+        if (QueryServiceStatusEx(s,
+                SC_STATUS_PROCESS_INFO, ss, sizeof(ss),
+                &need))
+            state = ((DWORD *)ss)[1];
+        if (state == SERVICE_STOPPED) break;
+        Sleep(500);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP233 SPP233-ARM %s sppsvc-stop ok=%d gle=%lu state=%lu waits=%d",
+             tag, ok ? 1 : 0, (unsigned long)gle,
+             (unsigned long)state, i);
+    ok = s ? StartServiceW(s, 0, NULL) : FALSE;
+    gle = GetLastError();
+    state = 0;
+    for (i = 0; i < 60 && s != NULL; i++) {
+        unsigned char ss[256];
+        DWORD need = 0;
+        if (QueryServiceStatusEx(s,
+                SC_STATUS_PROCESS_INFO, ss, sizeof(ss),
+                &need))
+            state = ((DWORD *)ss)[1];
+        if (state == SERVICE_RUNNING) break;
+        Sleep(500);
+    }
+    if (s != NULL) CloseServiceHandle(s);
+    if (scm != NULL) CloseServiceHandle(scm);
+    Sleep(6000); /* init segment runs past plugin load */
+    pid = SvcPid224(L"sppsvc", &state);
+    EmitLang(f, "COM-PROBE-TF-SPP233 SPP233-ARM %s sppsvc-start ok=%d gle=%lu state=%lu pid=%lu waits=%d",
+             tag, ok ? 1 : 0, (unsigned long)gle,
+             (unsigned long)state, (unsigned long)pid, i);
+    Rpc229(f, tag);
+    return Slopen233(f, tag);
+}
+
+static void OsppSeed233(FILE *f, const char *tag)
+{
+    char t233[64];
+    SvcConfig225(f, L"sppsvc");
+    SvcConfig225(f, L"osppsvc");
+    _snprintf(t233, sizeof(t233) - 1, "%s-ospp-base", tag);
+    t233[sizeof(t233) - 1] = 0;
+    RegTree225(f, t233,
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform",
+        0);
+    _snprintf(t233, sizeof(t233) - 1, "%s-ospp-plugins", tag);
+    t233[sizeof(t233) - 1] = 0;
+    RegTree225(f, t233,
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins",
+        2);
+    _snprintf(t233, sizeof(t233) - 1, "%s-ospp-plugins-wow", tag);
+    t233[sizeof(t233) - 1] = 0;
+    RegTree225(f, t233,
+        L"SOFTWARE\\WOW6432Node\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins",
+        2);
+    {
+        static const WCHAR *subs233[3] = {
+            L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform",
+            L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\cache",
+            L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\tokens" };
+        static const char *stags233[3] = {
+            "osppstore", "osppcache", "ospptokens" };
+        int i;
+        for (i = 0; i < 3; i++) {
+            WCHAR p[MAX_PATH];
+            ExpandEnvironmentStringsW(subs233[i], p,
+                                      MAX_PATH);
+            _snprintf(t233, sizeof(t233) - 1, "%s-%s",
+                      tag, stags233[i]);
+            t233[sizeof(t233) - 1] = 0;
+            DirCount232(f, t233, p);
+        }
+    }
+}
+
+static void RunSpp233(FILE *f)
+{
+    WCHAR base[MAX_PATH], p[MAX_PATH];
+    int i;
+    long hr;
+    static const WCHAR *chain233[7] = {
+        L"AppData",
+        L"AppData\\Roaming",
+        L"AppData\\Roaming\\Microsoft",
+        L"AppData\\Roaming\\Microsoft\\Crypto",
+        L"AppData\\Roaming\\Microsoft\\Crypto\\RSA",
+        L"AppData\\Roaming\\Microsoft\\Protect",
+        L"AppData\\Local" };
+    EmitLang(f, "COM-PROBE-TF-SPP233 SPP233-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    /* Baseline: account-only bake, no dirs baked. */
+    Census232(f, "233-base");
+    Rpc229(f, "233-base");
+    hr = Slopen233(f, "233-base");
+    EmitLang(f, "COM-PROBE-TF-SPP233 SPP233-VERDICT baseline hr=0x%08lX account-only-%s",
+             (unsigned long)hr,
+             hr == 0 ? "healed-dirs-not-required"
+                     : "not-healed-dirs-ladder-next");
+    if (hr != 0) {
+        /* Arm A: NetworkService profile RSA+Protect. */
+        ExpandEnvironmentStringsW(
+            L"%SystemRoot%\\ServiceProfiles\\NetworkService",
+            base, MAX_PATH);
+        for (i = 0; i < 7; i++) {
+            _snwprintf(p, MAX_PATH - 1, L"%s\\%s", base,
+                       chain233[i]);
+            p[MAX_PATH - 1] = 0;
+            MkDir232(f, "233-armA-netprofile", p);
+        }
+        hr = RestartSpp233(f, "233-armA-netdirs");
+        Census232(f, "233-armA");
+        EmitLang(f, "COM-PROBE-TF-SPP233 SPP233-VERDICT armA hr=0x%08lX",
+                 (unsigned long)hr);
+    }
+    if (hr != 0) {
+        /* Arm B: + SystemKeys. */
+        ExpandEnvironmentStringsW(
+            L"%ProgramData%\\Microsoft\\Crypto\\SystemKeys",
+            p, MAX_PATH);
+        MkDir232(f, "233-armB-systemkeys", p);
+        hr = RestartSpp233(f, "233-armB-systemkeys");
+        Census232(f, "233-armB");
+        EmitLang(f, "COM-PROBE-TF-SPP233 SPP233-VERDICT armB hr=0x%08lX",
+                 (unsigned long)hr);
+    }
+    if (hr != 0) {
+        /* Arm C: + materialized machine keyset. */
+        MachineKey232(f, "233-armC", 1);
+        Census232(f, "233-armC-pre");
+        hr = RestartSpp233(f, "233-armC-machinekey");
+        Census232(f, "233-armC");
+        EmitLang(f, "COM-PROBE-TF-SPP233 SPP233-VERDICT armC hr=0x%08lX",
+                 (unsigned long)hr);
+    }
+    if (hr != 0) {
+        /* Arm D: + empty WPA subkey (existence only). */
+        HKEY hk = NULL;
+        LONG rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE,
+            L"SYSTEM\\WPA\\{6D696370-652D-3435-3233-320000000001}",
+            0, NULL, 0, KEY_WRITE, NULL, &hk, NULL);
+        EmitLang(f, "COM-PROBE-TF-SPP233 SPP233-WPA 233-armD create-subkey rc=%ld",
+                 rc);
+        if (hk != NULL) RegCloseKey(hk);
+        hr = RestartSpp233(f, "233-armD-wpa");
+        Census232(f, "233-armD");
+        EmitLang(f, "COM-PROBE-TF-SPP233 SPP233-VERDICT armD hr=0x%08lX",
+                 (unsigned long)hr);
+    }
+    /* osppsvc under healed sppsvc (hr==0) or best-effort
+     * state: seed census + LocalSystem / NetworkService
+     * account arms. sppsvc account untouched here. */
+    OsppSeed233(f, "233-seed");
+    OsppPoll232(f, "233-ospp-localsystem");
+    SetAcct232(f, "233-ospp-net", L"osppsvc",
+               L"NT AUTHORITY\\NetworkService");
+    OsppPoll232(f, "233-ospp-networkservice");
+    SetAcct232(f, "233-ospp-restore", L"osppsvc",
+               L"LocalSystem");
+    OsppSeed233(f, "233-seed-after");
+    /* Final state check: healed shape left in place for
+     * the Word/Office stages; never restore broken. */
+    Census232(f, "233-final");
+    hr = Slopen233(f, "233-final");
+    EmitLang(f, "COM-PROBE-TF-SPP233 SPP233-VERDICT final hr=0x%08lX healed-state-left-in-place",
+             (unsigned long)hr);
+    EmitLang(f, "COM-PROBE-TF-SPP233 SPP233-DONE");
+}
+
+static void RunSpp233x86(FILE *f)
+{
+    EmitLang(f, "COM-PROBE-TF-SPP233 SPP233X-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    Census232(f, "233x");
+    EmitLang(f, "COM-PROBE-TF-SPP233 SPP233X-DONE");
+}
+
 static void RunSpp230(FILE *f)
 {
     WCHAR p1[MAX_PATH], p2[MAX_PATH], p3[MAX_PATH];
@@ -14151,15 +14406,15 @@ int main(int argc, char **argv)
              * evidence. osppsvc pre-state is then pristine
              * (no earlier probe round started it). */
             if (sizeof(void *) == 8) {
+                RunSpp233(NULL); /* 208ba: minimal-set + osppsvc arms, healed state kept */
                 RunSpp231(NULL); /* 208ay: common-init */
-                RunSpp232(NULL); /* 208az: token-store ladder */
                 RunSpp230(NULL); /* 208ax: internal-init */
                 RunSpp228(NULL); /* 208av: before 226 */
                 RunSpp229(NULL); /* 208aw: SID/priv arms */
                 RunSpp226(NULL); /* 208au: was last, 208at */
             } else {
+                RunSpp233x86(NULL); /* 208ba */
                 RunSpp231x86(NULL); /* 208ay */
-                RunSpp232x86(NULL); /* 208az */
                 RunSpp230x86(NULL); /* 208ax */
                 RunSpp228x86(NULL); /* 208av */
                 RunSpp226x86(NULL); /* 208au + SPP227 */

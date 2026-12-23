@@ -11759,8 +11759,14 @@ class TestRepair74Run208(unittest.TestCase):
 
 class TestRepair75Run209(unittest.TestCase):
     def test_sppsvc_localsystem(self):
+        # repair-208ba supersedes repair-75: run 413 proved
+        # NetworkService heals SLOpen, LocalSystem re-breaks.
         hives = Path("config/Edit-MICPEHives.ps1").read_text(encoding="utf-8")
-        self.assertIn("sppsvc ObjectName set to LocalSystem (repair-75)", hives)
+        self.assertIn(
+            "sppsvc ObjectName set to NT AUTHORITY\\NetworkService "
+            "(repair-208ba)", hives)
+        self.assertIn("repair-208ba sppsvc ObjectName readback failed",
+                      hives)
 
     def test_xllex_trace_and_eventlog_probe(self):
         probe = Path("config/input-probe.cmd").read_text(encoding="utf-8")
@@ -13075,3 +13081,62 @@ class TestRepair155Run292(unittest.TestCase):
 
     def test_chsds_tipinproc_words(self):
         self.assertIn("TIPINPROC154 MTF154", self.verify_src)
+
+
+class TestRepair208baSpp233(unittest.TestCase):
+    """208ba: sppsvc NetworkService bake + SPP233 minimal
+    set / osppsvc arms + shell-tail frame protection."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.comprobe = (REPO / "tools" / "com-probe"
+                        / "com-probe.c").read_text()
+        cls.hives = (REPO / "config"
+                     / "Edit-MICPEHives.ps1").read_text()
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+
+    def test_sppsvc_account_baked_networkservice(self):
+        self.assertIn(
+            "sppsvc ObjectName set to NT AUTHORITY"
+            "\\NetworkService (repair-208ba)", self.hives)
+        self.assertIn(
+            "repair-208ba sppsvc ObjectName readback failed",
+            self.hives)
+        self.assertNotIn(
+            "sppsvc ObjectName set to LocalSystem",
+            self.hives)
+
+    def test_spp233_baseline_then_ladder(self):
+        self.assertIn("SPP233-VERDICT baseline", self.comprobe)
+        self.assertIn("account-only-%s", self.comprobe)
+        self.assertIn("233-armA-netdirs", self.comprobe)
+        self.assertIn("233-armD-wpa", self.comprobe)
+        self.assertIn("healed-state-left-in-place",
+                      self.comprobe)
+        # SPP233 runs first; SPP232 restore tail must not
+        # re-break SLOpen this round.
+        self.assertIn("RunSpp233(NULL); /* 208ba", self.comprobe)
+        self.assertNotIn("RunSpp232(NULL);", self.comprobe)
+        self.assertNotIn("RunSpp232x86(NULL);", self.comprobe)
+
+    def test_spp233_ospp_arms(self):
+        self.assertIn("233-ospp-localsystem", self.comprobe)
+        self.assertIn("233-ospp-networkservice",
+                      self.comprobe)
+        self.assertIn("233-seed", self.comprobe)
+        self.assertIn("spp233_baseline_ok", self.verify)
+        self.assertIn("spp233_done_ok", self.verify)
+
+    def test_shell_tail_markers_sweep_cap(self):
+        for stage in ("media221", "txt", "208-sas",
+                      "208-submenu", "208-qs", "208-search",
+                      "208-media", "208-theme", "208-about",
+                      "tray-overflow", "all-apps",
+                      "crashlog", "settings", "watchdog"):
+            self.assertIn(f'_guest_alive_or_bail(qmp, "{stage}"',
+                          self.verify)
+        self.assertIn("shell-sweep-{stage}.png", self.verify)
+        self.assertIn("dismiss_shutdown_dialog(qmp, attempt_dir,",
+                      self.verify)
+        self.assertIn("time.time() + 1200", self.verify)

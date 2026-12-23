@@ -1946,6 +1946,21 @@ def gate_shell(frames_dir):
         gates["spp231_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "SPP231" in ln)[:30000]
+        # Repair-208ba: SPP233 minimal-set verdict
+        # (account-only bake baseline SLOpen; A-D ladder
+        # only if baseline fails) + osppsvc seed census
+        # and LocalSystem/NetworkService account arms
+        # under healed sppsvc. Evidence only.
+        gates["spp233_done_ok"] = "SPP233-DONE" in _m218_all
+        gates["spp233_baseline_ok"] = (
+            "SPP233-VERDICT baseline hr=0x00000000"
+            in _m218_all)
+        gates["spp233_final_ok"] = (
+            "SPP233-VERDICT final hr=0x00000000"
+            in _m218_all)
+        gates["spp233_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP233" in ln)[:30000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both
@@ -4494,7 +4509,8 @@ def _check_shell_deadline(shell_deadline):
         raise _ShellStageBail()
 
 
-def _guest_alive_or_bail(qmp, stage):
+def _guest_alive_or_bail(qmp, stage, attempt_dir=None,
+                         sweep=False):
     """Repair-208az: run 412 both firmwares QEMU died
     mid-shell-stage (QMP BrokenPipe; -no-reboot, so a
     guest shutdown/reboot exits QEMU) and the suite then
@@ -4509,6 +4525,25 @@ def _guest_alive_or_bail(qmp, stage):
         f"guest_dead={bool(getattr(qmp, 'dead', False))}")
     if getattr(qmp, "dead", False):
         raise _ShellStageBail()
+    # Repair-208ba: runs 412/413 guest died in the shell
+    # tail (after 208-tools, ~8-9 min, exact substage
+    # unjudged); head hypothesis is a stray Alt+F4 on the
+    # bare desktop opening the Shut Down dialog and a
+    # later Enter confirming it. Sweep for that dialog at
+    # every tail substage entry (OCR-positive only sends
+    # Escape, never confirms) so the dialog is dismissed
+    # before any Enter can land on it, and the sweep
+    # frame names the substage where it appeared.
+    if sweep and attempt_dir is not None:
+        _sweep_name = f"shell-sweep-{stage}.png"
+        try:
+            if qmp.screendump(attempt_dir / _sweep_name):
+                dismiss_shutdown_dialog(qmp, attempt_dir,
+                                        _sweep_name)
+        except Exception as exc:  # noqa: BLE001
+            log(f"shutdown-dialog sweep {stage} failed: {exc!r}")
+        if getattr(qmp, "dead", False):
+            raise _ShellStageBail()
 
 
 class _AttemptTimeout(Exception):
@@ -6355,7 +6390,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # checks; office/ime/sndvol never framed).
             # Cap shell at 1500s and reserve 3300s for the
             # ime-search/office/ime/sndvol/netaudio tail.
-            shell_deadline = min(time.time() + 1500, attempt_deadline - 3300)
+            # Repair-208ba: cap 1500 -> 1200s; runs 412/413
+            # guest died in the shell tail and Word/IME/
+            # sndvol frames were never shot. Shorter shell
+            # stage + sweep at tail substages protects the
+            # content frames behind it.
+            shell_deadline = min(time.time() + 1200, attempt_deadline - 3300)
             try:
                 shell_actions["ran"] = True
                 qmp.key_combo(["esc"])
@@ -6373,6 +6413,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # census); run it here, copy to C:/D:, and let
                 # evtx-rescue's loop guarantee rescue.
                 try:
+                    _guest_alive_or_bail(qmp, "media221", attempt_dir, sweep=False)
                     # Repair-208av: launch both probes detached
                     # via the Run dialog, NO console-ensure.
                     # Run 408 BIOS: _ensure_console never saw a
@@ -6443,6 +6484,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # double-click its icon, frame the result.
                 # gate_shell judges txt_assoc_open_ok.
                 try:
+                    _guest_alive_or_bail(qmp, "txt", attempt_dir, sweep=False)
                     qmp.key_combo(["esc"])
                     time.sleep(2)
                     _txt_xy = ocr_find_word(desktop_png, "chi_sim+eng", ("1.txt",)) if desktop_png else None
@@ -6502,6 +6544,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 shell_actions["txt_shot"] = True
                             qmp.key_combo(["alt", "f4"])
                             time.sleep(2)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions txt assoc frame failed: {exc!r}")
                 # Repair-208 stages: PECMD shortcuts/hostname,
@@ -6590,6 +6634,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 tools stage failed: {exc!r}")
                 try:
+                    _guest_alive_or_bail(qmp, "208-sas", attempt_dir, sweep=True)
                     # SAS menu via PECMD HOTK (Ctrl+Alt+Del).
                     # Repair-208j: run 365's single 5s shot
                     # caught the task manager already open
@@ -6629,6 +6674,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 sas stage failed: {exc!r}")
                 try:
+                    _guest_alive_or_bail(qmp, "208-submenu", attempt_dir, sweep=True)
                     # Submenu hover (Rust explorer UAF repro):
                     # open Explorer, right-click blank area,
                     # hover the View/Group-by submenu.
@@ -6706,6 +6752,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 submenu/resize stage failed: {exc!r}")
                 try:
+                    _guest_alive_or_bail(qmp, "208-qs", attempt_dir, sweep=True)
                     # Quick settings: click clock (bottom-right).
                     # Repair-208j: run 365's QS frame was
                     # covered by the SAS-opened task manager;
@@ -6725,6 +6772,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 qs stage failed: {exc!r}")
                 try:
+                    _guest_alive_or_bail(qmp, "208-search", attempt_dir, sweep=True)
                     # Search consistency: taskbar search vs start
                     # search, same query. Repair-208q: run 377
                     # typed "po" into IME composition (candidate
@@ -6789,6 +6837,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 search stage failed: {exc!r}")
                 try:
+                    _guest_alive_or_bail(qmp, "208-media", attempt_dir, sweep=True)
                     # Photo Viewer + WMP on build-time test media.
                     if _ensure_console(qmp, attempt_dir, desktop_png):
                         type_text(qmp, 'start "" "%USERPROFILE%\\Desktop\\test208.jpg"')
@@ -6861,6 +6910,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 media stage failed: {exc!r}")
                 try:
+                    _guest_alive_or_bail(qmp, "208-theme", attempt_dir, sweep=True)
                     # Theme sync: open Settings, switch to dark,
                     # frame the Start menu surface.
                     # Repair-208q: run 377 typed 设置 into the
@@ -7077,6 +7127,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 theme stage failed: {exc!r}")
                 try:
+                    _guest_alive_or_bail(qmp, "208-about", attempt_dir, sweep=True)
                     # Repair-208i (shell v0.7.8): About page must
                     # derive "Windows 11" from build 22621 (the
                     # PE ProductName literal reads Windows 10).
@@ -7194,6 +7245,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # popup, This PC window drag -- AA/ClearType/redraw
                 #亲看 frames on a clean desktop.
                 try:
+                    _guest_alive_or_bail(qmp, "tray-overflow", attempt_dir, sweep=True)
                     qmp.mouse_click(0.875, 0.965)
                     time.sleep(3)
                     to_shot = qmp.screendump(attempt_dir / "shell-tray-overflow.png")
@@ -7236,6 +7288,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         time.sleep(2)
                         qmp.mouse_click(0.985, 0.018)
                         time.sleep(2)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"v077 early frames failed: {exc!r}")
                     try:
@@ -7770,6 +7824,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # crash log). Frame evidence only.
                 _check_shell_deadline(shell_deadline)  # repair-208ay
                 try:
+                    _guest_alive_or_bail(qmp, "all-apps", attempt_dir, sweep=True)
                     qmp.mouse_click(0.40, 0.956)
                     time.sleep(2)
                     aa_shot0 = qmp.screendump(attempt_dir / "shell-allapps-pre.png")
@@ -7809,9 +7864,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     time.sleep(1)
                     qmp.key_combo(["esc"])
                     time.sleep(1)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions all-apps frame failed: {exc!r}")
                 try:
+                    _guest_alive_or_bail(qmp, "crashlog", attempt_dir, sweep=True)
                     qmp.key_combo(["meta_l", "r"])
                     time.sleep(3)
                     for ch in "cmd":
@@ -7826,6 +7884,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     if cl_shot:
                         _save_frame(cl_shot, "shell-crashlog.png", name, summary)
                         shell_actions["crashlog_shot"] = True
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions crashlog frame failed: {exc!r}")
                 # repair-111: v0.7.0 Win11 taskbar/start acceptance
@@ -7954,6 +8014,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # (WinRust branding gone, Win11 caption, icons).
                 _check_shell_deadline(shell_deadline)  # repair-208ay
                 try:
+                    _guest_alive_or_bail(qmp, "settings", attempt_dir, sweep=True)
                     # Repair-202: taskbar icon stability baseline
                     # (user VMware: pinned icons correct, turn
                     # generic after click). Frame the desktop
@@ -8040,6 +8101,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             _save_frame(_ti_after, "shell-taskicon-after.png", name, summary)
                     else:
                         qmp.key_combo(["esc"])
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions settings frame failed: {exc!r}")
                 # Repair-202: watchdog escape channel. Ctrl+Alt+End
@@ -8048,6 +8111,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # shell message loop. gate_shell judges
                 # watchdog_escape_ok from this frame.
                 try:
+                    _guest_alive_or_bail(qmp, "watchdog", attempt_dir, sweep=True)
                     qmp.key_combo(["ctrl", "alt", "end"])
                     time.sleep(6)
                     _wd = qmp.screendump(attempt_dir / "shell-watchdog-taskmgr.png")
@@ -8056,6 +8120,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         shell_actions["watchdog_shot"] = True
                     qmp.key_combo(["alt", "f4"])
                     time.sleep(2)
+                except _ShellStageBail:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions watchdog frame failed: {exc!r}")
             except _ShellStageBail:
