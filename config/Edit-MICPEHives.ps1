@@ -1619,6 +1619,27 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         if ($osppProvVal -ne $osppProvDll) { throw "repair-208aq OSppProvider InprocServer32 readback failed in $osppProvView : '$osppProvVal'" }
     }
     Write-Host 'OSppProvider WMI CLSID seeded both WOW views + read back (repair-208aq)'
+    # Repair-208ar: 64-bit OSppProvider CLSID. Run 404
+    # SPP223: WOW seed landed but the 64-bit WMI host
+    # only sees Classes\CLSID, query 0x80040154. The
+    # slim package carries ospp64 (PE32+ OSPPWMI.DLL,
+    # same-directory osppc/osppcext imports); Build-
+    # MICPE stages it to the 64-bit Common Files path.
+    # Seed the 64-bit view mirroring the WOW shape.
+    $osppProv64Dll = 'X:\Program Files\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPWMI.DLL'
+    $osppProv64Rel = "$($m -replace '^HKLM\\', '')\Classes\CLSID\$osppProvClsid"
+    $osppProv64Key = Open-TargetKey $osppProv64Rel
+    try { $osppProv64Key.SetValue('', 'OSppProvider', [Microsoft.Win32.RegistryValueKind]::String) } finally { $osppProv64Key.Dispose() }
+    $osppProv64Inproc = Open-TargetKey "$osppProv64Rel\InprocServer32"
+    try {
+        $osppProv64Inproc.SetValue('', $osppProv64Dll, [Microsoft.Win32.RegistryValueKind]::String)
+        $osppProv64Inproc.SetValue('ThreadingModel', 'Apartment', [Microsoft.Win32.RegistryValueKind]::String)
+    } finally { $osppProv64Inproc.Dispose() }
+    $osppProv64Read = Open-TargetKeyRead "$osppProv64Rel\InprocServer32"
+    if (-not $osppProv64Read) { throw 'repair-208ar OSppProvider 64-bit InprocServer32 missing on read-back' }
+    try { $osppProv64Val = $osppProv64Read.GetValue('', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $osppProv64Read.Dispose() }
+    if ($osppProv64Val -ne $osppProv64Dll) { throw "repair-208ar OSppProvider 64-bit InprocServer32 readback failed: '$osppProv64Val'" }
+    Write-Host 'OSppProvider WMI CLSID seeded 64-bit view + read back (repair-208ar)'
     # Repair-74: the seeded OSPP keys carry the default hive
     # ACL; osppsvc (LocalSystem) is unaffected, but the SL
     # client path and sppsvc's Office-app handling touch this

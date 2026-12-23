@@ -8365,6 +8365,578 @@ static void RunSpp223(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP223 SPP223-DONE");
 }
 
+/* Repair-208ar (SPP224): run 404 SPP223 -- provider body
+ * all green in-proc (SYSTEM probe) yet WMI queries fail
+ * host-side: SoftwareLicensingService 0x80041013,
+ * Win32_OperatingSystem 0x80041003 ACCESS_DENIED,
+ * WmiPrvSE running with no spp module. Offline 208ar:
+ * CIMOM registry install vs PE base vs PE final differs
+ * only in Autorecover MOFs list (mofcomp covers); the
+ * namespace security descriptor lives in the wbem
+ * Repository OBJECTS.DATA (PE 17.3MB vs install 24.1MB),
+ * not the registry -- so read it back in-PE via
+ * __SystemSecurity GetSecurityDescriptor. ospp64: slim
+ * pkg (pinned SHA256) carries the full ospp64 set,
+ * OSPPWMI.DLL is PE32+ importing osppc/osppcext from
+ * its own directory, MOF byte-identical to ospp32;
+ * 208ar stages it to Program Files\Common Files\...
+ * (mirror of ospp32 staging) + 64-bit CLSID seed, and
+ * SPP224 CoCreates it to discriminate. osppsvc: full
+ * module census (plugin DLLs?) + tokens-dir pre-create
+ * contrast (session-only). sppsvc: ALPC/pipe handle
+ * census (PPL denial recorded, not fatal). */
+static void TokCensus224(FILE *f, const char *tag, DWORD pid)
+{
+    HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
+                            FALSE, pid);
+    DWORD gleP = GetLastError();
+    HANDLE ht = NULL;
+    DWORD gleT = 0;
+    wchar_t user[256] = L"(none)", dom[256] = L"(none)";
+    DWORD session = 0xFFFFFFFF, integ = 0, privN = 0, privEn = 0;
+    if (hp != NULL) {
+        if (!OpenProcessToken(hp, TOKEN_QUERY, &ht))
+            gleT = GetLastError();
+    }
+    if (ht != NULL) {
+        unsigned char buf[1024]; DWORD need = 0;
+        if (GetTokenInformation(ht, TokenUser, buf,
+                sizeof(buf), &need)) {
+            SID *sid = (SID *)((TOKEN_USER *)buf)->User.Sid;
+            DWORD ul = 256, dl = 256; SID_NAME_USE use;
+            LookupAccountSidW(NULL, sid, user, &ul, dom, &dl,
+                              &use);
+        }
+        need = 0;
+        if (GetTokenInformation(ht, TokenSessionId, &session,
+                sizeof(session), &need)) { }
+        need = 0;
+        if (GetTokenInformation(ht, TokenIntegrityLevel, buf,
+                sizeof(buf), &need)) {
+            SID *sid = (SID *)((TOKEN_MANDATORY_LABEL *)buf)
+                           ->Label.Sid;
+            unsigned char *cnt = GetSidSubAuthorityCount(sid);
+            if (cnt != NULL && *cnt > 0)
+                integ = *GetSidSubAuthority(sid, *cnt - 1);
+        }
+        need = 0;
+        if (GetTokenInformation(ht, TokenPrivileges, buf,
+                sizeof(buf), &need)) {
+            TOKEN_PRIVILEGES *tp = (TOKEN_PRIVILEGES *)buf;
+            DWORD i;
+            privN = tp->PrivilegeCount;
+            for (i = 0; i < tp->PrivilegeCount; i++)
+                if (tp->Privileges[i].Attributes &
+                    SE_PRIVILEGE_ENABLED) privEn++;
+        }
+        CloseHandle(ht);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-TOKEN %s pid=%lu openproc-gle=%lu opentok-gle=%lu user=%ls\\%ls session=%lu integrity=0x%lX priv=%lu/%lu",
+             tag, (unsigned long)pid, (unsigned long)gleP,
+             (unsigned long)gleT, dom, user,
+             (unsigned long)session, (unsigned long)integ,
+             (unsigned long)privEn, (unsigned long)privN);
+    if (hp != NULL) CloseHandle(hp);
+}
+
+static void ProcTok224(FILE *f, const char *tag,
+                       const WCHAR *exe)
+{
+    HANDLE snap = CreateToolhelp32Snapshot(
+        TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W pe; int found = 0;
+    if (snap == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-PROC %s snap=0 gle=%lu",
+                 tag, (unsigned long)GetLastError());
+        return;
+    }
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (_wcsicmp(pe.szExeFile, exe) != 0) continue;
+            found++;
+            EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-PROC %s pid=%lu parent=%lu threads=%lu",
+                     tag, (unsigned long)pe.th32ProcessID,
+                     (unsigned long)pe.th32ParentProcessID,
+                     (unsigned long)pe.cntThreads);
+            TokCensus224(f, tag, pe.th32ProcessID);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-PROC %s found=%d",
+             tag, found);
+}
+
+static void WmiQuery224(FILE *f, void *ns, const char *tag,
+                        const WCHAR *wql,
+                        const WCHAR *prop1)
+{
+    typedef HRESULT (WINAPI *PFN_Query224)(void *,
+        const WCHAR *, const WCHAR *, long, void *,
+        void **);
+    typedef HRESULT (WINAPI *PFN_Next224)(void *, long,
+        unsigned long, void **, unsigned long *);
+    typedef HRESULT (WINAPI *PFN_Get224)(void *,
+        const WCHAR *, long, VARIANT *, long *, long *);
+    void *en = NULL;
+    HRESULT hr = ((PFN_Query224)(*(void ***)ns)[20])(ns,
+        L"WQL", wql, 0x20, NULL, &en);
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-WMI %s query hr=0x%08X enum=%s",
+             tag, (unsigned int)hr, en ? "nonnull" : "null");
+    if (en == NULL) return;
+    {
+        void *obj = NULL; unsigned long got = 0;
+        HRESULT hrN = ((PFN_Next224)(*(void ***)en)[4])(en,
+            8000, 1, &obj, &got);
+        EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-WMI %s next hr=0x%08X got=%lu obj=%s",
+                 tag, (unsigned int)hrN, got,
+                 obj ? "nonnull" : "null");
+        if (obj != NULL) {
+            if (prop1 != NULL) {
+                VARIANT v; HRESULT hrG;
+                VariantInit(&v);
+                hrG = ((PFN_Get224)(*(void ***)obj)[4])(obj,
+                    prop1, 0, &v, NULL, NULL);
+                EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-WMI %s prop %ls hr=0x%08X vt=%u val=%ls",
+                         tag, prop1, (unsigned int)hrG,
+                         (unsigned)v.vt,
+                         (hrG == 0 && v.vt == VT_BSTR &&
+                          v.bstrVal) ? v.bstrVal : L"(none)");
+                VariantClear(&v);
+            }
+            ((IUnknown *)obj)->lpVtbl->Release(
+                (IUnknown *)obj);
+        }
+        ((IUnknown *)en)->lpVtbl->Release((IUnknown *)en);
+    }
+}
+
+static void WmiSecDesc224(FILE *f, void *ns, const char *tag)
+{
+    /* IWbemServices slots: GetObject=6, ExecMethod=24.
+     * __SystemSecurity=@ GetSecurityDescriptor returns
+     * out-param SD as VT_ARRAY|VT_UI1 (namespace ACL). */
+    typedef HRESULT (WINAPI *PFN_GetObj224)(void *,
+        const WCHAR *, long, void *, void **, void **);
+    typedef HRESULT (WINAPI *PFN_Exec224)(void *,
+        const WCHAR *, const WCHAR *, long, void *,
+        void *, void **, void **);
+    typedef HRESULT (WINAPI *PFN_Get224)(void *,
+        const WCHAR *, long, VARIANT *, long *, long *);
+    void *obj = NULL, *out = NULL;
+    HRESULT hr = ((PFN_GetObj224)(*(void ***)ns)[6])(ns,
+        L"__SystemSecurity=@", 0, NULL, &obj, NULL);
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-NSSEC %s getobject hr=0x%08X obj=%s",
+             tag, (unsigned int)hr, obj ? "nonnull" : "null");
+    if (obj != NULL)
+        ((IUnknown *)obj)->lpVtbl->Release((IUnknown *)obj);
+    hr = ((PFN_Exec224)(*(void ***)ns)[24])(ns,
+        L"__SystemSecurity=@", L"GetSecurityDescriptor",
+        0, NULL, NULL, &out, NULL);
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-NSSEC %s execmethod hr=0x%08X out=%s",
+             tag, (unsigned int)hr, out ? "nonnull" : "null");
+    if (out == NULL) return;
+    {
+        VARIANT v; HRESULT hrG;
+        VariantInit(&v);
+        hrG = ((PFN_Get224)(*(void ***)out)[4])(out, L"SD",
+            0, &v, NULL, NULL);
+        EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-NSSEC %s SD hr=0x%08X vt=0x%X",
+                 tag, (unsigned int)hrG, (unsigned)v.vt);
+        if (hrG == 0 && (v.vt & VT_ARRAY) && v.parray) {
+            LONG lo = 0, hi = -1;
+            if (SafeArrayGetLBound(v.parray, 1, &lo) == 0 &&
+                SafeArrayGetUBound(v.parray, 1, &hi) == 0) {
+                unsigned char *data = NULL;
+                long n = hi - lo + 1, i, shown;
+                char hex[600];
+                EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-NSSEC %s SD len=%ld",
+                         tag, n);
+                if (SafeArrayAccessData(v.parray,
+                        (void **)&data) == 0 && data) {
+                    shown = n > 200 ? 200 : n;
+                    hex[0] = 0;
+                    for (i = 0; i < shown; i++) {
+                        char b[4];
+                        snprintf(b, sizeof(b), "%02X",
+                                 data[i]);
+                        strcat(hex, b);
+                    }
+                    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-NSSEC %s SDhex=%s",
+                             tag, hex);
+                    SafeArrayUnaccessData(v.parray);
+                }
+            }
+        }
+        VariantClear(&v);
+        VariantInit(&v);
+        hrG = ((PFN_Get224)(*(void ***)out)[4])(out,
+            L"ReturnValue", 0, &v, NULL, NULL);
+        EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-NSSEC %s returnvalue hr=0x%08X vt=%u val=%ld",
+                 tag, (unsigned int)hrG, (unsigned)v.vt,
+                 v.vt == VT_I4 ? (long)v.lVal : -1L);
+        VariantClear(&v);
+        ((IUnknown *)out)->lpVtbl->Release((IUnknown *)out);
+    }
+}
+
+static void ModCensus224(FILE *f, const char *tag,
+                         const WCHAR *exe)
+{
+    HANDLE snap = CreateToolhelp32Snapshot(
+        TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W pe; int found = 0;
+    if (snap == INVALID_HANDLE_VALUE) return;
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            HANDLE msnap; MODULEENTRY32W me;
+            int total = 0, objs = 0, ppc = 0, pext = 0;
+            if (_wcsicmp(pe.szExeFile, exe) != 0) continue;
+            found++;
+            msnap = CreateToolhelp32Snapshot(
+                TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32,
+                pe.th32ProcessID);
+            if (msnap == INVALID_HANDLE_VALUE) {
+                EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-MODS %s pid=%lu modsnap=0 gle=%lu",
+                         tag,
+                         (unsigned long)pe.th32ProcessID,
+                         (unsigned long)GetLastError());
+                continue;
+            }
+            me.dwSize = sizeof(me);
+            if (Module32FirstW(msnap, &me)) {
+                do {
+                    wchar_t low[MAX_PATH]; int i;
+                    total++;
+                    for (i = 0; me.szModule[i] &&
+                         i < MAX_PATH - 1; i++)
+                        low[i] = (wchar_t)towlower(
+                            me.szModule[i]);
+                    low[i] = 0;
+                    if (wcsstr(low, L"osppobjs")) objs++;
+                    if (wcsstr(low, L"osppc.dll")) ppc++;
+                    if (wcsstr(low, L"osppcext")) pext++;
+                    if (total <= 80)
+                        EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-MODS %s pid=%lu mod=%ls",
+                                 tag,
+                                 (unsigned long)
+                                     pe.th32ProcessID,
+                                 me.szModule);
+                } while (Module32NextW(msnap, &me));
+            }
+            CloseHandle(msnap);
+            EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-MODS %s pid=%lu modules=%d osppobjs=%d osppc=%d osppcext=%d",
+                     tag, (unsigned long)pe.th32ProcessID,
+                     total, objs, ppc, pext);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-MODS %s found=%d",
+             tag, found);
+}
+
+static DWORD SvcPid224(const WCHAR *name, DWORD *stateOut)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+        SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, name,
+        SERVICE_QUERY_STATUS) : NULL;
+    DWORD state = 0, pid = 0;
+    if (s != NULL) {
+        unsigned char ss[256]; DWORD need = 0;
+        if (QueryServiceStatusEx(s, SC_STATUS_PROCESS_INFO,
+                ss, sizeof(ss), &need)) {
+            DWORD *dw = (DWORD *)ss;
+            state = dw[1]; pid = dw[7];
+        }
+        CloseServiceHandle(s);
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    if (stateOut != NULL) *stateOut = state;
+    return pid;
+}
+
+static void OsppRun224(FILE *f, const char *tag)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+        SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, L"osppsvc",
+        SERVICE_START | SERVICE_QUERY_STATUS) : NULL;
+    BOOL started = FALSE; DWORD gle = GetLastError();
+    int i; DWORD state = 0;
+    if (s != NULL) {
+        started = StartServiceW(s, 0, NULL);
+        gle = GetLastError();
+        CloseServiceHandle(s);
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-OSPP %s start started=%d gle=%lu",
+             tag, started ? 1 : 0, (unsigned long)gle);
+    ModCensus224(f, tag, L"OSPPSVC.EXE");
+    Sleep(5000);
+    ModCensus224(f, tag, L"OSPPSVC.EXE");
+    for (i = 0; i < 10; i++) {
+        SvcPid224(L"osppsvc", &state);
+        if (state == 1) break;
+        Sleep(2000);
+    }
+    SvcState223(f, tag, L"osppsvc", NULL);
+    {
+        wchar_t pat[MAX_PATH];
+        if (ExpandEnvironmentStringsW(
+                L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\*",
+                pat, MAX_PATH) > 0)
+            FilePat219(f, "SPP224-OSPP-STORE", pat);
+        if (ExpandEnvironmentStringsW(
+                L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\cache\\*",
+                pat, MAX_PATH) > 0)
+            FilePat219(f, "SPP224-OSPP-CACHE", pat);
+        if (ExpandEnvironmentStringsW(
+                L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\tokens\\*",
+                pat, MAX_PATH) > 0)
+            FilePat219(f, "SPP224-OSPP-TOKENS", pat);
+    }
+}
+
+static void SppHandles224(FILE *f)
+{
+    /* Narrow: sppsvc ALPC/pipe endpoint census via
+     * SystemExtendedHandleInformation (class 64). PPL
+     * may deny OpenProcess/DuplicateHandle -- gle is
+     * the evidence, never fatal. */
+    typedef long (WINAPI *PFN_QSI224)(int, void *,
+        unsigned long, unsigned long *);
+    typedef long (WINAPI *PFN_QO224)(HANDLE, int, void *,
+        unsigned long, unsigned long *);
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    PFN_QSI224 pQsi = nt ? (PFN_QSI224)GetProcAddress(
+        nt, "NtQuerySystemInformation") : NULL;
+    PFN_QO224 pQo = nt ? (PFN_QO224)GetProcAddress(
+        nt, "NtQueryObject") : NULL;
+    DWORD pid = SvcPid224(L"sppsvc", NULL);
+    HANDLE hp;
+    unsigned char *buf = NULL;
+    unsigned long cap = 1 << 20, need = 0;
+    long st = -1;
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-HANDLES sppsvc pid=%lu qsi=%s qo=%s",
+             (unsigned long)pid, pQsi ? "ok" : "null",
+             pQo ? "ok" : "null");
+    if (pid == 0 || pQsi == NULL) return;
+    hp = OpenProcess(PROCESS_DUP_HANDLE |
+                     PROCESS_QUERY_LIMITED_INFORMATION,
+                     FALSE, pid);
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-HANDLES openprocess=%s gle=%lu",
+             hp ? "ok" : "null",
+             (unsigned long)GetLastError());
+    for (;;) {
+        free(buf);
+        buf = (unsigned char *)malloc(cap);
+        if (buf == NULL) return;
+        st = pQsi(64, buf, cap, &need);
+        if (st != (long)0xC0000004L) break;
+        cap = need + 65536;
+        if (cap > (64UL << 20)) break;
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-HANDLES qsi status=0x%08lX cap=%lu",
+             (unsigned long)st, cap);
+    if (st != 0) { free(buf); if (hp) CloseHandle(hp); return; }
+    {
+        ULONG_PTR total = *(ULONG_PTR *)buf;
+        unsigned char *ent = buf + 2 * sizeof(ULONG_PTR);
+        size_t esz = sizeof(void *) * 3 + 4 + 2 + 2 + 4 + 4;
+        ULONG_PTR i; int mine = 0, tried = 0, dupFail = 0;
+        int alpc = 0, file = 0, shown = 0;
+        for (i = 0; i < total; i++) {
+            unsigned char *e = ent + i * esz;
+            ULONG_PTR epid = *(ULONG_PTR *)(e +
+                sizeof(void *));
+            ULONG_PTR hval;
+            HANDLE dup = NULL;
+            unsigned char tbuf[512];
+            unsigned long tneed = 0;
+            long tst;
+            wchar_t tname[64] = L"";
+            if (epid != (ULONG_PTR)pid) continue;
+            mine++;
+            if (hp == NULL || tried >= 300) continue;
+            hval = *(ULONG_PTR *)(e + 2 * sizeof(void *));
+            tried++;
+            if (!DuplicateHandle(hp, (HANDLE)hval,
+                    GetCurrentProcess(), &dup, 0, FALSE,
+                    DUPLICATE_SAME_ACCESS)) {
+                dupFail++;
+                continue;
+            }
+            tst = pQo ? pQo(dup, 2, tbuf, sizeof(tbuf),
+                            &tneed) : -1;
+            if (tst == 0) {
+                /* OBJECT_TYPE_INFORMATION: TypeName first
+                 * (UNICODE_STRING layout, hand-declared:
+                 * windows.h does not carry the type) */
+                struct Us224 { unsigned short Length;
+                    unsigned short MaximumLength;
+                    wchar_t *Buffer; } *us =
+                    (struct Us224 *)tbuf;
+                if (us->Buffer && us->Length > 0 &&
+                    us->Length < 120) {
+                    memcpy(tname, us->Buffer, us->Length);
+                    tname[us->Length / 2] = 0;
+                }
+            }
+            if (_wcsicmp(tname, L"ALPC Port") == 0) alpc++;
+            if (_wcsicmp(tname, L"File") == 0) file++;
+            if (shown < 40 &&
+                (_wcsicmp(tname, L"ALPC Port") == 0 ||
+                 _wcsicmp(tname, L"File") == 0)) {
+                unsigned char nbuf[1024];
+                unsigned long nneed = 0;
+                long nst = pQo ? pQo(dup, 1, nbuf,
+                    sizeof(nbuf), &nneed) : -1;
+                wchar_t oname[256] = L"(none)";
+                if (nst == 0) {
+                    struct Us224 { unsigned short Length;
+                        unsigned short MaximumLength;
+                        wchar_t *Buffer; } *us =
+                        (struct Us224 *)nbuf;
+                    if (us->Buffer && us->Length > 0 &&
+                        us->Length < 500) {
+                        memcpy(oname, us->Buffer,
+                               us->Length);
+                        oname[us->Length / 2] = 0;
+                    }
+                }
+                if (nst == 0 && oname[0] != 0) {
+                    shown++;
+                    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-HANDLES h=0x%llX type=%ls name=%ls",
+                             (unsigned long long)hval,
+                             tname, oname);
+                }
+            }
+            CloseHandle(dup);
+        }
+        EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-HANDLES mine=%d tried=%d dupfail=%d alpc=%d file=%d shown=%d",
+                 mine, tried, dupFail, alpc, file, shown);
+    }
+    free(buf);
+    if (hp != NULL) CloseHandle(hp);
+}
+
+static void RunSpp224(FILE *f)
+{
+    static const GUID kLoc224 = {
+        0x4590F811, 0x1D3A, 0x11D0,
+        {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+    static const GUID kIidLoc224 = {
+        0xDC12A687, 0x737F, 0x11CF,
+        {0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+    static const GUID kOsppProv224 = {
+        0x9E390D9E, 0x7641, 0x4819,
+        {0xBF, 0x38, 0x8E, 0xEE, 0x08, 0x96, 0x46, 0x81}};
+    static const GUID kIidUnk224 = {
+        0x00000000, 0x0000, 0x0000,
+        {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+    typedef HRESULT (WINAPI *PFN_Conn224)(void *,
+        const WCHAR *, const WCHAR *, const WCHAR *,
+        const WCHAR *, long, const WCHAR *, void *,
+        void **);
+    void *loc = NULL;
+    HRESULT hr;
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    SvcState223(f, "winmgmt", L"Winmgmt", NULL);
+    ProcTok224(f, "wmiprvse", L"WmiPrvSE.exe");
+    ProcTok224(f, "self", L"com-probe.exe");
+    hr = CoCreateInstance(&kLoc224, NULL,
+        CLSCTX_INPROC_SERVER, &kIidLoc224, &loc);
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-WMI locator hr=0x%08X obj=%s",
+             (unsigned int)hr, loc ? "nonnull" : "null");
+    if (loc != NULL) {
+        static const WCHAR *nss[2] = { L"ROOT",
+                                       L"ROOT\\CIMV2" };
+        static const char *nstag[2] = { "root", "cimv2" };
+        int i;
+        for (i = 0; i < 2; i++) {
+            void *ns = NULL;
+            hr = ((PFN_Conn224)(*(void ***)loc)[3])(loc,
+                nss[i], NULL, NULL, NULL, 0, NULL, NULL,
+                &ns);
+            EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-WMI connect-%s hr=0x%08X ns=%s",
+                     nstag[i], (unsigned int)hr,
+                     ns ? "nonnull" : "null");
+            if (ns == NULL) continue;
+            WmiSecDesc224(f, ns, nstag[i]);
+            if (i == 0) {
+                WmiQuery224(f, ns, "root-namespace",
+                    L"SELECT Name FROM __Namespace",
+                    L"Name");
+            } else {
+                WmiQuery224(f, ns, "cimv2-prov-spp",
+                    L"SELECT Name FROM __Win32Provider WHERE Name='SppProvider'",
+                    L"Name");
+                WmiQuery224(f, ns, "cimv2-os",
+                    L"SELECT Caption FROM Win32_OperatingSystem",
+                    L"Caption");
+                WmiQuery224(f, ns, "cimv2-cs",
+                    L"SELECT Name FROM Win32_ComputerSystem",
+                    L"Name");
+                WmiQuery224(f, ns, "cimv2-svc-winmgmt",
+                    L"SELECT Name,State FROM Win32_Service WHERE Name='Winmgmt'",
+                    L"State");
+                WmiQuery224(f, ns, "cimv2-svc-spp",
+                    L"SELECT * FROM SoftwareLicensingService",
+                    L"Version");
+                WmiQuery224(f, ns, "cimv2-svc-ospp",
+                    L"SELECT * FROM OfficeSoftwareProtectionService",
+                    L"Version");
+            }
+            ((IUnknown *)ns)->lpVtbl->Release(
+                (IUnknown *)ns);
+        }
+        ((IUnknown *)loc)->lpVtbl->Release((IUnknown *)loc);
+    }
+    /* ospp64 staging discrimination (208ar) */
+    RegCensus223(f, "osppprov64-inproc",
+        L"SOFTWARE\\Classes\\CLSID\\{9E390D9E-7641-4819-BF38-8EEE08964681}\\InprocServer32");
+    {
+        HMODULE h1 = LoadLibraryW(
+            L"X:\\Program Files\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPWMI.DLL");
+        DWORD gle1 = GetLastError();
+        EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-DLL osppwmi64 load=%s gle=%lu",
+                 h1 ? "ok" : "null", (unsigned long)gle1);
+        if (h1 != NULL) FreeLibrary(h1);
+    }
+    {
+        void *obj = NULL;
+        hr = CoCreateInstance(&kOsppProv224, NULL,
+            CLSCTX_INPROC_SERVER, &kIidUnk224, &obj);
+        EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-COCREATE osppprov64 inproc hr=0x%08X obj=%s",
+                 (unsigned int)hr, obj ? "nonnull" : "null");
+        if (obj != NULL)
+            ((IUnknown *)obj)->lpVtbl->Release(
+                (IUnknown *)obj);
+    }
+    /* osppsvc: as-is, then tokens-dir pre-create contrast
+     * (PE session only, image unchanged) */
+    OsppRun224(f, "ospp-asis");
+    {
+        wchar_t dir[MAX_PATH];
+        BOOL ok = FALSE; DWORD gle = 0;
+        if (ExpandEnvironmentStringsW(
+                L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\tokens",
+                dir, MAX_PATH) > 0) {
+            ok = CreateDirectoryW(dir, NULL);
+            gle = GetLastError();
+        }
+        EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-OSPP tokens-mkdir ok=%d gle=%lu",
+                 ok ? 1 : 0, (unsigned long)gle);
+    }
+    OsppRun224(f, "ospp-tokensdir");
+    SppHandles224(f);
+    Slopen223(f, "224-after");
+    EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-DONE");
+}
+
 int main(int argc, char **argv)
 {
     /* Repair-208ag: unbuffered stdout from the first byte.
@@ -8485,6 +9057,7 @@ int main(int argc, char **argv)
                 RunSpp220(NULL);
                 RunSpp222(NULL); /* 208ap */
                 RunSpp223(NULL); /* 208aq */
+                RunSpp224(NULL); /* 208ar */
             } else {
                 EmitLang(NULL, "COM-PROBE-TF-SPP221 SPP221-SKIP ptrsize=%u x86-spp-face-meaningless",
                          (unsigned)sizeof(void *));

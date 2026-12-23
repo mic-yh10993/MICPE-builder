@@ -1004,6 +1004,27 @@ foreach ($f in @('OSPPSVC.EXE', 'OSPPC.DLL', 'OSPPCEXT.DLL', 'OSPPOBJS.DLL', 'OS
     Copy-Item -LiteralPath $src -Destination (Join-Path $osppDst $f) -Force
 }
 Log 'Office SPP platform staged to Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform (repair-54)'
+# Repair-208ar: ospp64 set. Run 404: the 64-bit WMI host
+# only sees the 64-bit CLSID view, so the WOW-seeded
+# OSppProvider still queries 0x80040154. Offline: the
+# slim package (pinned SHA256 above) carries the full
+# MShared\ospp64 set; OSPPWMI.DLL is PE32+ importing
+# osppc/osppcext from its own directory and its MOF is
+# byte-identical to ospp32's. Mirror the ospp32 staging
+# into the 64-bit Common Files path; Edit-MICPEHives
+# seeds the 64-bit CLSID. The osppsvc service itself
+# stays the 32-bit one (repair-54).
+$ospp64Src = Join-Path $programFiles 'Office2016\MShared\ospp64'
+$ospp64Dst = Join-Path $overlay 'Program Files\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform'
+if (-not (Test-Path -LiteralPath (Join-Path $ospp64Src 'OSPPWMI.DLL'))) { throw "Office integration incomplete: ospp64 OSPPWMI.DLL missing from $ospp64Src (repair-208ar)" }
+New-Item -ItemType Directory -Force -Path $ospp64Dst | Out-Null
+foreach ($f in @('OSPPSVC.EXE', 'OSPPC.DLL', 'OSPPCEXT.DLL', 'OSPPOBJS.DLL', 'OSPPWMI.DLL', 'OSPPWMI.MOF', 'osppobjs-spp-plugin-manifest-signed.xrm-ms')) {
+    $src = Join-Path $ospp64Src $f
+    if (-not (Test-Path -LiteralPath $src)) { throw "Office integration incomplete: ospp64 $f missing from $ospp64Src (repair-208ar)" }
+    Copy-Item -LiteralPath $src -Destination (Join-Path $ospp64Dst $f) -Force
+    if (-not (Test-Path -LiteralPath (Join-Path $ospp64Dst $f))) { throw "Office integration incomplete: ospp64 $f not staged to $ospp64Dst (repair-208ar)" }
+}
+Log 'Office SPP 64-bit platform staged to Program Files\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform (repair-208ar)'
 # Repair-56: pre-create the osppsvc token-store directory so
 # first start does not depend on the service creating it.
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Microsoft\OfficeSoftwareProtectionPlatform') | Out-Null
@@ -2113,6 +2134,12 @@ if (-not (Test-InFinal '\Windows\System32\SppExtComObj.Exe')) { throw 'boot.wim 
 # Repair-135: CIMWin32 WMI provider (SPP HWID classes).
 if (-not (Test-InFinal '\Windows\System32\wbem\cimwin32.dll')) { throw 'boot.wim repair-135 assertion failed, missing: \Windows\System32\wbem\cimwin32.dll (CIMWin32 WMI provider)' }
 if (-not (Test-InFinal '\Windows\System32\wbem\cimwin32.mof')) { throw 'boot.wim repair-135 assertion failed, missing: \Windows\System32\wbem\cimwin32.mof (CIMWin32 WMI provider)' }
+# Repair-208ar: ospp64 closure in final image (64-bit
+# OSppProvider server + same-directory imports).
+foreach ($ospp64f in @('OSPPWMI.DLL','OSPPC.DLL','OSPPCEXT.DLL','OSPPOBJS.DLL','OSPPWMI.MOF')) {
+    $ospp64p = "\Program Files\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\$ospp64f"
+    if (-not (Test-InFinal $ospp64p)) { throw "boot.wim repair-208ar assertion failed, missing: $ospp64p (ospp64 WMI provider closure)" }
+}
 # (repair-39) SysWOW64\msi.dll must be in the final boot.wim. Run
 # 160 proved the repair-38 SPPC fix closed Word's static chain
 # (UEFI probe-page-204: MSO.dll and all four clients RETURN
