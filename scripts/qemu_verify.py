@@ -1940,6 +1940,12 @@ def gate_shell(frames_dir):
         gates["spp230_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "SPP230" in ln)[:30000]
+        # Repair-208ay: SPP231 common-init (ETW ImageLoad
+        # rundown plugin判别 + event self-report).
+        gates["spp231_done_ok"] = "SPP231-DONE" in _m218_all
+        gates["spp231_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP231" in ln)[:30000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both
@@ -6326,7 +6332,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # firmware (shell stage ate the tail; UEFI capped
             # before netaudio). Shell frames are evidence,
             # IME Chinese is a content gate.
-            shell_deadline = min(time.time() + 2400, attempt_deadline - 2400)
+            # Repair-208ay: run 411 content frames starved
+            # both firmwares (shell sub-stages overran the
+            # 2400s soft deadline between sparse bail
+            # checks; office/ime/sndvol never framed).
+            # Cap shell at 1500s and reserve 3300s for the
+            # ime-search/office/ime/sndvol/netaudio tail.
+            shell_deadline = min(time.time() + 1500, attempt_deadline - 3300)
             try:
                 shell_actions["ran"] = True
                 qmp.key_combo(["esc"])
@@ -7610,6 +7622,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 dwm_e_shot = qmp.screendump(attempt_dir / "dwm-sysevents.png")
                 if dwm_e_shot:
                     _save_frame(dwm_e_shot, "dwm-sysevents.png", name, summary)
+                _check_shell_deadline(shell_deadline)  # repair-208ay
                 try:
                     partial_gates.update(gate_dwm(attempt_dir))
                     log(f"dwm gate evaluated incrementally: dwm_process={partial_gates.get('dwm_process')} dwm_composition={partial_gates.get('dwm_composition')} dwm_themes_running={partial_gates.get('dwm_themes_running')}")
@@ -7714,6 +7727,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # user reported on run 291 (all-apps right
                 # click menu vanishing + stray shortcut; shell
                 # crash log). Frame evidence only.
+                _check_shell_deadline(shell_deadline)  # repair-208ay
                 try:
                     qmp.mouse_click(0.40, 0.956)
                     time.sleep(2)
@@ -7896,6 +7910,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # Repair-68 (shell v0.5.1 PE acceptance): open
                 # Settings from the Start menu and frame it
                 # (WinRust branding gone, Win11 caption, icons).
+                _check_shell_deadline(shell_deadline)  # repair-208ay
                 try:
                     # Repair-202: taskbar icon stability baseline
                     # (user VMware: pinned icons correct, turn

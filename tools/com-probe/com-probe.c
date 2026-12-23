@@ -180,7 +180,10 @@
 #include <string.h>
 #include <wchar.h> /* repair-208aj: _wcsicmp */
 #include <wctype.h> /* repair-208aj: towlower */
-#include <locale.h> /* repair-208am: UTF-8 %ls emit */
+#include <locale.h>
+#include <evntrace.h> /* repair-208ay SPP231 ETW */
+#include <evntcons.h>
+#include <wintrust.h> /* repair-208am: UTF-8 %ls emit */
 
 #pragma comment(lib, "ole32.lib")
 /* Repair-145: VARIANT/BSTR helpers for the InstallLicense
@@ -12488,6 +12491,682 @@ static void OsppRun230(FILE *f, const char *tag)
     }
 }
 
+/* Repair-208ay SPP231: common-init discrimination.
+ * Run 411 (both firmwares): sppsvc seeds/token/ACL/config
+ * all normal, init thread exited, interface rc=1717,
+ * SLOpen 0xC0020036; osppsvc exits after crypto init,
+ * before plugin load; SAM/SID/priv/account/file faces
+ * excluded. Both binaries carry SLSvcInit_TokenStore /
+ * SecureTokenStore / plugin-manifest signature strings
+ * (offline), so the shared early-init surface is:
+ * (a) SPP event publisher/channel self-report,
+ * (b) plugin image actually mapped in sppsvc (PPL denies
+ *     module snapshot; ETW kernel ImageLoad DC rundown
+ *     enumerates already-loaded images without opening
+ *     the process), (c) handle table of sppsvc,
+ * (d) machine-key / SecureTokenStore backing store,
+ * (e) plugin manifest/DLL signature surface.
+ * osppsvc is started once under the ETW trace (pristine
+ * first start this boot for the probe; SPP230's later
+ * baseline becomes a second start). Healing variants are
+ * recorded only, baked next round. */
+static DWORD g231_sppPid, g231_osppPid, g231_selfPid;
+static volatile long g231_total, g231_imgLoad, g231_dc;
+static volatile long g231_sppHits, g231_osppHits;
+static volatile long g231_selfHits, g231_plugHits;
+struct Ent231 { DWORD pid; DWORD opcode; WCHAR name[160]; };
+static struct Ent231 g231_ents[512];
+static volatile long g231_nent;
+
+static void WINAPI EtwCb231(EVENT_RECORD *rec)
+{
+    static const GUID kImgProv = {
+        0x2cb15d1d, 0x5fc1, 0x11d2,
+        {0xab,0xe1,0x00,0xa0,0xc9,0x11,0xf5,0x18} };
+    DWORD opcode, pid, udlen;
+    unsigned char *ud;
+    InterlockedIncrement(&g231_total);
+    if (memcmp(&rec->EventHeader.ProviderId, &kImgProv,
+               sizeof(GUID)) != 0) return;
+    opcode = rec->EventHeader.EventDescriptor.Opcode;
+    udlen = rec->UserDataLength;
+    ud = (unsigned char *)rec->UserData;
+    if (ud == NULL || udlen < 64) return;
+    /* ImageLoad payload x64: ImageBase8 ImageSize8
+     * ProcessId4 Checksum4 TimeDateStamp4 Reserved0 4
+     * DefaultBase8 Reserved1..4 16, then WCHAR FileName[].
+     * DC rundown uses the same shape. */
+    pid = *(DWORD *)(ud + 16);
+    InterlockedIncrement(&g231_imgLoad);
+    if (opcode == 3 || opcode == 4)
+        InterlockedIncrement(&g231_dc);
+    {
+        WCHAR nm[160];
+        const WCHAR *fn = (const WCHAR *)(ud + 56);
+        DWORD maxc = (udlen - 56) / 2, i;
+        int isPlug = 0;
+        if (maxc > 159) maxc = 159;
+        for (i = 0; i < maxc && fn[i]; i++) nm[i] = fn[i];
+        nm[i] = 0;
+        if (wcsstr(nm, L"sppobjs") || wcsstr(nm, L"sppwinob") ||
+            wcsstr(nm, L"SPPOBJS") || wcsstr(nm, L"SPPWINOB") ||
+            wcsstr(nm, L"osppobjs") || wcsstr(nm, L"OSPPOBJS") ||
+            wcsstr(nm, L"osppc") || wcsstr(nm, L"OSPPC") ||
+            wcsstr(nm, L"Clipc") || wcsstr(nm, L"clipc"))
+            isPlug = 1;
+        if (isPlug) InterlockedIncrement(&g231_plugHits);
+        if (pid == g231_sppPid && pid)
+            InterlockedIncrement(&g231_sppHits);
+        if (pid == g231_osppPid && pid)
+            InterlockedIncrement(&g231_osppHits);
+        if (pid == g231_selfPid && pid)
+            InterlockedIncrement(&g231_selfHits);
+        if (isPlug || (pid && (pid == g231_sppPid ||
+                               pid == g231_selfPid))) {
+            long idx = InterlockedIncrement(&g231_nent) - 1;
+            if (idx < 512) {
+                g231_ents[idx].pid = pid;
+                g231_ents[idx].opcode = opcode;
+                wcscpy(g231_ents[idx].name, nm);
+            }
+        }
+    }
+}
+
+static DWORD WINAPI EtwThread231(void *arg)
+{
+    typedef TRACEHANDLE (WINAPI *PFN_OpenTrace231)(
+        EVENT_TRACE_LOGFILEW *);
+    typedef ULONG (WINAPI *PFN_ProcTrace231)(
+        TRACEHANDLE *, ULONG, LPFILETIME, LPFILETIME);
+    HMODULE hAdv = LoadLibraryW(L"advapi32.dll");
+    PFN_OpenTrace231 pOpen = hAdv ? (PFN_OpenTrace231)
+        GetProcAddress(hAdv, "OpenTraceW") : NULL;
+    PFN_ProcTrace231 pProc = hAdv ? (PFN_ProcTrace231)
+        GetProcAddress(hAdv, "ProcessTrace") : NULL;
+    EVENT_TRACE_LOGFILEW logfile;
+    TRACEHANDLE hTrace;
+    memset(&logfile, 0, sizeof(logfile));
+    logfile.LoggerName = (WCHAR *)L"NT Kernel Logger";
+    logfile.LogFileMode = PROCESS_TRACE_MODE_REAL_TIME |
+                          PROCESS_TRACE_MODE_EVENT_RECORD;
+    logfile.EventRecordCallback = EtwCb231;
+    if (pOpen == NULL || pProc == NULL) return 1;
+    hTrace = pOpen(&logfile);
+    *(TRACEHANDLE *)arg = hTrace;
+    if (hTrace == (TRACEHANDLE)INVALID_HANDLE_VALUE)
+        return 2;
+    pProc(&hTrace, 1, NULL, NULL);
+    return 0;
+}
+
+static void Evt231(FILE *f, const char *tag,
+                   const WCHAR *channel,
+                   const WCHAR *query, int maxEv)
+{
+    typedef void *(WINAPI *PFN_EvtQ231)(void *,
+        const WCHAR *, const WCHAR *, DWORD);
+    typedef BOOL (WINAPI *PFN_EvtN231)(void *, DWORD,
+        void **, DWORD, DWORD, DWORD *);
+    typedef BOOL (WINAPI *PFN_EvtR231)(void *, void *,
+        DWORD, DWORD, void *, DWORD *, DWORD *);
+    typedef BOOL (WINAPI *PFN_EvtC231)(void *);
+    HMODULE hw = LoadLibraryW(L"wevtapi.dll");
+    PFN_EvtQ231 pQ = hw ? (PFN_EvtQ231)GetProcAddress(
+        hw, "EvtQuery") : NULL;
+    PFN_EvtN231 pN = hw ? (PFN_EvtN231)GetProcAddress(
+        hw, "EvtNext") : NULL;
+    PFN_EvtR231 pR = hw ? (PFN_EvtR231)GetProcAddress(
+        hw, "EvtRender") : NULL;
+    PFN_EvtC231 pC = hw ? (PFN_EvtC231)GetProcAddress(
+        hw, "EvtClose") : NULL;
+    void *hq = NULL; DWORD gle = 0; int shown = 0;
+    if (pQ != NULL) {
+        hq = pQ(NULL, channel, query, 0x201);
+        gle = GetLastError();
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-EVT %s chan=%ls h=%s gle=%lu",
+             tag, channel, hq ? "ok" : "null",
+             (unsigned long)gle);
+    while (hq != NULL && pN != NULL && shown < maxEv) {
+        void *hev = NULL; DWORD ret = 0;
+        static wchar_t xml[8192];
+        DWORD used = 0, props = 0;
+        const wchar_t *prov, *eid, *tc, *msg;
+        wchar_t provS[128] = L"?", eidS[32] = L"?";
+        wchar_t tcS[64] = L"?", msgS[200] = L"";
+        if (!pN(hq, 1, &hev, 3000, 0, &ret) ||
+            ret != 1 || hev == NULL) {
+            EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-EVT %s next-end gle=%lu shown=%d",
+                     tag, (unsigned long)GetLastError(),
+                     shown);
+            break;
+        }
+        xml[0] = 0;
+        if (pR != NULL)
+            pR(NULL, hev, 1, sizeof(xml) - 2, xml,
+               &used, &props);
+        xml[8191] = 0;
+        prov = wcsstr(xml, L"Provider Name='");
+        if (prov == NULL) prov = wcsstr(xml,
+                                        L"Provider Name=\"");
+        if (prov != NULL) {
+            const wchar_t *e;
+            prov += 15;
+            e = wcschr(prov, prov[-1]);
+            if (e != NULL && e - prov < 120) {
+                memcpy(provS, prov,
+                       (e - prov) * sizeof(wchar_t));
+                provS[e - prov] = 0;
+            }
+        }
+        eid = wcsstr(xml, L"<EventID");
+        if (eid != NULL) {
+            const wchar_t *gt = wcschr(eid, L'>');
+            const wchar_t *lt = gt ? wcschr(gt, L'<')
+                                   : NULL;
+            if (gt != NULL && lt != NULL &&
+                lt - gt - 1 < 30 && lt > gt + 1) {
+                memcpy(eidS, gt + 1,
+                       (lt - gt - 1) * sizeof(wchar_t));
+                eidS[lt - gt - 1] = 0;
+            }
+        }
+        tc = wcsstr(xml, L"SystemTime='");
+        if (tc == NULL) tc = wcsstr(xml, L"SystemTime=\"");
+        if (tc != NULL) {
+            const wchar_t *e;
+            tc += 12;
+            e = wcschr(tc, tc[-1]);
+            if (e != NULL && e - tc < 60) {
+                memcpy(tcS, tc,
+                       (e - tc) * sizeof(wchar_t));
+                tcS[e - tc] = 0;
+            }
+        }
+        /* First <Data> payload (service name / error). */
+        msg = wcsstr(xml, L"<Data>");
+        if (msg != NULL) {
+            const wchar_t *e = wcsstr(msg + 6, L"</Data>");
+            if (e != NULL && e - (msg + 6) < 190) {
+                DWORD i;
+                memcpy(msgS, msg + 6,
+                       (e - (msg + 6)) * sizeof(wchar_t));
+                msgS[e - (msg + 6)] = 0;
+                for (i = 0; msgS[i]; i++)
+                    if (msgS[i] == L'\r' || msgS[i] == L'\n')
+                        msgS[i] = L' ';
+            }
+        }
+        EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-EVT %s ev=%d provider=%ls eventid=%ls time=%ls data=%ls",
+                 tag, shown, provS, eidS, tcS, msgS);
+        shown++;
+        if (pC != NULL) pC(hev);
+    }
+    if (hq != NULL && pC != NULL) pC(hq);
+    if (hw != NULL) FreeLibrary(hw);
+}
+
+static void Dir231(FILE *f, const char *tag,
+                   const WCHAR *path)
+{
+    WCHAR pat[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    int n = 0;
+    _snwprintf(pat, MAX_PATH - 1, L"%s\\*", path);
+    pat[MAX_PATH - 1] = 0;
+    h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-DIR %s path=%ls open=0 gle=%lu",
+                 tag, path, (unsigned long)GetLastError());
+        return;
+    }
+    do {
+        if (wcscmp(fd.cFileName, L".") != 0 &&
+            wcscmp(fd.cFileName, L"..") != 0) {
+            if (n < 12)
+                EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-DIR %s entry=%ls size=%llu dir=%d",
+                         tag, fd.cFileName,
+                         ((unsigned long long)
+                          fd.nFileSizeHigh << 32) |
+                         fd.nFileSizeLow,
+                         (fd.dwFileAttributes &
+                          FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0);
+            n++;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-DIR %s path=%ls count=%d",
+             tag, path, n);
+}
+
+static void RunSpp231(FILE *f)
+{
+    DWORD sppState = 0, osppState = 0;
+    EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    g231_sppPid = SvcPid224(L"sppsvc", &sppState);
+    g231_osppPid = SvcPid224(L"osppsvc", &osppState);
+    g231_selfPid = GetCurrentProcessId();
+    EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-SVC sppsvc pid=%lu state=%lu osppsvc pid=%lu state=%lu self=%lu",
+             (unsigned long)g231_sppPid,
+             (unsigned long)sppState,
+             (unsigned long)g231_osppPid,
+             (unsigned long)osppState,
+             (unsigned long)g231_selfPid);
+    /* (a) publisher / channel registration face */
+    {
+        typedef void *(WINAPI *PFN_PubMeta231)(void *,
+            const WCHAR *, const WCHAR *, DWORD, DWORD);
+        typedef void *(WINAPI *PFN_ChanCfg231)(void *,
+            const WCHAR *, DWORD);
+        typedef BOOL (WINAPI *PFN_EvtC231b)(void *);
+        HMODULE hw = LoadLibraryW(L"wevtapi.dll");
+        PFN_PubMeta231 pPub = hw ? (PFN_PubMeta231)
+            GetProcAddress(hw,
+                "EvtOpenPublisherMetadata") : NULL;
+        PFN_ChanCfg231 pChan = hw ? (PFN_ChanCfg231)
+            GetProcAddress(hw,
+                "EvtOpenChannelConfig") : NULL;
+        PFN_EvtC231b pC = hw ? (PFN_EvtC231b)
+            GetProcAddress(hw, "EvtClose") : NULL;
+        static const WCHAR *pubs[3] = {
+            L"{e23b33b0-c8c9-472c-a5f9-f2bdfea0f156}",
+            L"Microsoft-Windows-Security-SPP",
+            L"{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}" };
+        static const WCHAR *chans[3] = {
+            L"Application", L"System", L"Security" };
+        int i;
+        for (i = 0; i < 3; i++) {
+            void *h = pPub ? pPub(NULL, pubs[i], NULL,
+                                  0, 0) : NULL;
+            EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-PUBMETA %ls h=%s gle=%lu",
+                     pubs[i], h ? "ok" : "null",
+                     (unsigned long)GetLastError());
+            if (h && pC) pC(h);
+        }
+        for (i = 0; i < 3; i++) {
+            void *h = pChan ? pChan(NULL, chans[i], 0)
+                             : NULL;
+            EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-CHANCFG %ls h=%s gle=%lu",
+                     chans[i], h ? "ok" : "null",
+                     (unsigned long)GetLastError());
+            if (h && pC) pC(h);
+        }
+        if (hw) FreeLibrary(hw);
+    }
+    /* (a2) service self-report in event logs */
+    Evt231(f, "app-spp", L"Application",
+        L"*[System[Provider[@Name='Microsoft-Windows-Security-SPP']]]", 8);
+    Evt231(f, "app-ospp", L"Application",
+        L"*[System[Provider[@Name='Office Software Protection Platform Service']]]", 8);
+    Evt231(f, "sys-scm", L"System",
+        L"*[System[Provider[@Name='Service Control Manager']]]", 10);
+    Evt231(f, "app-recent", L"Application", NULL, 12);
+    Evt231(f, "sys-recent", L"System", NULL, 12);
+    /* (d) machine-key / token-store backing face */
+    {
+        WCHAR p[MAX_PATH];
+        HKEY hk = NULL;
+        ExpandEnvironmentStringsW(
+            L"%ProgramData%\\Microsoft\\Crypto\\RSA\\MachineKeys",
+            p, MAX_PATH);
+        Dir231(f, "machinekeys", p);
+        ExpandEnvironmentStringsW(
+            L"%SystemRoot%\\ServiceProfiles\\NetworkService\\AppData\\Roaming\\Microsoft\\Crypto\\RSA",
+            p, MAX_PATH);
+        Dir231(f, "netservice-rsa", p);
+        ExpandEnvironmentStringsW(
+            L"%SystemRoot%\\ServiceProfiles\\NetworkService\\AppData\\Roaming\\Microsoft\\Protect",
+            p, MAX_PATH);
+        Dir231(f, "netservice-protect", p);
+        ExpandEnvironmentStringsW(
+            L"%ProgramData%\\Microsoft\\Crypto\\SystemKeys",
+            p, MAX_PATH);
+        Dir231(f, "systemkeys", p);
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\WPA",
+                          0, KEY_READ, &hk) == 0) {
+            DWORD idx = 0;
+            WCHAR name[256];
+            for (;;) {
+                DWORD nl = 256, type = 0, dl = 0;
+                LONG rc = RegEnumValueW(hk, idx, name,
+                    &nl, NULL, &type, NULL, &dl);
+                if (rc != 0) break;
+                EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-WPA value=%ls type=%lu len=%lu",
+                         name, (unsigned long)type,
+                         (unsigned long)dl);
+                idx++;
+                if (idx > 20) break;
+            }
+            EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-WPA values=%lu",
+                     (unsigned long)idx);
+            RegCloseKey(hk);
+        } else {
+            EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-WPA open=0 gle=%lu",
+                     (unsigned long)GetLastError());
+        }
+    }
+    /* (d2) machine keyset create/delete control: tests
+     * MachineKeys writability without touching SPP keys. */
+    {
+        typedef BOOL (WINAPI *PFN_CryptCtx231)(
+            unsigned long long *, const WCHAR *,
+            const WCHAR *, DWORD, DWORD);
+        typedef BOOL (WINAPI *PFN_CryptRel231)(
+            unsigned long long, DWORD);
+        HMODULE hAdv = LoadLibraryW(L"advapi32.dll");
+        PFN_CryptCtx231 pCtx = hAdv ? (PFN_CryptCtx231)
+            GetProcAddress(hAdv,
+                "CryptAcquireContextW") : NULL;
+        PFN_CryptRel231 pRel = hAdv ? (PFN_CryptRel231)
+            GetProcAddress(hAdv,
+                "CryptReleaseContext") : NULL;
+        unsigned long long prov = 0;
+        BOOL ok = FALSE; DWORD gle = 0;
+        if (pCtx != NULL) {
+            /* PROV_RSA_AES=24, CRYPT_MACHINE_KEYSET=
+             * 0x20, CRYPT_NEWKEYSET=0x8 */
+            ok = pCtx(&prov, L"MICPE-SPP231-TEST",
+                L"Microsoft Enhanced RSA and AES Cryptographic Provider",
+                24, 0x20 | 0x8);
+            gle = GetLastError();
+            EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-MACHINEKEY create ok=%d gle=%lu",
+                     ok ? 1 : 0, (unsigned long)gle);
+            if (ok && pRel) pRel(prov, 0);
+            prov = 0;
+            /* CRYPT_DELETEKEYSET=0x10 */
+            ok = pCtx(&prov, L"MICPE-SPP231-TEST",
+                L"Microsoft Enhanced RSA and AES Cryptographic Provider",
+                24, 0x20 | 0x10);
+            EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-MACHINEKEY delete ok=%d gle=%lu",
+                     ok ? 1 : 0,
+                     (unsigned long)GetLastError());
+        }
+        if (hAdv) FreeLibrary(hAdv);
+    }
+    /* (e) signature surface: WinVerifyTrust on plugin
+     * DLLs / service exes (manifest XML sig needs
+     * CryptXML; DLL authenticode is the reachable face). */
+    {
+        typedef LONG (WINAPI *PFN_Wvt231)(HWND, GUID *,
+                                          WINTRUST_DATA *);
+        HMODULE hWin = LoadLibraryW(L"wintrust.dll");
+        PFN_Wvt231 pWvt = hWin ? (PFN_Wvt231)
+            GetProcAddress(hWin, "WinVerifyTrust") : NULL;
+        static const WCHAR *files[5] = {
+            L"%SystemRoot%\\System32\\sppsvc.exe",
+            L"%SystemRoot%\\System32\\sppobjs.dll",
+            L"%SystemRoot%\\System32\\sppwinob.dll",
+            L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPSVC.EXE",
+            L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPOBJS.DLL" };
+        static GUID actionGuid = { /* WINTRUST_ACTION_
+            GENERIC_VERIFY_V2 */
+            0x00aac56b, 0xcd44, 0x11d0,
+            {0x8c,0xc2,0x00,0xc0,0x4f,0xc2,0x95,0xee} };
+        int i;
+        EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-WVT wintrust=%s proc=%s",
+                 hWin ? "ok" : "null",
+                 pWvt ? "ok" : "null");
+        for (i = 0; i < 5 && pWvt != NULL; i++) {
+            WCHAR path[MAX_PATH];
+            WINTRUST_FILE_INFO fileInfo;
+            WINTRUST_DATA trustData;
+            LONG rc;
+            ExpandEnvironmentStringsW(files[i], path,
+                                      MAX_PATH);
+            memset(&fileInfo, 0, sizeof(fileInfo));
+            fileInfo.cbStruct = sizeof(fileInfo);
+            fileInfo.pcwszFilePath = path;
+            memset(&trustData, 0, sizeof(trustData));
+            trustData.cbStruct = sizeof(trustData);
+            trustData.dwUIChoice = WTD_UI_NONE;
+            trustData.fdwRevocationChecks =
+                WTD_REVOKE_NONE;
+            trustData.dwUnionChoice = WTD_CHOICE_FILE;
+            trustData.pFile = &fileInfo;
+            trustData.dwStateAction = WTD_STATEACTION_VERIFY;
+            trustData.dwProvFlags =
+                WTD_CACHE_ONLY_URL_RETRIEVAL;
+            rc = pWvt(NULL, &actionGuid, &trustData);
+            EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-WVT %ls rc=0x%08lX",
+                     path, (unsigned long)rc);
+            trustData.dwStateAction = WTD_STATEACTION_CLOSE;
+            pWvt(NULL, &actionGuid, &trustData);
+        }
+        if (hWin) FreeLibrary(hWin);
+    }
+    /* (c) sppsvc handle table (PPL may deny dup) */
+    {
+        typedef LONG (WINAPI *PFN_NtQsi231)(DWORD, void *,
+            unsigned long, unsigned long *);
+        HMODULE hNt = LoadLibraryW(L"ntdll.dll");
+        PFN_NtQsi231 pQsi = hNt ? (PFN_NtQsi231)
+            GetProcAddress(hNt,
+                "NtQuerySystemInformation") : NULL;
+        unsigned long need = 0;
+        unsigned char *buf = NULL;
+        LONG st = -1;
+        if (pQsi != NULL) {
+            /* SystemExtendedHandleInformation = 64 */
+            st = pQsi(64, NULL, 0, &need);
+            if (need > 0 && need < 64 * 1024 * 1024) {
+                buf = (unsigned char *)malloc(need + 65536);
+                if (buf != NULL)
+                    st = pQsi(64, buf, need + 65536,
+                              &need);
+            }
+        }
+        EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-HANDLES qsi st=0x%08lX need=%lu buf=%s",
+                 (unsigned long)st, need,
+                 buf ? "ok" : "null");
+        if (buf != NULL && st == 0) {
+            /* SYSTEM_HANDLE_INFORMATION_EX: NumberOfHandles
+             * (ULONG_PTR) Reserved(ULONG_PTR) then entries
+             * SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX 40B:
+             * Object ptr, UniqueProcessId ptr, HandleValue
+             * ptr, GrantedAccess4, CreatorBackTrace2,
+             * ObjectTypeIndex2, HandleAttributes4,
+             * Reserved4. */
+            unsigned long long total =
+                *(unsigned long long *)(buf + 0);
+            unsigned long long i;
+            long mine = 0;
+            DWORD typeHist[64];
+            memset(typeHist, 0, sizeof(typeHist));
+            for (i = 0; i < total; i++) {
+                unsigned char *e = buf + 16 + i * 40;
+                DWORD pid = (DWORD)
+                    *(unsigned long long *)(e + 8);
+                if (pid == g231_sppPid && pid) {
+                    WORD ti = *(WORD *)(e + 30);
+                    mine++;
+                    if (ti < 64) typeHist[ti]++;
+                }
+            }
+            EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-HANDLES total=%llu sppsvc=%ld",
+                     total, mine);
+            for (i = 0; i < 64; i++)
+                if (typeHist[i])
+                    EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-HANDLES typeidx=%llu count=%lu",
+                             i, (unsigned long)typeHist[i]);
+            free(buf);
+        }
+        {
+            HANDLE hp = OpenProcess(0x0040 /*DUP_HANDLE*/ |
+                0x1000 /*QUERY_LIMITED*/, FALSE,
+                g231_sppPid);
+            EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-HANDLES openprocess dup+limited h=%s gle=%lu",
+                     hp ? "ok" : "null",
+                     (unsigned long)GetLastError());
+            if (hp) CloseHandle(hp);
+        }
+        if (hNt) FreeLibrary(hNt);
+    }
+    /* (b) ETW kernel ImageLoad rundown + osppsvc start
+     * under trace + self LoadLibrary control. */
+    {
+        typedef ULONG (WINAPI *PFN_StartTrace231)(
+            TRACEHANDLE *, const WCHAR *,
+            EVENT_TRACE_PROPERTIES *);
+        typedef ULONG (WINAPI *PFN_CtrlTrace231)(
+            TRACEHANDLE, const WCHAR *,
+            EVENT_TRACE_PROPERTIES *, ULONG);
+        HMODULE hAdv = LoadLibraryW(L"advapi32.dll");
+        PFN_StartTrace231 pStart = hAdv ?
+            (PFN_StartTrace231)GetProcAddress(hAdv,
+                "StartTraceW") : NULL;
+        PFN_CtrlTrace231 pCtrl = hAdv ?
+            (PFN_CtrlTrace231)GetProcAddress(hAdv,
+                "ControlTraceW") : NULL;
+        static unsigned char propsBuf[
+            sizeof(EVENT_TRACE_PROPERTIES) + 256];
+        EVENT_TRACE_PROPERTIES *props =
+            (EVENT_TRACE_PROPERTIES *)propsBuf;
+        TRACEHANDLE hSession = 0, hTrace = 0;
+        ULONG rc = 0xFFFFFFFFUL;
+        HANDLE th = NULL;
+        memset(propsBuf, 0, sizeof(propsBuf));
+        props->Wnode.BufferSize = sizeof(propsBuf);
+        props->Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+        props->Wnode.ClientContext = 1;
+        props->BufferSize = 64;
+        props->MinimumBuffers = 8;
+        props->MaximumBuffers = 32;
+        props->LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
+        props->EnableFlags = EVENT_TRACE_FLAG_IMAGE_LOAD |
+                             EVENT_TRACE_FLAG_PROCESS;
+        props->LoggerNameOffset =
+            sizeof(EVENT_TRACE_PROPERTIES);
+        if (pStart != NULL)
+            rc = pStart(&hSession, L"NT Kernel Logger",
+                        props);
+        EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ETW starttrace rc=%lu session=%llu",
+                 (unsigned long)rc,
+                 (unsigned long long)hSession);
+        if (rc == 0) {
+            DWORD tid = 0;
+            th = CreateThread(NULL, 0, EtwThread231,
+                              &hTrace, 0, &tid);
+            Sleep(8000); /* DC rundown */
+            EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ETW after-rundown total=%ld imgload=%ld dc=%ld spp=%ld self=%ld plug=%ld nent=%ld",
+                     g231_total, g231_imgLoad, g231_dc,
+                     g231_sppHits, g231_selfHits,
+                     g231_plugHits, g231_nent);
+            /* self control: load sppobjs in probe */
+            {
+                WCHAR path[MAX_PATH];
+                HMODULE hm;
+                ExpandEnvironmentStringsW(
+                    L"%SystemRoot%\\System32\\sppobjs.dll",
+                    path, MAX_PATH);
+                hm = LoadLibraryExW(path, NULL, 0);
+                EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ETW self-load sppobjs h=%s gle=%lu",
+                         hm ? "ok" : "null",
+                         (unsigned long)GetLastError());
+                Sleep(3000);
+                if (hm) FreeLibrary(hm);
+            }
+            /* osppsvc start under trace */
+            {
+                SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+                    SC_MANAGER_CONNECT);
+                SC_HANDLE s = scm ? OpenServiceW(scm,
+                    L"osppsvc",
+                    SERVICE_START |
+                    SERVICE_QUERY_STATUS) : NULL;
+                BOOL started = FALSE;
+                DWORD gle = GetLastError();
+                int i;
+                if (s != NULL) {
+                    started = StartServiceW(s, 0, NULL);
+                    gle = GetLastError();
+                    CloseServiceHandle(s);
+                }
+                if (scm) CloseServiceHandle(scm);
+                EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ETW osppsvc-start started=%d gle=%lu",
+                         started ? 1 : 0,
+                         (unsigned long)gle);
+                for (i = 0; i < 10; i++) {
+                    DWORD st2 = 0;
+                    DWORD pid = SvcPid224(L"osppsvc",
+                                          &st2);
+                    if (pid) g231_osppPid = pid;
+                    EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ETW ospp-poll=%d state=%lu pid=%lu ospphits=%ld plug=%ld",
+                             i, (unsigned long)st2,
+                             (unsigned long)pid,
+                             g231_osppHits, g231_plugHits);
+                    if (st2 == 1 && i >= 3) break;
+                    Sleep(1500);
+                }
+            }
+            Sleep(3000);
+            if (pCtrl != NULL) {
+                ULONG rc2 = pCtrl(hSession,
+                    L"NT Kernel Logger", props,
+                    EVENT_TRACE_CONTROL_STOP);
+                EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ETW stoptrace rc=%lu",
+                         (unsigned long)rc2);
+            }
+            if (th != NULL) {
+                DWORD wr = WaitForSingleObject(th, 15000);
+                EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ETW thread wait=%lu trace=%llu",
+                         (unsigned long)wr,
+                         (unsigned long long)hTrace);
+                CloseHandle(th);
+            }
+            EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ETW final total=%ld imgload=%ld dc=%ld spp=%ld ospp=%ld self=%ld plug=%ld nent=%ld",
+                     g231_total, g231_imgLoad, g231_dc,
+                     g231_sppHits, g231_osppHits,
+                     g231_selfHits, g231_plugHits,
+                     g231_nent);
+            {
+                long i, shown = 0;
+                for (i = 0; i < g231_nent && i < 512;
+                     i++) {
+                    if (shown >= 80) break;
+                    EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-ETW ent pid=%lu opcode=%lu name=%ls",
+                             (unsigned long)
+                             g231_ents[i].pid,
+                             (unsigned long)
+                             g231_ents[i].opcode,
+                             g231_ents[i].name);
+                    shown++;
+                }
+            }
+        }
+        if (hAdv) FreeLibrary(hAdv);
+    }
+    /* post: fresh self-report + SLOpen retest */
+    Evt231(f, "app-spp-after", L"Application",
+        L"*[System[Provider[@Name='Microsoft-Windows-Security-SPP']]]", 4);
+    Evt231(f, "app-ospp-after", L"Application",
+        L"*[System[Provider[@Name='Office Software Protection Platform Service']]]", 4);
+    g231_sppPid = SvcPid224(L"sppsvc", &sppState);
+    g231_osppPid = SvcPid224(L"osppsvc", &osppState);
+    EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-SVC-AFTER sppsvc pid=%lu state=%lu osppsvc pid=%lu state=%lu",
+             (unsigned long)g231_sppPid,
+             (unsigned long)sppState,
+             (unsigned long)g231_osppPid,
+             (unsigned long)osppState);
+    EmitLang(f, "COM-PROBE-TF-SPP231 SPP231-DONE");
+}
+
+static void RunSpp231x86(FILE *f)
+{
+    WCHAR p[MAX_PATH];
+    EmitLang(f, "COM-PROBE-TF-SPP231 SPP231X-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    ExpandEnvironmentStringsW(
+        L"%ProgramData%\\Microsoft\\Crypto\\RSA\\MachineKeys",
+        p, MAX_PATH);
+    Dir231(f, "x86-machinekeys", p);
+    Evt231(f, "x86-app-ospp", L"Application",
+        L"*[System[Provider[@Name='Office Software Protection Platform Service']]]", 4);
+    EmitLang(f, "COM-PROBE-TF-SPP231 SPP231X-DONE");
+}
+
 static void RunSpp230(FILE *f)
 {
     WCHAR p1[MAX_PATH], p2[MAX_PATH], p3[MAX_PATH];
@@ -12960,11 +13639,13 @@ int main(int argc, char **argv)
              * evidence. osppsvc pre-state is then pristine
              * (no earlier probe round started it). */
             if (sizeof(void *) == 8) {
+                RunSpp231(NULL); /* 208ay: common-init */
                 RunSpp230(NULL); /* 208ax: internal-init */
                 RunSpp228(NULL); /* 208av: before 226 */
                 RunSpp229(NULL); /* 208aw: SID/priv arms */
                 RunSpp226(NULL); /* 208au: was last, 208at */
             } else {
+                RunSpp231x86(NULL); /* 208ay */
                 RunSpp230x86(NULL); /* 208ax */
                 RunSpp228x86(NULL); /* 208av */
                 RunSpp226x86(NULL); /* 208au + SPP227 */
