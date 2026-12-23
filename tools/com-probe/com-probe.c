@@ -9726,6 +9726,485 @@ static void RunSpp225x86(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP225 SPP225X-DONE");
 }
 
+/* Repair-208at (SPP226): run 406 -- blanket (WINNT/
+ * PKT_PRIVACY/IMPERSONATE) made Win32_OperatingSystem
+ * hr=0, SPP class 0xC0020036 (provider loaded, refusal
+ * in SPP body), OSPP class 0xC0000022; PluginFile seed
+ * did not heal osppsvc (poll0 self-exit, plugins 0,
+ * store empty).
+ * Offline 208at (spp226-offline/FINDINGS.txt):
+ *  - Shape: Windows SPP = Plugins\Modules\<guid> +
+ *    Plugins\Objects\<uri>{IsService,ModuleId}; OSPP
+ *    seed had only ActivePlugins + Plugins\{guid}.
+ *    OSPPSVC.EXE strings carry Modules/Objects/
+ *    ModuleId/IsService. 208at seeds Modules+Objects
+ *    (17 manifest objects, IsService=<type>1 proven
+ *    28/28 on SPP) both views + hard readback.
+ *  - Manifest: moduleHashSha256 == Authenticode
+ *    SHA256 of OSPPOBJS.DLL exactly (both arch);
+ *    XMLDSig RSA-SHA1 with bare RSA KeyInfo (no X509)
+ *    => trusted key embedded in osppsvc, cert stores
+ *    are not the manifest chain.
+ *  - run406 Application.evtx BIOS==UEFI byte-identical
+ *    runner template residue, zero osppsvc strings:
+ *    no PE exit evidence in rescued evtx.
+ * SPP226: blanket single-parameter matrix (fresh
+ * connect per combo, OS/SPP/OSPP query hr), OSPP
+ * class before/after osppsvc start (good blanket),
+ * osppsvc plugin face (Modules/Objects/ActivePlugins
+ * in-machine census, manifest+DLL file SHA256,
+ * WinVerifyTrust, altered-search-path loads in x86
+ * arm + osppcext64 here, start poll + store census),
+ * SLOpen retry. WMI always blanket-first except the
+ * explicit no-blanket baseline combo. */
+typedef struct {
+    DWORD cbStruct;
+    const WCHAR *pcwszFilePath;
+    HANDLE hFile;
+    GUID *pgKnownSubject;
+} WvtFileInfo226;
+typedef struct {
+    DWORD cbStruct;
+    void *pPolicyCallbackData;
+    void *pSIPClientData;
+    DWORD dwUIChoice;
+    DWORD fdwRevocationChecks;
+    DWORD dwUnionChoice;
+    WvtFileInfo226 *pFile;
+    DWORD dwStateAction;
+    HANDLE hWVTStateData;
+    WCHAR *pwszURLReference;
+    DWORD dwProvFlags;
+    DWORD dwUIContext;
+    void *pSignatureSettings;
+} WvtData226;
+
+static HRESULT WmiQueryHr226(FILE *f, void *ns,
+                             const char *tag,
+                             const WCHAR *wql)
+{
+    typedef HRESULT (WINAPI *PFN_Query226)(void *,
+        const WCHAR *, const WCHAR *, long, void *,
+        void **);
+    typedef HRESULT (WINAPI *PFN_Next226)(void *, long,
+        unsigned long, void **, unsigned long *);
+    void *en = NULL;
+    HRESULT hr = ((PFN_Query226)(*(void ***)ns)[20])(ns,
+        L"WQL", wql, 0x20, NULL, &en);
+    HRESULT hrN = (HRESULT)0xFFFFFFFF;
+    unsigned long got = 0;
+    if (en != NULL) {
+        void *obj = NULL;
+        hrN = ((PFN_Next226)(*(void ***)en)[4])(en,
+            8000, 1, &obj, &got);
+        if (obj != NULL)
+            ((IUnknown *)obj)->lpVtbl->Release(
+                (IUnknown *)obj);
+        ((IUnknown *)en)->lpVtbl->Release((IUnknown *)en);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-WMI %s query hr=0x%08X next hr=0x%08X got=%lu",
+             tag, (unsigned int)hr, (unsigned int)hrN, got);
+    return hr;
+}
+
+static void BlanketCombo226(FILE *f, void *loc,
+                            const char *tag,
+                            int useBlanket,
+                            DWORD authn, DWORD level,
+                            DWORD imp)
+{
+    typedef HRESULT (WINAPI *PFN_Conn226)(void *,
+        const WCHAR *, const WCHAR *, const WCHAR *,
+        const WCHAR *, long, const WCHAR *, void *,
+        void **);
+    void *ns = NULL;
+    HRESULT hr = ((PFN_Conn226)(*(void ***)loc)[3])(loc,
+        L"ROOT\\CIMV2", NULL, NULL, NULL, 0, NULL,
+        NULL, &ns);
+    char sub[96];
+    EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-BLANKET %s connect hr=0x%08X ns=%s",
+             tag, (unsigned int)hr, ns ? "nonnull" : "null");
+    if (ns == NULL) return;
+    if (useBlanket) {
+        hr = CoSetProxyBlanket(ns, authn,
+            0 /*RPC_C_AUTHZ_NONE*/, NULL, level, imp,
+            NULL, 0);
+        EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-BLANKET %s setproxyblanket authn=%lu level=%lu imp=%lu hr=0x%08X",
+                 tag, (unsigned long)authn,
+                 (unsigned long)level,
+                 (unsigned long)imp, (unsigned int)hr);
+    }
+    _snprintf(sub, sizeof(sub) - 1, "%s-os", tag);
+    sub[sizeof(sub) - 1] = 0;
+    WmiQueryHr226(f, ns, sub,
+        L"SELECT Caption FROM Win32_OperatingSystem");
+    _snprintf(sub, sizeof(sub) - 1, "%s-spp", tag);
+    sub[sizeof(sub) - 1] = 0;
+    WmiQueryHr226(f, ns, sub,
+        L"SELECT * FROM SoftwareLicensingService");
+    _snprintf(sub, sizeof(sub) - 1, "%s-ospp", tag);
+    sub[sizeof(sub) - 1] = 0;
+    WmiQueryHr226(f, ns, sub,
+        L"SELECT * FROM OfficeSoftwareProtectionService");
+    ((IUnknown *)ns)->lpVtbl->Release((IUnknown *)ns);
+}
+
+static void RegVal226(FILE *f, const char *tag,
+                      const WCHAR *path,
+                      const WCHAR *name)
+{
+    HKEY hk = NULL;
+    LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0,
+                            KEY_READ, &hk);
+    wchar_t data[512];
+    DWORD dlen = sizeof(data), typ = 0;
+    LONG rc2 = -1;
+    data[0] = 0;
+    if (hk != NULL) {
+        rc2 = RegQueryValueExW(hk, name, NULL, &typ,
+                               (unsigned char *)data,
+                               &dlen);
+        RegCloseKey(hk);
+    }
+    if (rc2 == 0 && typ == 4 && dlen >= 4) {
+        DWORD v = 0;
+        memcpy(&v, data, 4);
+        EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-REG %s %ls type=%lu dword=%lu open=%ld",
+                 tag, name, (unsigned long)typ,
+                 (unsigned long)v, (long)rc);
+    } else {
+        data[511] = 0;
+        EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-REG %s %ls type=%lu data=%.200ls open=%ld query=%ld",
+                 tag, name, (unsigned long)typ,
+                 rc2 == 0 ? data : L"(none)",
+                 (long)rc, (long)rc2);
+    }
+}
+
+static void FileSha256226(FILE *f, const char *tag,
+                          const WCHAR *path)
+{
+    typedef BOOL (WINAPI *PFN_CryptAcquire226)(
+        void **, const WCHAR *, const WCHAR *, DWORD,
+        DWORD);
+    typedef BOOL (WINAPI *PFN_CryptCreateHash226)(
+        void *, unsigned int, void *, DWORD, void **);
+    typedef BOOL (WINAPI *PFN_CryptHashData226)(
+        void *, const unsigned char *, DWORD, DWORD);
+    typedef BOOL (WINAPI *PFN_CryptGetHashParam226)(
+        void *, DWORD, unsigned char *, DWORD *, DWORD);
+    typedef BOOL (WINAPI *PFN_CryptDestroy226)(void *);
+    HMODULE hc = LoadLibraryW(L"advapi32.dll");
+    PFN_CryptAcquire226 pAcq = hc ?
+        (PFN_CryptAcquire226)GetProcAddress(hc,
+            "CryptAcquireContextW") : NULL;
+    PFN_CryptCreateHash226 pCreate = hc ?
+        (PFN_CryptCreateHash226)GetProcAddress(hc,
+            "CryptCreateHash") : NULL;
+    PFN_CryptHashData226 pHash = hc ?
+        (PFN_CryptHashData226)GetProcAddress(hc,
+            "CryptHashData") : NULL;
+    PFN_CryptGetHashParam226 pParam = hc ?
+        (PFN_CryptGetHashParam226)GetProcAddress(hc,
+            "CryptGetHashParam") : NULL;
+    PFN_CryptDestroy226 pDestroyHash = hc ?
+        (PFN_CryptDestroy226)GetProcAddress(hc,
+            "CryptDestroyHash") : NULL;
+    PFN_CryptDestroy226 pRelease = hc ?
+        (PFN_CryptDestroy226)GetProcAddress(hc,
+            "CryptReleaseContext") : NULL;
+    HANDLE hf = CreateFileW(path, GENERIC_READ,
+        FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD gle = GetLastError();
+    unsigned long long total = 0;
+    char hex[80];
+    hex[0] = 0;
+    if (hf != INVALID_HANDLE_VALUE && pAcq != NULL &&
+        pCreate != NULL && pHash != NULL &&
+        pParam != NULL) {
+        void *prov = NULL, *hash = NULL;
+        if (pAcq(&prov, NULL, NULL, 24 /*PROV_RSA_AES*/,
+                 0xF0000000 /*CRYPT_VERIFYCONTEXT*/) &&
+            pCreate(prov, 0x800C /*CALG_SHA_256*/, NULL,
+                    0, &hash)) {
+            unsigned char buf[16384];
+            DWORD rd = 0;
+            while (ReadFile(hf, buf, sizeof(buf), &rd,
+                            NULL) && rd > 0) {
+                pHash(hash, buf, rd, 0);
+                total += rd;
+            }
+            {
+                unsigned char digest[32];
+                DWORD dlen = sizeof(digest);
+                int i;
+                if (pParam(hash, 2 /*HP_HASHVAL*/,
+                           digest, &dlen, 0)) {
+                    for (i = 0; i < 32; i++)
+                        _snprintf(hex + i * 2, 3, "%02x",
+                                  digest[i]);
+                    hex[64] = 0;
+                }
+            }
+            if (pDestroyHash != NULL) pDestroyHash(hash);
+        }
+        if (prov != NULL && pRelease != NULL)
+            pRelease(prov);
+    }
+    if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+    if (hc != NULL) FreeLibrary(hc);
+    EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-FILE %s size=%llu gle=%lu sha256=%s",
+             tag, total, (unsigned long)gle,
+             hex[0] ? hex : "(none)");
+}
+
+static void WinVerify226(FILE *f, const char *tag,
+                         const WCHAR *path)
+{
+    typedef long (WINAPI *PFN_Wvt226)(HANDLE, GUID *,
+                                      void *);
+    static GUID kAction226 = {
+        0x00AAC56B, 0xCD44, 0x11D0,
+        {0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE}};
+    HMODULE hw = LoadLibraryW(L"wintrust.dll");
+    PFN_Wvt226 pWvt = hw ? (PFN_Wvt226)GetProcAddress(
+        hw, "WinVerifyTrust") : NULL;
+    WvtFileInfo226 fi;
+    WvtData226 wd;
+    long rc = -1;
+    memset(&fi, 0, sizeof(fi));
+    memset(&wd, 0, sizeof(wd));
+    fi.cbStruct = sizeof(fi);
+    fi.pcwszFilePath = path;
+    wd.cbStruct = sizeof(wd);
+    wd.dwUIChoice = 2; /* WTD_UI_NONE */
+    wd.fdwRevocationChecks = 0; /* WTD_REVOKE_NONE */
+    wd.dwUnionChoice = 1; /* WTD_CHOICE_FILE */
+    wd.pFile = &fi;
+    wd.dwStateAction = 1; /* WTD_STATEACTION_VERIFY */
+    if (pWvt != NULL)
+        rc = pWvt((HANDLE)(LONG_PTR)-1, &kAction226, &wd);
+    EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-WVT %s rc=0x%08lX gle=%lu",
+             tag, (unsigned long)rc,
+             (unsigned long)GetLastError());
+    if (pWvt != NULL) {
+        wd.dwStateAction = 2; /* WTD_STATEACTION_CLOSE */
+        pWvt((HANDLE)(LONG_PTR)-1, &kAction226, &wd);
+    }
+    if (hw != NULL) FreeLibrary(hw);
+}
+
+static void RunSpp226(FILE *f)
+{
+    static const GUID kLoc226 = {
+        0x4590F811, 0x1D3A, 0x11D0,
+        {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+    static const GUID kIidLoc226 = {
+        0xDC12A687, 0x737F, 0x11CF,
+        {0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+    static const WCHAR *objUris226[17] = {
+        L"msft:spp\\volume\\services\\kms\\licenserenewal\\1.0",
+        L"msft:rm\\algorithm\\hwid\\4.0",
+        L"msft:rm\\algorithm\\phone\\1.0",
+        L"msft:rm\\algorithm\\volume\\1.0",
+        L"msft:rm\\algorithm\\pkey\\2005",
+        L"msft:rm\\algorithm\\pkey\\2009",
+        L"msft:rm\\algorithm\\pkey\\detect",
+        L"msft:spp\\statecollector\\pkey",
+        L"msft:rm\\algorithm\\vmd\\1.0",
+        L"msft:rm\\algorithm\\flags\\1.0",
+        L"msft:spp\\licenseacquisition\\sequence\\1.0",
+        L"msft:spp\\licenseacquisition\\payloadhandler\\spc\\1.0",
+        L"msft:spp\\licenseacquisition\\payloadhandler\\rac\\1.0",
+        L"msft:spp\\licenseacquisition\\payloadhandler\\pkc\\1.0",
+        L"msft:spp\\licenseacquisition\\payloadhandler\\eul\\1.0",
+        L"msft:spp\\licenseacquisition\\payloadhandler\\pa\\1.0",
+        L"msft:spp\\TaskScheduler\\1.0" };
+    void *loc = NULL;
+    HRESULT hr;
+    DWORD state = 0;
+    DWORD pid;
+    int i;
+    EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    pid = SvcPid224(L"osppsvc", &state);
+    EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-OSPP pre state=%lu pid=%lu",
+             (unsigned long)state, (unsigned long)pid);
+    /* plugin registry census, both views */
+    RegVal226(f, "plugins",
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins",
+        L"ActivePlugins");
+    RegVal226(f, "modules",
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins\\Modules\\ba38975c-7786-44bc-b924-147c77920328",
+        L"ManifestFile");
+    RegVal226(f, "modules",
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins\\Modules\\ba38975c-7786-44bc-b924-147c77920328",
+        L"PluginFile");
+    RegVal226(f, "modules-wow",
+        L"SOFTWARE\\WOW6432Node\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins\\Modules\\ba38975c-7786-44bc-b924-147c77920328",
+        L"PluginFile");
+    for (i = 0; i < 17; i++) {
+        wchar_t path[640];
+        char tag[32];
+        _snwprintf(path, 639,
+            L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins\\Objects\\%s",
+            objUris226[i]);
+        path[639] = 0;
+        _snprintf(tag, sizeof(tag) - 1, "objects-%d", i);
+        tag[sizeof(tag) - 1] = 0;
+        RegVal226(f, tag, path, L"IsService");
+        RegVal226(f, tag, path, L"ModuleId");
+    }
+    /* manifest + DLL identity and trust face */
+    FileSha256226(f, "manifest32",
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\osppobjs-spp-plugin-manifest-signed.xrm-ms");
+    FileSha256226(f, "osppobjs32",
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPOBJS.DLL");
+    FileSha256226(f, "manifest64",
+        L"X:\\Program Files\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\osppobjs-spp-plugin-manifest-signed.xrm-ms");
+    WinVerify226(f, "osppobjs32",
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPOBJS.DLL");
+    WinVerify226(f, "osppsvc32",
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPSVC.EXE");
+    WinVerify226(f, "osppobjs64",
+        L"X:\\Program Files\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPOBJS.DLL");
+    WinVerify226(f, "manifest32",
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\osppobjs-spp-plugin-manifest-signed.xrm-ms");
+    {
+        HMODULE h = LoadLibraryExW(
+            L"X:\\Program Files\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPCEXT.DLL",
+            NULL, 0x8 /*LOAD_WITH_ALTERED_SEARCH_PATH*/);
+        DWORD gle = GetLastError();
+        EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-LOAD osppcext64-altered load=%s gle=%lu",
+                 h ? "ok" : "null", (unsigned long)gle);
+        if (h != NULL) FreeLibrary(h);
+    }
+    /* blanket single-parameter matrix */
+    hr = CoCreateInstance(&kLoc226, NULL,
+        CLSCTX_INPROC_SERVER, &kIidLoc226, &loc);
+    EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-WMI locator hr=0x%08X obj=%s",
+             (unsigned int)hr, loc ? "nonnull" : "null");
+    if (loc != NULL) {
+        /* authn: WINNT=10 DEFAULT=0xFFFFFFFF;
+         * level: NONE=1 CONNECT=2 PKT_PRIVACY=6
+         *        DEFAULT=0;
+         * imp: IDENTIFY=2 IMPERSONATE=3 DEFAULT=0 */
+        BlanketCombo226(f, loc, "none", 0, 0, 0, 0);
+        BlanketCombo226(f, loc, "authn-only", 1,
+                        10, 0, 0);
+        BlanketCombo226(f, loc, "level-imp-defaultauthn",
+                        1, 0xFFFFFFFFUL, 6, 3);
+        BlanketCombo226(f, loc, "imp-identify", 1,
+                        10, 6, 2);
+        BlanketCombo226(f, loc, "level-connect", 1,
+                        10, 2, 3);
+        BlanketCombo226(f, loc, "level-none", 1,
+                        10, 1, 3);
+        BlanketCombo226(f, loc, "good-pre-ospp", 1,
+                        10, 6, 3);
+        pid = SvcPid224(L"osppsvc", &state);
+        EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-OSPP post-matrix state=%lu pid=%lu",
+                 (unsigned long)state,
+                 (unsigned long)pid);
+        /* osppsvc start + poll + store, then WMI retry */
+        {
+            SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+                SC_MANAGER_CONNECT);
+            SC_HANDLE s = scm ? OpenServiceW(scm,
+                L"osppsvc",
+                SERVICE_START | SERVICE_QUERY_STATUS)
+                : NULL;
+            BOOL started = FALSE;
+            DWORD gle = GetLastError();
+            int everObjs = 0, maxMods = 0;
+            if (s != NULL) {
+                started = StartServiceW(s, 0, NULL);
+                gle = GetLastError();
+                CloseServiceHandle(s);
+            }
+            if (scm != NULL) CloseServiceHandle(scm);
+            EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-OSPP start started=%d gle=%lu",
+                     started ? 1 : 0,
+                     (unsigned long)gle);
+            for (i = 0; i < 15; i++) {
+                DWORD st2 = 0;
+                DWORD pid2 = SvcPid224(L"osppsvc", &st2);
+                int objs = 0;
+                int mods = pid2 ?
+                    ModCount225(pid2, &objs) : -1;
+                if (objs > everObjs) everObjs = objs;
+                if (mods > maxMods) maxMods = mods;
+                EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-OSPP poll=%d state=%lu pid=%lu modules=%d plugmods=%d",
+                         i, (unsigned long)st2,
+                         (unsigned long)pid2, mods, objs);
+                if (st2 == 1 && i >= 3) break;
+                Sleep(1000);
+            }
+            EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-OSPP poll-summary maxmods=%d everplugmods=%d",
+                     maxMods, everObjs);
+            SvcState223(f, "ospp-226", L"osppsvc", NULL);
+            {
+                wchar_t pat[MAX_PATH];
+                if (ExpandEnvironmentStringsW(
+                        L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\*",
+                        pat, MAX_PATH) > 0)
+                    FilePat219(f, "SPP226-OSPP-STORE",
+                               pat);
+                if (ExpandEnvironmentStringsW(
+                        L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\cache\\*",
+                        pat, MAX_PATH) > 0)
+                    FilePat219(f, "SPP226-OSPP-CACHE",
+                               pat);
+                if (ExpandEnvironmentStringsW(
+                        L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\tokens\\*",
+                        pat, MAX_PATH) > 0)
+                    FilePat219(f, "SPP226-OSPP-TOKENS",
+                               pat);
+                if (ExpandEnvironmentStringsW(
+                        L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\SAM\\*",
+                        pat, MAX_PATH) > 0)
+                    FilePat219(f, "SPP226-OSPP-SAM",
+                               pat);
+            }
+        }
+        BlanketCombo226(f, loc, "good-post-ospp", 1,
+                        10, 6, 3);
+        ((IUnknown *)loc)->lpVtbl->Release(
+            (IUnknown *)loc);
+    }
+    Slopen223(f, "226-after");
+    EmitLang(f, "COM-PROBE-TF-SPP226 SPP226-DONE");
+}
+
+static void RunSpp226x86(FILE *f)
+{
+    /* x86 arm: osppcext32 gle=126 in run 406 was plain
+     * LoadLibrary (same-dir osppc.dll dependency not on
+     * search path). Altered search path discriminates
+     * probe artifact vs real dependency break. */
+    static const WCHAR *loads[3] = {
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPOBJS.DLL",
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPC.DLL",
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPCEXT.DLL" };
+    static const char *ltags[3] = {
+        "osppobjs32", "osppc32", "osppcext32" };
+    int i;
+    EmitLang(f, "COM-PROBE-TF-SPP226 SPP226X-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    for (i = 0; i < 3; i++) {
+        HMODULE h = LoadLibraryExW(loads[i], NULL,
+            0x8 /*LOAD_WITH_ALTERED_SEARCH_PATH*/);
+        DWORD gle = GetLastError();
+        EmitLang(f, "COM-PROBE-TF-SPP226 SPP226X-LOAD %s-altered load=%s gle=%lu",
+                 ltags[i], h ? "ok" : "null",
+                 (unsigned long)gle);
+        if (h != NULL) FreeLibrary(h);
+    }
+    WinVerify226(f, "osppobjs32-x86",
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPOBJS.DLL");
+    EmitLang(f, "COM-PROBE-TF-SPP226 SPP226X-DONE");
+}
+
 static void RunSpp224(FILE *f)
 {
     static const GUID kLoc224 = {
@@ -9963,10 +10442,12 @@ int main(int argc, char **argv)
                 RunSpp223(NULL); /* 208aq */
                 RunSpp224(NULL); /* 208ar */
                 RunSpp225(NULL); /* 208as */
+                RunSpp226(NULL); /* 208at */
             } else {
                 EmitLang(NULL, "COM-PROBE-TF-SPP221 SPP221-SKIP ptrsize=%u x86-spp-face-meaningless",
                          (unsigned)sizeof(void *));
                 RunSpp225x86(NULL); /* 208as */
+                RunSpp226x86(NULL); /* 208at */
             }
         } else if (strcmp(argv[1], "wmp220") == 0 ||
                    strcmp(argv[1], "wmp221") == 0) {

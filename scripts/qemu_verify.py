@@ -1897,6 +1897,15 @@ def gate_shell(frames_dir):
         gates["spp225_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "SPP225" in ln)[:12000]
+        # Repair-208at: SPP226 blanket matrix + OSPP
+        # Modules/Objects seed discrimination
+        # (evidence only).
+        gates["spp226_slopen_ok"] = (
+            "SPP223-SLOPEN 226-after hr=0x00000000"
+            in _m218_all)
+        gates["spp226_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP226" in ln)[:16000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both

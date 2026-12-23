@@ -1606,8 +1606,73 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         } finally { $osppEntryRead.Dispose() }
         if ($osppMf -ne $osppManifest) { throw "repair-57 OSPP ManifestFile readback failed in $osppView : '$osppMf'" }
         if ($osppPf -ne $osppPluginFile) { throw "repair-208as OSPP PluginFile readback failed in $osppView : '$osppPf'" }
+        # Repair-208at: Plugins\Modules + Plugins\Objects shape.
+        # Run 406: PluginFile seeded both views, osppsvc still
+        # self-exits at poll0, plugin DLLs never load, store
+        # empty. Offline (spp226-offline/FINDINGS.txt): Windows
+        # SPP shape in install hive is Plugins\Modules\<guid
+        # no-braces> {ManifestFile,PluginFile} +
+        # Plugins\Objects\<uri nested> {IsService REG_DWORD,
+        # ModuleId REG_SZ no-braces}, no ActivePlugins value;
+        # OSPPSVC.EXE strings carry Modules/Objects/ModuleId/
+        # IsService alongside ActivePlugins. Our seed had only
+        # ActivePlugins + Plugins\{guid}. Manifest objects (17)
+        # and IsService=<type>1 mapping proven 28/28 on SPP
+        # sppobjs manifest vs install Objects. Seed the full
+        # shape both views, keep ActivePlugins/{guid} (which
+        # enumeration the loader uses first is unjudged), hard
+        # read-back every value.
+        $osppModuleId = 'ba38975c-7786-44bc-b924-147c77920328'
+        $osppModEntry = Open-TargetKey "$osppPlugRel\Modules\$osppModuleId"
+        try {
+            $osppModEntry.SetValue('ManifestFile', $osppManifest, [Microsoft.Win32.RegistryValueKind]::String)
+            $osppModEntry.SetValue('PluginFile', $osppPluginFile, [Microsoft.Win32.RegistryValueKind]::String)
+        } finally { $osppModEntry.Dispose() }
+        $osppObjects = @(
+            @('msft:spp/volume/services/kms/licenserenewal/1.0', 1),
+            @('msft:rm/algorithm/hwid/4.0', 0),
+            @('msft:rm/algorithm/phone/1.0', 1),
+            @('msft:rm/algorithm/volume/1.0', 0),
+            @('msft:rm/algorithm/pkey/2005', 0),
+            @('msft:rm/algorithm/pkey/2009', 0),
+            @('msft:rm/algorithm/pkey/detect', 1),
+            @('msft:spp/statecollector/pkey', 1),
+            @('msft:rm/algorithm/vmd/1.0', 0),
+            @('msft:rm/algorithm/flags/1.0', 0),
+            @('msft:spp/licenseacquisition/sequence/1.0', 0),
+            @('msft:spp/licenseacquisition/payloadhandler/spc/1.0', 0),
+            @('msft:spp/licenseacquisition/payloadhandler/rac/1.0', 0),
+            @('msft:spp/licenseacquisition/payloadhandler/pkc/1.0', 0),
+            @('msft:spp/licenseacquisition/payloadhandler/eul/1.0', 0),
+            @('msft:spp/licenseacquisition/payloadhandler/pa/1.0', 0),
+            @('msft:spp/TaskScheduler/1.0', 1)
+        )
+        foreach ($osppObj in $osppObjects) {
+            $osppObjRel = "$osppPlugRel\Objects\$($osppObj[0] -replace '/', '\')"
+            $osppObjKey = Open-TargetKey $osppObjRel
+            try {
+                $osppObjKey.SetValue('IsService', [int]$osppObj[1], [Microsoft.Win32.RegistryValueKind]::DWord)
+                $osppObjKey.SetValue('ModuleId', $osppModuleId, [Microsoft.Win32.RegistryValueKind]::String)
+            } finally { $osppObjKey.Dispose() }
+            $osppObjRead = Open-TargetKeyRead $osppObjRel
+            if (-not $osppObjRead) { throw "repair-208at OSPP Objects key missing on read-back: $osppView $($osppObj[0])" }
+            try {
+                $osppIsSvc = $osppObjRead.GetValue('IsService', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                $osppModId = $osppObjRead.GetValue('ModuleId', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            } finally { $osppObjRead.Dispose() }
+            if ($osppIsSvc -ne [int]$osppObj[1]) { throw "repair-208at OSPP Objects IsService readback failed in $osppView $($osppObj[0]): '$osppIsSvc'" }
+            if ($osppModId -ne $osppModuleId) { throw "repair-208at OSPP Objects ModuleId readback failed in $osppView $($osppObj[0]): '$osppModId'" }
+        }
+        $osppModRead = Open-TargetKeyRead "$osppPlugRel\Modules\$osppModuleId"
+        if (-not $osppModRead) { throw "repair-208at OSPP Modules key missing on read-back: $osppView" }
+        try {
+            $osppModMf = $osppModRead.GetValue('ManifestFile', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $osppModPf = $osppModRead.GetValue('PluginFile', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        } finally { $osppModRead.Dispose() }
+        if ($osppModMf -ne $osppManifest) { throw "repair-208at OSPP Modules ManifestFile readback failed in $osppView : '$osppModMf'" }
+        if ($osppModPf -ne $osppPluginFile) { throw "repair-208at OSPP Modules PluginFile readback failed in $osppView : '$osppModPf'" }
     }
-    Write-Host 'Office SPP registry (OSPP key + osppobjs plugin, both views) written + read back (repair-57)'
+    Write-Host 'Office SPP registry (OSPP key + osppobjs plugin + Modules/Objects shape, both views) written + read back (repair-57/208at)'
     # Repair-208aq: OSppProvider WMI CLSID registration.
     # Offline (regipy + OSPPWMI.MOF): OSppProvider CLSID
     # {9E390D9E-7641-4819-BF38-8EEE08964681}
