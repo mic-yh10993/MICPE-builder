@@ -226,7 +226,11 @@ _TYPE_MAP = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot",
              # `>>` redirect (prep-verdict pattern). Same shift mechanism
              # as ( ) " % | above; the read-back `type` below proves on
              # the frame itself whether the guest produced a ">".
-             ">": "shift-dot"}
+             ">": "shift-dot",
+             # Repair-208av: caret (shift-6) escapes the
+             # redirect in the Run-dialog detached probe
+             # launch (cmd /c start /b cmd /c probe ^> file).
+             "^": "shift-6"}
 
 
 def type_text(qmp, text):
@@ -1917,6 +1921,13 @@ def gate_shell(frames_dir):
         gates["spp227_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "SPP227" in ln)[:6000]
+        # Repair-208av: SPP228 osppsvc plugin-load
+        # variants + RPC endpoint census + timed
+        # SLOpen/WMI same-source sequence (evidence).
+        gates["spp228_done_ok"] = "SPP228-DONE" in _m218_all
+        gates["spp228_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP228" in ln)[:20000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both
@@ -6321,57 +6332,58 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # census); run it here, copy to C:/D:, and let
                 # evtx-rescue's loop guarantee rescue.
                 try:
-                    if _ensure_console(qmp, attempt_dir, desktop_png):
-                        type_text(qmp, "set T=%WinDir%\\Temp")
-                        qmp.key_combo(["ret"])
+                    # Repair-208av: launch both probes detached
+                    # via the Run dialog, NO console-ensure.
+                    # Run 408 BIOS: _ensure_console never saw a
+                    # prompt (covering cmd), media221 never
+                    # launched and ~55 min burned in retries.
+                    # Mechanism: Win+R is a shell hotkey (works
+                    # over a covering console, as _close_
+                    # consoles222 already relies on); the typed
+                    # line starts each probe under start /b
+                    # with stdout redirected to its Temp file
+                    # (caret-escaped so the outer cmd passes
+                    # the redirect to the inner cmd /c). The
+                    # probes FreeConsole-detach, write
+                    # unbuffered, and evtx-rescue copies the
+                    # files every ~60s -- no interactive
+                    # console prompt is needed or OCR-gated.
+                    # x64 first (SPP228/226 headline), x86
+                    # second; parallel is safe (separate files,
+                    # x86 arm starts no service).
+                    for _probe228, _out228 in (
+                            ("com-probe.exe",
+                             "com-probe-media221.txt"),
+                            ("com-probe-x86.exe",
+                             "com-probe-x86.txt")):
+                        qmp.key_combo(["esc"])
                         time.sleep(1)
-                        # Repair-208au: x64 probe FIRST (its
-                        # SPP226 blanket/OSPP/osppsvc
-                        # discrimination is the headline;
-                        # run 407 it started only after the
-                        # whole x86 probe and was killed by
-                        # console teardown mid-SPP223/224).
-                        # Both probes FreeConsole-detach and
-                        # write unbuffered Temp files that
-                        # evtx-rescue copies every ~60s, so
-                        # _close_consoles222 taskkill'ing
-                        # cmd.exe no longer truncates them;
-                        # MEDIA221-DONE marks completion.
+                        qmp.key_combo(["meta_l", "r"])
+                        time.sleep(3)
                         type_text(
                             qmp,
-                            '%WinDir%\\System32\\com-probe.exe '
-                            'media221 > %T%\\com-probe-media221.txt '
-                            '2>&1 & cmd /v:on /c "%WinDir%\\System32\\'
-                            'com-probe-x86.exe media221 > '
-                            '%T%\\com-probe-x86.txt 2>&1 & echo '
-                            'X86PROBE-EXIT=!ERRORLEVEL! >> '
-                            '%T%\\com-probe-x86.txt" & '
-                            'copy /y %T%\\com-probe-x86.txt '
-                            'C:\\MICPE-LOGS\\ & copy /y '
-                            '%T%\\com-probe-media221.txt '
-                            'C:\\MICPE-LOGS\\ & findstr /I '
-                            '"MEDIA219-DOM SPP219 SPP220 SPP221 SPP218-HASH" '
-                            '%T%\\com-probe-x86.txt '
-                            '%T%\\com-probe-media221.txt')
+                            "cmd /c start /b cmd /c "
+                            "%WinDir%\\System32\\"
+                            + _probe228 +
+                            " media221 ^> %WinDir%\\Temp\\"
+                            + _out228 + " 2^>^&1")
                         qmp.key_combo(["ret"])
-                        # 208ak: SPP219 census added; G0 time
-                        # funds the longer bounded wait.
-                        # 208al: SPP220 manifest hashes added.
-                        # 208au: 50 -> 90s, aligned with the
-                        # SPP226-first segment (blanket
-                        # matrix + osppsvc poll <=15s); the
-                        # detached tail finishes during the
-                        # shell stages and rescue guarantees
-                        # the file, so this wait no longer
-                        # bounds probe lifetime.
-                        time.sleep(90)
-                        _m218_shot = qmp.screendump(
-                            attempt_dir / "media221-early.png")
-                        if _m218_shot:
-                            _save_frame(_m218_shot,
-                                        "media221-early.png",
-                                        name, summary)
-                        shell_actions["media221_early_shot"] = True
+                        time.sleep(5)
+                    shell_actions["media221_run_launched"] = True
+                    # 208au: 90s wait aligned with the
+                    # SPP228/SPP226-first segment; the
+                    # detached tail finishes during the
+                    # shell stages and rescue guarantees
+                    # the file, so this wait no longer
+                    # bounds probe lifetime.
+                    time.sleep(90)
+                    _m218_shot = qmp.screendump(
+                        attempt_dir / "media221-early.png")
+                    if _m218_shot:
+                        _save_frame(_m218_shot,
+                                    "media221-early.png",
+                                    name, summary)
+                    shell_actions["media221_early_shot"] = True
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions media221 stage failed: {exc!r}")
                 # Repair-208p: txt + 208 producer stages run

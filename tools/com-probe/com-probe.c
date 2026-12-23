@@ -10273,6 +10273,659 @@ static void RunSpp226x86(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP226 SPP226X-DONE");
 }
 
+/* Repair-208av (SPP228): run 408 -- Modules/Objects seed
+ * census correct in-machine, manifest/DLL WVT rc=0, yet
+ * osppsvc self-exits with zero plugin modules and empty
+ * store; OSPP class 0xC0000022 before/after start; SPP
+ * SLOpen/WMI 0xC0020036. Offline (spp228-offline/
+ * FINDINGS.txt):
+ *  - 0xC0020036 = EPT_NT_NOT_REGISTERED: RPC endpoint
+ *    mapper has no endpoint for the interface. sppsvc
+ *    runs but may never register its RPC endpoint
+ *    (service-objects init incomplete), a different
+ *    layer from OSPP 0xC0000022 STATUS_ACCESS_DENIED.
+ *  - ActivePlugins seed is {guid-with-braces} while the
+ *    Modules key / Objects ModuleId are guid-no-braces;
+ *    SPP Plugins has no ActivePlugins value at all. If
+ *    activation matches ActivePlugins entries against
+ *    module ids, the braced entry never matches.
+ *  - osppsvc ObjectName=LocalSystem was an unverified
+ *    assumption; real osppsvc runs as NetworkService
+ *    (S-1-5-20 strings in OSPPSVC.EXE). Account/token
+ *    check is a second candidate.
+ * SPP228 (x64, runs BEFORE SPP226 so pre-state is
+ * pristine): service config census (image/account/
+ * SID-type/privileges), ActivePlugins raw readback both
+ * views, manifest/plugin path resolution census, RPC
+ * endpoint-mapper census, timed SLOpen + WMI SPP/OSPP
+ * sequence, then in-probe variants with restore --
+ * as-is / ActivePlugins-no-braces / ActivePlugins-
+ * deleted / account=NetworkService -- each start +
+ * poll modules/plugmods/store + cmdline/token/RPC
+ * census while running. A healing variant is next
+ * round's baked seed; nothing is baked on speculation.
+ * x86 arm: WOW-view ActivePlugins + path resolution. */
+static void SvcCfg228(FILE *f, const WCHAR *name)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+        SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, name,
+        SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS)
+        : NULL;
+    unsigned char buf[4096]; DWORD need = 0;
+    BOOL ok = FALSE; DWORD gle = GetLastError();
+    if (s != NULL) {
+        ok = QueryServiceConfigW(s,
+            (QUERY_SERVICE_CONFIGW *)buf, sizeof(buf),
+            &need);
+        gle = GetLastError();
+    }
+    if (ok) {
+        QUERY_SERVICE_CONFIGW *qc =
+            (QUERY_SERVICE_CONFIGW *)buf;
+        EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-SVCCFG %ls type=%lu start=%lu errctl=%lu image=%ls account=%ls deps=%ls",
+                 name, (unsigned long)qc->dwServiceType,
+                 (unsigned long)qc->dwStartType,
+                 (unsigned long)qc->dwErrorControl,
+                 qc->lpBinaryPathName ?
+                     qc->lpBinaryPathName : L"(null)",
+                 qc->lpServiceStartName ?
+                     qc->lpServiceStartName : L"(null)",
+                 qc->lpDependencies ?
+                     qc->lpDependencies : L"(null)");
+    } else {
+        EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-SVCCFG %ls ok=0 gle=%lu need=%lu",
+                 name, (unsigned long)gle,
+                 (unsigned long)need);
+    }
+    if (s != NULL) {
+        /* Config2 levels: SID info=5, required
+         * privileges=6, delayed auto-start=3,
+         * launch protected=12. */
+        static const DWORD lv228[4] = { 5, 6, 3, 12 };
+        int li;
+        for (li = 0; li < 4; li++) {
+            unsigned char b2[2048]; DWORD need2 = 0;
+            BOOL ok2 = QueryServiceConfig2W(s,
+                lv228[li], b2, sizeof(b2), &need2);
+            DWORD gle2 = GetLastError();
+            DWORD v2 = 0;
+            if (ok2 && need2 >= 4)
+                memcpy(&v2, b2, 4);
+            EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-SVCCFG2 %ls level=%lu ok=%d gle=%lu need=%lu firstdword=%lu priv=%.200ls",
+                     name, (unsigned long)lv228[li],
+                     ok2 ? 1 : 0, (unsigned long)gle2,
+                     (unsigned long)need2,
+                     (unsigned long)v2,
+                     (ok2 && lv228[li] == 6) ?
+                         (WCHAR *)b2 : L"(n/a)");
+        }
+        CloseServiceHandle(s);
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+}
+
+static void Token228(FILE *f, const char *tag, DWORD pid)
+{
+    typedef BOOL (WINAPI *PFN_Csid228)(void *,
+        WCHAR **);
+    HMODULE hAdv = LoadLibraryW(L"advapi32.dll");
+    PFN_Csid228 pCsid = hAdv ? (PFN_Csid228)
+        GetProcAddress(hAdv, "ConvertSidToStringSidW")
+        : NULL;
+    HANDLE hp = pid ? OpenProcess(
+        PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)
+        : NULL;
+    DWORD gleOpen = GetLastError();
+    HANDLE ht = NULL;
+    BOOL tokOk = FALSE;
+    wchar_t user[256] = L"(none)";
+    DWORD session = 0xFFFFFFFFUL;
+    unsigned long integ = 0;
+    int groups = -1, privEnabled = -1;
+    if (hp != NULL)
+        tokOk = OpenProcessToken(hp, TOKEN_QUERY, &ht);
+    if (tokOk && ht != NULL) {
+        unsigned char buf[4096]; DWORD len = 0;
+        if (GetTokenInformation(ht, TokenUser, buf,
+                sizeof(buf), &len)) {
+            void *sid = *(void **)buf;
+            WCHAR *sidStr = NULL;
+            if (pCsid != NULL && sid != NULL &&
+                pCsid(sid, &sidStr) && sidStr != NULL) {
+                _snwprintf(user, 255, L"%s", sidStr);
+                user[255] = 0;
+                LocalFree(sidStr);
+            }
+        }
+        len = 0;
+        GetTokenInformation(ht, TokenSessionId,
+            &session, sizeof(session), &len);
+        len = 0;
+        if (GetTokenInformation(ht,
+                TokenIntegrityLevel, buf, sizeof(buf),
+                &len)) {
+            void *sid = *(void **)buf;
+            if (sid != NULL) {
+                unsigned char *b = (unsigned char *)sid;
+                int sub = b[1];
+                if (sub > 0)
+                    memcpy(&integ,
+                        b + 8 + (sub - 1) * 4, 4);
+            }
+        }
+        len = 0;
+        if (GetTokenInformation(ht, TokenGroups, buf,
+                sizeof(buf), &len))
+            groups = (int)*(DWORD *)buf;
+        len = 0;
+        if (GetTokenInformation(ht, TokenPrivileges,
+                buf, sizeof(buf), &len)) {
+            DWORD n = *(DWORD *)buf, i;
+            privEnabled = 0;
+            for (i = 0; i < n && i < 64; i++) {
+                DWORD attr = 0;
+                memcpy(&attr,
+                    buf + 4 + i * 12 + 8, 4);
+                if (attr & 2 /*SE_PRIVILEGE_ENABLED*/)
+                    privEnabled++;
+            }
+        }
+        CloseHandle(ht);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-TOKEN %s pid=%lu open=%s gle=%lu token=%d user=%ls session=%lu integrity=0x%lX groups=%d priv-enabled=%d",
+             tag, (unsigned long)pid,
+             hp ? "ok" : "null",
+             (unsigned long)gleOpen, tokOk ? 1 : 0,
+             user, (unsigned long)session, integ,
+             groups, privEnabled);
+    if (hp != NULL) CloseHandle(hp);
+    if (hAdv != NULL) FreeLibrary(hAdv);
+}
+
+static void RpcEp228(FILE *f, const char *tag)
+{
+    typedef long (WINAPI *PFN_EpBegin228)(void *,
+        unsigned long, void *, unsigned long,
+        unsigned char *, void **);
+    typedef long (WINAPI *PFN_EpNext228)(void *,
+        void *, void **, unsigned char **, WCHAR **);
+    typedef long (WINAPI *PFN_BindStr228)(void *,
+        WCHAR **);
+    typedef long (WINAPI *PFN_StrFree228)(WCHAR **);
+    typedef long (WINAPI *PFN_BindFree228)(void **);
+    typedef long (WINAPI *PFN_EpDone228)(void **);
+    HMODULE hrpc = LoadLibraryW(L"rpcrt4.dll");
+    PFN_EpBegin228 pBegin = hrpc ? (PFN_EpBegin228)
+        GetProcAddress(hrpc, "RpcMgmtEpEltInqBegin")
+        : NULL;
+    PFN_EpNext228 pNext = hrpc ? (PFN_EpNext228)
+        GetProcAddress(hrpc, "RpcMgmtEpEltInqNextW")
+        : NULL;
+    PFN_BindStr228 pBindStr = hrpc ? (PFN_BindStr228)
+        GetProcAddress(hrpc,
+            "RpcBindingToStringBindingW") : NULL;
+    PFN_StrFree228 pStrFree = hrpc ? (PFN_StrFree228)
+        GetProcAddress(hrpc, "RpcStringFreeW") : NULL;
+    PFN_BindFree228 pBindFree = hrpc ?
+        (PFN_BindFree228)GetProcAddress(hrpc,
+            "RpcBindingFree") : NULL;
+    PFN_EpDone228 pDone = hrpc ? (PFN_EpDone228)
+        GetProcAddress(hrpc, "RpcMgmtEpEltInqDone")
+        : NULL;
+    void *ctx = NULL;
+    long rc = -1;
+    int total = 0, ncalrpc = 0, matched = 0;
+    if (pBegin != NULL)
+        rc = pBegin(NULL, 0 /*RPC_C_EP_ALL_ELTS*/,
+                    NULL, 0, NULL, &ctx);
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-RPCEP %s begin rc=%ld ctx=%s",
+             tag, rc, ctx ? "nonnull" : "null");
+    if (ctx != NULL && pNext != NULL) {
+        int guard;
+        for (guard = 0; guard < 512; guard++) {
+            struct IfId228 { GUID Uuid;
+                unsigned short VersMajor;
+                unsigned short VersMinor; } ifid;
+            void *binding = NULL;
+            unsigned char *objUuid = NULL;
+            WCHAR *annot = NULL;
+            WCHAR *bindStr = NULL;
+            long rcN;
+            memset(&ifid, 0, sizeof(ifid));
+            rcN = pNext(ctx, &ifid, &binding,
+                        &objUuid, &annot);
+            if (rcN != 0) {
+                EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-RPCEP %s next-end rc=%ld total=%d ncalrpc=%d matched=%d",
+                         tag, rcN, total, ncalrpc,
+                         matched);
+                break;
+            }
+            total++;
+            if (binding != NULL && pBindStr != NULL)
+                pBindStr(binding, &bindStr);
+            if (bindStr != NULL &&
+                wcsstr(bindStr, L"ncalrpc") != NULL)
+                ncalrpc++;
+            if ((annot != NULL &&
+                 (wcsstr(annot, L"spp") != NULL ||
+                  wcsstr(annot, L"SPP") != NULL ||
+                  wcsstr(annot, L"ospp") != NULL ||
+                  wcsstr(annot, L"OSPP") != NULL)) ||
+                (bindStr != NULL &&
+                 (wcsstr(bindStr, L"spp") != NULL ||
+                  wcsstr(bindStr, L"SPP") != NULL ||
+                  wcsstr(bindStr, L"ospp") != NULL ||
+                  wcsstr(bindStr, L"OSPP") != NULL))) {
+                matched++;
+                if (matched <= 40)
+                    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-RPCEP %s match if=%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X v=%u.%u binding=%ls annot=%ls",
+                             tag,
+                             (unsigned long)ifid.Uuid.Data1,
+                             ifid.Uuid.Data2,
+                             ifid.Uuid.Data3,
+                             ifid.Uuid.Data4[0],
+                             ifid.Uuid.Data4[1],
+                             ifid.Uuid.Data4[2],
+                             ifid.Uuid.Data4[3],
+                             ifid.Uuid.Data4[4],
+                             ifid.Uuid.Data4[5],
+                             ifid.Uuid.Data4[6],
+                             ifid.Uuid.Data4[7],
+                             ifid.VersMajor,
+                             ifid.VersMinor,
+                             bindStr ? bindStr : L"(null)",
+                             annot ? annot : L"(null)");
+            }
+            if (bindStr != NULL && pStrFree != NULL)
+                pStrFree(&bindStr);
+            if (annot != NULL && pStrFree != NULL)
+                pStrFree(&annot);
+            if (binding != NULL && pBindFree != NULL)
+                pBindFree(&binding);
+        }
+        if (pDone != NULL) pDone(&ctx);
+    }
+    if (hrpc != NULL) FreeLibrary(hrpc);
+}
+
+static void Path228(FILE *f, const char *tag,
+                    const WCHAR *path)
+{
+    wchar_t expanded[640], full[640];
+    DWORD nExp = ExpandEnvironmentStringsW(path,
+        expanded, 640);
+    DWORD gleExp = GetLastError();
+    DWORD nFull = 0;
+    WIN32_FILE_ATTRIBUTE_DATA fd;
+    BOOL attrOk = FALSE;
+    DWORD gleAttr = 0;
+    HANDLE hf = INVALID_HANDLE_VALUE;
+    DWORD gleOpen = 0, rd = 0;
+    unsigned char head[4] = { 0, 0, 0, 0 };
+    expanded[639] = 0;
+    full[0] = 0;
+    if (nExp > 0 && nExp < 640) {
+        nFull = GetFullPathNameW(expanded, 640, full,
+                                 NULL);
+        full[639] = 0;
+        attrOk = GetFileAttributesExW(expanded,
+            GetFileExInfoStandard, &fd);
+        gleAttr = GetLastError();
+        hf = CreateFileW(expanded, GENERIC_READ,
+            FILE_SHARE_READ, NULL, OPEN_EXISTING, 0,
+            NULL);
+        gleOpen = GetLastError();
+        if (hf != INVALID_HANDLE_VALUE) {
+            ReadFile(hf, head, 4, &rd, NULL);
+            CloseHandle(hf);
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-PATH %s in=%.200ls expanded=%.200ls full=%.200ls attr=%d gle-attr=%lu size=%llu open=%s gle-open=%lu head=%02X%02X%02X%02X gle-exp=%lu nfull=%lu",
+             tag, path,
+             nExp ? expanded : L"(expand-failed)",
+             full[0] ? full : L"(none)",
+             attrOk ? 1 : 0, (unsigned long)gleAttr,
+             attrOk ? (((unsigned long long)
+                 fd.nFileSizeHigh << 32) |
+                 fd.nFileSizeLow) : 0,
+             hf != INVALID_HANDLE_VALUE ?
+                 "ok" : "null",
+             (unsigned long)gleOpen,
+             head[0], head[1], head[2], head[3],
+             (unsigned long)gleExp,
+             (unsigned long)nFull);
+}
+
+static void ActivePlugins228(FILE *f, const char *tag,
+                             const WCHAR *path)
+{
+    HKEY hk = NULL;
+    LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path,
+        0, KEY_READ, &hk);
+    wchar_t data[1024];
+    DWORD dlen = sizeof(data), typ = 0;
+    LONG rc2 = -1;
+    int entries = 0;
+    data[0] = 0;
+    if (hk != NULL) {
+        rc2 = RegQueryValueExW(hk, L"ActivePlugins",
+            NULL, &typ, (unsigned char *)data, &dlen);
+        RegCloseKey(hk);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-ACTIVE %s open=%ld query=%ld type=%lu len=%lu",
+             tag, (long)rc, (long)rc2,
+             (unsigned long)typ, (unsigned long)dlen);
+    if (rc2 == 0 && dlen >= 2) {
+        const wchar_t *p = data;
+        const wchar_t *end = data + dlen / 2;
+        data[1023] = 0;
+        while (p < end && *p != 0 && entries < 16) {
+            EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-ACTIVE %s entry=%d value=%.200ls",
+                     tag, entries, p);
+            entries++;
+            p += wcslen(p) + 1;
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-ACTIVE %s entries=%d",
+             tag, entries);
+}
+
+/* mode: 0 = {guid} (seed shape, restore target),
+ * 1 = guid-no-braces, 2 = delete value. Both views. */
+static void SetActive228(FILE *f, int mode)
+{
+    static const WCHAR *views228[2] = {
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins",
+        L"SOFTWARE\\WOW6432Node\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins" };
+    static const char *vtags228[2] = { "native",
+                                       "wow" };
+    int vi;
+    for (vi = 0; vi < 2; vi++) {
+        HKEY hk = NULL;
+        LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+            views228[vi], 0,
+            KEY_SET_VALUE | KEY_QUERY_VALUE, &hk);
+        LONG rc2 = -1;
+        if (hk != NULL) {
+            if (mode == 2) {
+                rc2 = RegDeleteValueW(hk,
+                    L"ActivePlugins");
+            } else {
+                static const wchar_t braced228[] =
+                    L"{ba38975c-7786-44bc-b924-147c77920328}\0";
+                static const wchar_t plain228[] =
+                    L"ba38975c-7786-44bc-b924-147c77920328\0";
+                const wchar_t *val = mode == 1 ?
+                    plain228 : braced228;
+                DWORD bytes = (DWORD)((wcslen(val) + 2)
+                    * sizeof(wchar_t));
+                rc2 = RegSetValueExW(hk,
+                    L"ActivePlugins", 0,
+                    7 /*REG_MULTI_SZ*/,
+                    (const unsigned char *)val, bytes);
+            }
+            RegCloseKey(hk);
+        }
+        EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-SETACTIVE mode=%d view=%s open=%ld set=%ld",
+                 mode, vtags228[vi], (long)rc,
+                 (long)rc2);
+    }
+}
+
+static void WaitStopped228(FILE *f, const char *tag)
+{
+    int i;
+    for (i = 0; i < 12; i++) {
+        DWORD state = 0;
+        SvcPid224(L"osppsvc", &state);
+        if (state == 1) break;
+        Sleep(1000);
+    }
+    SvcState223(f, tag, L"osppsvc", NULL);
+}
+
+static void OsppVariant228(FILE *f, const char *tag)
+{
+    SC_HANDLE scm;
+    SC_HANDLE s;
+    BOOL started = FALSE;
+    DWORD gle = 0;
+    int i, everPlug = 0, maxMods = 0, censused = 0;
+    WaitStopped228(f, tag);
+    scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    s = scm ? OpenServiceW(scm, L"osppsvc",
+        SERVICE_START | SERVICE_QUERY_STATUS) : NULL;
+    if (s != NULL) {
+        started = StartServiceW(s, 0, NULL);
+        gle = GetLastError();
+        CloseServiceHandle(s);
+    } else {
+        gle = GetLastError();
+    }
+    if (scm != NULL) CloseServiceHandle(scm);
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-VARIANT %s start started=%d gle=%lu",
+             tag, started ? 1 : 0, (unsigned long)gle);
+    for (i = 0; i < 10; i++) {
+        DWORD st2 = 0;
+        DWORD pid2 = SvcPid224(L"osppsvc", &st2);
+        int plug = 0;
+        int mods = pid2 ? ModCount225(pid2, &plug) : -1;
+        if (plug > everPlug) everPlug = plug;
+        if (mods > maxMods) maxMods = mods;
+        EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-VARIANT %s poll=%d state=%lu pid=%lu modules=%d plugmods=%d",
+                 tag, i, (unsigned long)st2,
+                 (unsigned long)pid2, mods, plug);
+        if (pid2 != 0 && !censused) {
+            censused = 1;
+            ProcCmd225(f, tag, L"OSPPSVC.EXE");
+            Token228(f, tag, pid2);
+            RpcEp228(f, tag);
+        }
+        if (st2 == 1 && i >= 3) break;
+        Sleep(1000);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-VARIANT %s poll-summary maxmods=%d everplugmods=%d",
+             tag, maxMods, everPlug);
+    WaitStopped228(f, tag);
+    {
+        wchar_t pat[MAX_PATH];
+        if (ExpandEnvironmentStringsW(
+                L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform\\*",
+                pat, MAX_PATH) > 0)
+            FilePat219(f, "SPP228-OSPP-STORE", pat);
+    }
+}
+
+static void Timed228(FILE *f, void *loc,
+                     const char *tag)
+{
+    typedef HRESULT (WINAPI *PFN_Conn228)(void *,
+        const WCHAR *, const WCHAR *, const WCHAR *,
+        const WCHAR *, long, const WCHAR *, void *,
+        void **);
+    void *ns = NULL;
+    HRESULT hr;
+    ULONGLONG t0, t1;
+    char sub[96];
+    DWORD stSpp = 0, stOspp = 0;
+    DWORD pidSpp = SvcPid224(L"sppsvc", &stSpp);
+    DWORD pidOspp = SvcPid224(L"osppsvc", &stOspp);
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-TIMED %s pre sppsvc-state=%lu pid=%lu osppsvc-state=%lu pid=%lu",
+             tag, (unsigned long)stSpp,
+             (unsigned long)pidSpp,
+             (unsigned long)stOspp,
+             (unsigned long)pidOspp);
+    _snprintf(sub, sizeof(sub) - 1, "228-%s", tag);
+    sub[sizeof(sub) - 1] = 0;
+    t0 = GetTickCount64();
+    Slopen223(f, sub);
+    t1 = GetTickCount64();
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-TIMED %s slopen-wall-ms=%llu",
+             tag, (unsigned long long)(t1 - t0));
+    if (loc == NULL) return;
+    hr = ((PFN_Conn228)(*(void ***)loc)[3])(loc,
+        L"ROOT\\CIMV2", NULL, NULL, NULL, 0, NULL,
+        NULL, &ns);
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-TIMED %s connect hr=0x%08X ns=%s",
+             tag, (unsigned int)hr,
+             ns ? "nonnull" : "null");
+    if (ns == NULL) return;
+    hr = CoSetProxyBlanket(ns, 10 /*WINNT*/,
+        0 /*RPC_C_AUTHZ_NONE*/, NULL,
+        6 /*PKT_PRIVACY*/, 3 /*IMPERSONATE*/,
+        NULL, 0);
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-TIMED %s blanket hr=0x%08X",
+             tag, (unsigned int)hr);
+    _snprintf(sub, sizeof(sub) - 1, "228-%s-spp", tag);
+    sub[sizeof(sub) - 1] = 0;
+    t0 = GetTickCount64();
+    WmiQueryHr226(f, ns, sub,
+        L"SELECT * FROM SoftwareLicensingService");
+    t1 = GetTickCount64();
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-TIMED %s wmi-spp-wall-ms=%llu",
+             tag, (unsigned long long)(t1 - t0));
+    _snprintf(sub, sizeof(sub) - 1, "228-%s-ospp",
+              tag);
+    sub[sizeof(sub) - 1] = 0;
+    t0 = GetTickCount64();
+    WmiQueryHr226(f, ns, sub,
+        L"SELECT * FROM OfficeSoftwareProtectionService");
+    t1 = GetTickCount64();
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-TIMED %s wmi-ospp-wall-ms=%llu",
+             tag, (unsigned long long)(t1 - t0));
+    ((IUnknown *)ns)->lpVtbl->Release((IUnknown *)ns);
+    pidSpp = SvcPid224(L"sppsvc", &stSpp);
+    pidOspp = SvcPid224(L"osppsvc", &stOspp);
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-TIMED %s post sppsvc-state=%lu pid=%lu osppsvc-state=%lu pid=%lu",
+             tag, (unsigned long)stSpp,
+             (unsigned long)pidSpp,
+             (unsigned long)stOspp,
+             (unsigned long)pidOspp);
+}
+
+static void RunSpp228(FILE *f)
+{
+    static const GUID kLoc228 = {
+        0x4590F811, 0x1D3A, 0x11D0,
+        {0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+    static const GUID kIidLoc228 = {
+        0xDC12A687, 0x737F, 0x11CF,
+        {0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24}};
+    void *loc = NULL;
+    HRESULT hr;
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    SvcCfg228(f, L"osppsvc");
+    SvcCfg228(f, L"sppsvc");
+    SvcState223(f, "228-pre", L"osppsvc", NULL);
+    SvcState223(f, "228-pre", L"sppsvc", NULL);
+    Token228(f, "228-self", GetCurrentProcessId());
+    ActivePlugins228(f, "native",
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins");
+    ActivePlugins228(f, "wow",
+        L"SOFTWARE\\WOW6432Node\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins");
+    /* manifest/plugin path resolution census: seed
+     * literal X: shape vs env-var shapes. */
+    Path228(f, "manifest-seed",
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\osppobjs-spp-plugin-manifest-signed.xrm-ms");
+    Path228(f, "plugin-seed",
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPOBJS.DLL");
+    Path228(f, "manifest-env",
+        L"%ProgramFiles(x86)%\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\osppobjs-spp-plugin-manifest-signed.xrm-ms");
+    Path228(f, "plugin-env",
+        L"%ProgramFiles(x86)%\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPOBJS.DLL");
+    Path228(f, "osppsvc-exe",
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\OSPPSVC.EXE");
+    RpcEp228(f, "228-pre");
+    hr = CoCreateInstance(&kLoc228, NULL,
+        CLSCTX_INPROC_SERVER, &kIidLoc228, &loc);
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-WMI locator hr=0x%08X obj=%s",
+             (unsigned int)hr, loc ? "nonnull" : "null");
+    Timed228(f, loc, "pre");
+    /* Variants, each restored before the next. */
+    OsppVariant228(f, "228-asis");
+    Timed228(f, loc, "post-asis");
+    SetActive228(f, 1);
+    ActivePlugins228(f, "native-nobraces",
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins");
+    OsppVariant228(f, "228-nobraces");
+    SetActive228(f, 2);
+    OsppVariant228(f, "228-noactive");
+    SetActive228(f, 0);
+    ActivePlugins228(f, "native-restored",
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins");
+    /* Account variant: NetworkService, then restore
+     * LocalSystem whatever happens. */
+    {
+        SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+            SC_MANAGER_CONNECT);
+        SC_HANDLE s = scm ? OpenServiceW(scm,
+            L"osppsvc", SERVICE_CHANGE_CONFIG |
+            SERVICE_QUERY_CONFIG) : NULL;
+        BOOL chg = FALSE;
+        DWORD gle = GetLastError();
+        WaitStopped228(f, "228-acct-pre");
+        if (s != NULL) {
+            chg = ChangeServiceConfigW(s,
+                0xFFFFFFFFUL, 0xFFFFFFFFUL,
+                0xFFFFFFFFUL, NULL, NULL, NULL, NULL,
+                L"NT AUTHORITY\\NetworkService",
+                NULL, NULL);
+            gle = GetLastError();
+        }
+        EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-ACCT to-networkservice ok=%d gle=%lu",
+                 chg ? 1 : 0, (unsigned long)gle);
+        if (s != NULL) CloseServiceHandle(s);
+        if (scm != NULL) CloseServiceHandle(scm);
+        SvcCfg228(f, L"osppsvc");
+        if (chg)
+            OsppVariant228(f, "228-netservice");
+        scm = OpenSCManagerW(NULL, NULL,
+            SC_MANAGER_CONNECT);
+        s = scm ? OpenServiceW(scm, L"osppsvc",
+            SERVICE_CHANGE_CONFIG |
+            SERVICE_QUERY_CONFIG) : NULL;
+        chg = FALSE;
+        gle = GetLastError();
+        WaitStopped228(f, "228-acct-restore-pre");
+        if (s != NULL) {
+            chg = ChangeServiceConfigW(s,
+                0xFFFFFFFFUL, 0xFFFFFFFFUL,
+                0xFFFFFFFFUL, NULL, NULL, NULL, NULL,
+                L"LocalSystem", NULL, NULL);
+            gle = GetLastError();
+        }
+        EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-ACCT restore-localsystem ok=%d gle=%lu",
+                 chg ? 1 : 0, (unsigned long)gle);
+        if (s != NULL) CloseServiceHandle(s);
+        if (scm != NULL) CloseServiceHandle(scm);
+        SvcCfg228(f, L"osppsvc");
+    }
+    Timed228(f, loc, "final");
+    RpcEp228(f, "228-final");
+    if (loc != NULL)
+        ((IUnknown *)loc)->lpVtbl->Release(
+            (IUnknown *)loc);
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228-DONE");
+}
+
+static void RunSpp228x86(FILE *f)
+{
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228X-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    Token228(f, "228x-self", GetCurrentProcessId());
+    /* 32-bit view: SOFTWARE\Microsoft\... is redirected
+     * to WOW6432Node by WOW64. */
+    ActivePlugins228(f, "x86-view",
+        L"SOFTWARE\\Microsoft\\OfficeSoftwareProtectionPlatform\\Plugins");
+    Path228(f, "x86-manifest-seed",
+        L"X:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\osppobjs-spp-plugin-manifest-signed.xrm-ms");
+    Path228(f, "x86-manifest-env",
+        L"%ProgramFiles(x86)%\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\osppobjs-spp-plugin-manifest-signed.xrm-ms");
+    EmitLang(f, "COM-PROBE-TF-SPP228 SPP228X-DONE");
+}
+
 static void RunSpp224(FILE *f)
 {
     static const GUID kLoc224 = {
@@ -10525,10 +11178,13 @@ int main(int argc, char **argv)
              * even a truncated probe yields the headline
              * evidence. osppsvc pre-state is then pristine
              * (no earlier probe round started it). */
-            if (sizeof(void *) == 8)
+            if (sizeof(void *) == 8) {
+                RunSpp228(NULL); /* 208av: before 226 */
                 RunSpp226(NULL); /* 208au: was last, 208at */
-            else
+            } else {
+                RunSpp228x86(NULL); /* 208av */
                 RunSpp226x86(NULL); /* 208au + SPP227 */
+            }
             RunMedia218(NULL);
             /* Repair-208am: SPP faces only on x64. Run 399
              * x86 SPP220 was all gle=3/open=2 (WOW64
