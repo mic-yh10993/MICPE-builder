@@ -13140,3 +13140,56 @@ class TestRepair208baSpp233(unittest.TestCase):
         self.assertIn("dismiss_shutdown_dialog(qmp, attempt_dir,",
                       self.verify)
         self.assertIn("time.time() + 1200", self.verify)
+
+
+class TestRepair208bbContentFirst(unittest.TestCase):
+    """208bb: content stages ahead of shell-actions, blind
+    Alt+F4 removed from theme/about tails, SPP234 osppsvc
+    combined arms."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.comprobe = (REPO / "tools" / "com-probe"
+                        / "com-probe.c").read_text()
+
+    def test_content_before_shell(self):
+        office = self.verify.index(
+            '_check_attempt_cap(attempt_deadline, "office"')
+        ime = self.verify.index(
+            '_check_attempt_cap(attempt_deadline, "ime-notepad"')
+        sndvol = self.verify.index(
+            '_check_attempt_cap(attempt_deadline, "sndvol"')
+        shell = self.verify.index(
+            "# MICPE-Shell v0.5.0 PE actions")
+        theme = self.verify.index('"208-theme"')
+        self.assertLess(office, shell)
+        self.assertLess(ime, shell)
+        self.assertLess(sndvol, shell)
+        self.assertLess(sndvol, theme)
+        self.assertIn("208bb content-first stages done",
+                      self.verify)
+        self.assertIn("attempt_deadline - 900", self.verify)
+
+    def test_no_blind_alt_f4_theme_about_tails(self):
+        for marker in ("208bb theme tail done, no alt+f4",
+                       "208bb about tail done, no alt+f4",
+                       "shell-theme-end208bb.png",
+                       "shell-about-end208bb.png"):
+            self.assertIn(marker, self.verify)
+        theme = self.verify[
+            self.verify.index('"208-theme"'):
+            self.verify.index('"208-about"')]
+        self.assertNotIn('key_combo(["alt", "f4"])', theme)
+
+    def test_spp234_ospp_combined_arms(self):
+        for marker in ("234-armA-dirs", "234-armB-params",
+                       "234-armC-combined", "SPP234-DONE",
+                       "234-svc-sppsvc", "234-svc-osppsvc",
+                       "234-ospp-licenses"):
+            self.assertIn(marker, self.comprobe)
+        self.assertIn("RunSpp234(NULL); /* 208bb",
+                      self.comprobe)
+        self.assertIn("spp234_done_ok", self.verify)
+        self.assertIn("spp234_plugin_ok", self.verify)

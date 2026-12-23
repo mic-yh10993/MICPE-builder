@@ -13934,6 +13934,152 @@ static void RunSpp233x86(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP233 SPP233X-DONE");
 }
 
+/* Repair-208bb SPP234: osppsvc independent line.
+ * Run 414: under healed sppsvc (SLOpen hr=0) osppsvc
+ * still self-exits poll1, everplugmods=0, both accounts;
+ * seed census complete (ActivePlugins/ManifestFile/
+ * PluginFile/Modules/Objects). Excluded already: account,
+ * ActivePlugins shape/presence, SID type, required privs,
+ * SAM alone, tokens dir alone, WinSCard32 (healed load).
+ * Never combined / never censused contrasts vs the healed
+ * sppsvc registration (copied from install) -- osppsvc was
+ * hand-created minimal (repair-54: ImagePath/DisplayName/
+ * Start/Type/ErrorControl/ObjectName/DependOnService, no
+ * Parameters subkey):
+ *  - census: both service key trees + OSPP Licenses dir
+ *    (Office-side seed face) before any arm;
+ *  - armA: tokens+SAM dirs together (each alone excluded);
+ *  - armB: + empty Services\osppsvc\Parameters subkey;
+ *  - armC: + NetworkService account (all combined).
+ * Each arm polls plugin modules; first healing arm names
+ * the missing piece. Restore: account LocalSystem,
+ * Parameters deleted if we created it, empty dirs removed
+ * (RemoveDirectory fails safe if the service wrote files).
+ * Healing recorded only, baked next round. Office
+ * pre-import still waits for user approval. */
+static int OsppPoll234(FILE *f, const char *tag)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+                                   SC_MANAGER_CONNECT);
+    SC_HANDLE s = scm ? OpenServiceW(scm, L"osppsvc",
+        SERVICE_START | SERVICE_QUERY_STATUS) : NULL;
+    BOOL started = s ? StartServiceW(s, 0, NULL) : FALSE;
+    DWORD gle = GetLastError();
+    int i, everPlug = 0, maxMods = 0;
+    if (s != NULL) CloseServiceHandle(s);
+    if (scm != NULL) CloseServiceHandle(scm);
+    EmitLang(f, "COM-PROBE-TF-SPP234 SPP234-ARM %s osppsvc-start started=%d gle=%lu",
+             tag, started ? 1 : 0, (unsigned long)gle);
+    for (i = 0; i < 8; i++) {
+        DWORD st2 = 0;
+        DWORD pid2 = SvcPid224(L"osppsvc", &st2);
+        int plug = 0;
+        int mods = pid2 ? ModCount225(pid2, &plug) : -1;
+        if (plug > everPlug) everPlug = plug;
+        if (mods > maxMods) maxMods = mods;
+        EmitLang(f, "COM-PROBE-TF-SPP234 SPP234-ARM %s ospp-poll=%d state=%lu pid=%lu modules=%d plugmods=%d",
+                 tag, i, (unsigned long)st2,
+                 (unsigned long)pid2, mods, plug);
+        if (st2 == 1 && i >= 3) break;
+        Sleep(1000);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP234 SPP234-VERDICT %s maxmods=%d everplugmods=%d %s",
+             tag, maxMods, everPlug,
+             everPlug > 0 ? "PLUGIN-LOADED" : "still-no-plugin");
+    {
+        WCHAR p[MAX_PATH];
+        char t234[64];
+        ExpandEnvironmentStringsW(
+            L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform",
+            p, MAX_PATH);
+        _snprintf(t234, sizeof(t234) - 1, "%s-osppstore",
+                  tag);
+        t234[sizeof(t234) - 1] = 0;
+        DirCount232(f, t234, p);
+    }
+    return everPlug;
+}
+
+static void RunSpp234(FILE *f)
+{
+    WCHAR store[MAX_PATH], p[MAX_PATH];
+    int plug = 0, madeParams = 0;
+    HKEY hk = NULL;
+    DWORD disp = 0;
+    LONG rc;
+    EmitLang(f, "COM-PROBE-TF-SPP234 SPP234-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    /* Registration contrast census (healed sppsvc copied
+     * from install vs hand-created osppsvc). */
+    RegTree225(f, "234-svc-sppsvc",
+        L"SYSTEM\\CurrentControlSet\\Services\\sppsvc", 1);
+    RegTree225(f, "234-svc-osppsvc",
+        L"SYSTEM\\CurrentControlSet\\Services\\osppsvc", 1);
+    ExpandEnvironmentStringsW(
+        L"%ProgramFiles(x86)%\\Common Files\\Microsoft Shared"
+        L"\\OfficeSoftwareProtectionPlatform\\Licenses",
+        p, MAX_PATH);
+    DirCount232(f, "234-ospp-licenses", p);
+    ExpandEnvironmentStringsW(
+        L"%ProgramData%\\Microsoft\\OfficeSoftwareProtectionPlatform",
+        store, MAX_PATH);
+    /* Arm A: tokens + SAM together. */
+    _snwprintf(p, MAX_PATH - 1, L"%s\\tokens", store);
+    p[MAX_PATH - 1] = 0;
+    MkDir232(f, "234-armA-tokens", p);
+    _snwprintf(p, MAX_PATH - 1, L"%s\\SAM", store);
+    p[MAX_PATH - 1] = 0;
+    MkDir232(f, "234-armA-sam", p);
+    plug = OsppPoll234(f, "234-armA-dirs");
+    /* Arm B: + Parameters subkey. */
+    if (plug == 0) {
+        rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE,
+            L"SYSTEM\\CurrentControlSet\\Services\\osppsvc\\Parameters",
+            0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &hk,
+            &disp);
+        EmitLang(f, "COM-PROBE-TF-SPP234 SPP234-PARAMS create rc=%ld disp=%lu",
+                 rc, (unsigned long)disp);
+        if (hk != NULL) RegCloseKey(hk);
+        madeParams = (rc == 0 && disp == 1);
+        plug = OsppPoll234(f, "234-armB-params");
+    }
+    /* Arm C: + NetworkService account, all combined. */
+    if (plug == 0) {
+        SetAcct232(f, "234-ospp-net", L"osppsvc",
+                   L"NT AUTHORITY\\NetworkService");
+        plug = OsppPoll234(f, "234-armC-combined");
+        SetAcct232(f, "234-ospp-restore", L"osppsvc",
+                   L"LocalSystem");
+    }
+    /* Restore: Parameters only if we created it; dirs only
+     * if still empty (RemoveDirectoryW fails otherwise,
+     * preserving any store files as evidence). */
+    if (madeParams) {
+        rc = RegDeleteKeyW(HKEY_LOCAL_MACHINE,
+            L"SYSTEM\\CurrentControlSet\\Services\\osppsvc\\Parameters");
+        EmitLang(f, "COM-PROBE-TF-SPP234 SPP234-PARAMS delete rc=%ld",
+                 rc);
+    }
+    _snwprintf(p, MAX_PATH - 1, L"%s\\tokens", store);
+    p[MAX_PATH - 1] = 0;
+    EmitLang(f, "COM-PROBE-TF-SPP234 SPP234-RESTORE tokens rmdir=%d gle=%lu",
+             RemoveDirectoryW(p) ? 1 : 0,
+             (unsigned long)GetLastError());
+    _snwprintf(p, MAX_PATH - 1, L"%s\\SAM", store);
+    p[MAX_PATH - 1] = 0;
+    EmitLang(f, "COM-PROBE-TF-SPP234 SPP234-RESTORE sam rmdir=%d gle=%lu",
+             RemoveDirectoryW(p) ? 1 : 0,
+             (unsigned long)GetLastError());
+    EmitLang(f, "COM-PROBE-TF-SPP234 SPP234-DONE");
+}
+
+static void RunSpp234x86(FILE *f)
+{
+    EmitLang(f, "COM-PROBE-TF-SPP234 SPP234X-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    EmitLang(f, "COM-PROBE-TF-SPP234 SPP234X-DONE");
+}
+
 static void RunSpp230(FILE *f)
 {
     WCHAR p1[MAX_PATH], p2[MAX_PATH], p3[MAX_PATH];
@@ -14407,6 +14553,7 @@ int main(int argc, char **argv)
              * (no earlier probe round started it). */
             if (sizeof(void *) == 8) {
                 RunSpp233(NULL); /* 208ba: minimal-set + osppsvc arms, healed state kept */
+                RunSpp234(NULL); /* 208bb: osppsvc dirs/Parameters/account combined */
                 RunSpp231(NULL); /* 208ay: common-init */
                 RunSpp230(NULL); /* 208ax: internal-init */
                 RunSpp228(NULL); /* 208av: before 226 */
@@ -14414,6 +14561,7 @@ int main(int argc, char **argv)
                 RunSpp226(NULL); /* 208au: was last, 208at */
             } else {
                 RunSpp233x86(NULL); /* 208ba */
+                RunSpp234x86(NULL); /* 208bb */
                 RunSpp231x86(NULL); /* 208ay */
                 RunSpp230x86(NULL); /* 208ax */
                 RunSpp228x86(NULL); /* 208av */
