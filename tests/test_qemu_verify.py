@@ -13193,3 +13193,34 @@ class TestRepair208bbContentFirst(unittest.TestCase):
                       self.comprobe)
         self.assertIn("spp234_done_ok", self.verify)
         self.assertIn("spp234_plugin_ok", self.verify)
+
+
+class TestRepair208bcRescueSpp235(unittest.TestCase):
+    """208bc: filtered console kill sparing evtx-rescue/
+    com-probe (run 415 SPP234 zero-evidence), rescue
+    relaunch before media221, SPP235 Word next layer."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.comprobe = (REPO / "tools" / "com-probe"
+                        / "com-probe.c").read_text()
+
+    def test_no_blanket_cmd_taskkill(self):
+        self.assertNotIn("taskkill /f /im cmd.exe",
+                         self.verify)
+        self.assertIn("'%evtx-rescue%'", self.verify)
+        self.assertIn("'%com-probe%'", self.verify)
+        self.assertIn("208bc rescue relaunched before ",
+                      self.verify)
+
+    def test_spp235_word_next_layer(self):
+        for marker in ("SPP235-ENTRY", "SPP235-CLIPSVC",
+                       "235-spp-store", "235-ospp-store",
+                       "235-ospp-reg", "235-winword",
+                       "SPP235-DONE", "SPP235-SELFCOPY"):
+            self.assertIn(marker, self.comprobe)
+        self.assertIn("RunSpp235(NULL); /* 208bc",
+                      self.comprobe)
+        self.assertIn("spp235_done_ok", self.verify)

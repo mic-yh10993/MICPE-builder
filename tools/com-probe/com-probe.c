@@ -14080,6 +14080,149 @@ static void RunSpp234x86(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP234 SPP234X-DONE");
 }
 
+/* Repair-208bc SPP235: Word next layer after SLOpen.
+ * Run 415 UEFI: SLOpen healed in image (run 414
+ * baseline hr=0) yet Word still "(6)"; SPP234 arms
+ * got zero evidence because the content-first
+ * preclose taskkill'ed the evtx-rescue cmd loop
+ * before media221 launched (verifier now filtered-
+ * kills + relaunches rescue). SPP235 censuses the
+ * layers behind SLOpen without changing state,
+ * except one ClipSVC start attempt + poll (prep-bg
+ * already starts it; a stopped ClipSVC that will
+ * not stay up is itself the discriminator):
+ *  - sppsvc/osppsvc/ClipSVC/LicenseManager state;
+ *  - ClipSVC start poll (state/pid/modules);
+ *  - spp store 2.0 + OSPP store/tokens census
+ *    (tokens.dat presence/size via DirCount232);
+ *  - Office-side: OSPP registry both views,
+ *    WINWORD.EXE presence/size both Office roots.
+ * Self-copy: after SPP235 (and at MEDIA221-DONE)
+ * the probe copies its own Temp output to C:/D:
+ * MICPE-LOGS, so headline evidence no longer
+ * depends solely on the rescue loop surviving. */
+static void CopySelf235(FILE *f, const char *tag)
+{
+    WCHAR src[MAX_PATH], dst[MAX_PATH];
+    const WCHAR *leaf = (sizeof(void *) == 8)
+        ? L"com-probe-media221.txt"
+        : L"com-probe-x86.txt";
+    int i;
+    fflush(stdout);
+    ExpandEnvironmentStringsW(L"%WinDir%\\Temp", src,
+                              MAX_PATH);
+    _snwprintf(src + wcslen(src),
+               MAX_PATH - 1 - wcslen(src), L"\\%s", leaf);
+    src[MAX_PATH - 1] = 0;
+    for (i = 0; i < 2; i++) {
+        _snwprintf(dst, MAX_PATH - 1,
+                   L"%c:\\MICPE-LOGS\\%s",
+                   i == 0 ? L'C' : L'D', leaf);
+        dst[MAX_PATH - 1] = 0;
+        EmitLang(f, "COM-PROBE-TF-SPP235 SPP235-SELFCOPY %s dst=%ls ok=%d gle=%lu",
+                 tag, dst,
+                 CopyFileW(src, dst, FALSE) ? 1 : 0,
+                 (unsigned long)GetLastError());
+        fflush(stdout);
+    }
+}
+
+static void SvcCensus235(FILE *f, const char *tag,
+                         const WCHAR *name)
+{
+    DWORD state = 0;
+    DWORD pid = SvcPid224(name, &state);
+    int plug = 0;
+    int mods = pid ? ModCount225(pid, &plug) : -1;
+    EmitLang(f, "COM-PROBE-TF-SPP235 SPP235-SVC %s %ls state=%lu pid=%lu modules=%d plugmods=%d",
+             tag, name, (unsigned long)state,
+             (unsigned long)pid, mods, plug);
+}
+
+static void FileCensus235(FILE *f, const char *tag,
+                          const WCHAR *path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    BOOL ok = GetFileAttributesExW(path,
+        GetFileExInfoStandard, &fad);
+    EmitLang(f, "COM-PROBE-TF-SPP235 SPP235-FILE %s ok=%d gle=%lu size=%llu path=%ls",
+             tag, ok ? 1 : 0,
+             (unsigned long)GetLastError(),
+             ok ? (((unsigned long long)
+                    fad.nFileSizeHigh << 32) |
+                   fad.nFileSizeLow) : 0ULL,
+             path);
+}
+
+static void RunSpp235(FILE *f)
+{
+    WCHAR p[MAX_PATH];
+    SC_HANDLE scm, s;
+    BOOL started;
+    DWORD gle;
+    int i;
+    EmitLang(f, "COM-PROBE-TF-SPP235 SPP235-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    SvcCensus235(f, "235-pre", L"sppsvc");
+    SvcCensus235(f, "235-pre", L"osppsvc");
+    SvcCensus235(f, "235-pre", L"ClipSVC");
+    SvcCensus235(f, "235-pre", L"LicenseManager");
+    /* ClipSVC start attempt + poll. */
+    scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    s = scm ? OpenServiceW(scm, L"ClipSVC",
+        SERVICE_START | SERVICE_QUERY_STATUS) : NULL;
+    started = s ? StartServiceW(s, 0, NULL) : FALSE;
+    gle = GetLastError();
+    if (s != NULL) CloseServiceHandle(s);
+    if (scm != NULL) CloseServiceHandle(scm);
+    EmitLang(f, "COM-PROBE-TF-SPP235 SPP235-CLIPSVC start started=%d gle=%lu",
+             started ? 1 : 0, (unsigned long)gle);
+    for (i = 0; i < 6; i++) {
+        SvcCensus235(f, "235-clip-poll", L"ClipSVC");
+        Sleep(1000);
+    }
+    SvcCensus235(f, "235-post", L"LicenseManager");
+    /* Store census. */
+    ExpandEnvironmentStringsW(
+        L"%WinDir%\\System32\\spp\\store\\2.0",
+        p, MAX_PATH);
+    DirCount232(f, "235-spp-store", p);
+    ExpandEnvironmentStringsW(
+        L"%ProgramData%\\Microsoft"
+        L"\\OfficeSoftwareProtectionPlatform",
+        p, MAX_PATH);
+    DirCount232(f, "235-ospp-store", p);
+    _snwprintf(p + wcslen(p), MAX_PATH - 1 - wcslen(p),
+               L"\\tokens");
+    p[MAX_PATH - 1] = 0;
+    DirCount232(f, "235-ospp-tokens", p);
+    /* Office-side census. */
+    RegTree225(f, "235-ospp-reg",
+        L"SOFTWARE\\Microsoft"
+        L"\\OfficeSoftwareProtectionPlatform", 1);
+    RegTree225(f, "235-ospp-reg-wow",
+        L"SOFTWARE\\WOW6432Node\\Microsoft"
+        L"\\OfficeSoftwareProtectionPlatform", 1);
+    ExpandEnvironmentStringsW(
+        L"%ProgramFiles(x86)%\\Microsoft Office"
+        L"\\Office16\\WINWORD.EXE", p, MAX_PATH);
+    FileCensus235(f, "235-winword-x86root", p);
+    ExpandEnvironmentStringsW(
+        L"%ProgramFiles(x86)%\\Microsoft Office"
+        L"\\root\\Office16\\WINWORD.EXE", p, MAX_PATH);
+    FileCensus235(f, "235-winword-root", p);
+    EmitLang(f, "COM-PROBE-TF-SPP235 SPP235-DONE");
+    CopySelf235(f, "235-after-spp235");
+}
+
+static void RunSpp235x86(FILE *f)
+{
+    EmitLang(f, "COM-PROBE-TF-SPP235 SPP235X-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    EmitLang(f, "COM-PROBE-TF-SPP235 SPP235X-DONE");
+    CopySelf235(f, "235x-after-spp235x");
+}
+
 static void RunSpp230(FILE *f)
 {
     WCHAR p1[MAX_PATH], p2[MAX_PATH], p3[MAX_PATH];
@@ -14554,6 +14697,7 @@ int main(int argc, char **argv)
             if (sizeof(void *) == 8) {
                 RunSpp233(NULL); /* 208ba: minimal-set + osppsvc arms, healed state kept */
                 RunSpp234(NULL); /* 208bb: osppsvc dirs/Parameters/account combined */
+                RunSpp235(NULL); /* 208bc: Word next layer + self-copy */
                 RunSpp231(NULL); /* 208ay: common-init */
                 RunSpp230(NULL); /* 208ax: internal-init */
                 RunSpp228(NULL); /* 208av: before 226 */
@@ -14562,6 +14706,7 @@ int main(int argc, char **argv)
             } else {
                 RunSpp233x86(NULL); /* 208ba */
                 RunSpp234x86(NULL); /* 208bb */
+                RunSpp235x86(NULL); /* 208bc */
                 RunSpp231x86(NULL); /* 208ay */
                 RunSpp230x86(NULL); /* 208ax */
                 RunSpp228x86(NULL); /* 208av */
@@ -14598,6 +14743,7 @@ int main(int argc, char **argv)
          * last SPP line present names where it stopped. */
         EmitLang(NULL, "COM-PROBE-TF-SPP227 MEDIA221-DONE mode=%s ptrsize=%u",
                  argv[1], (unsigned)sizeof(void *));
+        CopySelf235(NULL, "235-media221-done"); /* 208bc */
         if (SUCCEEDED(hr218)) CoUninitialize();
         return 0;
     }

@@ -1117,8 +1117,22 @@ def _ime_ensure_notepad221(qmp, attempt_dir, frame_name):
         time.sleep(1)
         qmp.key_combo(["meta_l", "r"])
         time.sleep(3)
+        # Repair-208bc: never taskkill every cmd.exe --
+        # the evtx-rescue loop and the detached media221
+        # probe console are cmd.exe too (run 415: content
+        # stages moved ahead of shell, the ime-search /
+        # content-first preclose killed rescue before
+        # media221 launched, so SPP233/SPP234 output was
+        # never copied to MICPE-LOGS on either firmware).
+        # Filtered wmic terminate spares both by
+        # commandline; the outer cmd carries the filter
+        # text itself and exits on its own.
         type_text(qmp, "cmd /c start notepad & "
-                       "taskkill /f /im cmd.exe")
+                       "%windir%\\System32\\wbem\\wmic.exe "
+                       "process where \"name='cmd.exe' and "
+                       "not commandline like '%evtx-rescue%' "
+                       "and not commandline like "
+                       "'%com-probe%'\" call terminate")
         qmp.key_combo(["ret"])
         time.sleep(6)
     return False
@@ -1130,8 +1144,10 @@ def _close_consoles222(qmp, attempt_dir, frame_name):
     visible, txt unjudged on both firmwares) because the
     txt stage opened its own cmd behind/inside the still
     foreground media console and typed exit into it.
-    Kill every cmd.exe via the Run dialog (no console of
-    our own to cover the desktop), frame + OCR, retry
+    Kill covering cmd.exe via the Run dialog (208bc:
+    filtered wmic, sparing evtx-rescue/com-probe;
+    no console of our own to cover the desktop),
+    frame + OCR, retry
     once. Returns True when no console markers remain.
     Later stages open fresh consoles via _ensure_console.
     """
@@ -1153,9 +1169,18 @@ def _close_consoles222(qmp, attempt_dir, frame_name):
         time.sleep(1)
         qmp.key_combo(["meta_l", "r"])
         time.sleep(3)
-        type_text(qmp, "taskkill /f /im cmd.exe")
+        # Repair-208bc: filtered terminate, sparing the
+        # evtx-rescue loop + media221 probe console
+        # (see _ime_ensure_notepad221 note; run 415
+        # SPP233/SPP234 zero-evidence root cause).
+        type_text(qmp, "%windir%\\System32\\wbem\\"
+                       "wmic.exe process where "
+                       "\"name='cmd.exe' and not "
+                       "commandline like '%evtx-rescue%' "
+                       "and not commandline like "
+                       "'%com-probe%'\" call terminate")
         qmp.key_combo(["ret"])
-        time.sleep(5)
+        time.sleep(8)
         qmp.key_combo(["meta_l", "d"])
         time.sleep(2)
     return False
@@ -1974,6 +1999,14 @@ def gate_shell(frames_dir):
         gates["spp234_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "SPP234" in ln)[:30000]
+        # Repair-208bc: SPP235 Word next-layer census
+        # (ClipSVC/LicenseManager state+start poll,
+        # spp store + OSPP store, Office-side registry/
+        # WINWORD census) after SPP234.
+        gates["spp235_done_ok"] = "SPP235-DONE" in _m218_all
+        gates["spp235_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP235" in ln)[:30000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both
@@ -7888,6 +7921,27 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # x64 first (SPP228/226 headline), x86
                     # second; parallel is safe (separate files,
                     # x86 arm starts no service).
+                    # Repair-208bc: relaunch the rescue
+                    # loop before the probes (insurance:
+                    # any earlier filtered-kill miss or a
+                    # rescue that never started must not
+                    # strand SPP233/234/235 output in
+                    # Temp; duplicate loops only re-copy
+                    # the same files). Probe also self-
+                    # copies after SPP235 (com-probe.c).
+                    qmp.key_combo(["esc"])
+                    time.sleep(1)
+                    qmp.key_combo(["meta_l", "r"])
+                    time.sleep(3)
+                    type_text(
+                        qmp,
+                        "cmd /c start /b cmd /c "
+                        "%WinDir%\\System32\\"
+                        "evtx-rescue.cmd")
+                    qmp.key_combo(["ret"])
+                    time.sleep(5)
+                    log("208bc rescue relaunched before "
+                        "media221 probes")
                     for _probe228, _out228 in (
                             ("com-probe.exe",
                              "com-probe-media221.txt"),
