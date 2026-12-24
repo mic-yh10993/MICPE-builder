@@ -730,7 +730,8 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      "com-probe-media219.txt", "wmp219.txt",
                      "com-probe-media220.txt", "wmp220.txt",
                      "com-probe-media221.txt", "wmp221.txt",
-                     "spp-events218.txt", "spp-channel218.txt"):
+                     "spp-events218.txt", "spp-channel218.txt",
+                     "clip236.txt"):
             r = subprocess.run([mcopy, "-i", src, f"::MICPE-LOGS/{name}",
                                 str(dest / name)],
                                capture_output=True, text=True, timeout=60)
@@ -2007,6 +2008,29 @@ def gate_shell(frames_dir):
         gates["spp235_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "SPP235" in ln)[:30000]
+        # Repair-208be: SPP236 osppsvc read-only census
+        # (full Licenses/root listings, OSPP seed depth-2,
+        # Office seed face) + CLIP236 ClipSVC-before-Word
+        # state sequence from rescued clip236.txt.
+        gates["spp236_done_ok"] = "SPP236-DONE" in _m218_all
+        gates["spp236_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP236" in ln)[:30000]
+        _clip236 = frames_dir / "rescued-logs" / "clip236.txt"
+        _clip236_body = (_clip236.read_text(
+            encoding="utf-8", errors="replace")
+            if _clip236.exists() else "")
+        gates["clip236_done_ok"] = (
+            "CLIP236-AFTER-WORD" in _clip236_body)
+        gates["clip236_running_before_word"] = bool(
+            _re208i.search(
+                r"CLIP236-AFTER-START(?:(?!SERVICE_NAME).){0,200}?SERVICE_NAME: ClipSVC(?:(?!STATE).){0,300}?STATE\s+:\s+4\s",
+                _clip236_body, _re208i.S))
+        gates["clip236_running_after_word"] = bool(
+            _re208i.search(
+                r"CLIP236-AFTER-WORD(?:(?!SERVICE_NAME).){0,200}?SERVICE_NAME: ClipSVC(?:(?!STATE).){0,300}?STATE\s+:\s+4\s",
+                _clip236_body, _re208i.S))
+        gates["clip236_text"] = _clip236_body[:6000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both
@@ -6480,6 +6504,25 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
             time.sleep(5)
+            # Repair-208be CLIP236: start ClipSVC BEFORE
+            # Word and record the state sequence. Run 416
+            # SPP235 (after content stages) found ClipSVC
+            # stopped, then startable and resident -- the
+            # Word-moment state was unjudged. clip236 pre
+            # logs before/start/after-start (+LicenseManager
+            # /sppsvc/osppsvc) to Temp\\clip236.txt; the
+            # ldr-snaps + plain winword launches below then
+            # run against a known-running (or known-failed)
+            # ClipSVC. Frame is evidence either way.
+            type_text(qmp, "clip236 pre")
+            qmp.key_combo(["ret"])
+            time.sleep(14)
+            clip236_shot = qmp.screendump(
+                attempt_dir / "clip236-preword.png")
+            if clip236_shot:
+                _save_frame(clip236_shot,
+                            "clip236-preword.png",
+                            name, summary)
             # Repair-43: the charmap SxS control and the
             # sxstrace trace start that used to sit here are
             # retired (see the stage-check comment above).
@@ -6575,6 +6618,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
             time.sleep(5)
+            # Repair-208be CLIP236 post: ClipSVC state
+            # after the Word settled/closed frames, in the
+            # fresh cmd (focus certain), completing the
+            # before/start/after-start/after-word sequence.
+            type_text(qmp, "clip236 post")
+            qmp.key_combo(["ret"])
+            time.sleep(8)
+            clip236_post = qmp.screendump(
+                attempt_dir / "clip236-afterword.png")
+            if clip236_post:
+                _save_frame(clip236_post,
+                            "clip236-afterword.png",
+                            name, summary)
             # Content-gates-repair-23 A: the §23 census verdict
             # file, typed back for its own frame;
             # dlg_watch_verdicts() OCRs it into summary.json under

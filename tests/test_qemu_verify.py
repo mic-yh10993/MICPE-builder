@@ -13224,3 +13224,56 @@ class TestRepair208bcRescueSpp235(unittest.TestCase):
         self.assertIn("RunSpp235(NULL); /* 208bc",
                       self.comprobe)
         self.assertIn("spp235_done_ok", self.verify)
+
+
+class TestRepair208beClip236Spp236(unittest.TestCase):
+    """208be: ClipSVC started before Word (CLIP236 state
+    sequence) + SPP236 osppsvc read-only census. No
+    service-key edits, no osppsvc arms."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.comprobe = (REPO / "tools" / "com-probe"
+                        / "com-probe.c").read_text()
+        cls.clip236 = (REPO / "config"
+                       / "clip236.cmd").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.rescue = (REPO / "config"
+                      / "evtx-rescue.cmd").read_text()
+
+    def test_clip236_before_word(self):
+        for marker in ("CLIP236-BEFORE", "CLIP236-START",
+                       "CLIP236-AFTER-START",
+                       "CLIP236-AFTER-WORD",
+                       "sc start ClipSVC"):
+            self.assertIn(marker, self.clip236)
+        self.assertIn("clip236 pre", self.verify)
+        self.assertIn("clip236 post", self.verify)
+        self.assertLess(self.verify.index("clip236 pre"),
+                        self.verify.index(
+                            "ldr-snaps.exe --timeout 30000 winword"))
+        self.assertIn("clip236.cmd", self.build)
+        self.assertIn("clip236.txt", self.rescue)
+        self.assertIn("clip236_running_before_word",
+                      self.verify)
+        self.assertIn("clip236_running_after_word",
+                      self.verify)
+
+    def test_spp236_readonly_census(self):
+        for marker in ("SPP236-ENTRY", "236-ospp-licenses",
+                       "236-ospp-root", "236-ospp-reg",
+                       "236-office-installroot",
+                       "236-winword", "SPP236-DONE"):
+            self.assertIn(marker, self.comprobe)
+        self.assertIn("RunSpp236(NULL); /* 208be",
+                      self.comprobe)
+        self.assertIn("spp236_done_ok", self.verify)
+        block = self.comprobe[
+            self.comprobe.index("Repair-208be SPP236"):
+            self.comprobe.index("static void RunSpp230")]
+        for banned in ("StartServiceW", "RegCreateKeyExW",
+                       "RegSetValueExW", "CreateDirectoryW",
+                       "SetAcct232", "MkDir232"):
+            self.assertNotIn(banned, block)

@@ -280,6 +280,13 @@ $micpeDir = Join-Path $system32 'MICPE'
 New-Item -ItemType Directory -Force -Path $micpeDir | Out-Null
 [IO.File]::WriteAllText((Join-Path $micpeDir 'dwm-tier.txt'), "$DwmTier`r`n", [Text.Encoding]::ASCII)
 Log "DWM tier marker written: $DwmTier"
+# Repair-208be: CLIP236 ClipSVC-before-Word discriminator
+# script (verifier runs it in the office cmd before Word).
+Copy-Item -LiteralPath (Join-Path $config 'clip236.cmd') -Destination $system32
+$clip236Path = Join-Path $system32 'clip236.cmd'
+$clip236Raw = [IO.File]::ReadAllText($clip236Path) -replace "`r`n", "`n" -replace "`n", "`r`n"
+[IO.File]::WriteAllText($clip236Path, $clip236Raw, [Text.Encoding]::ASCII)
+if (-not (Test-Path $clip236Path)) { throw 'repair-208be clip236.cmd staging failed' }
 Copy-Item -LiteralPath (Join-Path $config 'input-probe.cmd') -Destination $system32
 # Repair-134: WMI namespace security grant script (run by
 # prep.cmd after Winmgmt starts, before the SPP services).

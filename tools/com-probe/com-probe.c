@@ -14223,6 +14223,163 @@ static void RunSpp235x86(FILE *f)
     CopySelf235(f, "235x-after-spp235x");
 }
 
+/* Repair-208be SPP236: osppsvc read-only census +
+ * ClipSVC state at probe time. Run 416: SPP234 three
+ * combined arms all still-no-plugin, Licenses dir 19
+ * files present (DirCount232 lists only 8 entries),
+ * OSPP store empty cache only, ClipSVC can start and
+ * stay up (Word-moment state unjudged -- the verifier
+ * CLIP236 sequence now judges that). SPP236 changes
+ * NOTHING: no service starts, no registry/dir writes,
+ * no service-key edits. It censuses the faces the
+ * earlier probes truncated or never listed:
+ *  - full Licenses listing (every entry+size, xrm-ms
+ *    count, total bytes) + OSPP root dir listing;
+ *  - OSPP registry both views at depth 2 (Plugins/
+ *    Modules/Objects seed shape in-machine);
+ *  - Office seed face: 16.0 Common\InstallRoot both
+ *    views + ClickToRun Configuration;
+ *  - store dirs (OSPP store/tokens, spp store 2.0);
+ *  - WINWORD/OSPP.VBS/manifest at their real paths
+ *    (SPP235 guessed Office16 roots, gle=3 both);
+ *  - sppsvc/osppsvc/ClipSVC/LicenseManager state. */
+static void DirList236(FILE *f, const char *tag,
+                       const WCHAR *path)
+{
+    WCHAR pat[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    int n = 0, xrm = 0;
+    unsigned long long total = 0;
+    _snwprintf(pat, MAX_PATH - 1, L"%s\\*", path);
+    pat[MAX_PATH - 1] = 0;
+    h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-SPP236 SPP236-DIR %s open=0 gle=%lu path=%ls",
+                 tag, (unsigned long)GetLastError(), path);
+        return;
+    }
+    do {
+        if (wcscmp(fd.cFileName, L".") != 0 &&
+            wcscmp(fd.cFileName, L"..") != 0) {
+            unsigned long long sz =
+                ((unsigned long long)fd.nFileSizeHigh << 32) |
+                fd.nFileSizeLow;
+            const WCHAR *dot = wcsrchr(fd.cFileName, L'.');
+            if (dot != NULL &&
+                _wcsicmp(dot, L".xrm-ms") == 0) xrm++;
+            total += sz;
+            if (n < 80)
+                EmitLang(f, "COM-PROBE-TF-SPP236 SPP236-DIR %s entry=%ls size=%llu dir=%d",
+                         tag, fd.cFileName, sz,
+                         (fd.dwFileAttributes &
+                          FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0);
+            n++;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    EmitLang(f, "COM-PROBE-TF-SPP236 SPP236-DIR %s count=%d xrmms=%d totalbytes=%llu path=%ls",
+             tag, n, xrm, total, path);
+}
+
+static void FileCensus236(FILE *f, const char *tag,
+                          const WCHAR *path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    BOOL ok = GetFileAttributesExW(path,
+        GetFileExInfoStandard, &fad);
+    EmitLang(f, "COM-PROBE-TF-SPP236 SPP236-FILE %s ok=%d gle=%lu size=%llu path=%ls",
+             tag, ok ? 1 : 0,
+             (unsigned long)GetLastError(),
+             ok ? (((unsigned long long)
+                    fad.nFileSizeHigh << 32) |
+                   fad.nFileSizeLow) : 0ULL,
+             path);
+}
+
+static void SvcCensus236(FILE *f, const WCHAR *name)
+{
+    DWORD state = 0;
+    DWORD pid = SvcPid224(name, &state);
+    int plug = 0;
+    int mods = pid ? ModCount225(pid, &plug) : -1;
+    EmitLang(f, "COM-PROBE-TF-SPP236 SPP236-SVC %ls state=%lu pid=%lu modules=%d plugmods=%d",
+             name, (unsigned long)state,
+             (unsigned long)pid, mods, plug);
+}
+
+static void RunSpp236(FILE *f)
+{
+    WCHAR p[MAX_PATH];
+    EmitLang(f, "COM-PROBE-TF-SPP236 SPP236-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    SvcCensus236(f, L"sppsvc");
+    SvcCensus236(f, L"osppsvc");
+    SvcCensus236(f, L"ClipSVC");
+    SvcCensus236(f, L"LicenseManager");
+    ExpandEnvironmentStringsW(
+        L"%ProgramFiles(x86)%\\Common Files\\Microsoft Shared"
+        L"\\OfficeSoftwareProtectionPlatform",
+        p, MAX_PATH);
+    DirList236(f, "236-ospp-root", p);
+    _snwprintf(p + wcslen(p), MAX_PATH - 1 - wcslen(p),
+               L"\\Licenses");
+    p[MAX_PATH - 1] = 0;
+    DirList236(f, "236-ospp-licenses", p);
+    ExpandEnvironmentStringsW(
+        L"%ProgramData%\\Microsoft"
+        L"\\OfficeSoftwareProtectionPlatform",
+        p, MAX_PATH);
+    DirList236(f, "236-ospp-store", p);
+    _snwprintf(p + wcslen(p), MAX_PATH - 1 - wcslen(p),
+               L"\\tokens");
+    p[MAX_PATH - 1] = 0;
+    DirList236(f, "236-ospp-tokens", p);
+    ExpandEnvironmentStringsW(
+        L"%WinDir%\\System32\\spp\\store\\2.0",
+        p, MAX_PATH);
+    DirList236(f, "236-spp-store", p);
+    RegTree225(f, "236-ospp-reg",
+        L"SOFTWARE\\Microsoft"
+        L"\\OfficeSoftwareProtectionPlatform", 2);
+    RegTree225(f, "236-ospp-reg-wow",
+        L"SOFTWARE\\WOW6432Node\\Microsoft"
+        L"\\OfficeSoftwareProtectionPlatform", 2);
+    RegTree225(f, "236-office-installroot",
+        L"SOFTWARE\\Microsoft\\Office\\16.0\\Common"
+        L"\\InstallRoot", 0);
+    RegTree225(f, "236-office-installroot-wow",
+        L"SOFTWARE\\WOW6432Node\\Microsoft\\Office\\16.0"
+        L"\\Common\\InstallRoot", 0);
+    RegTree225(f, "236-office-clicktorun",
+        L"SOFTWARE\\Microsoft\\Office\\ClickToRun"
+        L"\\Configuration", 0);
+    ExpandEnvironmentStringsW(
+        L"%ProgramFiles%\\Office2016\\Office16\\WINWORD.EXE",
+        p, MAX_PATH);
+    FileCensus236(f, "236-winword", p);
+    ExpandEnvironmentStringsW(
+        L"%ProgramFiles%\\Office2016\\Office16\\OSPP.VBS",
+        p, MAX_PATH);
+    FileCensus236(f, "236-osppvbs", p);
+    ExpandEnvironmentStringsW(
+        L"%ProgramFiles(x86)%\\Common Files\\Microsoft Shared"
+        L"\\OfficeSoftwareProtectionPlatform"
+        L"\\osppobjs-spp-plugin-manifest-signed.xrm-ms",
+        p, MAX_PATH);
+    FileCensus236(f, "236-manifest", p);
+    EmitLang(f, "COM-PROBE-TF-SPP236 SPP236-DONE");
+    CopySelf235(f, "236-after-spp236");
+}
+
+static void RunSpp236x86(FILE *f)
+{
+    EmitLang(f, "COM-PROBE-TF-SPP236 SPP236X-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    EmitLang(f, "COM-PROBE-TF-SPP236 SPP236X-DONE");
+    CopySelf235(f, "236x-after-spp236x");
+}
+
 static void RunSpp230(FILE *f)
 {
     WCHAR p1[MAX_PATH], p2[MAX_PATH], p3[MAX_PATH];
@@ -14698,6 +14855,7 @@ int main(int argc, char **argv)
                 RunSpp233(NULL); /* 208ba: minimal-set + osppsvc arms, healed state kept */
                 RunSpp234(NULL); /* 208bb: osppsvc dirs/Parameters/account combined */
                 RunSpp235(NULL); /* 208bc: Word next layer + self-copy */
+                RunSpp236(NULL); /* 208be: osppsvc read-only census */
                 RunSpp231(NULL); /* 208ay: common-init */
                 RunSpp230(NULL); /* 208ax: internal-init */
                 RunSpp228(NULL); /* 208av: before 226 */
@@ -14707,6 +14865,7 @@ int main(int argc, char **argv)
                 RunSpp233x86(NULL); /* 208ba */
                 RunSpp234x86(NULL); /* 208bb */
                 RunSpp235x86(NULL); /* 208bc */
+                RunSpp236x86(NULL); /* 208be */
                 RunSpp231x86(NULL); /* 208ay */
                 RunSpp230x86(NULL); /* 208ax */
                 RunSpp228x86(NULL); /* 208av */
