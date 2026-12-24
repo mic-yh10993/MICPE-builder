@@ -13272,8 +13272,73 @@ class TestRepair208beClip236Spp236(unittest.TestCase):
         self.assertIn("spp236_done_ok", self.verify)
         block = self.comprobe[
             self.comprobe.index("Repair-208be SPP236"):
-            self.comprobe.index("static void RunSpp230")]
+            self.comprobe.index("Repair-208bf SPP237")]
         for banned in ("StartServiceW", "RegCreateKeyExW",
                        "RegSetValueExW", "CreateDirectoryW",
+                       "SetAcct232", "MkDir232"):
+            self.assertNotIn(banned, block)
+
+
+class TestRepair208bfSpp237Spp238(unittest.TestCase):
+    """208bf: SPP237 osppsvc ETW file/registry trace
+    (pristine first start under NT Kernel Logger,
+    read-only self-control, no service-key/config
+    edits) + SPP238 Office generated-artifact census."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.comprobe = (REPO / "tools" / "com-probe"
+                        / "com-probe.c").read_text()
+
+    def test_spp237_etw_trace_first(self):
+        for marker in ("SPP237-ENTRY", "SPP237-CONTROL",
+                       "SPP237-START", "SPP237-EV",
+                       "SPP237-LAST", "SPP237-VERDICT",
+                       "SPP237-DONE",
+                       "EVENT_TRACE_FLAG_FILE_IO",
+                       "EVENT_TRACE_FLAG_REGISTRY",
+                       "EVENT_TRACE_FLAG_IMAGE_LOAD"):
+            self.assertIn(marker, self.comprobe)
+        # Pristine first osppsvc start: 237 before 233.
+        self.assertLess(
+            self.comprobe.index("RunSpp237(NULL); /* 208bf"),
+            self.comprobe.index("RunSpp233(NULL); /* 208ba"))
+        self.assertIn("spp237_done_ok", self.verify)
+        self.assertIn("spp237_control_ok", self.verify)
+        block = self.comprobe[
+            self.comprobe.index("Repair-208bf SPP237"):
+            self.comprobe.index("Repair-208bf SPP238")]
+        # One service start under trace is the design;
+        # no key/config/write mutation anywhere in it.
+        self.assertIn("StartServiceW", block)
+        for banned in ("ChangeServiceConfigW",
+                       "RegCreateKeyExW", "RegSetValueExW",
+                       "RegDeleteKeyW", "CreateDirectoryW",
+                       "DeleteFileW", "SetAcct232",
+                       "MkDir232"):
+            self.assertNotIn(banned, block)
+
+    def test_spp238_generated_artifact_census(self):
+        for marker in ("SPP238-ENTRY", "238-ospp-reg3",
+                       "238-office-registration",
+                       "238-office-licensing",
+                       "238-hkcu-office16",
+                       "238-hkcu-word-options",
+                       "238-programdata-office",
+                       "238-ospp-cache",
+                       "238-normal-dotm", "SPP238-DONE"):
+            self.assertIn(marker, self.comprobe)
+        self.assertIn("RunSpp238(NULL); /* 208bf",
+                      self.comprobe)
+        self.assertIn("spp238_done_ok", self.verify)
+        block = self.comprobe[
+            self.comprobe.index("Repair-208bf SPP238"):
+            self.comprobe.index("static void RunSpp230")]
+        for banned in ("StartServiceW",
+                       "ChangeServiceConfigW",
+                       "RegCreateKeyExW", "RegSetValueExW",
+                       "CreateDirectoryW", "DeleteFileW",
                        "SetAcct232", "MkDir232"):
             self.assertNotIn(banned, block)

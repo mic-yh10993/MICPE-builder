@@ -2031,6 +2031,22 @@ def gate_shell(frames_dir):
                 r"CLIP236-AFTER-WORD(?:(?!SERVICE_NAME).){0,200}?SERVICE_NAME: ClipSVC(?:(?!STATE).){0,300}?STATE\s+:\s+4\s",
                 _clip236_body, _re208i.S))
         gates["clip236_text"] = _clip236_body[:6000]
+        # Repair-208bf: SPP237 osppsvc ETW file/reg
+        # trace (pristine first start, read-only
+        # self-control) + SPP238 Office generated-
+        # artifact census.
+        gates["spp237_done_ok"] = "SPP237-DONE" in _m218_all
+        gates["spp237_control_ok"] = bool(
+            _re208i.search(
+                r"SPP237-VERDICT .*control-file=([1-9]\d*)"
+                r" control-reg=([1-9]\d*)", _m218_all))
+        gates["spp237_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP237" in ln)[:150000]
+        gates["spp238_done_ok"] = "SPP238-DONE" in _m218_all
+        gates["spp238_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP238" in ln)[:60000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both
