@@ -2047,6 +2047,20 @@ def gate_shell(frames_dir):
         gates["spp238_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "SPP238" in ln)[:60000]
+        # Repair-208bg: SPP239 store-face variant ETW
+        # arms (chain / chain+WOW data key, restored)
+        # + SPP240 Objects leaf-value census.
+        gates["spp239_done_ok"] = "SPP239-DONE" in _m218_all
+        gates["spp239_plugin_ok"] = (
+            "SPP239-VERDICT" in _m218_all
+            and "PLUGIN-LOADED" in _m218_all)
+        gates["spp239_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP239" in ln)[:180000]
+        gates["spp240_done_ok"] = "SPP240-DONE" in _m218_all
+        gates["spp240_text"] = " | ".join(
+            ln for ln in _m218_all.splitlines()
+            if "SPP240" in ln)[:60000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both

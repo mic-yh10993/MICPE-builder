@@ -13335,6 +13335,68 @@ class TestRepair208bfSpp237Spp238(unittest.TestCase):
         self.assertIn("spp238_done_ok", self.verify)
         block = self.comprobe[
             self.comprobe.index("Repair-208bf SPP238"):
+            self.comprobe.index("Repair-208bg SPP239")]
+        for banned in ("StartServiceW",
+                       "ChangeServiceConfigW",
+                       "RegCreateKeyExW", "RegSetValueExW",
+                       "CreateDirectoryW", "DeleteFileW",
+                       "SetAcct232", "MkDir232"):
+            self.assertNotIn(banned, block)
+
+
+class TestRepair208bgSpp239Spp240(unittest.TestCase):
+    """208bg: SPP239 store-face variant ETW arms
+    (armA store chain, armB chain + WOW OSPP data key,
+    each restored, healing recorded only) + SPP240
+    Objects leaf-value census."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.comprobe = (REPO / "tools" / "com-probe"
+                        / "com-probe.c").read_text()
+
+    def test_spp239_store_variant_arms(self):
+        for marker in ("SPP239-ENTRY", "SPP239-BASE",
+                       "SPP239-CHAIN", "SPP239-ARM",
+                       "SPP239-EV", "SPP239-LAST",
+                       "SPP239-VERDICT", "SPP239-RESTORE",
+                       "SPP239-FINAL", "SPP239-DONE",
+                       "KEY_WOW64_32KEY",
+                       "healing-recorded-only"):
+            self.assertIn(marker, self.comprobe)
+        # After pristine SPP237, before SPP233/234.
+        self.assertLess(
+            self.comprobe.index("RunSpp237(NULL); /* 208bf"),
+            self.comprobe.index("RunSpp239(NULL); /* 208bg"))
+        self.assertLess(
+            self.comprobe.index("RunSpp239(NULL); /* 208bg"),
+            self.comprobe.index("RunSpp233(NULL); /* 208ba"))
+        self.assertIn("spp239_done_ok", self.verify)
+        self.assertIn("spp239_plugin_ok", self.verify)
+        block = self.comprobe[
+            self.comprobe.index("Repair-208bg SPP239"):
+            self.comprobe.index("Repair-208bg SPP240")]
+        # No service-key/account mutation: the rejected
+        # service-key combo arm stays unimplemented.
+        for banned in ("ChangeServiceConfigW",
+                       "SetAcct232", "Services\\\\osppsvc",
+                       "Parameters"):
+            self.assertNotIn(banned, block)
+
+    def test_spp240_objects_leaf_census(self):
+        for marker in ("SPP240-ENTRY",
+                       "240-ospp-objects",
+                       "240-ospp-objects-wow",
+                       "240-ospp-data-wow",
+                       "SPP240-DONE"):
+            self.assertIn(marker, self.comprobe)
+        self.assertIn("RunSpp240(NULL); /* 208bg",
+                      self.comprobe)
+        self.assertIn("spp240_done_ok", self.verify)
+        block = self.comprobe[
+            self.comprobe.index("Repair-208bg SPP240"):
             self.comprobe.index("static void RunSpp230")]
         for banned in ("StartServiceW",
                        "ChangeServiceConfigW",
