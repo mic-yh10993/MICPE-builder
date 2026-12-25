@@ -13425,7 +13425,7 @@ class TestRepair208bhBrowserSpp241(unittest.TestCase):
         cls.probe = (REPO / "config"
                      / "input-probe.cmd").read_text()
 
-    def test_browser_archive_in_wim(self):
+    def test_browser_loose_in_wim_208bi(self):
         self.assertIn("micpe-browser-skykakapo-162.0.2",
                       self.build)
         self.assertIn(
@@ -13433,7 +13433,9 @@ class TestRepair208bhBrowserSpp241(unittest.TestCase):
             "f9ef556a9344101ce16", self.build)
         self.assertIn("micpe-browser-manifest.txt",
                       self.build)
-        self.assertIn("skykakapo-tier2.7z", self.build)
+        # 208bi: loose files, archive must not enter WIM.
+        self.assertIn("no archive in WIM", self.build)
+        self.assertIn("SkyKakapo\\skykakapo.exe", self.build)
         self.assertIn("D3DCompiler_47.dll", self.build)
         manifest = (REPO / "config"
                     / "micpe-browser-manifest.txt").read_text()
@@ -13448,11 +13450,12 @@ class TestRepair208bhBrowserSpp241(unittest.TestCase):
         self.assertIn("SkyKakapoHTML", self.hives)
         self.assertIn("micpe-browser.cmd", self.hives)
         self.assertIn("UrlAssociations", self.hives)
-        self.assertIn("micpe-browser.cmd --extract-only",
-                      self.pecmd)
+        self.assertNotIn("--extract-only", self.pecmd)
+        self.assertIn("BROWSER-LOOSE", self.pecmd)
         self.assertIn("SkyKakapo 浏览器", self.pecmd)
-        for gate in ("browser_extract_ok", "browser_ready_ok",
-                     "browser_page_ok"):
+        for gate in ("browser_extract_ok", "browser_loose_ok",
+                     "browser_ready_ok", "browser_page_ok",
+                     "mso99_done_ok"):
             self.assertIn(gate, self.verify)
         self.assertIn("shell-browser.png", self.verify)
         self.assertIn("MICPE-BROWSER-208", self.build)
@@ -13463,6 +13466,13 @@ class TestRepair208bhBrowserSpp241(unittest.TestCase):
         self.assertIn("SPP239-BAKED-SKIP", self.comprobe)
         self.assertIn("Plugins\\\\Objects", self.comprobe)
         self.assertIn("SPP241-ENTRY", self.probe)
+        # 208bi: SPP241 + MSO99 before com-probe section.
+        self.assertLess(self.probe.index("SPP241-ENTRY"),
+                        self.probe.index("[BEGIN com-probe]"))
+        self.assertLess(self.probe.index("MSO99-ENTRY"),
+                        self.probe.index("[BEGIN com-probe]"))
+        self.assertIn("input-probe-verdicts.log", self.verify)
+        self.assertIn("mso99-probe.txt", self.verify)
         self.assertIn("SPP241-DSTATUS-BEGIN", self.probe)
         self.assertIn("SPP241-FINAL", self.probe)
         for gate in ("spp241_done_ok", "spp241_resident_ok",
@@ -13474,5 +13484,17 @@ class TestRepair208bhBrowserSpp241(unittest.TestCase):
                      "filetype_chain_ok",
                      "settings_gear_3face_ok",
                      "tray_single_volume_ok",
-                     "dark_explorer_ok"):
+                     "dark_explorer_ok",
+                     "iconprobe_open_ok"):
             self.assertIn(gate, self.verify)
+        # 208bi calibrations: seed identity, actual gear
+        # format, nav pixel crop, theme208 fallback.
+        self.assertIn("seeded-builtin res=", self.verify)
+        self.assertIn("startmenu:settings source=builtin",
+                      self.verify)
+        self.assertIn("(0.085, 0.14, 0.115, 0.62)", self.verify)
+        self.assertIn("theme208 dark", self.verify)
+        capture = (REPO / "scripts"
+                   / "office-capture.ps1").read_text()
+        self.assertIn("-band 0xFFFFFFFF", capture)
+        self.assertIn("dword:80090030", capture)

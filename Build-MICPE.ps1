@@ -320,6 +320,13 @@ $clip236Path = Join-Path $system32 'clip236.cmd'
 $clip236Raw = [IO.File]::ReadAllText($clip236Path) -replace "`r`n", "`n" -replace "`n", "`r`n"
 [IO.File]::WriteAllText($clip236Path, $clip236Raw, [Text.Encoding]::ASCII)
 if (-not (Test-Path $clip236Path)) { throw 'repair-208be clip236.cmd staging failed' }
+# Repair-208bi: deterministic theme switch for dark-face
+# producer (Settings UI clicks missed in run 421).
+Copy-Item -LiteralPath (Join-Path $config 'theme208.cmd') -Destination $system32
+$theme208Path = Join-Path $system32 'theme208.cmd'
+$theme208Raw = [IO.File]::ReadAllText($theme208Path) -replace "`r`n", "`n" -replace "`n", "`r`n"
+[IO.File]::WriteAllText($theme208Path, $theme208Raw, [Text.Encoding]::ASCII)
+if (-not (Test-Path $theme208Path)) { throw 'repair-208bi theme208.cmd staging failed' }
 Copy-Item -LiteralPath (Join-Path $config 'input-probe.cmd') -Destination $system32
 # Repair-134: WMI namespace security grant script (run by
 # prep.cmd after Winmgmt starts, before the SPP services).
@@ -384,19 +391,15 @@ Copy-Item -LiteralPath $pecmdSrc -Destination (Join-Path $system32 'PECMD.exe') 
 $pecmdIniText = Get-Content -LiteralPath (Join-Path $config 'PECMD.ini') -Raw -Encoding UTF8
 [IO.File]::WriteAllText((Join-Path $system32 'PECMD.ini'), $pecmdIniText, [Text.Encoding]::GetEncoding(936))
 Log 'PECMD staged: System32\PECMD.exe (4.0 x64, hash pinned) + PECMD.ini GBK (repair-208)'
-# --- Repair-208bh: SkyKakapo browser (tete009 successor) ---
-# User 2026-12-25: PE browser, extreme lightweight, <100M.
-# Official archive 96,278,858 B (91.82 MiB) but 363 MiB
-# unpacked; tier2 slim set (54 files, 326,967,694 B) as
-# loose files would add 118 MiB to the LZX WIM. So the
-# slim set ships as a 7z archive inside the WIM
-# (82,905,046 B = 79.06 MiB) and PECMD extracts it async
-# after SHEL to the RAM disk; micpe-browser.cmd funnels
-# every launch through the extraction wait. Release asset
-# + per-file manifest, same discipline as tools/Office:
-# CI verifies the archive hash, extracts to staging and
-# verifies every manifest file before the archive (not the
-# loose files) enters the overlay.
+# --- Repair-208bh/208bi: SkyKakapo browser (tete009
+# successor). User 2026-12-25 17:02 approved loose-file
+# direct-in-WIM: run 421 proved archive extraction to the
+# 513 MB X: RAM disk fails (FBWF scratch, 311.82 MiB tier2
+# unpacked). The ~118 MiB WIM growth over the archive
+# route is accepted. CI still downloads the slim archive
+# from the Release, verifies archive + per-file manifest
+# hashes, then copies the 54 loose files into the overlay
+# (no archive, no boot extraction chain).
 $browserZipSha = 'bf3ad9eb828d966fd5747c113927f902a3a8c39ed4361f9ef556a9344101ce16'
 $browserZip = Join-Path $work 'micpe-browser-skykakapo-162.0.2-tier2.7z'
 $browserHeaders = @{ 'User-Agent' = 'MICPE-builder' }
@@ -425,20 +428,24 @@ foreach ($line in (Get-Content -LiteralPath (Join-Path $config 'micpe-browser-ma
 $browserStagedFiles = @(Get-ChildItem -LiteralPath $browserStage -Recurse -File)
 if ($browserStagedFiles.Count -ne $browserCount) { throw "SkyKakapo tier2 archive carries $($browserStagedFiles.Count) files, manifest lists $browserCount (whitelist discipline)" }
 $browserDst = Join-Path $overlay 'Program Files\SkyKakapo'
+New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'Program Files') | Out-Null
+Copy-Item -LiteralPath (Join-Path $browserStage 'SkyKakapo') -Destination (Join-Path $overlay 'Program Files') -Recurse -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $browserDst 'defaults\pref') | Out-Null
-Copy-Item -LiteralPath $browserZip -Destination (Join-Path $browserDst 'skykakapo-tier2.7z') -Force
 Copy-Item -LiteralPath (Join-Path $config 'browser\tmemutil.ini') -Destination $browserDst -Force
 Copy-Item -LiteralPath (Join-Path $config 'browser\micpe.cfg') -Destination $browserDst -Force
 Copy-Item -LiteralPath (Join-Path $config 'browser\autoconfig.js') -Destination (Join-Path $browserDst 'defaults\pref') -Force
-foreach ($browserCfg in @('skykakapo-tier2.7z', 'tmemutil.ini', 'micpe.cfg', 'defaults\pref\autoconfig.js')) {
+foreach ($browserCfg in @('skykakapo.exe', 'xul.dll', 'omni.ja', 'browser\omni.ja', 'tmemutil.ini', 'micpe.cfg', 'defaults\pref\autoconfig.js')) {
     if (-not (Test-Path -LiteralPath (Join-Path $browserDst $browserCfg))) { throw "SkyKakapo overlay staging misplaced: $browserCfg" }
 }
+if (Test-Path -LiteralPath (Join-Path $browserDst 'skykakapo-tier2.7z')) { throw 'SkyKakapo archive must not enter WIM (repair-208bi loose route)' }
+$browserLoose = @(Get-ChildItem -LiteralPath $browserDst -Recurse -File)
+if ($browserLoose.Count -ne ($browserCount + 3)) { throw "SkyKakapo loose staging count $($browserLoose.Count), expected manifest $browserCount + 3 config" }
 Copy-Item -LiteralPath (Join-Path $config 'browser\micpe-browser.cmd') -Destination $system32 -Force
 $browserCmdPath = Join-Path $system32 'micpe-browser.cmd'
 $browserCmdRaw = [IO.File]::ReadAllText($browserCmdPath) -replace "`r`n", "`n" -replace "`n", "`r`n"
 [IO.File]::WriteAllText($browserCmdPath, $browserCmdRaw, [Text.Encoding]::ASCII)
 if (-not (Test-Path -LiteralPath $browserCmdPath)) { throw 'repair-208bh micpe-browser.cmd staging failed' }
-Log "SkyKakapo browser staged: tier2 archive 82905046 B + portable/autoconfig config under Program Files\SkyKakapo, $browserCount manifest files verified (repair-208bh)"
+Log "SkyKakapo browser staged loose: $browserCount manifest files + portable/autoconfig config under Program Files\SkyKakapo, no archive in WIM (repair-208bi)"
 # --- content-gates-repair-13 B: native COM activation probe. The exe is
 # compiled in CI before this script runs (build.yml "Compile COM probe":
 # cl.exe on tools/com-probe/com-probe.c) and MUST be present: the probe
@@ -2256,10 +2263,14 @@ foreach ($ospp64f in @('OSPPWMI.DLL','OSPPC.DLL','OSPPCEXT.DLL','OSPPOBJS.DLL','
     $ospp64p = "\Program Files\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\$ospp64f"
     if (-not (Test-InFinal $ospp64p)) { throw "boot.wim repair-208ar assertion failed, missing: $ospp64p (ospp64 WMI provider closure)" }
 }
-# Repair-208bh: SkyKakapo archive + config + launcher and
-# the system-side dependency closure in the final image.
+# Repair-208bi: SkyKakapo loose files + config + launcher
+# and the system-side dependency closure in final image.
 foreach ($browserFinal in @(
-        '\Program Files\SkyKakapo\skykakapo-tier2.7z',
+        '\Program Files\SkyKakapo\skykakapo.exe',
+        '\Program Files\SkyKakapo\xul.dll',
+        '\Program Files\SkyKakapo\omni.ja',
+        '\Program Files\SkyKakapo\browser\omni.ja',
+        '\Program Files\SkyKakapo\application.ini',
         '\Program Files\SkyKakapo\tmemutil.ini',
         '\Program Files\SkyKakapo\micpe.cfg',
         '\Program Files\SkyKakapo\defaults\pref\autoconfig.js',
@@ -2276,9 +2287,9 @@ foreach ($browserFinal in @(
         '\Windows\System32\ktmw32.dll',
         '\Windows\System32\bcryptprimitives.dll',
         '\Windows\System32\dbghelp.dll')) {
-    if (-not (Test-InFinal $browserFinal)) { throw "boot.wim repair-208bh assertion failed, missing: $browserFinal (SkyKakapo archive/config/dependency closure)" }
+    if (-not (Test-InFinal $browserFinal)) { throw "boot.wim repair-208bh assertion failed, missing: $browserFinal (SkyKakapo loose/config/dependency closure)" }
 }
-Log 'SkyKakapo final-image assertions passed: archive + config + launcher + dependency closure (repair-208bh)'
+Log 'SkyKakapo final-image assertions passed: loose files + config + launcher + dependency closure (repair-208bi)'
 # (repair-39) SysWOW64\msi.dll must be in the final boot.wim. Run
 # 160 proved the repair-38 SPPC fix closed Word's static chain
 # (UEFI probe-page-204: MSO.dll and all four clients RETURN

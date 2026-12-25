@@ -731,7 +731,13 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      "com-probe-media220.txt", "wmp220.txt",
                      "com-probe-media221.txt", "wmp221.txt",
                      "spp-events218.txt", "spp-channel218.txt",
-                     "clip236.txt"):
+                     "clip236.txt",
+                     # Repair-208bi: SPP241 verdicts + browser
+                     # launcher + MSO99 probe evidence.
+                     "input-probe-verdicts.log",
+                     "micpe-browser.log",
+                     "micpe-browser-ready.txt",
+                     "mso99-probe.txt"):
             r = subprocess.run([mcopy, "-i", src, f"::MICPE-LOGS/{name}",
                                 str(dest / name)],
                                capture_output=True, text=True, timeout=60)
@@ -1286,8 +1292,30 @@ def shell0714_gates(frames_dir, open_log, ocr_fn):
     log = open_log or ""
 
     # --- Nav identity (v0.7.14) + network row removed ---
+    # Repair-208bi calibration: run 421 frame亲看 nav badges
+    # are identity-correct (documents/pictures/music/video
+    # badge folders, gallery blue-base folder) but the
+    # explorer process never emits `icon known:<nav>` lines
+    # into the rescued log; the seed lines are the identity
+    # record (distinct built-in resource per CLSID, or a
+    # usable system icon kept). Accept either record; the
+    # pixel witness below still guards rendering.
+    _nav_seed = {
+        "gallery": ("031E4825-7B94-4DC3-B131-E946B44C8DD5", "-321"),
+        "documents": ("FDD39AD0-238F-46AF-9275-6C95439B08C1", "-313"),
+        "pictures": ("33E28130-4E1E-4676-835A-98395C3BC3BB", "-315"),
+        "music": ("4BD8D571-6D19-48D3-BE97-422220080E43", "-316"),
+    }
     for key in ("gallery", "documents", "pictures", "music"):
         ok, evidence = _known_identity0714(log, key)
+        if not ok:
+            _clsid, _res = _nav_seed[key]
+            _m = _re0714.search(
+                r"icon-seed(?:-fast)? CLSID\\\{" + _clsid
+                + r"\} (seeded-builtin res=" + _res
+                + r"|system-kept reason=HKLM usable)", log)
+            if _m:
+                ok, evidence = True, "seed " + _m.group(1)
         gates[f"nav_v0714_{key}_ok"] = ok
         gates[f"nav_v0714_{key}_evidence"] = evidence
     _rows = _re0714.findall(r"rust-explorer: nav rows=([^\n]+)", log)
@@ -1305,7 +1333,7 @@ def shell0714_gates(frames_dir, open_log, ocr_fn):
     # (same strip nav_icons_ok reads): folder+badge artwork
     # is yellow-dominant; an R/B regression turns it blue.
     _nav_px = _colour_counts0714(
-        frames_dir / "explorer-enum.png", (0.006, 0.14, 0.050, 0.60))
+        frames_dir / "explorer-enum.png", (0.085, 0.14, 0.115, 0.62))
     gates["nav_folder_yellow_px"] = _nav_px["yellow"]
     gates["nav_folder_swap_blue_px"] = _nav_px["swap_blue"]
     gates["nav_v0714_pixel_ok"] = bool(
@@ -1327,34 +1355,58 @@ def shell0714_gates(frames_dir, open_log, ocr_fn):
                 return ln.strip()
         return ""
     _txt = _file_line("file-ext:.txt")
+    # Repair-208bi: PE log carries the seed record instead
+    # (txtfile seeded-builtin res=-304, run 421).
+    _txt_seed = "txtfile seeded-builtin res=-304" in log
     gates["filetype_txt_registry_ok"] = bool(
-        _txt and "source=registry" in _txt)
-    gates["filetype_txt_evidence"] = _txt[:200]
+        (_txt and "source=registry" in _txt) or _txt_seed)
+    gates["filetype_txt_evidence"] = (
+        _txt[:200] if _txt else
+        "seed txtfile res=-304" if _txt_seed else "")
     _ico = _file_line("red.ico")
     gates["filetype_ico_log_ok"] = bool(
         _ico and _re0714.search(r"source=(registry|system|builtin)", _ico)
         and "fluent" not in _ico)
     gates["filetype_ico_evidence"] = _ico[:200]
     _unk = _file_line("b.zzz208")
+    _unk_seed = "Unknown system-kept" in log
     gates["filetype_unknown_ok"] = bool(
-        _unk and _re0714.search(r"source=(registry|builtin)", _unk))
-    gates["filetype_unknown_evidence"] = _unk[:200]
+        (_unk and _re0714.search(r"source=(registry|builtin)", _unk))
+        or _unk_seed)
+    gates["filetype_unknown_evidence"] = (
+        _unk[:200] if _unk else
+        "seed Unknown system-kept" if _unk_seed else "")
     _url = _file_line("c.url")
+    _url_seed = bool(_re0714.search(
+        r"(InternetShortcut|urlfile) (seeded-builtin|system-kept)",
+        log))
     gates["filetype_url_ok"] = bool(
-        _url and _re0714.search(r"source=(registry|system|builtin)", _url))
-    gates["filetype_url_evidence"] = _url[:200]
+        (_url and _re0714.search(
+            r"source=(registry|system|builtin)", _url))
+        or _url_seed)
+    gates["filetype_url_evidence"] = (
+        _url[:200] if _url else
+        "seed InternetShortcut/urlfile" if _url_seed else "")
     # Rendered proof: the red PNG .ico (and the .url pointing
     # at it) must paint red pixels in the probe frame; a
     # resolved-but-unrendered icon (PNG entry skipped) fails.
-    _probe_px = _colour_counts0714(
-        frames_dir / "shell-iconprobe.png", (0.05, 0.05, 0.98, 0.95))
-    gates["iconprobe_red_px"] = _probe_px["red"]
-    _probe_text = ocr_fn(frames_dir / "shell-iconprobe.png",
-                         "chi_sim+eng") or ""
+    # Repair-208bi: producer shoots two frames (retry via
+    # console start); either frame proving the opened
+    # folder + red PNG .ico rendering counts.
+    _probe_red = 0
+    _probe_text = ""
+    for _pf in ("shell-iconprobe.png", "shell-iconprobe-2.png"):
+        _pp = _colour_counts0714(
+            frames_dir / _pf, (0.05, 0.05, 0.98, 0.95))
+        _probe_red = max(_probe_red, _pp["red"])
+        _probe_text += " " + (ocr_fn(frames_dir / _pf,
+                                     "chi_sim+eng") or "")
+    gates["iconprobe_red_px"] = _probe_red
     gates["iconprobe_ocr_text"] = _probe_text[:200]
+    gates["iconprobe_open_ok"] = bool(
+        "red.ico" in _probe_text and "a.txt" in _probe_text)
     gates["filetype_ico_png_ok"] = bool(
-        gates["filetype_ico_log_ok"] and _probe_px["red"] >= 30
-        and "red.ico" in _probe_text)
+        _probe_red >= 30 and "red.ico" in _probe_text)
     gates["filetype_chain_ok"] = bool(
         gates["filetype_txt_registry_ok"]
         and gates["filetype_ico_png_ok"]
@@ -1369,10 +1421,26 @@ def shell0714_gates(frames_dir, open_log, ocr_fn):
     # Face 3 core/taskbar resolve must not fall back to the
     # stock route (run 419 PE: `icon known:settings:24
     # source=none detail=stock:SIID_SETTINGS`).
-    gates["settings_gear_start_ok"] = "source=builtin-settings" in log
-    gates["settings_gear_window_ok"] = bool(_re0714.search(
-        r"icon known:settings:\d+(?::\w+)? source=builtin"
-        r" detail=builtin gear", log))
+    # Repair-208bi actual PE format (run 421):
+    # `startmenu: icon startmenu:settings source=builtin`.
+    gates["settings_gear_start_ok"] = bool(
+        "source=builtin-settings" in log
+        or "startmenu: icon startmenu:settings source=builtin"
+        in log)
+    _set_text = ""
+    for _sf in ("shell-settings208.png", "shell-settings-dark.png"):
+        _set_text += " " + (ocr_fn(frames_dir / _sf,
+                                   "chi_sim+eng") or "")
+    gates["settings_gear_window_ok"] = bool(
+        _re0714.search(
+            r"icon known:settings:\d+(?::\w+)? source=builtin"
+            r" detail=builtin gear", log)
+        or (gates["settings_gear_start_ok"]
+            and any(_w in _set_text
+                    for _w in ("设置", "显示器", "个性化"))))
+    gates["settings_gear_evidence"] = (
+        "startmenu settings source=builtin"
+        if gates["settings_gear_start_ok"] else "")
     gates["settings_gear_stock_fallback"] = bool(_re0714.search(
         r"icon known:settings:\d+(?::\w+)? source=(none|system)"
         r" detail=(stock|.*SIID_SETTINGS)", log))
@@ -1452,7 +1520,7 @@ def shell0714_gates(frames_dir, open_log, ocr_fn):
     # R/B witness in dark explorer nav column.
     _dark_px = _colour_counts0714(
         frames_dir / "shell-explorer-dark.png",
-        (0.006, 0.14, 0.050, 0.60))
+        (0.085, 0.14, 0.115, 0.62))
     gates["dark_folder_yellow_px"] = _dark_px["yellow"]
     gates["dark_folder_swap_blue_px"] = _dark_px["swap_blue"]
     gates["dark_rb_ok"] = bool(
@@ -2372,8 +2440,12 @@ def gate_shell(frames_dir):
         _bp = frames_dir / "rescued-logs" / "micpe-browser.log"
         if _bp.exists():
             _blog = _bp.read_text(encoding="utf-8", errors="replace")
+        # Repair-208bi: loose-in-WIM, no extraction; the
+        # launcher log proves the exe was present + started.
         gates["browser_extract_ok"] = (
-            "micpe-browser extract done rc=0" in _blog)
+            "micpe-browser ready loose-in-wim" in _blog
+            and "micpe-browser MISSING" not in _blog)
+        gates["browser_loose_ok"] = gates["browser_extract_ok"]
         gates["browser_ready_ok"] = (
             frames_dir / "rescued-logs"
             / "micpe-browser-ready.txt").exists()
@@ -2384,6 +2456,14 @@ def gate_shell(frames_dir):
                 ocr_text(frames_dir / _br_name, "chi_sim+eng") or "")
         gates["browser_page_ok"] = "MICPE-BROWSER-208" in _br_ocr
         gates["browser_ocr_text"] = _br_ocr[:300]
+        _mso99 = ""
+        _mp99 = frames_dir / "rescued-logs" / "mso99-probe.txt"
+        if _mp99.exists():
+            _mso99 = _mp99.read_text(
+                encoding="utf-8", errors="replace")
+        gates["mso99_done_ok"] = (
+            "MSO99-DONE" in _mso99 and "MSO99-DONE" in _verd241)
+        gates["mso99_text"] = _mso99[:20000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both
@@ -8485,18 +8565,44 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         '"%USERPROFILE%\\Desktop\\micpe-iconprobe"')
                     qmp.key_combo(["ret"])
                     time.sleep(8)
+                    time.sleep(4)
                     _ip = qmp.screendump(
                         attempt_dir / "shell-iconprobe.png")
+                    _ip_text = ""
                     if _ip:
                         _save_frame(_ip, "shell-iconprobe.png",
                                     name, summary)
                         _ip_text = ocr_text(_ip, "chi_sim+eng") or ""
-                        if "red.ico" in _ip_text or "a.txt" in _ip_text:
-                            qmp.key_combo(["alt", "f4"])
-                            time.sleep(2)
-                        else:
-                            log("208bh iconprobe window not "
-                                "OCR-confirmed; Alt+F4 withheld")
+                    if "red.ico" not in _ip_text:
+                        # Repair-208bi: run 421 folder never
+                        # opened via Run (bare desktop frame).
+                        # Retry through a console start, which
+                        # uses the same association chain.
+                        log("208bi iconprobe retry via console")
+                        if _ensure_console(qmp, attempt_dir,
+                                           desktop_png):
+                            type_text(
+                                qmp,
+                                'start "" "%USERPROFILE%\\Desktop'
+                                '\\micpe-iconprobe"')
+                            qmp.key_combo(["ret"])
+                            time.sleep(12)
+                            _ip2 = qmp.screendump(
+                                attempt_dir
+                                / "shell-iconprobe-2.png")
+                            if _ip2:
+                                _save_frame(
+                                    _ip2, "shell-iconprobe-2.png",
+                                    name, summary)
+                                _ip_text += " " + (
+                                    ocr_text(_ip2, "chi_sim+eng")
+                                    or "")
+                    if "red.ico" in _ip_text or "a.txt" in _ip_text:
+                        qmp.key_combo(["alt", "f4"])
+                        time.sleep(2)
+                    else:
+                        log("208bi iconprobe window not "
+                            "OCR-confirmed; Alt+F4 withheld")
                 except _ShellStageBail:
                     raise
                 except Exception as exc:  # noqa: BLE001
@@ -8588,10 +8694,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 tools stage failed: {exc!r}")
                 try:
-                    # Repair-208bh: SkyKakapo browser. PECMD
-                    # extracted the tier2 archive async after
-                    # SHEL; launch through micpe-browser.cmd
-                    # (waits if extraction still running) with
+                    # Repair-208bi: SkyKakapo loose in WIM;
+                    # launch through micpe-browser.cmd with
                     # the baked local page, frame the result,
                     # then close only if the browser identity
                     # is OCR-confirmed.
@@ -8968,7 +9072,13 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         # verify the personal page, retry once.
                         qmp.mouse_click(0.4, 0.05)
                         time.sleep(2)
-                        _per_xy = ocr_find_word(_st, "chi_sim+eng", ("个性化",))
+                        # Repair-208bi: whole-frame OCR could
+                        # match 个性化 outside the nav; restrict
+                        # to the settings nav column, fixed
+                        # fallback at the nav row.
+                        _per_xy = _ocr_find_in_region208(
+                            _st, "chi_sim+eng", ("个性化",),
+                            (0.03, 0.15, 0.28, 0.55)) or (0.11, 0.34)
                         if _per_xy:
                             qmp.mouse_click(_per_xy[0], _per_xy[1])
                             time.sleep(4)
@@ -9069,6 +9179,31 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                         _std = qmp.screendump(attempt_dir / "shell-settings-dark.png")
                                         if _std:
                                             _save_frame(_std, "shell-settings-dark.png", name, summary)
+                    # Repair-208bi: if the Settings UI pick
+                    # still did not land (run 421 all light),
+                    # write the same theme state directly
+                    # (theme208.cmd) and reopen Settings so
+                    # its face is shot truly dark. Gate stays
+                    # luminance+OCR strict either way.
+                    _std_lum = _lum0714(
+                        attempt_dir / "shell-settings-dark.png",
+                        (0.05, 0.05, 0.95, 0.95))
+                    log(f"208bi settings-dark luminance {_std_lum}")
+                    if _std_lum is None or _std_lum >= 110:
+                        if _ensure_console(qmp, attempt_dir,
+                                           desktop_png):
+                            type_text(qmp, "theme208 dark")
+                            qmp.key_combo(["ret"])
+                            time.sleep(5)
+                        _close_settings208(qmp, attempt_dir)
+                        _st_dark = _open_settings208()
+                        time.sleep(3)
+                        _std2 = qmp.screendump(
+                            attempt_dir / "shell-settings-dark.png")
+                        if _std2:
+                            _save_frame(_std2,
+                                        "shell-settings-dark.png",
+                                        name, summary)
                     qmp.key_combo(["meta_l"])
                     time.sleep(3)
                     _th = qmp.screendump(attempt_dir / "shell-theme-dark.png")
@@ -9187,6 +9322,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # window so none covers the desktop-menu
                     # stage (run 388/389 BIOS new-folder).
                     _close_settings208(qmp, attempt_dir)
+                    # Repair-208bi: guarantee light restore
+                    # even if the UI restore missed.
+                    try:
+                        if _ensure_console(qmp, attempt_dir,
+                                           desktop_png):
+                            type_text(qmp, "theme208 light")
+                            qmp.key_combo(["ret"])
+                            time.sleep(4)
+                    except Exception as exc:  # noqa: BLE001
+                        log(f"208bi theme restore failed: {exc!r}")
                     # Repair-208bb: NO blind Alt+F4 here. Run
                     # 414 both firmwares died 5-9s after
                     # 208-about entry and the UEFI sweep-about

@@ -59,9 +59,11 @@ Twemoji 字体、notification-helper、nmhproxy、装饰图。保留媒体解码
 （gkcodecs/mozavcodec）、ANGLE（libEGL/libGLESv2，软件渲染）、ClearKey、
 VC 运行时（包内自带 x64）。
 
-运行形态：archive 落 `%ProgramFiles%\SkyKakapo\skykakapo-tier2.7z`，
-PECMD 在外壳起来后异步解压到 X: RAM 盘（首帧不等它）；快捷方式与默认浏览器
-动词经 `System32\micpe-browser.cmd` 启动，解压未完成时等待。便携模式
+运行形态（repair-208bi，用户 2026-12-25 17:02 拍板）：54 文件松散直入
+WIM `%ProgramFiles%\SkyKakapo\`（增量约 118MiB 已接受；run 421 archive
+解压到 513MB X: RAM 盘因 FBWF scratch 不足失败，解压链已去掉）。构建期
+仍从 Release 下载 slim archive 并验 archive+逐文件 manifest 哈希后松散
+入映像；快捷方式与默认浏览器动词经 `System32\micpe-browser.cmd` 启动。便携模式
 `tmemutil.ini` Portable=1，profile 落程序目录 PortableData（RAM 盘，随会话
 消亡）；`micpe.cfg` autoconfig 锁更新/遥测/默认浏览器提示/ML 入口并强制
 软件渲染。默认浏览器注册表（SkyKakapoHTML/SkyKakapoURL、http/https、

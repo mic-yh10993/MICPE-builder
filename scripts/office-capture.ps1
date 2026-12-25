@@ -454,7 +454,11 @@ function ConvertTo-RegText($Entries) {
         foreach ($e in ($group.Group | Where-Object { $_.Kind -ne 'Key' } | Sort-Object Name)) {
             $namePart = if ($e.Name -eq '') { '@' } else { '"' + ($e.Name -replace '\\', '\\' -replace '"', '\"') + '"' }
             $valuePart = switch ($e.Kind) {
-                'DWord' { 'dword:{0:x8}' -f [uint32][int64]$e.Value }
+                # Registry DWord arrives as signed Int32;
+                # mask to unsigned before formatting
+                # (run 421: -2146893776 = 0x80090030 died
+                # on the [uint32] cast).
+                'DWord' { 'dword:{0:x8}' -f ([int64]$e.Value -band 0xFFFFFFFF) }
                 'QWord' {
                     $bytes = [BitConverter]::GetBytes([int64]$e.Value)
                     'hex(b):' + (($bytes | ForEach-Object { '{0:x2}' -f $_ }) -join ',')
@@ -945,6 +949,8 @@ function Invoke-SelfTest {
     Assert ($cleaned.Kept.Count -eq 1 -and $cleaned.Kept[0].Value -like 'X:\*') 'cleaned keeps rewritten only'
     Assert ($cleaned.Dropped.Count -eq 2) 'cleaned drops forbidden+profile'
     $regText = ConvertTo-RegText $cleaned.Kept
+    $negDword = ConvertTo-RegText @([pscustomobject]@{ Key = 'HKLM\A'; Name = 'Neg'; Kind = 'DWord'; Value = '-2146893776' })
+    Assert ($negDword -match 'dword:80090030') 'negative dword masks to unsigned'
     Assert ($regText -match 'HKEY_LOCAL_MACHINE\\A' -and $regText -match 'X:\\\\Program Files') 'reg text shape'
     $hex = ConvertFrom-RegHexBlobs 'hex(2):43,00,3a,00,5c,00,55,00,73,00,65,00,72,00,73,00,5c,00'
     Assert ($hex -match 'C:\\Users\\') 'reg hex decode for scan'

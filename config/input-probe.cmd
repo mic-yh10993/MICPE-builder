@@ -114,6 +114,63 @@ rem verdicts file below holds <=20 deciding lines total and is paged
 rem FIRST (input-probe-show.cmd), so the discriminators survive any
 rem later truncation. VERDICTS-END missing = probe never finished.
 echo === VERDICTS %DATE% %TIME% === > "%VERDICTS%"
+rem Repair-208bi SPP241 (moved to probe head, before
+rem com-probe section 18; run 421 verdicts never rescued
+rem and the late section timed out): osppsvc trigger
+rem discriminator with the data key baked (osppsvc resident
+rem from prep; SPP237/239 baked-skip). Arrival census
+rem decides whether prep/Word already triggered the plugin;
+rem ospp.vbs /dstatus is the WMI Product-query trigger;
+rem closing census records plugin modules + store. Service
+rem is left running (heal-kept).
+echo SPP241-ENTRY >> "%VERDICTS%"
+sc queryex osppsvc >> "%VERDICTS%" 2>&1
+tasklist /m osppobjs.dll >> "%VERDICTS%" 2>&1
+tasklist /m osppc.dll >> "%VERDICTS%" 2>&1
+dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
+if exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-ARRIVAL tokens-dat-exists=1 >> "%VERDICTS%"
+if not exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-ARRIVAL tokens-dat-exists=0 >> "%VERDICTS%"
+echo SPP241-DSTATUS-BEGIN >> "%VERDICTS%"
+if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%VERDICTS%" 2>&1
+echo SPP241-DSTATUS-END exit=%errorlevel% >> "%VERDICTS%"
+ping -n 6 127.0.0.1 >nul
+sc queryex osppsvc >> "%VERDICTS%" 2>&1
+tasklist /m osppobjs.dll >> "%VERDICTS%" 2>&1
+tasklist /m osppc.dll >> "%VERDICTS%" 2>&1
+dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
+if exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-FINAL tokens-dat-exists=1 heal-kept >> "%VERDICTS%"
+if not exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-FINAL tokens-dat-exists=0 heal-kept >> "%VERDICTS%"
+echo SPP241-DONE >> "%VERDICTS%"
+rem Repair-208bi MSO99: Word AV in MSO99LWIN32CLIENT.DLL
+rem offset 0xD9A1 (run 421, SLOpen hr=0 both paths, licensing
+rem client now loads). Census only, no guessing: file
+rem presence/size/version/hash, Office registration views,
+rem service states, module hosts, Application fault events,
+rem ldr-snaps Word lines if present. Full text to
+rem mso99-probe.txt (rescue), deciding lines to verdicts.
+set "MSO99LOG=%WinDir%\Temp\mso99-probe.txt"
+echo MSO99-BEGIN %DATE% %TIME% > "%MSO99LOG%"
+echo MSO99-ENTRY >> "%VERDICTS%"
+for %%F in ("%ProgramFiles%\Office2016\Office16\MSO99LWIN32CLIENT.DLL" "%ProgramFiles(x86)%\Common Files\Microsoft Shared\Office16\MSO99LWIN32CLIENT.DLL" "%ProgramFiles%\Common Files\Microsoft Shared\Office16\MSO99LWIN32CLIENT.DLL" "%WinDir%\SysWOW64\MSO99LWIN32CLIENT.DLL") do dir "%%~F" >> "%MSO99LOG%" 2>&1
+for %%F in ("%ProgramFiles%\Office2016\Office16\MSO99LWIN32CLIENT.DLL" "%ProgramFiles%\Office2016\Office16\MSO.DLL" "%ProgramFiles%\Office2016\Office16\WINWORD.EXE") do if exist "%%~F" echo MSO99-FILE %%~F size=%%~zF >> "%VERDICTS%"
+if exist "%WinDir%\System32\certutil.exe" certutil -hashfile "%ProgramFiles%\Office2016\Office16\MSO99LWIN32CLIENT.DLL" SHA256 >> "%MSO99LOG%" 2>&1
+if exist "%WinDir%\System32\wbem\wmic.exe" "%WinDir%\System32\wbem\wmic.exe" datafile where "name='X:\\Program Files\\Office2016\\Office16\\MSO99LWIN32CLIENT.DLL'" get Version,FileSize /value >> "%MSO99LOG%" 2>&1
+reg query "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\InstallRoot" >> "%MSO99LOG%" 2>&1
+reg query "HKLM\SOFTWARE\Microsoft\Office\16.0\Common\InstallRoot" >> "%MSO99LOG%" 2>&1
+reg query "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\Licensing" >> "%MSO99LOG%" 2>&1
+reg query "HKLM\SOFTWARE\WOW6432Node\Microsoft\OfficeSoftwareProtectionPlatform\data" >> "%MSO99LOG%" 2>&1
+sc queryex osppsvc >> "%MSO99LOG%" 2>&1
+sc queryex sppsvc >> "%MSO99LOG%" 2>&1
+sc queryex ClipSVC >> "%MSO99LOG%" 2>&1
+tasklist /m MSO99LWIN32CLIENT.DLL >> "%MSO99LOG%" 2>&1
+tasklist /m osppobjs.dll >> "%MSO99LOG%" 2>&1
+if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:80 /f:text /rd:true > "%WinDir%\Temp\mso99-events.txt" 2>&1
+if exist "%WinDir%\Temp\mso99-events.txt" findstr /I /C:"MSO99" /C:"WINWORD" /C:"0xD9A1" "%WinDir%\Temp\mso99-events.txt" >> "%MSO99LOG%" 2>&1
+if exist "%WinDir%\Temp\ldr-snaps-winword.txt" findstr /I /C:"MSO99" /C:"FAULT" /C:"Exception" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%MSO99LOG%" 2>&1
+dir "%ProgramFiles%\Office2016\Office16\2052" >> "%MSO99LOG%" 2>&1
+dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%MSO99LOG%" 2>&1
+echo MSO99-DONE >> "%MSO99LOG%"
+echo MSO99-DONE >> "%VERDICTS%"
 echo WinDir=%WinDir% >> "%LOG%"
 echo --- 0 tool presence (if exist; where.exe is absent in this PE, run 108) --- >> "%LOG%"
 echo [BEGIN tools] >> "%LOG%"
@@ -1134,31 +1191,6 @@ if not exist "%WinDir%\System32\wbem\cimwin32.mof" echo WMI-CIMWIN32-MOF ABSENT 
 if exist "%WinDir%\System32\wbem\mofcomp.exe" if exist "%WinDir%\System32\wbem\cimwin32.mof" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\cimwin32.mof" >> "%LOG%" 2>&1
 echo WMI-MOFCOMP-CIMWIN32 exit=%errorlevel% >> "%VERDICTS%"
 echo WMI-SURFACE-END >> "%VERDICTS%"
-rem Repair-208bh SPP241: osppsvc on-demand trigger
-rem discriminator with the data key baked (osppsvc resident
-rem from prep; SPP237/239 baked-skip). Arrival census
-rem decides whether prep/Word already triggered the plugin;
-rem ospp.vbs /dstatus is the WMI Product-query trigger;
-rem closing census records plugin modules + store. Service
-rem is left running (heal-kept).
-echo SPP241-ENTRY >> "%VERDICTS%"
-sc queryex osppsvc >> "%VERDICTS%" 2>&1
-tasklist /m osppobjs.dll >> "%VERDICTS%" 2>&1
-tasklist /m osppc.dll >> "%VERDICTS%" 2>&1
-dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
-if exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-ARRIVAL tokens-dat-exists=1 >> "%VERDICTS%"
-if not exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-ARRIVAL tokens-dat-exists=0 >> "%VERDICTS%"
-echo SPP241-DSTATUS-BEGIN >> "%VERDICTS%"
-if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%VERDICTS%" 2>&1
-echo SPP241-DSTATUS-END exit=%errorlevel% >> "%VERDICTS%"
-ping -n 6 127.0.0.1 >nul
-sc queryex osppsvc >> "%VERDICTS%" 2>&1
-tasklist /m osppobjs.dll >> "%VERDICTS%" 2>&1
-tasklist /m osppc.dll >> "%VERDICTS%" 2>&1
-dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
-if exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-FINAL tokens-dat-exists=1 heal-kept >> "%VERDICTS%"
-if not exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-FINAL tokens-dat-exists=0 heal-kept >> "%VERDICTS%"
-echo SPP241-DONE >> "%VERDICTS%"
 if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" >> "%LOG%" 2>&1
 rem Repair-141: typed-frame capture of the WMI lines kept
 rem losing focus (runs 274/276); fold them into the probe
