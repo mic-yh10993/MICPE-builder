@@ -1,0 +1,24 @@
+# SkyKakapo (tete009) system-side dependencies extracted from
+# install.wim when missing from boot.wim (repair-208bh).
+# Import-table census of skykakapo.exe/xul.dll + dynamic-load
+# strings: ANGLE/WebRender software path needs D3DCompiler_47
+# (not in the browser package), d3d11/dxgi/d2d1/DWrite and
+# d3d10warp for WARP fallback; the rest are xul.dll static
+# imports. Base-present entries are skipped by the extractor.
+# Final-image presence is hard-asserted in Build-MICPE.ps1.
+/Windows/System32/D3DCompiler_47.dll
+/Windows/System32/d3d11.dll
+/Windows/System32/dxgi.dll
+/Windows/System32/d2d1.dll
+/Windows/System32/dwrite.dll
+/Windows/System32/d3d10warp.dll
+/Windows/System32/WindowsCodecs.dll
+/Windows/System32/propsys.dll
+/Windows/System32/cfgmgr32.dll
+/Windows/System32/ktmw32.dll
+/Windows/System32/bcryptprimitives.dll
+/Windows/System32/dbghelp.dll
+/Windows/System32/combase.dll
+/Windows/System32/rpcrt4.dll
+/Windows/System32/ws2_32.dll
+/Windows/System32/version.dll

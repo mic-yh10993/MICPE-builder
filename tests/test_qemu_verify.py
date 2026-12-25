@@ -13404,3 +13404,75 @@ class TestRepair208bgSpp239Spp240(unittest.TestCase):
                        "CreateDirectoryW", "DeleteFileW",
                        "SetAcct232", "MkDir232"):
             self.assertNotIn(banned, block)
+
+
+class TestRepair208bhBrowserSpp241(unittest.TestCase):
+    """208bh: SkyKakapo archive-in-WIM browser + OSPP data
+    key baked + SPP241 on-demand trigger + SPP240 true
+    Plugins\\Objects path + shell v0.7.14 gates."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.comprobe = (REPO / "tools" / "com-probe"
+                        / "com-probe.c").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.hives = (REPO / "config"
+                     / "Edit-MICPEHives.ps1").read_text()
+        cls.pecmd = (REPO / "config"
+                     / "PECMD.ini").read_text(encoding="utf-8")
+        cls.probe = (REPO / "config"
+                     / "input-probe.cmd").read_text()
+
+    def test_browser_archive_in_wim(self):
+        self.assertIn("micpe-browser-skykakapo-162.0.2",
+                      self.build)
+        self.assertIn(
+            "bf3ad9eb828d966fd5747c113927f902a3a8c39ed4361"
+            "f9ef556a9344101ce16", self.build)
+        self.assertIn("micpe-browser-manifest.txt",
+                      self.build)
+        self.assertIn("skykakapo-tier2.7z", self.build)
+        self.assertIn("D3DCompiler_47.dll", self.build)
+        manifest = (REPO / "config"
+                    / "micpe-browser-manifest.txt").read_text()
+        self.assertEqual(
+            len([ln for ln in manifest.splitlines() if ln]),
+            54)
+        self.assertIn("SkyKakapo/skykakapo.exe", manifest)
+        self.assertIn("SkyKakapo/xul.dll", manifest)
+        for banned in ("dxcompiler", "onnxruntime",
+                       "crashreporter", "Source/"):
+            self.assertNotIn(banned, manifest)
+        self.assertIn("SkyKakapoHTML", self.hives)
+        self.assertIn("micpe-browser.cmd", self.hives)
+        self.assertIn("UrlAssociations", self.hives)
+        self.assertIn("micpe-browser.cmd --extract-only",
+                      self.pecmd)
+        self.assertIn("SkyKakapo 浏览器", self.pecmd)
+        for gate in ("browser_extract_ok", "browser_ready_ok",
+                     "browser_page_ok"):
+            self.assertIn(gate, self.verify)
+        self.assertIn("shell-browser.png", self.verify)
+        self.assertIn("MICPE-BROWSER-208", self.build)
+
+    def test_spp_data_baked_and_spp241(self):
+        self.assertIn("repair-208bh OSPP data key", self.hives)
+        self.assertIn("SPP237-BAKED-SKIP", self.comprobe)
+        self.assertIn("SPP239-BAKED-SKIP", self.comprobe)
+        self.assertIn("Plugins\\\\Objects", self.comprobe)
+        self.assertIn("SPP241-ENTRY", self.probe)
+        self.assertIn("SPP241-DSTATUS-BEGIN", self.probe)
+        self.assertIn("SPP241-FINAL", self.probe)
+        for gate in ("spp241_done_ok", "spp241_resident_ok",
+                     "spp241_plugin_ok", "spp241_store_ok"):
+            self.assertIn(gate, self.verify)
+
+    def test_shell0714_gates_present(self):
+        for gate in ("nav_no_network_ok",
+                     "filetype_chain_ok",
+                     "settings_gear_3face_ok",
+                     "tray_single_volume_ok",
+                     "dark_explorer_ok"):
+            self.assertIn(gate, self.verify)

@@ -1187,6 +1187,284 @@ def _close_consoles222(qmp, attempt_dir, frame_name):
     return False
 
 
+# Repair-208bh (shell v0.7.13/v0.7.14): PE acceptance gates for
+# dark faces, nav identity icons, file-type registry chain,
+# PNG .ico, settings gear faces, tray single volume.
+# Log-first (micpe-open.log rescued copy), pixel luminance /
+# colour counts second, OCR identity text as the face proof.
+# Every gate fails closed: missing frame/log line = False.
+# Splice point: helpers immediately before gate_shell();
+# gate_shell() calls gates.update(shell0714_gates(
+#     frames_dir, _open_log, ocr_text)) before `return gates`,
+# so the post-rescue refresh in run_attempt's finally
+# re-judges them once rescued-logs/micpe-open.log exists.
+import re as _re0714
+
+
+def _lum0714(path, crop_frac):
+    """Mean luminance of a fractional crop, or None."""
+    try:
+        from PIL import Image as _Img0714
+        with _Img0714.open(path) as _im:
+            _w, _h = _im.size
+            _crop = _im.convert("L").crop((
+                int(_w * crop_frac[0]), int(_h * crop_frac[1]),
+                int(_w * crop_frac[2]), int(_h * crop_frac[3])))
+            _px = list(_crop.getdata())
+            return round(sum(_px) / len(_px), 1) if _px else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _colour_counts0714(path, crop_frac):
+    """Yellow-folder vs R/B-swapped-blue vs red pixel counts.
+
+    v0.7.13 convicted fluent.rs R/B swap (yellow folder ->
+    blue). Folder+badge nav icons and the red PNG .ico probe
+    are the colour-identity witnesses; counts are evidence,
+    thresholds stay loose (icon size/AA vary under TCG)."""
+    counts = {"yellow": 0, "swap_blue": 0, "red": 0}
+    try:
+        from PIL import Image as _Img0714
+        with _Img0714.open(path) as _im:
+            _w, _h = _im.size
+            _crop = _im.convert("RGB").crop((
+                int(_w * crop_frac[0]), int(_h * crop_frac[1]),
+                int(_w * crop_frac[2]), int(_h * crop_frac[3])))
+            if _crop.width > 400:  # bound the Python pixel loop
+                _crop = _crop.resize(
+                    (400, max(1, _crop.height * 400 // _crop.width)))
+            for _r, _g, _b in _crop.getdata():
+                if _r > 150 and _g > 110 and _b < 120 and _r - _b > 70:
+                    counts["yellow"] += 1
+                if _b > 130 and _r < 120 and _b - _r > 60:
+                    counts["swap_blue"] += 1
+                if _r > 160 and _g < 90 and _b < 90:
+                    counts["red"] += 1
+    except Exception:  # noqa: BLE001
+        pass
+    return counts
+
+
+def _dark_face0714(frames_dir, frame, crop_frac, markers, ocr_fn):
+    """(ok, luminance, ocr_text): dark surface + identity text.
+
+    Luminance alone false-passed on a covering cmd window
+    (run 387), so the face's own label must OCR in the same
+    frame. CI dark faces measured 27-50, light taskbar 239;
+    <110 keeps the existing theme_sync_ok threshold."""
+    path = frames_dir / frame
+    if not path.exists():
+        return False, None, ""
+    lum = _lum0714(path, crop_frac)
+    text = ocr_fn(path, "chi_sim+eng") or ""
+    ok = bool(lum is not None and lum < 110
+              and any(m in text for m in markers))
+    return ok, lum, text[:200]
+
+
+def _known_identity0714(open_log, key):
+    """Nav known-icon identity route from micpe-open.log.
+
+    Shell CI shape: `icon known:documents:20:light
+    source=builtin detail=CLSID Documents DefaultIcon`.
+    Identity = source registry/system/builtin with a detail
+    that is not the fluent-mask outline fallback (the exact
+    v0.7.14 user-visible defect)."""
+    for m in _re0714.finditer(
+            r"icon known:" + key + r":\d+(?::\w+)? source=(\w+)"
+            r" detail=([^\n]*?)(?: pid=\d+)?$", open_log, _re0714.M):
+        source, detail = m.group(1), m.group(2).strip()
+        if (source in ("registry", "system", "builtin")
+                and not detail.startswith("fluent-mask")):
+            return True, f"source={source} detail={detail}"
+    return False, ""
+
+
+def shell0714_gates(frames_dir, open_log, ocr_fn):
+    gates = {}
+    log = open_log or ""
+
+    # --- Nav identity (v0.7.14) + network row removed ---
+    for key in ("gallery", "documents", "pictures", "music"):
+        ok, evidence = _known_identity0714(log, key)
+        gates[f"nav_v0714_{key}_ok"] = ok
+        gates[f"nav_v0714_{key}_evidence"] = evidence
+    _rows = _re0714.findall(r"rust-explorer: nav rows=([^\n]+)", log)
+    gates["nav_rows_text"] = _rows[-1][:200] if _rows else ""
+    # Last nav-rows line wins (explorer may reopen); absence
+    # of the line fails closed -- OCR absence of 网络 proves
+    # nothing (small CJK garbles), the log line is the proof.
+    gates["nav_no_network_ok"] = bool(
+        _rows and "图库" in _rows[-1] and "网络" not in _rows[-1])
+    gates["nav_v0714_identity_ok"] = bool(
+        all(gates[f"nav_v0714_{k}_ok"]
+            for k in ("gallery", "documents", "pictures", "music"))
+        and gates["nav_no_network_ok"])
+    # Pixel witness on the enum frame's nav icon column
+    # (same strip nav_icons_ok reads): folder+badge artwork
+    # is yellow-dominant; an R/B regression turns it blue.
+    _nav_px = _colour_counts0714(
+        frames_dir / "explorer-enum.png", (0.006, 0.14, 0.050, 0.60))
+    gates["nav_folder_yellow_px"] = _nav_px["yellow"]
+    gates["nav_folder_swap_blue_px"] = _nav_px["swap_blue"]
+    gates["nav_v0714_pixel_ok"] = bool(
+        _nav_px["yellow"] >= 40
+        and _nav_px["yellow"] > _nav_px["swap_blue"])
+
+    # --- File-type registry chain + PNG .ico (v0.7.13) ---
+    # Producer opens Desktop\micpe-iconprobe (baked samples:
+    # a.txt / b.zzz208 / c.url / red.ico PNG-compressed).
+    # Shell CI log shapes: `icon file-ext:.txt:txtfile:16:light
+    # source=registry detail=UserChoice HKCR\txtfile\DefaultIcon`,
+    # `icon file:...arrow-red.ico:16:light source=registry
+    # detail=HKCR\icofile\DefaultIcon`. Unknown/.url shapes are
+    # not PE-proven yet, so match filename + source= loosely
+    # and record the line as evidence for calibration.
+    def _file_line(needle):
+        for ln in log.splitlines():
+            if needle in ln.lower() and "source=" in ln:
+                return ln.strip()
+        return ""
+    _txt = _file_line("file-ext:.txt")
+    gates["filetype_txt_registry_ok"] = bool(
+        _txt and "source=registry" in _txt)
+    gates["filetype_txt_evidence"] = _txt[:200]
+    _ico = _file_line("red.ico")
+    gates["filetype_ico_log_ok"] = bool(
+        _ico and _re0714.search(r"source=(registry|system|builtin)", _ico)
+        and "fluent" not in _ico)
+    gates["filetype_ico_evidence"] = _ico[:200]
+    _unk = _file_line("b.zzz208")
+    gates["filetype_unknown_ok"] = bool(
+        _unk and _re0714.search(r"source=(registry|builtin)", _unk))
+    gates["filetype_unknown_evidence"] = _unk[:200]
+    _url = _file_line("c.url")
+    gates["filetype_url_ok"] = bool(
+        _url and _re0714.search(r"source=(registry|system|builtin)", _url))
+    gates["filetype_url_evidence"] = _url[:200]
+    # Rendered proof: the red PNG .ico (and the .url pointing
+    # at it) must paint red pixels in the probe frame; a
+    # resolved-but-unrendered icon (PNG entry skipped) fails.
+    _probe_px = _colour_counts0714(
+        frames_dir / "shell-iconprobe.png", (0.05, 0.05, 0.98, 0.95))
+    gates["iconprobe_red_px"] = _probe_px["red"]
+    _probe_text = ocr_fn(frames_dir / "shell-iconprobe.png",
+                         "chi_sim+eng") or ""
+    gates["iconprobe_ocr_text"] = _probe_text[:200]
+    gates["filetype_ico_png_ok"] = bool(
+        gates["filetype_ico_log_ok"] and _probe_px["red"] >= 30
+        and "red.ico" in _probe_text)
+    gates["filetype_chain_ok"] = bool(
+        gates["filetype_txt_registry_ok"]
+        and gates["filetype_ico_png_ok"]
+        and gates["filetype_unknown_ok"]
+        and gates["filetype_url_ok"])
+
+    # --- Settings gear, three faces (v0.7.13) ---
+    # Face 1 Start pinned tile: `startmenu: icon
+    # startmenu:设置 source=builtin-settings`.
+    # Face 2 settings window icon: `icon known:settings:32:
+    # light source=builtin detail=builtin gear first ...`.
+    # Face 3 core/taskbar resolve must not fall back to the
+    # stock route (run 419 PE: `icon known:settings:24
+    # source=none detail=stock:SIID_SETTINGS`).
+    gates["settings_gear_start_ok"] = "source=builtin-settings" in log
+    gates["settings_gear_window_ok"] = bool(_re0714.search(
+        r"icon known:settings:\d+(?::\w+)? source=builtin"
+        r" detail=builtin gear", log))
+    gates["settings_gear_stock_fallback"] = bool(_re0714.search(
+        r"icon known:settings:\d+(?::\w+)? source=(none|system)"
+        r" detail=(stock|.*SIID_SETTINGS)", log))
+    gates["settings_gear_3face_ok"] = bool(
+        gates["settings_gear_start_ok"]
+        and gates["settings_gear_window_ok"]
+        and not gates["settings_gear_stock_fallback"])
+
+    # --- Tray single volume (v0.7.11, census corrected) ---
+    # Real shapes: `taskbar: tray register exe=... tip=...
+    # suppressed=0|1 reason=-|volume-tip` and `taskbar: tray
+    # suppress duplicate-volume exe=...`. The old gate's
+    # suppress regex matched `suppressed=0` on every register
+    # line, so it passed vacuously (run 419: suppress_count=5
+    # with zero suppressions). Census the flags instead.
+    _regs = _re0714.findall(
+        r"tray register exe=(\S+) tip=(.*?) suppressed=(\d)"
+        r" reason=(\S+)", log)
+    _vol_unsuppressed = [
+        r for r in _regs if r[2] == "0" and _re0714.search(
+            r"volume|audio|sound|sndvol|音量", r[1] + " " + r[3],
+            _re0714.I)]
+    _vol_suppressed = [r for r in _regs if r[2] == "1"]
+    gates["tray_register_census"] = len(_regs)
+    gates["tray_volume_unsuppressed"] = len(_vol_unsuppressed)
+    gates["tray_volume_suppressed"] = len(_vol_suppressed)
+    gates["tray_suppress_line_ok"] = (
+        "tray suppress duplicate-volume" in log)
+    # Single-volume = at most one unsuppressed volume-class
+    # registration. Zero is legitimate in PE (shell's own
+    # status cluster carries volume; no system icon ever
+    # registers) -- the no-blank-cell frame check in the
+    # existing v0711 gate + coordinator frame read cover
+    # the visual count; this gate proves no duplicate.
+    gates["tray_single_volume_ok"] = bool(
+        _regs and len(_vol_unsuppressed) <= 1)
+
+    # --- Dark faces (v0.7.13 R/B + theme sync) ---
+    # Existing frames: shell-theme-dark.png (Start open over
+    # desktop, taskbar strip visible), shell-settings-dark.png.
+    # New producer frames shot while dark, before the light
+    # restore: shell-explorer-dark / shell-taskmgr-dark /
+    # shell-menu-dark / shell-qs-dark.
+    _faces = (
+        ("start", "shell-theme-dark.png", (0.22, 0.25, 0.78, 0.85),
+         ("固定", "全部应用", "搜索应用")),
+        ("settings", "shell-settings-dark.png", (0.05, 0.05, 0.95, 0.95),
+         ("个性化", "主题", "深色")),
+        ("explorer", "shell-explorer-dark.png", (0.05, 0.05, 0.95, 0.95),
+         ("此电脑", "图库", "文档")),
+        ("taskmgr", "shell-taskmgr-dark.png", (0.05, 0.05, 0.95, 0.95),
+         ("任务管理器", "进程")),
+        ("menu", "shell-menu-dark.png", (0.40, 0.35, 0.98, 0.98),
+         ("个性化", "显示设置", "新建", "刷新")),
+        ("qs", "shell-qs-dark.png", (0.58, 0.50, 1.0, 0.97),
+         ("蓝牙", "辅助功能", "Wi-Fi", "WIFI")),
+    )
+    for _name, _frame, _crop, _markers in _faces:
+        _ok, _lum, _text = _dark_face0714(
+            frames_dir, _frame, _crop, _markers, ocr_fn)
+        gates[f"dark_{_name}_ok"] = _ok
+        gates[f"dark_{_name}_luminance"] = _lum
+        gates[f"dark_{_name}_ocr_text"] = _text
+    # Taskbar strip of the Start-dark frame (bottom 4.5%):
+    # dark bar + light clock ink. No OCR marker (clock digits
+    # garble); luminance + start-face identity in same frame.
+    _bar_lum = _lum0714(frames_dir / "shell-theme-dark.png",
+                        (0.0, 0.955, 1.0, 1.0))
+    gates["dark_taskbar_luminance"] = _bar_lum
+    gates["dark_taskbar_ok"] = bool(
+        _bar_lum is not None and _bar_lum < 110
+        and gates["dark_start_ok"])
+    # Desktop has no themed surface of its own in PE (wallpaper
+    # + labels); its dark proof is taskbar + context menu.
+    gates["dark_desktop_ok"] = bool(
+        gates["dark_taskbar_ok"] and gates["dark_menu_ok"])
+    # R/B witness in dark explorer nav column.
+    _dark_px = _colour_counts0714(
+        frames_dir / "shell-explorer-dark.png",
+        (0.006, 0.14, 0.050, 0.60))
+    gates["dark_folder_yellow_px"] = _dark_px["yellow"]
+    gates["dark_folder_swap_blue_px"] = _dark_px["swap_blue"]
+    gates["dark_rb_ok"] = bool(
+        gates["dark_explorer_ok"] and _dark_px["yellow"] >= 40
+        and _dark_px["yellow"] > _dark_px["swap_blue"])
+    gates["dark_faces_ok"] = bool(all(
+        gates[f"dark_{n}_ok"] for n in
+        ("start", "taskbar", "settings", "explorer",
+         "taskmgr", "menu", "desktop")))
+    return gates
+
+
 def gate_shell(frames_dir):
     """MICPE-Shell v0.5.0 PE acceptance gates (repair-45).
 
@@ -1642,9 +1920,12 @@ def gate_shell(frames_dir):
         and "contrast check" not in ln.lower()]
     _tray_reg208ah = [ln for ln in _tray_lines208ah
                       if _re208i.search(r"register|注册", ln, _re208i.I)]
+    # Repair-208bh: `suppress` alone matched suppressed=0 on
+    # every register line (vacuous pass, run 419 count=5).
     _tray_sup208ah = [ln for ln in _tray_lines208ah
                       if _re208i.search(
-                          r"suppress|dedup|duplicate|抑制|去重", ln, _re208i.I)]
+                          r"tray suppress|suppress duplicate|dedup|抑制|去重",
+                          ln, _re208i.I)]
     _tray_blank208ah = [ln for ln in _tray_lines208ah
                         if _re208i.search(r"blank|fallback|空白|兜底", ln, _re208i.I)]
     _vol_reg208ah = {
@@ -1661,7 +1942,10 @@ def gate_shell(frames_dir):
         _tray_sup208ah or len(_vol_reg208ah) == 1)
     gates["tray_v0711_frame_nonblank_cells"] = None
     gates["tray_v0711_frame_blank_cells"] = None
-    if not _tray_lines208ah:
+    # Repair-208bh: frame fallback also when the log census
+    # is inconclusive (no suppression, volume count != 1),
+    # not only when tray lines are absent entirely.
+    if not _tray_sup208ah and len(_vol_reg208ah) != 1:
         try:
             from PIL import Image as _TrayImg208ah
             _tray_frame208ah = None
@@ -2061,6 +2345,45 @@ def gate_shell(frames_dir):
         gates["spp240_text"] = " | ".join(
             ln for ln in _m218_all.splitlines()
             if "SPP240" in ln)[:60000]
+        # Repair-208bh: SPP241 on-demand trigger (input-
+        # probe batch section, rescued verdicts) + baked
+        # guards + SkyKakapo extraction evidence. Plugin
+        # judgement: tasklist /m osppobjs.dll naming
+        # osppsvc.exe, or tokens.dat appearing by FINAL.
+        _verd241 = ""
+        _vp241 = frames_dir / "rescued-logs" / "input-probe-verdicts.log"
+        if _vp241.exists():
+            _verd241 = _vp241.read_text(
+                encoding="utf-8", errors="replace")
+        gates["spp241_done_ok"] = "SPP241-DONE" in _verd241
+        gates["spp241_resident_ok"] = bool(_re208i.search(
+            r"STATE\s+:\s+4\s+RUNNING", _verd241)) and (
+            "SPP237-BAKED-SKIP" in _m218_all
+            or "SPP239-BAKED-SKIP" in _m218_all)
+        gates["spp241_plugin_ok"] = (
+            "osppobjs.dll" in _verd241.lower()
+            and "osppsvc.exe" in _verd241.lower())
+        gates["spp241_store_ok"] = (
+            "SPP241-FINAL tokens-dat-exists=1" in _verd241)
+        gates["spp241_text"] = " | ".join(
+            ln for ln in _verd241.splitlines()
+            if "SPP241" in ln)[:20000]
+        _blog = ""
+        _bp = frames_dir / "rescued-logs" / "micpe-browser.log"
+        if _bp.exists():
+            _blog = _bp.read_text(encoding="utf-8", errors="replace")
+        gates["browser_extract_ok"] = (
+            "micpe-browser extract done rc=0" in _blog)
+        gates["browser_ready_ok"] = (
+            frames_dir / "rescued-logs"
+            / "micpe-browser-ready.txt").exists()
+        gates["browser_log_text"] = _blog[-600:]
+        _br_ocr = ""
+        for _br_name in ("shell-browser.png", "shell-browser-2.png"):
+            _br_ocr += " " + (
+                ocr_text(frames_dir / _br_name, "chi_sim+eng") or "")
+        gates["browser_page_ok"] = "MICPE-BROWSER-208" in _br_ocr
+        gates["browser_ocr_text"] = _br_ocr[:300]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both
@@ -2279,6 +2602,12 @@ def gate_shell(frames_dir):
                 gates["taskicon_stable"] = bool(_best is not None and _best < 3.0)
     except Exception as exc:  # noqa: BLE001
         log(f"taskicon stability gate failed: {exc!r}")
+    # Repair-208bh: v0.7.13/v0.7.14 shell gates (dark faces,
+    # nav identity, file-type chain, gear, tray census).
+    try:
+        gates.update(shell0714_gates(frames_dir, _open_log, ocr_text))
+    except Exception as exc:  # noqa: BLE001
+        log(f"shell0714 gates failed: {exc!r}")
     return gates
 
 
@@ -8143,6 +8472,36 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions txt assoc frame failed: {exc!r}")
+                try:
+                    _guest_alive_or_bail(qmp, "208-iconprobe",
+                                         attempt_dir, sweep=True)
+                    _check_shell_deadline(shell_deadline)
+                    qmp.key_combo(["esc"])
+                    time.sleep(1)
+                    qmp.key_combo(["meta_l", "r"])
+                    time.sleep(2)
+                    type_text(
+                        qmp,
+                        '"%USERPROFILE%\\Desktop\\micpe-iconprobe"')
+                    qmp.key_combo(["ret"])
+                    time.sleep(8)
+                    _ip = qmp.screendump(
+                        attempt_dir / "shell-iconprobe.png")
+                    if _ip:
+                        _save_frame(_ip, "shell-iconprobe.png",
+                                    name, summary)
+                        _ip_text = ocr_text(_ip, "chi_sim+eng") or ""
+                        if "red.ico" in _ip_text or "a.txt" in _ip_text:
+                            qmp.key_combo(["alt", "f4"])
+                            time.sleep(2)
+                        else:
+                            log("208bh iconprobe window not "
+                                "OCR-confirmed; Alt+F4 withheld")
+                except _ShellStageBail:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208 iconprobe stage "
+                        f"failed: {exc!r}")
                 # Repair-208 stages: PECMD shortcuts/hostname,
                 # tools launch, SAS menu, submenu hover, window
                 # resize, quick settings, theme sync, search
@@ -8228,6 +8587,47 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 tools stage failed: {exc!r}")
+                try:
+                    # Repair-208bh: SkyKakapo browser. PECMD
+                    # extracted the tier2 archive async after
+                    # SHEL; launch through micpe-browser.cmd
+                    # (waits if extraction still running) with
+                    # the baked local page, frame the result,
+                    # then close only if the browser identity
+                    # is OCR-confirmed.
+                    _guest_alive_or_bail(qmp, "208-browser")
+                    if _ensure_console(qmp, attempt_dir, desktop_png):
+                        type_text(
+                            qmp,
+                            'start "" %WinDir%\\System32\\micpe-browser.cmd '
+                            '"%USERPROFILE%\\Desktop\\browser208.html"')
+                        qmp.key_combo(["ret"])
+                        time.sleep(25)
+                        _br = qmp.screendump(
+                            attempt_dir / "shell-browser.png")
+                        if _br:
+                            _save_frame(_br, "shell-browser.png",
+                                        name, summary)
+                        time.sleep(10)
+                        _br2 = qmp.screendump(
+                            attempt_dir / "shell-browser-2.png")
+                        if _br2:
+                            _save_frame(_br2, "shell-browser-2.png",
+                                        name, summary)
+                        _br_text = ""
+                        for _brf in (_br, _br2):
+                            if _brf:
+                                _br_text += " " + (
+                                    ocr_text(_brf, "chi_sim+eng")
+                                    or "")
+                        if ("MICPE-BROWSER-208" in _br_text
+                                or "SkyKakapo" in _br_text):
+                            qmp.key_combo(["ctrl", "q"])
+                            time.sleep(3)
+                except _ShellStageBail:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208 browser stage failed: {exc!r}")
                 try:
                     _guest_alive_or_bail(qmp, "208-sas", attempt_dir, sweep=True)
                     # SAS menu via PECMD HOTK (Ctrl+Alt+Del).
@@ -8675,6 +9075,74 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     if _th:
                         _save_frame(_th, "shell-theme-dark.png", name, summary)
                     qmp.key_combo(["esc"])
+# light and the dark gates fail closed -- correct verdict,
+# theme_sync_ok already reads the same way.
+                    # Repair-208bh: dark-face frames while dark
+                    # is active (explorer/taskmgr/menu/qs).
+                    # No deadline bail here: bailing would skip
+                    # the light restore below (208m) and leave
+                    # legacy stages in dark. Bounded ~45s.
+                    try:
+                        qmp.key_combo(["meta_l", "e"])
+                        time.sleep(8)
+                        _de = qmp.screendump(
+                            attempt_dir / "shell-explorer-dark.png")
+                        if _de:
+                            _save_frame(_de, "shell-explorer-dark.png",
+                                        name, summary)
+                            _de_text = ocr_text(_de, "chi_sim+eng") or ""
+                            if any(_w in _de_text for _w in
+                                   ("此电脑", "图库", "文档")):
+                                qmp.key_combo(["alt", "f4"])
+                                time.sleep(2)
+                    except _ShellStageBail:
+                        raise
+                    except Exception as exc:  # noqa: BLE001
+                        log(f"208bh dark explorer frame failed: {exc!r}")
+                    try:
+                        qmp.key_combo(["meta_l", "r"])
+                        time.sleep(2)
+                        type_text(qmp, "start taskmgr")
+                        qmp.key_combo(["ret"])
+                        time.sleep(6)
+                        _dt = qmp.screendump(
+                            attempt_dir / "shell-taskmgr-dark.png")
+                        if _dt:
+                            _save_frame(_dt, "shell-taskmgr-dark.png",
+                                        name, summary)
+                            _dt_text = ocr_text(_dt, "chi_sim+eng") or ""
+                            if "任务管理器" in _dt_text or "进程" in _dt_text:
+                                qmp.key_combo(["alt", "f4"])
+                                time.sleep(2)
+                    except _ShellStageBail:
+                        raise
+                    except Exception as exc:  # noqa: BLE001
+                        log(f"208bh dark taskmgr frame failed: {exc!r}")
+                    try:
+                        qmp.key_combo(["meta_l", "d"])
+                        time.sleep(2)
+                        qmp.mouse_click(0.85, 0.88, button="right")
+                        time.sleep(3)
+                        _dm = qmp.screendump(
+                            attempt_dir / "shell-menu-dark.png")
+                        if _dm:
+                            _save_frame(_dm, "shell-menu-dark.png",
+                                        name, summary)
+                        qmp.key_combo(["esc"])
+                        time.sleep(1)
+                        qmp.mouse_click(0.955, 0.965)
+                        time.sleep(4)
+                        _dq = qmp.screendump(
+                            attempt_dir / "shell-qs-dark.png")
+                        if _dq:
+                            _save_frame(_dq, "shell-qs-dark.png",
+                                        name, summary)
+                        qmp.key_combo(["esc"])
+                        time.sleep(1)
+                    except _ShellStageBail:
+                        raise
+                    except Exception as exc:  # noqa: BLE001
+                        log(f"208bh dark menu/qs frame failed: {exc!r}")
                     # Repair-208m: restore light theme so the
                     # legacy stages that now run after the 208
                     # block keep their light-theme OCR geometry.

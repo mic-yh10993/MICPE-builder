@@ -30,6 +30,10 @@ on:
         description: Publish ISO release from this dispatch (even if QEMU content gates fail; build must succeed)
         type: boolean
         default: false
+      office_capture:
+        description: Run Office pre-init capture job in parallel (Step 0, capture-only, does not affect build/publish)
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -674,6 +678,46 @@ jobs:
       - name: Prove content gates reject known-bad screenshots
         run: |
           python3 scripts/gate_proof.py
+
+  office-capture:
+    # Office pre-init Step 0 (PLAN.md section 6): capture-only.
+    # Replicates the builder Office staging/seeds on a fresh
+    # windows-latest runner, runs inslic/dstatus/WINWORD first open,
+    # and uploads a cleaned diff report. It does not modify the PE
+    # image and publishes nothing.
+    # Gated on an explicit dispatch input (default false) so normal
+    # pushes do not burn a second Windows runner every round; one
+    # dispatch with office_capture=true (publish as needed) runs it
+    # in parallel with build in the same single run.
+    # continue-on-error: a capture failure must never redden the run
+    # or be mistaken for a build failure, and publish does not need
+    # this job. The cost is that run colour no longer signals capture
+    # health -- acceptance reads verdict.txt in the artifact and the
+    # step summary instead (see capture-patch README).
+    if: github.event_name == 'workflow_dispatch' && inputs.office_capture
+    continue-on-error: true
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Office pre-init capture (Step 0)
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          .\scripts\office-capture.ps1 -OutDir office-capture-out
+
+      - name: Upload Office capture diff report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: office-capture-${{ github.run_number }}
+          path: office-capture-out/*
+          if-no-files-found: warn
+          retention-days: 14
 
   publish:
     # Repair-208ao: explicit publish dispatch may release from a

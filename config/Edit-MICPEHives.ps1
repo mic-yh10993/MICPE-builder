@@ -1392,6 +1392,75 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     New-ItemProperty -Path $txtCmdPath -Name '(Default)' -Value '"%SystemRoot%\System32\notepad.exe" "%1"' -PropertyType ExpandString -Force | Out-Null
     Remove-ItemProperty -Path $txtCmdPath -Name 'DelegateExecute' -ErrorAction SilentlyContinue
     Write-Host 'repair-208k txtfile direct verb pinned'
+    # Repair-208bh: SkyKakapo (tete009 successor) default
+    # browser. The tier2 archive extracts at boot to
+    # X:\Program Files\SkyKakapo (PECMD async, after SHEL);
+    # open verbs go through micpe-browser.cmd, which waits
+    # for / performs extraction before launching, so a link
+    # clicked during extraction still opens. All values are
+    # baked here at build time (no in-PE registry import).
+    $skyExe = 'X:\Program Files\SkyKakapo\skykakapo.exe'
+    $skyCmd = '"X:\Windows\System32\cmd.exe" /c X:\Windows\System32\micpe-browser.cmd -osint -url "%1"'
+    foreach ($skyProg in @(@('SkyKakapoHTML', 'SkyKakapo HTML Document'), @('SkyKakapoURL', 'SkyKakapo URL'))) {
+        $skyProgPath = "Registry::$m\Classes\$($skyProg[0])"
+        if (-not (Test-Path $skyProgPath)) { New-Item -Path $skyProgPath | Out-Null }
+        New-ItemProperty -Path $skyProgPath -Name '(Default)' -Value $skyProg[1] -PropertyType String -Force | Out-Null
+        New-ItemProperty -Path $skyProgPath -Name 'AppUserModelId' -Value 'tete009.SkyKakapo' -PropertyType String -Force | Out-Null
+        if ($skyProg[0] -eq 'SkyKakapoURL') {
+            New-ItemProperty -Path $skyProgPath -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
+        }
+        $skyIconPath = "$skyProgPath\DefaultIcon"
+        if (-not (Test-Path $skyIconPath)) { New-Item -Path $skyIconPath | Out-Null }
+        New-ItemProperty -Path $skyIconPath -Name '(Default)' -Value "$skyExe,0" -PropertyType String -Force | Out-Null
+        $skyOpenPath = "$skyProgPath\shell\open\command"
+        if (-not (Test-Path $skyOpenPath)) { New-Item -Path $skyOpenPath | Out-Null }
+        New-ItemProperty -Path $skyOpenPath -Name '(Default)' -Value $skyCmd -PropertyType String -Force | Out-Null
+        Remove-ItemProperty -Path $skyOpenPath -Name 'DelegateExecute' -ErrorAction SilentlyContinue
+    }
+    foreach ($skyExt in @(@('.html', 'text/html'), @('.htm', 'text/html'), @('.shtml', ''), @('.xhtml', ''))) {
+        $skyExtPath = "Registry::$m\Classes\$($skyExt[0])"
+        if (-not (Test-Path $skyExtPath)) { New-Item -Path $skyExtPath | Out-Null }
+        New-ItemProperty -Path $skyExtPath -Name '(Default)' -Value 'SkyKakapoHTML' -PropertyType String -Force | Out-Null
+        if ($skyExt[1]) {
+            New-ItemProperty -Path $skyExtPath -Name 'Content Type' -Value $skyExt[1] -PropertyType String -Force | Out-Null
+        }
+    }
+    foreach ($skyProto in @('http', 'https')) {
+        $skyProtoPath = "Registry::$m\Classes\$skyProto"
+        if (-not (Test-Path $skyProtoPath)) { New-Item -Path $skyProtoPath | Out-Null }
+        New-ItemProperty -Path $skyProtoPath -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
+        $skyProtoCmd = "$skyProtoPath\shell\open\command"
+        if (-not (Test-Path $skyProtoCmd)) { New-Item -Path $skyProtoCmd | Out-Null }
+        New-ItemProperty -Path $skyProtoCmd -Name '(Default)' -Value $skyCmd -PropertyType String -Force | Out-Null
+        Remove-ItemProperty -Path $skyProtoCmd -Name 'DelegateExecute' -ErrorAction SilentlyContinue
+    }
+    $skyClient = "Registry::$m\Clients\StartMenuInternet\SkyKakapo"
+    if (-not (Test-Path $skyClient)) { New-Item -Path $skyClient | Out-Null }
+    New-ItemProperty -Path $skyClient -Name '(Default)' -Value 'SkyKakapo' -PropertyType String -Force | Out-Null
+    foreach ($skySub in @('DefaultIcon', 'shell\open\command', 'Capabilities', 'Capabilities\StartMenu', 'Capabilities\FileAssociations', 'Capabilities\URLAssociations')) {
+        if (-not (Test-Path "$skyClient\$skySub")) { New-Item -Path "$skyClient\$skySub" | Out-Null }
+    }
+    New-ItemProperty -Path "$skyClient\DefaultIcon" -Name '(Default)' -Value "$skyExe,0" -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path "$skyClient\shell\open\command" -Name '(Default)' -Value '"X:\Windows\System32\cmd.exe" /c X:\Windows\System32\micpe-browser.cmd' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path "$skyClient\Capabilities" -Name 'ApplicationName' -Value 'SkyKakapo' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path "$skyClient\Capabilities" -Name 'ApplicationDescription' -Value 'SkyKakapo Web Browser' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path "$skyClient\Capabilities" -Name 'ApplicationIcon' -Value "$skyExe,0" -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path "$skyClient\Capabilities\StartMenu" -Name 'StartMenuInternet' -Value 'SkyKakapo' -PropertyType String -Force | Out-Null
+    foreach ($skyFa in @('.html', '.htm', '.shtml', '.xhtml')) {
+        New-ItemProperty -Path "$skyClient\Capabilities\FileAssociations" -Name $skyFa -Value 'SkyKakapoHTML' -PropertyType String -Force | Out-Null
+    }
+    foreach ($skyUa in @('http', 'https')) {
+        New-ItemProperty -Path "$skyClient\Capabilities\URLAssociations" -Name $skyUa -Value 'SkyKakapoURL' -PropertyType String -Force | Out-Null
+    }
+    if (-not (Test-Path "Registry::$m\RegisteredApplications")) { New-Item -Path "Registry::$m\RegisteredApplications" | Out-Null }
+    New-ItemProperty -Path "Registry::$m\RegisteredApplications" -Name 'SkyKakapo' -Value 'Software\Clients\StartMenuInternet\SkyKakapo\Capabilities' -PropertyType String -Force | Out-Null
+    $skyAppPath = "Registry::$m\Microsoft\Windows\CurrentVersion\App Paths\skykakapo.exe"
+    if (-not (Test-Path $skyAppPath)) { New-Item -Path $skyAppPath | Out-Null }
+    New-ItemProperty -Path $skyAppPath -Name '(Default)' -Value $skyExe -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $skyAppPath -Name 'Path' -Value 'X:\Program Files\SkyKakapo' -PropertyType String -Force | Out-Null
+    $skyRead = (Get-ItemProperty -Path "Registry::$m\Classes\SkyKakapoHTML\shell\open\command" -Name '(Default)' -ErrorAction SilentlyContinue).'(Default)'
+    if ($skyRead -ne $skyCmd) { throw "repair-208bh SkyKakapo open command readback failed: '$skyRead'" }
+    Write-Host 'repair-208bh SkyKakapo default browser baked (ProgIds/http/https/Capabilities/App Paths)'
     # Repair-208l: ASSOC208 proved the resolved ProgIds and
     # their open verbs are direct, yet ShellExecute still
     # raises REGDB_E_CLASSNOTREG for .jpg/.wav (run 368
@@ -1669,8 +1738,27 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         } finally { $osppModRead.Dispose() }
         if ($osppModMf -ne $osppManifest) { throw "repair-208at OSPP Modules ManifestFile readback failed in $osppView : '$osppModMf'" }
         if ($osppModPf -ne $osppPluginFile) { throw "repair-208at OSPP Modules PluginFile readback failed in $osppView : '$osppModPf'" }
+        # Repair-208bh: OSPP data key baked empty, both
+        # views. Run 419 SPP239 arm B proved the WOW data
+        # key's existence is the gate that keeps osppsvc
+        # resident and advancing to the plugin-registration
+        # reads (directory chain alone: exit 2). No
+        # Directory value: arm B tolerated its absence and
+        # its correct shape is unjudged -- guessing could
+        # point the store at a wrong path and pollute the
+        # SPP241 trigger census (which records whether the
+        # service writes it itself). Native view is
+        # preventive (ospp64 closure ships; only WOW is
+        # proven). Created inside this loop so the
+        # repair-74 NS ACL below inherits onto it.
+        $osppDataKey = Open-TargetKey "$osppBaseRel\data"
+        $osppDataKey.Dispose()
+        $osppDataRead = Open-TargetKeyRead "$osppBaseRel\data"
+        if (-not $osppDataRead) { throw "repair-208bh OSPP data key missing on read-back: $osppView" }
+        try { $osppDataValues = $osppDataRead.ValueCount } finally { $osppDataRead.Dispose() }
+        if ($osppDataValues -ne 0) { throw "repair-208bh OSPP data key must bake empty in $osppView, found $osppDataValues values" }
     }
-    Write-Host 'Office SPP registry (OSPP key + osppobjs plugin + Modules/Objects shape, both views) written + read back (repair-57/208at)'
+    Write-Host 'Office SPP registry (OSPP key + osppobjs plugin + Modules/Objects shape + empty data key, both views) written + read back (repair-57/208at/208bh)'
     # Repair-208aq: OSppProvider WMI CLSID registration.
     # Offline (regipy + OSPPWMI.MOF): OSppProvider CLSID
     # {9E390D9E-7641-4819-BF38-8EEE08964681}
@@ -2227,7 +2315,7 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     # ProgIds -> REGDB_E_CLASSNOTREG). Remove UserChoice
     # for image+media extensions so the HKLM defaults
     # (PhotoViewer / WMP11 direct verbs) govern.
-    foreach ($pvExt in @('.bmp','.jpg','.jpeg','.png','.gif','.jfif','.tif','.tiff','.mp3','.wav','.wma','.avi','.mov','.mp4','.mkv','.wmv')) {
+    foreach ($pvExt in @('.bmp','.jpg','.jpeg','.png','.gif','.jfif','.tif','.tiff','.mp3','.wav','.wma','.avi','.mov','.mp4','.mkv','.wmv','.html','.htm','.shtml','.xhtml')) {
         $uc = "Registry::$m\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$pvExt\UserChoice"
         Remove-Item -Path $uc -Recurse -Force -ErrorAction SilentlyContinue
         # Repair-208l: stale OpenWithProgids entries can steer
@@ -2241,6 +2329,13 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
     }
     Write-Host 'repair-208l FileExts OpenWithProgids + HKCU ProgId shell overrides cleared'
     Write-Host 'repair-208j FileExts UserChoice removed for image+media extensions'
+    # Repair-208bh: http/https UserChoice (invalid hash for
+    # the PE SYSTEM user) removed so the HKLM SkyKakapo
+    # protocol verbs govern.
+    foreach ($skyProtoUc in @('http', 'https')) {
+        Remove-Item -Path "Registry::$m\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\$skyProtoUc\UserChoice" -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host 'repair-208bh UrlAssociations UserChoice removed for http/https'
     # WMP first-run preferences (skip setup dialogs in PE).
     $wmpPref = "Registry::$m\Software\Microsoft\MediaPlayer\Preferences"
     New-Item -Path $wmpPref -Force | Out-Null

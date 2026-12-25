@@ -14638,6 +14638,17 @@ static void RunSpp237(FILE *f)
              (unsigned long)preState,
              (unsigned long)prePid,
              (unsigned long)g237_selfPid);
+    /* Repair-208bh baked guard: with the data key baked,
+     * osppsvc is resident from prep; the pristine
+     * first-start premise is void. Arrival state is
+     * censused by SPP241/SPP238 instead. */
+    if (preState == 4) {
+        EmitLang(f, "COM-PROBE-TF-SPP237 SPP237-BAKED-SKIP osppsvc-already-resident pid=%lu",
+                 (unsigned long)prePid);
+        EmitLang(f, "COM-PROBE-TF-SPP237 SPP237-DONE");
+        CopySelf235(f, "237-after-spp237");
+        return;
+    }
     memset(propsBuf, 0, sizeof(propsBuf));
     props->Wnode.BufferSize = sizeof(propsBuf);
     props->Wnode.Flags = WNODE_FLAG_TRACED_GUID;
@@ -15730,6 +15741,26 @@ static void RunSpp239(FILE *f)
     DWORD exitA = 0, exitB = 0;
     EmitLang(f, "COM-PROBE-TF-SPP239 SPP239-ENTRY ptrsize=%u",
              (unsigned)sizeof(void *));
+    /* Repair-208bh baked guard: the WOW data key is now
+     * baked at build time, so osppsvc is resident from
+     * prep and may already have generated the store.
+     * The arm A/B variant semantics are void and
+     * RestoreStore239 would delete trigger-generated
+     * store files. Skip, keeping the DONE marker. */
+    {
+        HKEY hkBaked = NULL;
+        LONG rcBaked = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+            L"SOFTWARE\\Microsoft"
+            L"\\OfficeSoftwareProtectionPlatform\\data",
+            0, KEY_READ | KEY_WOW64_32KEY, &hkBaked);
+        if (hkBaked != NULL) RegCloseKey(hkBaked);
+        if (rcBaked == 0) {
+            EmitLang(f, "COM-PROBE-TF-SPP239 SPP239-BAKED-SKIP wow-data-key-baked");
+            EmitLang(f, "COM-PROBE-TF-SPP239 SPP239-DONE");
+            CopySelf235(f, "239-after-spp239");
+            return;
+        }
+    }
     ExpandEnvironmentStringsW(
         L"%ProgramData%\\Microsoft"
         L"\\OfficeSoftwareProtectionPlatform",
@@ -15893,16 +15924,21 @@ static void RunSpp240(FILE *f)
 {
     EmitLang(f, "COM-PROBE-TF-SPP240 SPP240-ENTRY ptrsize=%u",
              (unsigned)sizeof(void *));
+    /* Repair-208bh: true path is Plugins\Objects (run 419
+     * ETW); depth 5 reaches the deepest leaf
+     * msft:spp/licenseacquisition/payloadhandler/spc/1.0. */
     RegTree240(f, "240-ospp-objects",
         HKEY_LOCAL_MACHINE,
         L"SOFTWARE\\Microsoft"
-        L"\\OfficeSoftwareProtectionPlatform\\Objects",
-        4);
+        L"\\OfficeSoftwareProtectionPlatform"
+        L"\\Plugins\\Objects",
+        5);
     RegTree240(f, "240-ospp-objects-wow",
         HKEY_LOCAL_MACHINE,
         L"SOFTWARE\\WOW6432Node\\Microsoft"
-        L"\\OfficeSoftwareProtectionPlatform\\Objects",
-        4);
+        L"\\OfficeSoftwareProtectionPlatform"
+        L"\\Plugins\\Objects",
+        5);
     RegTree240(f, "240-ospp-root",
         HKEY_LOCAL_MACHINE,
         L"SOFTWARE\\Microsoft"

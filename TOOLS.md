@@ -30,6 +30,48 @@ CI 下载后逐项验 SHA256 再入映像。增减工具 = 改本清单 + 换 Re
 Dism++ 含 amd64 插件目录（CBSHost/NCleaner/wimgapi 等）随包入映像；
 KeyBoard 的 FreeVK.ini 原样复制不得改。
 
+## 浏览器 SkyKakapo（Release 标签 `micpe-browser-skykakapo-162.0.2`，repair-208bh）
+
+用户 2026-12-25 指令集成 tete009 Firefox 便携版、极度轻量、不到 100M。
+tete009 的 Firefox Private Builds 已因 Mozilla 商标规范停发，后继产品改名
+**SkyKakapo**（官方页 https://tete009.pages.dev/en-US/software 明示）。
+当前版 162.0.2 [2026122119 en-US win64 sse3 cspgo]，官方 archive
+`skykakapo-162.0.2-2026122119.en-US.win64-sse3-cspgo.7z` 96,278,858 B
+（91.82 MiB），SHA256 `4e7e933eab75b4e59ce7ff3dbcba02b61c7396ea30d8c63548406a00134dd3ca`，
+下载目录 https://sourceforge.net/projects/skykakapo/files/162.0.2/ 。
+三口径分开算：官方 archive 91.82 MiB；全量解压 380,885,123 B（363.24 MiB）；
+精简 tier2（54 文件、326,967,694 B）松散入 WIM 的 LZX 增量实测 117.98 MiB 超限，
+故 tier2 重压为 archive 入 WIM：资产
+`micpe-browser-skykakapo-162.0.2-tier2.7z` 82,905,046 B（79.06 MiB），
+SHA256 `bf3ad9eb828d966fd5747c113927f902a3a8c39ed4361f9ef556a9344101ce16`，
+WIM/ISO 增量约 79.1 MiB。逐文件清单 `config/micpe-browser-manifest.txt`，
+CI 下载验 archive 哈希、解压暂存逐文件验哈希后才入映像。
+
+| 名称 | 分类 | 来源 | 文件数 | 体积(B) | 主程序 SHA256 | 快捷方式 | 主程序 |
+|---|---|---|---|---|---|---|---|
+| SkyKakapo 浏览器 162.0.2 | 网络工具 | tete009 官方（MPL-2.0 主体，LICENSE/COPYING 随包保留） | 54 文件 | 326,967,694（解压）/ 82,905,046（archive） | `e3010962edbf0bc2…` | Programs\网络工具\SkyKakapo 浏览器 + 桌面 | skykakapo.exe |
+
+精简删除（tier1 必删 + tier2 建议删）：Source/ 补丁源码、uninstall/helper、
+crashreporter（构建期已禁用上报）、pingsender、default-browser-agent、
+precomplete/removed-files（--disable-updater）、dxcompiler（WebGPU，PE 无 GPU
+驱动跑不起来）、onnxruntime/mozinference（本地 ML，autoconfig 关入口）、
+Twemoji 字体、notification-helper、nmhproxy、装饰图。保留媒体解码
+（gkcodecs/mozavcodec）、ANGLE（libEGL/libGLESv2，软件渲染）、ClearKey、
+VC 运行时（包内自带 x64）。
+
+运行形态：archive 落 `%ProgramFiles%\SkyKakapo\skykakapo-tier2.7z`，
+PECMD 在外壳起来后异步解压到 X: RAM 盘（首帧不等它）；快捷方式与默认浏览器
+动词经 `System32\micpe-browser.cmd` 启动，解压未完成时等待。便携模式
+`tmemutil.ini` Portable=1，profile 落程序目录 PortableData（RAM 盘，随会话
+消亡）；`micpe.cfg` autoconfig 锁更新/遥测/默认浏览器提示/ML 入口并强制
+软件渲染。默认浏览器注册表（SkyKakapoHTML/SkyKakapoURL、http/https、
+Capabilities、App Paths）CI 挂载导入，DEFAULT hive UserChoice 已删。
+系统侧依赖（D3DCompiler_47、d3d11/dxgi/d2d1/DWrite、d3d10warp WARP、
+WindowsCodecs、propsys、cfgmgr32、ktmw32、bcryptprimitives、dbghelp 等）
+见 `config/browser-files.txt`，同 build install.wim 取、最终映像硬断言。
+中文 UI 现实：包内只有 en-US（官方不带语言包），网页中文与系统 IME 不受影响；
+zh-CN langpack 为可选增量，未集成。
+
 ## Office（Release 标签 `micpe-office-2016-slim`）
 
 资产：`office2016-slim.7z`（SHA256 `8a5ec5d7d8b77303029769f2f9e043b5f6c98e0cdd7cf5d6b56dc8e2ef6301f7`，

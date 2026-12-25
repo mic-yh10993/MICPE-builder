@@ -237,13 +237,46 @@ w = wave.open(str(out / "test208.wav"), "wb")
 w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
 frames = b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 440 * i / 44100))) for i in range(88200))
 w.writeframes(frames); w.close()
+import zlib
+probe = out / "micpe-iconprobe"
+probe.mkdir(exist_ok=True)
+(probe / "a.txt").write_text("micpe iconprobe txt\n")
+(probe / "b.zzz208").write_text("micpe iconprobe unknown\n")
+def _png_rgba(w, h, rgba):
+    raw = b"".join(b"\x00" + bytes(rgba) * w for _ in range(h))
+    def chunk(tag, data):
+        c = struct.pack(">I", len(data)) + tag + data
+        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw))
+            + chunk(b"IEND", b""))
+_png = _png_rgba(32, 32, (220, 30, 30, 255))
+_ico = (struct.pack("<HHH", 0, 1, 1)
+        + struct.pack("<BBBBHHII", 32, 32, 0, 0, 1, 32,
+                      len(_png), 6 + 16)
+        + _png)
+(probe / "red.ico").write_bytes(_ico)
+(probe / "c.url").write_text(
+    "[InternetShortcut]\r\nURL=https://example.invalid/\r\n"
+    "IconFile=X:\\Users\\Default\\Desktop\\micpe-iconprobe\\red.ico\r\n"
+    "IconIndex=0\r\n")
+print("iconprobe samples written")
+(out / "browser208.html").write_text(
+    "<!doctype html><html><head><meta charset=utf-8>"
+    "<title>MICPE-BROWSER-208</title></head><body>"
+    "<h1>MICPE-BROWSER-208 SkyKakapo page rendered</h1>"
+    "<p>local test page, no network needed</p>"
+    "</body></html>\n")
 print("test media written")
 '@ | Set-Content -LiteralPath $mediaGen -Encoding utf8
 $desktopDir = Join-Path $overlay 'Users\Default\Desktop'
 New-Item -ItemType Directory -Force -Path $desktopDir | Out-Null
 & python $mediaGen $desktopDir
 if ($LASTEXITCODE -ne 0) { throw "repair-208 test media generation failed: exit $LASTEXITCODE" }
-foreach ($mf in @('test208.jpg', 'test208.wav')) {
+foreach ($mf in @('test208.jpg', 'test208.wav', 'browser208.html',
+                   'micpe-iconprobe\a.txt', 'micpe-iconprobe\b.zzz208',
+                   'micpe-iconprobe\c.url', 'micpe-iconprobe\red.ico')) {
     if (-not (Test-Path -LiteralPath (Join-Path $desktopDir $mf))) { throw "repair-208 test media missing: $mf" }
 }
 Log 'repair-208 test media (test208.jpg/test208.wav) placed on desktop'
@@ -351,6 +384,61 @@ Copy-Item -LiteralPath $pecmdSrc -Destination (Join-Path $system32 'PECMD.exe') 
 $pecmdIniText = Get-Content -LiteralPath (Join-Path $config 'PECMD.ini') -Raw -Encoding UTF8
 [IO.File]::WriteAllText((Join-Path $system32 'PECMD.ini'), $pecmdIniText, [Text.Encoding]::GetEncoding(936))
 Log 'PECMD staged: System32\PECMD.exe (4.0 x64, hash pinned) + PECMD.ini GBK (repair-208)'
+# --- Repair-208bh: SkyKakapo browser (tete009 successor) ---
+# User 2026-12-25: PE browser, extreme lightweight, <100M.
+# Official archive 96,278,858 B (91.82 MiB) but 363 MiB
+# unpacked; tier2 slim set (54 files, 326,967,694 B) as
+# loose files would add 118 MiB to the LZX WIM. So the
+# slim set ships as a 7z archive inside the WIM
+# (82,905,046 B = 79.06 MiB) and PECMD extracts it async
+# after SHEL to the RAM disk; micpe-browser.cmd funnels
+# every launch through the extraction wait. Release asset
+# + per-file manifest, same discipline as tools/Office:
+# CI verifies the archive hash, extracts to staging and
+# verifies every manifest file before the archive (not the
+# loose files) enters the overlay.
+$browserZipSha = 'bf3ad9eb828d966fd5747c113927f902a3a8c39ed4361f9ef556a9344101ce16'
+$browserZip = Join-Path $work 'micpe-browser-skykakapo-162.0.2-tier2.7z'
+$browserHeaders = @{ 'User-Agent' = 'MICPE-builder' }
+if ($env:GITHUB_TOKEN) { $browserHeaders['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+$browserRel = Invoke-RestMethod -Uri 'https://api.github.com/repos/mic-yh10993/MICPE-builder/releases/tags/micpe-browser-skykakapo-162.0.2' -Headers $browserHeaders
+$browserAsset = $browserRel.assets | Where-Object { $_.name -eq 'micpe-browser-skykakapo-162.0.2-tier2.7z' } | Select-Object -First 1
+if (-not $browserAsset) { throw 'micpe-browser-skykakapo-162.0.2 release has no tier2 asset' }
+Invoke-WebRequest -Uri $browserAsset.browser_download_url -Headers $browserHeaders -OutFile $browserZip
+$browserHash = Get-Sha256 $browserZip
+if ($browserHash -ne $browserZipSha) { throw "SkyKakapo tier2 archive SHA256 mismatch: $browserHash vs $browserZipSha" }
+$browserStage = Join-Path $work 'micpe-browser-stage'
+$browser7z = Join-Path $toolsDst '7-zip\7z.exe'
+if (-not (Test-Path -LiteralPath $browser7z)) { throw "SkyKakapo staging needs tools 7z.exe, missing: $browser7z" }
+& $browser7z x -y "-o$browserStage" $browserZip | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "SkyKakapo tier2 archive extract failed in CI staging: rc=$LASTEXITCODE" }
+$browserCount = 0
+foreach ($line in (Get-Content -LiteralPath (Join-Path $config 'micpe-browser-manifest.txt'))) {
+    if ($line -notmatch '^([0-9a-f]{64})\s+(SkyKakapo/.+)$') { throw "micpe-browser manifest line malformed: $line" }
+    $rel = $Matches[2].Replace('/', '\')
+    $src = Join-Path $browserStage $rel
+    if (-not (Test-Path -LiteralPath $src)) { throw "micpe-browser manifest file missing after extract: $rel" }
+    $fh = Get-Sha256 $src
+    if ($fh -ne $Matches[1]) { throw "micpe-browser per-file SHA256 mismatch: $rel" }
+    $browserCount++
+}
+$browserStagedFiles = @(Get-ChildItem -LiteralPath $browserStage -Recurse -File)
+if ($browserStagedFiles.Count -ne $browserCount) { throw "SkyKakapo tier2 archive carries $($browserStagedFiles.Count) files, manifest lists $browserCount (whitelist discipline)" }
+$browserDst = Join-Path $overlay 'Program Files\SkyKakapo'
+New-Item -ItemType Directory -Force -Path (Join-Path $browserDst 'defaults\pref') | Out-Null
+Copy-Item -LiteralPath $browserZip -Destination (Join-Path $browserDst 'skykakapo-tier2.7z') -Force
+Copy-Item -LiteralPath (Join-Path $config 'browser\tmemutil.ini') -Destination $browserDst -Force
+Copy-Item -LiteralPath (Join-Path $config 'browser\micpe.cfg') -Destination $browserDst -Force
+Copy-Item -LiteralPath (Join-Path $config 'browser\autoconfig.js') -Destination (Join-Path $browserDst 'defaults\pref') -Force
+foreach ($browserCfg in @('skykakapo-tier2.7z', 'tmemutil.ini', 'micpe.cfg', 'defaults\pref\autoconfig.js')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $browserDst $browserCfg))) { throw "SkyKakapo overlay staging misplaced: $browserCfg" }
+}
+Copy-Item -LiteralPath (Join-Path $config 'browser\micpe-browser.cmd') -Destination $system32 -Force
+$browserCmdPath = Join-Path $system32 'micpe-browser.cmd'
+$browserCmdRaw = [IO.File]::ReadAllText($browserCmdPath) -replace "`r`n", "`n" -replace "`n", "`r`n"
+[IO.File]::WriteAllText($browserCmdPath, $browserCmdRaw, [Text.Encoding]::ASCII)
+if (-not (Test-Path -LiteralPath $browserCmdPath)) { throw 'repair-208bh micpe-browser.cmd staging failed' }
+Log "SkyKakapo browser staged: tier2 archive 82905046 B + portable/autoconfig config under Program Files\SkyKakapo, $browserCount manifest files verified (repair-208bh)"
 # --- content-gates-repair-13 B: native COM activation probe. The exe is
 # compiled in CI before this script runs (build.yml "Compile COM probe":
 # cl.exe on tools/com-probe/com-probe.c) and MUST be present: the probe
@@ -668,6 +756,11 @@ Get-Content -LiteralPath (Join-Path $config 'photoviewer-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
 Get-Content -LiteralPath (Join-Path $config 'wmp-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { $want.Add($_) }
+# Repair-208bh: SkyKakapo system-side dependency closure
+# (D3DCompiler_47 / WARP / xul static imports).
+Get-Content -LiteralPath (Join-Path $config 'browser-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
 # content-gates-repair-10: the P0 shared catalog for the x86 SxS
@@ -1037,6 +1130,17 @@ Log 'Office SPP 64-bit platform staged to Program Files\Common Files\Microsoft S
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Microsoft\OfficeSoftwareProtectionPlatform') | Out-Null
 # Repair-78: osppsvc token store also uses a cache subdir.
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Microsoft\OfficeSoftwareProtectionPlatform\cache') | Out-Null
+# Repair-208bh: tokens + SAM subdirs baked with the data key
+# (run 419 arm B was cumulative chain+data; SAM is an
+# OSPPSVC hardcoded path, tokens is the store leaf. Empty
+# dirs have no guess-value risk; necessity of each leaf is
+# unjudged and recorded as such).
+foreach ($osppStoreDir in @('tokens', 'SAM')) {
+    $osppStorePath = Join-Path $overlay "ProgramData\Microsoft\OfficeSoftwareProtectionPlatform\$osppStoreDir"
+    New-Item -ItemType Directory -Force -Path $osppStorePath | Out-Null
+    if (-not (Test-Path -LiteralPath $osppStorePath)) { throw "repair-208bh OSPP store dir staging failed: $osppStorePath" }
+}
+Log 'OSPP store dirs baked: cache + tokens + SAM (repair-78/208bh)'
 # Repair-59: CNG machine-key store + Windows SPP store dirs
 # precreated (SPP token-store init creates keys/files here).
 New-Item -ItemType Directory -Force -Path (Join-Path $overlay 'ProgramData\Microsoft\Crypto\Keys') | Out-Null
@@ -2152,6 +2256,29 @@ foreach ($ospp64f in @('OSPPWMI.DLL','OSPPC.DLL','OSPPCEXT.DLL','OSPPOBJS.DLL','
     $ospp64p = "\Program Files\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\$ospp64f"
     if (-not (Test-InFinal $ospp64p)) { throw "boot.wim repair-208ar assertion failed, missing: $ospp64p (ospp64 WMI provider closure)" }
 }
+# Repair-208bh: SkyKakapo archive + config + launcher and
+# the system-side dependency closure in the final image.
+foreach ($browserFinal in @(
+        '\Program Files\SkyKakapo\skykakapo-tier2.7z',
+        '\Program Files\SkyKakapo\tmemutil.ini',
+        '\Program Files\SkyKakapo\micpe.cfg',
+        '\Program Files\SkyKakapo\defaults\pref\autoconfig.js',
+        '\Windows\System32\micpe-browser.cmd',
+        '\Windows\System32\D3DCompiler_47.dll',
+        '\Windows\System32\d3d11.dll',
+        '\Windows\System32\dxgi.dll',
+        '\Windows\System32\d2d1.dll',
+        '\Windows\System32\dwrite.dll',
+        '\Windows\System32\d3d10warp.dll',
+        '\Windows\System32\WindowsCodecs.dll',
+        '\Windows\System32\propsys.dll',
+        '\Windows\System32\cfgmgr32.dll',
+        '\Windows\System32\ktmw32.dll',
+        '\Windows\System32\bcryptprimitives.dll',
+        '\Windows\System32\dbghelp.dll')) {
+    if (-not (Test-InFinal $browserFinal)) { throw "boot.wim repair-208bh assertion failed, missing: $browserFinal (SkyKakapo archive/config/dependency closure)" }
+}
+Log 'SkyKakapo final-image assertions passed: archive + config + launcher + dependency closure (repair-208bh)'
 # (repair-39) SysWOW64\msi.dll must be in the final boot.wim. Run
 # 160 proved the repair-38 SPPC fix closed Word's static chain
 # (UEFI probe-page-204: MSO.dll and all four clients RETURN

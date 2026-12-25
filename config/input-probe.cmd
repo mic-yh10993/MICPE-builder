@@ -1134,6 +1134,31 @@ if not exist "%WinDir%\System32\wbem\cimwin32.mof" echo WMI-CIMWIN32-MOF ABSENT 
 if exist "%WinDir%\System32\wbem\mofcomp.exe" if exist "%WinDir%\System32\wbem\cimwin32.mof" "%WinDir%\System32\wbem\mofcomp.exe" "%WinDir%\System32\wbem\cimwin32.mof" >> "%LOG%" 2>&1
 echo WMI-MOFCOMP-CIMWIN32 exit=%errorlevel% >> "%VERDICTS%"
 echo WMI-SURFACE-END >> "%VERDICTS%"
+rem Repair-208bh SPP241: osppsvc on-demand trigger
+rem discriminator with the data key baked (osppsvc resident
+rem from prep; SPP237/239 baked-skip). Arrival census
+rem decides whether prep/Word already triggered the plugin;
+rem ospp.vbs /dstatus is the WMI Product-query trigger;
+rem closing census records plugin modules + store. Service
+rem is left running (heal-kept).
+echo SPP241-ENTRY >> "%VERDICTS%"
+sc queryex osppsvc >> "%VERDICTS%" 2>&1
+tasklist /m osppobjs.dll >> "%VERDICTS%" 2>&1
+tasklist /m osppc.dll >> "%VERDICTS%" 2>&1
+dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
+if exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-ARRIVAL tokens-dat-exists=1 >> "%VERDICTS%"
+if not exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-ARRIVAL tokens-dat-exists=0 >> "%VERDICTS%"
+echo SPP241-DSTATUS-BEGIN >> "%VERDICTS%"
+if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office2016\Office16\OSPP.VBS" /dstatus >> "%VERDICTS%" 2>&1
+echo SPP241-DSTATUS-END exit=%errorlevel% >> "%VERDICTS%"
+ping -n 6 127.0.0.1 >nul
+sc queryex osppsvc >> "%VERDICTS%" 2>&1
+tasklist /m osppobjs.dll >> "%VERDICTS%" 2>&1
+tasklist /m osppc.dll >> "%VERDICTS%" 2>&1
+dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
+if exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-FINAL tokens-dat-exists=1 heal-kept >> "%VERDICTS%"
+if not exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-FINAL tokens-dat-exists=0 heal-kept >> "%VERDICTS%"
+echo SPP241-DONE >> "%VERDICTS%"
 if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" >> "%LOG%" 2>&1
 rem Repair-141: typed-frame capture of the WMI lines kept
 rem losing focus (runs 274/276); fold them into the probe

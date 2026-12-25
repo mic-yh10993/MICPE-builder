@@ -27,6 +27,11 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     copy /y "%USERPROFILE%\AppData\Local\Temp\micpe-crash.log" %%D:\MICPE-LOGS\micpe-crash.log >nul 2>&1
     copy /y "%USERPROFILE%\AppData\Local\Temp\micpe-watchdog.log" %%D:\MICPE-LOGS\micpe-watchdog.log >nul 2>&1
     copy /y "%WinDir%\Temp\input-probe.log" %%D:\MICPE-LOGS\input-probe.log >nul 2>&1
+    rem repair-208bh: SPP241 trigger verdicts + browser
+    rem extraction evidence.
+    copy /y "%WinDir%\Temp\input-probe-verdicts.log" %%D:\MICPE-LOGS\input-probe-verdicts.log >nul 2>&1
+    copy /y "%WinDir%\Temp\micpe-browser.log" %%D:\MICPE-LOGS\micpe-browser.log >nul 2>&1
+    copy /y "%WinDir%\Temp\micpe-browser-ready.txt" %%D:\MICPE-LOGS\micpe-browser-ready.txt >nul 2>&1
     rem repair-208: com-probe full text (DWM203/EVT203 verdicts
     rem live here; run 357 console frames were polluted and the
     rem text never reached the rescue volume).
