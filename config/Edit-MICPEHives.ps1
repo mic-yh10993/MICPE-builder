@@ -1403,23 +1403,23 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     $skyCmd = '"X:\Windows\System32\cmd.exe" /c X:\Windows\System32\micpe-browser.cmd -osint -url "%1"'
     foreach ($skyProg in @(@('SkyKakapoHTML', 'SkyKakapo HTML Document'), @('SkyKakapoURL', 'SkyKakapo URL'))) {
         $skyProgPath = "Registry::$m\Classes\$($skyProg[0])"
-        if (-not (Test-Path $skyProgPath)) { New-Item -Path $skyProgPath | Out-Null }
+        if (-not (Test-Path $skyProgPath)) { New-Item -Path $skyProgPath -Force | Out-Null }
         New-ItemProperty -Path $skyProgPath -Name '(Default)' -Value $skyProg[1] -PropertyType String -Force | Out-Null
         New-ItemProperty -Path $skyProgPath -Name 'AppUserModelId' -Value 'tete009.SkyKakapo' -PropertyType String -Force | Out-Null
         if ($skyProg[0] -eq 'SkyKakapoURL') {
             New-ItemProperty -Path $skyProgPath -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
         }
         $skyIconPath = "$skyProgPath\DefaultIcon"
-        if (-not (Test-Path $skyIconPath)) { New-Item -Path $skyIconPath | Out-Null }
+        if (-not (Test-Path $skyIconPath)) { New-Item -Path $skyIconPath -Force | Out-Null }
         New-ItemProperty -Path $skyIconPath -Name '(Default)' -Value "$skyExe,0" -PropertyType String -Force | Out-Null
         $skyOpenPath = "$skyProgPath\shell\open\command"
-        if (-not (Test-Path $skyOpenPath)) { New-Item -Path $skyOpenPath | Out-Null }
+        if (-not (Test-Path $skyOpenPath)) { New-Item -Path $skyOpenPath -Force | Out-Null }
         New-ItemProperty -Path $skyOpenPath -Name '(Default)' -Value $skyCmd -PropertyType String -Force | Out-Null
         Remove-ItemProperty -Path $skyOpenPath -Name 'DelegateExecute' -ErrorAction SilentlyContinue
     }
     foreach ($skyExt in @(@('.html', 'text/html'), @('.htm', 'text/html'), @('.shtml', ''), @('.xhtml', ''))) {
         $skyExtPath = "Registry::$m\Classes\$($skyExt[0])"
-        if (-not (Test-Path $skyExtPath)) { New-Item -Path $skyExtPath | Out-Null }
+        if (-not (Test-Path $skyExtPath)) { New-Item -Path $skyExtPath -Force | Out-Null }
         New-ItemProperty -Path $skyExtPath -Name '(Default)' -Value 'SkyKakapoHTML' -PropertyType String -Force | Out-Null
         if ($skyExt[1]) {
             New-ItemProperty -Path $skyExtPath -Name 'Content Type' -Value $skyExt[1] -PropertyType String -Force | Out-Null
@@ -1427,18 +1427,18 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     }
     foreach ($skyProto in @('http', 'https')) {
         $skyProtoPath = "Registry::$m\Classes\$skyProto"
-        if (-not (Test-Path $skyProtoPath)) { New-Item -Path $skyProtoPath | Out-Null }
+        if (-not (Test-Path $skyProtoPath)) { New-Item -Path $skyProtoPath -Force | Out-Null }
         New-ItemProperty -Path $skyProtoPath -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
         $skyProtoCmd = "$skyProtoPath\shell\open\command"
-        if (-not (Test-Path $skyProtoCmd)) { New-Item -Path $skyProtoCmd | Out-Null }
+        if (-not (Test-Path $skyProtoCmd)) { New-Item -Path $skyProtoCmd -Force | Out-Null }
         New-ItemProperty -Path $skyProtoCmd -Name '(Default)' -Value $skyCmd -PropertyType String -Force | Out-Null
         Remove-ItemProperty -Path $skyProtoCmd -Name 'DelegateExecute' -ErrorAction SilentlyContinue
     }
     $skyClient = "Registry::$m\Clients\StartMenuInternet\SkyKakapo"
-    if (-not (Test-Path $skyClient)) { New-Item -Path $skyClient | Out-Null }
+    if (-not (Test-Path $skyClient)) { New-Item -Path $skyClient -Force | Out-Null }
     New-ItemProperty -Path $skyClient -Name '(Default)' -Value 'SkyKakapo' -PropertyType String -Force | Out-Null
     foreach ($skySub in @('DefaultIcon', 'shell\open\command', 'Capabilities', 'Capabilities\StartMenu', 'Capabilities\FileAssociations', 'Capabilities\URLAssociations')) {
-        if (-not (Test-Path "$skyClient\$skySub")) { New-Item -Path "$skyClient\$skySub" | Out-Null }
+        if (-not (Test-Path "$skyClient\$skySub")) { New-Item -Path "$skyClient\$skySub" -Force | Out-Null }
     }
     New-ItemProperty -Path "$skyClient\DefaultIcon" -Name '(Default)' -Value "$skyExe,0" -PropertyType String -Force | Out-Null
     New-ItemProperty -Path "$skyClient\shell\open\command" -Name '(Default)' -Value '"X:\Windows\System32\cmd.exe" /c X:\Windows\System32\micpe-browser.cmd' -PropertyType String -Force | Out-Null
@@ -1452,10 +1452,10 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     foreach ($skyUa in @('http', 'https')) {
         New-ItemProperty -Path "$skyClient\Capabilities\URLAssociations" -Name $skyUa -Value 'SkyKakapoURL' -PropertyType String -Force | Out-Null
     }
-    if (-not (Test-Path "Registry::$m\RegisteredApplications")) { New-Item -Path "Registry::$m\RegisteredApplications" | Out-Null }
+    if (-not (Test-Path "Registry::$m\RegisteredApplications")) { New-Item -Path "Registry::$m\RegisteredApplications" -Force | Out-Null }
     New-ItemProperty -Path "Registry::$m\RegisteredApplications" -Name 'SkyKakapo' -Value 'Software\Clients\StartMenuInternet\SkyKakapo\Capabilities' -PropertyType String -Force | Out-Null
     $skyAppPath = "Registry::$m\Microsoft\Windows\CurrentVersion\App Paths\skykakapo.exe"
-    if (-not (Test-Path $skyAppPath)) { New-Item -Path $skyAppPath | Out-Null }
+    if (-not (Test-Path $skyAppPath)) { New-Item -Path $skyAppPath -Force | Out-Null }
     New-ItemProperty -Path $skyAppPath -Name '(Default)' -Value $skyExe -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $skyAppPath -Name 'Path' -Value 'X:\Program Files\SkyKakapo' -PropertyType String -Force | Out-Null
     $skyRead = (Get-ItemProperty -Path "Registry::$m\Classes\SkyKakapoHTML\shell\open\command" -Name '(Default)' -ErrorAction SilentlyContinue).'(Default)'

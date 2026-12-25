@@ -331,7 +331,7 @@ function Get-FileSnapshot {
     $map = @{}
     foreach ($root in Get-FileRoots) {
         if (-not (Test-Path -LiteralPath $root.Path)) { continue }
-        foreach ($f in Get-ChildItem -LiteralPath $root.Path -Recurse -File -ErrorAction SilentlyContinue) {
+        foreach ($f in Get-ChildItem -LiteralPath $root.Path -Recurse -File -Force -ErrorAction SilentlyContinue) {
             $hash = ''; $hashError = ''
             $noHash = ($f.Name -eq 'data.dat')
             if ($root.Hash -and -not $noHash) {
@@ -357,7 +357,7 @@ function Get-StoreCensus([string]$Phase) {
     $rows = @()
     foreach ($p in $stores) {
         if (Test-Path -LiteralPath $p) {
-            $item = Get-Item -LiteralPath $p
+            $item = Get-Item -LiteralPath $p -Force
             $hash = ''
             if ($item.Name -ne 'data.dat') {
                 try { $hash = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() } catch { $hash = "ERROR:$($_.Exception.GetType().Name)" }
