@@ -125,8 +125,7 @@ rem closing census records plugin modules + store. Service
 rem is left running (heal-kept).
 echo SPP241-ENTRY >> "%VERDICTS%"
 sc queryex osppsvc >> "%VERDICTS%" 2>&1
-tasklist /m osppobjs.dll >> "%VERDICTS%" 2>&1
-tasklist /m osppc.dll >> "%VERDICTS%" 2>&1
+tasklist | findstr /I osppsvc >> "%VERDICTS%" 2>&1
 dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
 if exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-ARRIVAL tokens-dat-exists=1 >> "%VERDICTS%"
 if not exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-ARRIVAL tokens-dat-exists=0 >> "%VERDICTS%"
@@ -135,8 +134,7 @@ if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ProgramFiles%\Office
 echo SPP241-DSTATUS-END exit=%errorlevel% >> "%VERDICTS%"
 ping -n 6 127.0.0.1 >nul
 sc queryex osppsvc >> "%VERDICTS%" 2>&1
-tasklist /m osppobjs.dll >> "%VERDICTS%" 2>&1
-tasklist /m osppc.dll >> "%VERDICTS%" 2>&1
+tasklist | findstr /I osppsvc >> "%VERDICTS%" 2>&1
 dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%VERDICTS%" 2>&1
 if exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-FINAL tokens-dat-exists=1 heal-kept >> "%VERDICTS%"
 if not exist "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform\tokens.dat" echo SPP241-FINAL tokens-dat-exists=0 heal-kept >> "%VERDICTS%"
@@ -162,8 +160,14 @@ reg query "HKLM\SOFTWARE\WOW6432Node\Microsoft\OfficeSoftwareProtectionPlatform\
 sc queryex osppsvc >> "%MSO99LOG%" 2>&1
 sc queryex sppsvc >> "%MSO99LOG%" 2>&1
 sc queryex ClipSVC >> "%MSO99LOG%" 2>&1
-tasklist /m MSO99LWIN32CLIENT.DLL >> "%MSO99LOG%" 2>&1
-tasklist /m osppobjs.dll >> "%MSO99LOG%" 2>&1
+rem Repair-208bj SPP242: module census via com-probe
+rem Toolhelp (tasklist /m filter broken in PE, run 422),
+rem MSO99 version/SHA256, Licensing empty-key causal arms
+rem (created only if absent, deleted after, restore
+rem census), ClipSVC config/deps/start-attempt/restore.
+if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" spp242 >> "%MSO99LOG%" 2>&1
+echo SPP242-EXIT exit=%errorlevel% >> "%MSO99LOG%"
+findstr /C:"SPP242-MODS osppsvc" /C:"SPP242-WORD" /C:"SPP242-LICEXP" /C:"SPP242-MSO99VER" /C:"SPP242-MSO99SHA256" /C:"ClipSVC" /C:"SPP242-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:80 /f:text /rd:true > "%WinDir%\Temp\mso99-events.txt" 2>&1
 if exist "%WinDir%\Temp\mso99-events.txt" findstr /I /C:"MSO99" /C:"WINWORD" /C:"0xD9A1" "%WinDir%\Temp\mso99-events.txt" >> "%MSO99LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" findstr /I /C:"MSO99" /C:"FAULT" /C:"Exception" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%MSO99LOG%" 2>&1
@@ -171,6 +175,28 @@ dir "%ProgramFiles%\Office2016\Office16\2052" >> "%MSO99LOG%" 2>&1
 dir "%ProgramData%\Microsoft\OfficeSoftwareProtectionPlatform" >> "%MSO99LOG%" 2>&1
 echo MSO99-DONE >> "%MSO99LOG%"
 echo MSO99-DONE >> "%VERDICTS%"
+rem Repair-208bj Directory association census: run 422
+rem iconprobe folder open failed with no registered
+rem class both paths (Run + console start). Census the
+rem Directory/Folder shell verbs, class defaults, shell
+rem registration surface and explorer.exe aliases.
+rem Full text to directory-assoc208.txt (rescue).
+set "DIRLOG=%WinDir%\Temp\directory-assoc208.txt"
+echo DIR208-BEGIN %DATE% %TIME% > "%DIRLOG%"
+echo DIR208-ENTRY >> "%VERDICTS%"
+reg query "HKCR\Directory" >> "%DIRLOG%" 2>&1
+reg query "HKCR\Directory\shell" /s >> "%DIRLOG%" 2>&1
+reg query "HKCR\Folder" >> "%DIRLOG%" 2>&1
+reg query "HKCR\Folder\shell" /s >> "%DIRLOG%" 2>&1
+reg query "HKLM\SOFTWARE\Classes\Directory\shell\open\command" >> "%DIRLOG%" 2>&1
+reg query "HKCU\Software\Classes\Directory\shell\open\command" >> "%DIRLOG%" 2>&1
+reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell >> "%DIRLOG%" 2>&1
+reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\explorer.exe" >> "%DIRLOG%" 2>&1
+dir "%WinDir%\explorer.exe" >> "%DIRLOG%" 2>&1
+dir "%WinDir%\System32\explorer.exe" >> "%DIRLOG%" 2>&1
+dir "%WinDir%\System32\MICPE\MICPE-Shell" >> "%DIRLOG%" 2>&1
+echo DIR208-DONE >> "%DIRLOG%"
+echo DIR208-DONE >> "%VERDICTS%"
 echo WinDir=%WinDir% >> "%LOG%"
 echo --- 0 tool presence (if exist; where.exe is absent in this PE, run 108) --- >> "%LOG%"
 echo [BEGIN tools] >> "%LOG%"

@@ -6,8 +6,10 @@ rem light). This writes the same state Settings writes:
 rem MICPEShellthemes.mic JS_THEME/mode + JS_TASKBAR/theme,
 rem Personalize Apps/SystemUsesLightTheme, style.txt
 rem (Normal=dark, Road=light). Surfaces opened afterwards
-rem re-read the file (1s cache); no broadcast is sent, so
-rem already-open windows are reopened by the producer.
+rem re-read the file (1s cache); repair-208bj also
+rem broadcasts WM_SETTINGCHANGE/WM_THEMECHANGED via
+rem com-probe theme208bcast so the core (Start/taskbar)
+rem reloads; producer reopens Start after a wait.
 set MODE=%~1
 if "%MODE%"=="dark" goto go
 if "%MODE%"=="light" goto go
@@ -31,6 +33,12 @@ reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v S
 mkdir "%ProgramData%\MICPE-Shell" 2>nul
 if "%MODE%"=="dark" echo normal> "%ProgramData%\MICPE-Shell\style.txt"
 if "%MODE%"=="light" echo road> "%ProgramData%\MICPE-Shell\style.txt"
+rem Repair-208bj: broadcast the reload. Run 422
+rem settings/explorer went dark from the file but
+rem Start/taskbar (core) stayed light -- no signal
+rem reached the core. com-probe sends WM_SETTINGCHANGE
+rem ImmersiveColorSet + WM_THEMECHANGED broadcast.
+if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" theme208bcast >> "%WinDir%\Temp\theme208.log" 2>&1
 echo theme208 done %MODE% %DATE% %TIME% >> "%WinDir%\Temp\theme208.log"
 echo theme208 done %MODE%
 exit /b 0

@@ -910,6 +910,10 @@ function Invoke-Capture {
     # (raw logs, archive, classes exports) is deleted first and is
     # never part of the artifact path in the workflow.
     Remove-Item -LiteralPath $scratch -Recurse -Force
+    # Repair-208bj: capture.log already materialized above;
+    # the raw log lived in scratch, so detach Log from the
+    # deleted path (run 422 died on the final Log calls).
+    $script:LogFile = $null
     $binaries = @(Get-ChildItem -LiteralPath $out -Recurse -File |
         Where-Object { $_.Name -in @('tokens.dat', 'data.dat', 'cache.dat', 'Normal.dotm') })
     if ($binaries.Count -gt 0) { throw "cleaning assertion failed: store/template binary in output: $($binaries.Name -join ',')" }

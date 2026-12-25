@@ -16301,6 +16301,604 @@ static void RunSpp224(FILE *f)
     EmitLang(f, "COM-PROBE-TF-SPP224 SPP224-DONE");
 }
 
+/*208BJ-C-BEGIN*/
+/* Repair-208bj SPP242: module census via Toolhelp (PE
+ * tasklist /m and /fi are broken: filter unrecognized,
+ * run 422), MSO99 version/SHA256, Licensing-key causal
+ * arms for the Word AV at MSO99LWIN32CLIENT+0xD9A1, and
+ * ClipSVC STOPPED/1077 discrimination (config, deps,
+ * bounded start attempt, restored). Standalone mode
+ * `com-probe.exe spp242`, stdout only; input-probe.cmd
+ * appends it to mso99-probe.txt at the probe head.
+ * Word arms are bounded (12s each) and the Word we
+ * launch is always terminated + verified; a pre-existing
+ * WINWORD is censused only, never touched. The
+ * Licensing experiment creates EMPTY keys only when
+ * absent, records creation, and deletes exactly what it
+ * created (restore census after). */
+static DWORD Pid242(const char *exeName)
+{
+    HANDLE h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32 pe;
+    DWORD pid = 0;
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    pe.dwSize = sizeof(pe);
+    if (Process32First(h, &pe)) {
+        do {
+            if (_stricmp(pe.szExeFile, exeName) == 0) {
+                pid = pe.th32ProcessID;
+                break;
+            }
+        } while (Process32Next(h, &pe));
+    }
+    CloseHandle(h);
+    return pid;
+}
+
+static int Interesting242(const char *mod)
+{
+    char low[260];
+    size_t i;
+    for (i = 0; i < sizeof(low) - 1 && mod[i] != 0; i++) {
+        char c = mod[i];
+        low[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+    }
+    low[i] = 0;
+    return strstr(low, "mso99") != NULL
+        || strstr(low, "ospp") != NULL
+        || strstr(low, "sppc") != NULL
+        || strcmp(low, "mso.dll") == 0
+        || strcmp(low, "winword.exe") == 0
+        || strcmp(low, "osppsvc.exe") == 0;
+}
+
+static void Mods242(FILE *f, const char *tag, DWORD pid)
+{
+    HANDLE h;
+    MODULEENTRY32 me;
+    int total = 0, mso99 = 0, osppobjs = 0;
+    DWORD gle;
+    if (pid == 0) {
+        EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-MODS %s pid=0 absent",
+                 tag);
+        return;
+    }
+    h = CreateToolhelp32Snapshot(
+        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    gle = GetLastError();
+    if (h == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-MODS %s pid=%lu snapfail gle=%lu",
+                 tag, (unsigned long)pid, (unsigned long)gle);
+        return;
+    }
+    me.dwSize = sizeof(me);
+    if (Module32First(h, &me)) {
+        do {
+            total++;
+            if (_stricmp(me.szModule,
+                         "MSO99LWIN32CLIENT.DLL") == 0)
+                mso99 = 1;
+            if (_stricmp(me.szModule, "osppobjs.dll") == 0)
+                osppobjs = 1;
+            if (Interesting242(me.szModule))
+                EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-MOD %s %s size=%lu path=%s",
+                         tag, me.szModule,
+                         (unsigned long)me.modBaseSize,
+                         me.szExePath);
+        } while (Module32Next(h, &me));
+    }
+    CloseHandle(h);
+    EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-MODS %s pid=%lu total=%d mso99=%d osppobjs=%d",
+             tag, (unsigned long)pid, total, mso99, osppobjs);
+}
+
+static void FileVerHash242(FILE *f, const char *path)
+{
+    typedef DWORD (WINAPI *PFN_VerSize242)(LPCSTR, LPDWORD);
+    typedef BOOL (WINAPI *PFN_VerInfo242)(LPCSTR, DWORD, DWORD,
+                                          LPVOID);
+    typedef BOOL (WINAPI *PFN_VerQuery242)(LPCVOID, LPCSTR,
+                                           LPVOID *, PUINT);
+    typedef BOOL (WINAPI *PFN_CryptAcq242)(ULONG_PTR *,
+                                           LPCSTR, LPCSTR,
+                                           DWORD, DWORD);
+    typedef BOOL (WINAPI *PFN_CryptHash242)(ULONG_PTR, DWORD,
+                                            DWORD, DWORD,
+                                            ULONG_PTR *);
+    typedef BOOL (WINAPI *PFN_CryptData242)(ULONG_PTR,
+                                            const BYTE *,
+                                            DWORD, DWORD);
+    typedef BOOL (WINAPI *PFN_CryptParam242)(ULONG_PTR, DWORD,
+                                             BYTE *, DWORD *,
+                                             DWORD);
+    typedef BOOL (WINAPI *PFN_CryptFree242)(ULONG_PTR);
+    typedef BOOL (WINAPI *PFN_CryptRel242)(ULONG_PTR, DWORD);
+    HMODULE hVer = LoadLibraryA("version.dll");
+    HMODULE hAdv = LoadLibraryA("advapi32.dll");
+    DWORD dummy = 0, vsz;
+    PFN_VerSize242 pSize = hVer != NULL
+        ? (PFN_VerSize242)(void *)GetProcAddress(
+              hVer, "GetFileVersionInfoSizeA") : NULL;
+    PFN_VerInfo242 pInfo = hVer != NULL
+        ? (PFN_VerInfo242)(void *)GetProcAddress(
+              hVer, "GetFileVersionInfoA") : NULL;
+    PFN_VerQuery242 pQuery = hVer != NULL
+        ? (PFN_VerQuery242)(void *)GetProcAddress(
+              hVer, "VerQueryValueA") : NULL;
+    vsz = pSize != NULL ? pSize(path, &dummy) : 0;
+    if (vsz > 0 && pInfo != NULL && pQuery != NULL) {
+        void *buf = malloc(vsz);
+        if (buf != NULL && pInfo(path, 0, vsz, buf)) {
+            DWORD *ffi = NULL;
+            UINT flen = 0;
+            if (pQuery(buf, "\\", (LPVOID *)&ffi, &flen)
+                && ffi != NULL && flen >= 24) {
+                /* VS_FIXEDFILEINFO: dwFileVersionMS at
+                 * dword 2, dwFileVersionLS at dword 3. */
+                EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-MSO99VER %lu.%lu.%lu.%lu path=%s",
+                         (unsigned long)(ffi[2] >> 16),
+                         (unsigned long)(ffi[2] & 0xFFFF),
+                         (unsigned long)(ffi[3] >> 16),
+                         (unsigned long)(ffi[3] & 0xFFFF),
+                         path);
+            } else {
+                EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-MSO99VER queryfail path=%s",
+                         path);
+            }
+        }
+        free(buf);
+    } else {
+        EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-MSO99VER unavailable vsz=%lu path=%s",
+                 (unsigned long)vsz, path);
+    }
+    /* SHA256 via CryptoAPI (advapi32, dynamic like the
+     * rest of this file; certutil is absent in PE). */
+    {
+        PFN_CryptAcq242 pAcq = hAdv != NULL
+            ? (PFN_CryptAcq242)(void *)GetProcAddress(
+                  hAdv, "CryptAcquireContextA") : NULL;
+        PFN_CryptHash242 pHash = hAdv != NULL
+            ? (PFN_CryptHash242)(void *)GetProcAddress(
+                  hAdv, "CryptCreateHash") : NULL;
+        PFN_CryptData242 pData = hAdv != NULL
+            ? (PFN_CryptData242)(void *)GetProcAddress(
+                  hAdv, "CryptHashData") : NULL;
+        PFN_CryptParam242 pParam = hAdv != NULL
+            ? (PFN_CryptParam242)(void *)GetProcAddress(
+                  hAdv, "CryptGetHashParam") : NULL;
+        PFN_CryptFree242 pFree = hAdv != NULL
+            ? (PFN_CryptFree242)(void *)GetProcAddress(
+                  hAdv, "CryptDestroyHash") : NULL;
+        PFN_CryptRel242 pRel = hAdv != NULL
+            ? (PFN_CryptRel242)(void *)GetProcAddress(
+                  hAdv, "CryptReleaseContext") : NULL;
+        ULONG_PTR prov = 0, hash = 0;
+        HANDLE hf = CreateFileA(path, GENERIC_READ,
+                                FILE_SHARE_READ, NULL,
+                                OPEN_EXISTING, 0, NULL);
+        int ok = 0;
+        if (hf != INVALID_HANDLE_VALUE && pAcq != NULL
+            && pHash != NULL && pData != NULL
+            && pParam != NULL
+            && pAcq(&prov, NULL, NULL, 24 /*PROV_RSA_AES*/,
+                    0xF0000000UL /*CRYPT_VERIFYCONTEXT*/)
+            && pHash(prov, 0x800C /*CALG_SHA_256*/, 0, 0,
+                     &hash)) {
+            BYTE chunk[65536];
+            DWORD got = 0;
+            ok = 1;
+            while (ReadFile(hf, chunk, sizeof(chunk),
+                            &got, NULL) && got > 0) {
+                if (!pData(hash, chunk, got, 0)) {
+                    ok = 0;
+                    break;
+                }
+            }
+            if (ok) {
+                BYTE dig[32];
+                DWORD dlen = sizeof(dig);
+                char hex[65];
+                int i;
+                if (pParam(hash, 2 /*HP_HASHVAL*/, dig,
+                           &dlen, 0) && dlen == 32) {
+                    for (i = 0; i < 32; i++)
+                        sprintf(hex + i * 2, "%02x", dig[i]);
+                    hex[64] = 0;
+                    EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-MSO99SHA256 %s",
+                             hex);
+                } else {
+                    ok = 0;
+                }
+            }
+        }
+        if (!ok)
+            EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-MSO99SHA256 unavailable gle=%lu",
+                     (unsigned long)GetLastError());
+        if (hash != 0 && pFree != NULL) pFree(hash);
+        if (prov != 0 && pRel != NULL) pRel(prov, 0);
+        if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+    }
+    if (hVer != NULL) FreeLibrary(hVer);
+    if (hAdv != NULL) FreeLibrary(hAdv);
+}
+
+static LONG RegOpen242(FILE *f, const char *tag,
+                       const char *path)
+{
+    HKEY hk = NULL;
+    LONG rc = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0,
+                            KEY_READ, &hk);
+    DWORD nvals = 0, nsub = 0;
+    if (rc == 0 && hk != NULL) {
+        RegQueryInfoKeyA(hk, NULL, NULL, NULL, &nsub,
+                         NULL, NULL, &nvals, NULL, NULL,
+                         NULL, NULL);
+        RegCloseKey(hk);
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-REG %s open=%ld subkeys=%lu values=%lu path=%s",
+             tag, (long)rc, (unsigned long)nsub,
+             (unsigned long)nvals, path);
+    return rc;
+}
+
+static void Svc242(FILE *f, const char *name, int tryStart)
+{
+    SC_HANDLE scm = OpenSCManagerA(NULL, NULL,
+                                   SC_MANAGER_CONNECT);
+    SC_HANDLE svc = NULL;
+    DWORD gle = 0;
+    if (scm != NULL)
+        svc = OpenServiceA(scm, name,
+                           SERVICE_QUERY_CONFIG
+                           | SERVICE_QUERY_STATUS
+                           | SERVICE_START | SERVICE_STOP);
+    gle = GetLastError();
+    EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-SVC %s open=%d gle=%lu",
+             name, svc != NULL ? 1 : 0,
+             (unsigned long)gle);
+    if (svc == NULL) {
+        if (scm != NULL) CloseServiceHandle(scm);
+        return;
+    }
+    {
+        static BYTE qcbuf[8192];
+        DWORD need = 0;
+        if (QueryServiceConfigA(
+                svc, (LPQUERY_SERVICE_CONFIGA)qcbuf,
+                sizeof(qcbuf), &need)) {
+            LPQUERY_SERVICE_CONFIGA qc =
+                (LPQUERY_SERVICE_CONFIGA)qcbuf;
+            const char *dep = qc->lpDependencies;
+            EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-SVC %s starttype=%lu binpath=%s account=%s",
+                     name,
+                     (unsigned long)qc->dwStartType,
+                     qc->lpBinaryPathName != NULL
+                         ? qc->lpBinaryPathName : "(null)",
+                     qc->lpServiceStartName != NULL
+                         ? qc->lpServiceStartName : "(null)");
+            while (dep != NULL && dep[0] != 0) {
+                SC_HANDLE ds = OpenServiceA(
+                    scm, dep, SERVICE_QUERY_STATUS);
+                DWORD dst = 0;
+                if (ds != NULL) {
+                    SERVICE_STATUS_PROCESS dsp;
+                    DWORD dn = 0;
+                    memset(&dsp, 0, sizeof(dsp));
+                    if (QueryServiceStatusEx(
+                            ds, SC_STATUS_PROCESS_INFO,
+                            (LPBYTE)&dsp, sizeof(dsp), &dn))
+                        dst = dsp.dwCurrentState;
+                    CloseServiceHandle(ds);
+                }
+                EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-SVC %s dep=%s depopen=%d depstate=%lu",
+                         name, dep, ds != NULL ? 1 : 0,
+                         (unsigned long)dst);
+                dep += strlen(dep) + 1;
+            }
+        } else {
+            EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-SVC %s qc-fail gle=%lu need=%lu",
+                     name, (unsigned long)GetLastError(),
+                     (unsigned long)need);
+        }
+    }
+    {
+        char key[320];
+        HKEY hk = NULL;
+        snprintf(key, sizeof(key),
+                 "SYSTEM\\CurrentControlSet\\Services\\%s"
+                 "\\Parameters", name);
+        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0,
+                          KEY_READ, &hk) == 0 && hk != NULL) {
+            char dll[MAX_PATH];
+            DWORD dlen = sizeof(dll), typ = 0;
+            LONG rc = RegQueryValueExA(hk, "ServiceDll",
+                                       NULL, &typ,
+                                       (LPBYTE)dll, &dlen);
+            if (rc == 0) {
+                char exp[MAX_PATH];
+                DWORD attr;
+                ExpandEnvironmentStringsA(dll, exp,
+                                          sizeof(exp));
+                attr = GetFileAttributesA(exp);
+                EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-SVC %s servicedll=%s exists=%d",
+                         name, exp,
+                         attr != INVALID_FILE_ATTRIBUTES
+                             ? 1 : 0);
+            } else {
+                EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-SVC %s servicedll-query=%ld",
+                         name, (long)rc);
+            }
+            RegCloseKey(hk);
+        } else {
+            EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-SVC %s parameters-key absent",
+                     name);
+        }
+    }
+    {
+        SERVICE_STATUS_PROCESS sp;
+        DWORD need = 0;
+        int started = 0;
+        memset(&sp, 0, sizeof(sp));
+        QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO,
+                             (LPBYTE)&sp, sizeof(sp),
+                             &need);
+        EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-SVC %s state=%lu exit=%lu pid=%lu",
+                 name, (unsigned long)sp.dwCurrentState,
+                 (unsigned long)sp.dwWin32ExitCode,
+                 (unsigned long)sp.dwProcessId);
+        if (tryStart && sp.dwCurrentState == 1) {
+            BOOL ok = StartServiceA(svc, 0, NULL);
+            int t;
+            gle = GetLastError();
+            EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-SVC %s start-attempt ok=%d gle=%lu",
+                     name, ok ? 1 : 0,
+                     (unsigned long)gle);
+            for (t = 0; t < 5; t++) {
+                Sleep(1000);
+                memset(&sp, 0, sizeof(sp));
+                QueryServiceStatusEx(
+                    svc, SC_STATUS_PROCESS_INFO,
+                    (LPBYTE)&sp, sizeof(sp), &need);
+                if (sp.dwCurrentState == 4) break;
+            }
+            EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-SVC %s after-start state=%lu exit=%lu pid=%lu",
+                     name,
+                     (unsigned long)sp.dwCurrentState,
+                     (unsigned long)sp.dwWin32ExitCode,
+                     (unsigned long)sp.dwProcessId);
+            started = sp.dwCurrentState == 4;
+            if (started) {
+                SERVICE_STATUS ss;
+                BOOL sok = ControlService(
+                    svc, SERVICE_CONTROL_STOP, &ss);
+                gle = GetLastError();
+                EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-SVC %s restore-stop ok=%d gle=%lu",
+                         name, sok ? 1 : 0,
+                         (unsigned long)gle);
+            }
+        }
+    }
+    CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+}
+
+static DWORD gTitlePid242 = 0;
+static int gTitleCount242 = 0;
+static FILE *gTitleFile242 = NULL;
+static BOOL CALLBACK Title242(HWND hwnd, LPARAM lp)
+{
+    DWORD pid = 0;
+    char title[256];
+    (void)lp;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == gTitlePid242
+        && GetWindowTextA(hwnd, title, sizeof(title)) > 0) {
+        gTitleCount242++;
+        if (gTitleCount242 <= 4)
+            EmitLang(gTitleFile242,
+                     "COM-PROBE-TF-SPP242 SPP242-WINDOW pid=%lu title=%s",
+                     (unsigned long)pid, title);
+    }
+    return TRUE;
+}
+
+static void WordArm242(FILE *f, const char *arm,
+                       const char *wordPath)
+{
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    BOOL ok;
+    DWORD gle, code = 259;
+    int t, alive = 1;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = sizeof(si);
+    ok = CreateProcessA(wordPath, NULL, NULL, NULL, FALSE,
+                        0, NULL, NULL, &si, &pi);
+    gle = GetLastError();
+    EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-WORD %s create ok=%d gle=%lu pid=%lu path=%s",
+             arm, ok ? 1 : 0, (unsigned long)gle,
+             (unsigned long)pi.dwProcessId, wordPath);
+    if (!ok) return;
+    for (t = 0; t < 12; t++) {
+        Sleep(1000);
+        if (!GetExitCodeProcess(pi.hProcess, &code)
+            || code != 259) {
+            alive = 0;
+            break;
+        }
+        if (t == 4) {
+            char tag[64];
+            snprintf(tag, sizeof(tag), "word-%s-mid", arm);
+            Mods242(f, tag, pi.dwProcessId);
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-WORD %s alive=%d exitcode=0x%08lX waited=%ds",
+             arm, alive, (unsigned long)code, t + 1);
+    if (alive) {
+        char tag[64];
+        snprintf(tag, sizeof(tag), "word-%s-final", arm);
+        Mods242(f, tag, pi.dwProcessId);
+        gTitlePid242 = pi.dwProcessId;
+        gTitleCount242 = 0;
+        gTitleFile242 = f;
+        EnumWindows(Title242, 0);
+        EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-WORD %s windows=%d",
+                 arm, gTitleCount242);
+        ok = TerminateProcess(pi.hProcess, 0x242);
+        gle = GetLastError();
+        WaitForSingleObject(pi.hProcess, 3000);
+        GetExitCodeProcess(pi.hProcess, &code);
+        EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-WORD %s terminate ok=%d gle=%lu exitcode=0x%08lX",
+                 arm, ok ? 1 : 0, (unsigned long)gle,
+                 (unsigned long)code);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
+
+static void RunSpp242(FILE *f)
+{
+    char wordPath[MAX_PATH];
+    char mso99Path[MAX_PATH];
+    DWORD osppPid, wordPid;
+    LONG licWow, lic64;
+    EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-ENTRY ptrsize=%u",
+             (unsigned)sizeof(void *));
+    /* Word path from the WOW InstallRoot, else default. */
+    wordPath[0] = 0;
+    {
+        HKEY hk = NULL;
+        if (RegOpenKeyExA(
+                HKEY_LOCAL_MACHINE,
+                "SOFTWARE\\WOW6432Node\\Microsoft\\Office"
+                "\\16.0\\Common\\InstallRoot",
+                0, KEY_READ, &hk) == 0 && hk != NULL) {
+            char root[MAX_PATH];
+            DWORD rlen = sizeof(root), typ = 0;
+            if (RegQueryValueExA(hk, "Path", NULL, &typ,
+                                 (LPBYTE)root, &rlen) == 0)
+                snprintf(wordPath, sizeof(wordPath),
+                         "%sWINWORD.EXE", root);
+            RegCloseKey(hk);
+        }
+    }
+    if (wordPath[0] == 0)
+        ExpandEnvironmentStringsA(
+            "%ProgramFiles%\\Office2016\\Office16"
+            "\\WINWORD.EXE", wordPath, sizeof(wordPath));
+    ExpandEnvironmentStringsA(
+        "%ProgramFiles(x86)%\\Common Files\\Microsoft "
+        "Shared\\Office16\\MSO99LWIN32CLIENT.DLL",
+        mso99Path, sizeof(mso99Path));
+    EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-PATHS word=%s wordexists=%d mso99=%s mso99exists=%d",
+             wordPath,
+             GetFileAttributesA(wordPath)
+                     != INVALID_FILE_ATTRIBUTES ? 1 : 0,
+             mso99Path,
+             GetFileAttributesA(mso99Path)
+                     != INVALID_FILE_ATTRIBUTES ? 1 : 0);
+    if (GetFileAttributesA(mso99Path)
+        != INVALID_FILE_ATTRIBUTES)
+        FileVerHash242(f, mso99Path);
+    licWow = RegOpen242(f, "licensing-wow",
+        "SOFTWARE\\WOW6432Node\\Microsoft\\Office\\16.0"
+        "\\Common\\Licensing");
+    lic64 = RegOpen242(f, "licensing-64",
+        "SOFTWARE\\Microsoft\\Office\\16.0\\Common"
+        "\\Licensing");
+    RegOpen242(f, "installroot-wow",
+        "SOFTWARE\\WOW6432Node\\Microsoft\\Office\\16.0"
+        "\\Common\\InstallRoot");
+    RegOpen242(f, "ospp-data-wow",
+        "SOFTWARE\\WOW6432Node\\Microsoft"
+        "\\OfficeSoftwareProtectionPlatform\\data");
+    osppPid = Pid242("osppsvc.exe");
+    Mods242(f, "osppsvc", osppPid);
+    Svc242(f, "osppsvc", 0);
+    Svc242(f, "sppsvc", 0);
+    Svc242(f, "ClipSVC", 1);
+    wordPid = Pid242("WINWORD.EXE");
+    if (wordPid != 0) {
+        EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-WORD preexisting pid=%lu arms-skipped",
+                 (unsigned long)wordPid);
+        Mods242(f, "word-preexisting", wordPid);
+    } else {
+        WordArm242(f, "asis", wordPath);
+        if (licWow != 0 || lic64 != 0) {
+            HKEY hk = NULL;
+            DWORD dispWow = 0, disp64 = 0;
+            LONG rcWow = 1, rc64 = 1;
+            if (licWow != 0) {
+                rcWow = RegCreateKeyExA(
+                    HKEY_LOCAL_MACHINE,
+                    "SOFTWARE\\WOW6432Node\\Microsoft"
+                    "\\Office\\16.0\\Common\\Licensing",
+                    0, NULL, 0, KEY_READ | KEY_WRITE,
+                    NULL, &hk, &dispWow);
+                if (hk != NULL) RegCloseKey(hk);
+                hk = NULL;
+            }
+            if (lic64 != 0) {
+                rc64 = RegCreateKeyExA(
+                    HKEY_LOCAL_MACHINE,
+                    "SOFTWARE\\Microsoft\\Office\\16.0"
+                    "\\Common\\Licensing",
+                    0, NULL, 0, KEY_READ | KEY_WRITE,
+                    NULL, &hk, &disp64);
+                if (hk != NULL) RegCloseKey(hk);
+            }
+            EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-LICEXP created wow-rc=%ld wow-disp=%lu 64-rc=%ld 64-disp=%lu",
+                     (long)rcWow, (unsigned long)dispWow,
+                     (long)rc64, (unsigned long)disp64);
+            Sleep(2000);
+            WordArm242(f, "licensing-empty-key", wordPath);
+            if (licWow != 0 && rcWow == 0)
+                EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-LICEXP delete-wow rc=%ld",
+                         (long)RegDeleteKeyA(
+                             HKEY_LOCAL_MACHINE,
+                             "SOFTWARE\\WOW6432Node"
+                             "\\Microsoft\\Office\\16.0"
+                             "\\Common\\Licensing"));
+            if (lic64 != 0 && rc64 == 0)
+                EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-LICEXP delete-64 rc=%ld",
+                         (long)RegDeleteKeyA(
+                             HKEY_LOCAL_MACHINE,
+                             "SOFTWARE\\Microsoft\\Office"
+                             "\\16.0\\Common\\Licensing"));
+            RegOpen242(f, "licensing-wow-restored",
+                "SOFTWARE\\WOW6432Node\\Microsoft\\Office"
+                "\\16.0\\Common\\Licensing");
+        } else {
+            EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-LICEXP skipped licensing-present");
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP242 SPP242-DONE");
+}
+
+/* Repair-208bj: theme reload broadcast for theme208.cmd.
+ * Run 422 settings/explorer went dark from the themes
+ * file but Start/taskbar (core) stayed light: no reload
+ * signal reached the core. Send the standard Windows
+ * theme-change broadcasts; theme208.cmd calls this after
+ * writing the file, producer reopens Start after. */
+static void RunThemeBcast242(FILE *f)
+{
+    DWORD_PTR res = 0;
+    LRESULT r1 = SendMessageTimeoutA(
+        (HWND)0xFFFF, 0x001A /*WM_SETTINGCHANGE*/, 0,
+        (LPARAM)"ImmersiveColorSet", 0x0002, 2000, &res);
+    DWORD gle1 = GetLastError();
+    LRESULT r2 = SendMessageTimeoutA(
+        (HWND)0xFFFF, 0x031A /*WM_THEMECHANGED*/, 0, 0,
+        0x0002, 2000, &res);
+    DWORD gle2 = GetLastError();
+    EmitLang(f, "COM-PROBE-TF-THEME242 THEME242-BCAST settingchange=%ld gle=%lu themechanged=%ld gle=%lu",
+             (long)r1, (unsigned long)gle1, (long)r2,
+             (unsigned long)gle2);
+}
+/*208BJ-C-END*/
+
 int main(int argc, char **argv)
 {
     /* Repair-208ag: unbuffered stdout from the first byte.
@@ -16383,6 +16981,21 @@ int main(int argc, char **argv)
         if (sid209g != NULL) LocalFree(sid209g);
         if (hAdv209g != NULL) FreeLibrary(hAdv209g);
         return grant209g == 0 ? 0 : 1;
+    }
+
+    /* Repair-208bj standalone modes: `spp242` (module
+     * census + MSO99/Licensing/ClipSVC discrimination,
+     * stdout only) and `theme208bcast` (theme reload
+     * broadcast for theme208.cmd). */
+    if (argc > 1 && argv[1] != NULL &&
+        strcmp(argv[1], "spp242") == 0) {
+        RunSpp242(NULL);
+        return 0;
+    }
+    if (argc > 1 && argv[1] != NULL &&
+        strcmp(argv[1], "theme208bcast") == 0) {
+        RunThemeBcast242(NULL);
+        return 0;
     }
 
     /* Repair-208aj standalone modes: `media218` (registry

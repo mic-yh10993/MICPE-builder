@@ -33,6 +33,10 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     copy /y "%WinDir%\Temp\micpe-browser.log" %%D:\MICPE-LOGS\micpe-browser.log >nul 2>&1
     copy /y "%WinDir%\Temp\micpe-browser-ready.txt" %%D:\MICPE-LOGS\micpe-browser-ready.txt >nul 2>&1
     copy /y "%WinDir%\Temp\mso99-probe.txt" %%D:\MICPE-LOGS\mso99-probe.txt >nul 2>&1
+    rem repair-208bj: Directory association census +
+    rem theme broadcast evidence.
+    copy /y "%WinDir%\Temp\directory-assoc208.txt" %%D:\MICPE-LOGS\directory-assoc208.txt >nul 2>&1
+    copy /y "%WinDir%\Temp\theme208.log" %%D:\MICPE-LOGS\theme208.log >nul 2>&1
     rem repair-208: com-probe full text (DWM203/EVT203 verdicts
     rem live here; run 357 console frames were polluted and the
     rem text never reached the rescue volume).

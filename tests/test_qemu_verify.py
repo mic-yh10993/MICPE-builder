@@ -13498,3 +13498,85 @@ class TestRepair208bhBrowserSpp241(unittest.TestCase):
                    / "office-capture.ps1").read_text()
         self.assertIn("-band 0xFFFFFFFF", capture)
         self.assertIn("dword:80090030", capture)
+
+
+class TestRepair208bjDiscriminators(unittest.TestCase):
+    """208bj: browser direct-invocation discriminator,
+    iconprobe explorer.exe + Directory census, capture
+    scratch-log detach, SPP242 Toolhelp census +
+    Licensing arms + ClipSVC, dark core broadcast."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.comprobe = (REPO / "tools" / "com-probe"
+                        / "com-probe.c").read_text()
+        cls.probe = (REPO / "config"
+                     / "input-probe.cmd").read_text()
+        cls.browser = (REPO / "config" / "browser"
+                       / "micpe-browser.cmd").read_text()
+        cls.theme = (REPO / "config"
+                     / "theme208.cmd").read_text()
+        cls.rescue = (REPO / "config"
+                      / "evtx-rescue.cmd").read_text()
+        cls.capture = (REPO / "scripts"
+                       / "office-capture.ps1").read_text()
+
+    def test_browser_direct_discriminator(self):
+        self.assertNotIn('start "" "%SKYEXE%"', self.browser)
+        self.assertIn("BROWSER208-DIRECT arm1", self.browser)
+        self.assertIn("BROWSER208-DIRECT arm2", self.browser)
+        self.assertIn("PortableData", self.browser)
+        self.assertIn("tasklist | findstr", self.browser)
+        self.assertIn("browser_direct_ok", self.verify)
+        self.assertIn("browser_running_ok", self.verify)
+
+    def test_iconprobe_explorer_and_directory_census(self):
+        self.assertIn('explorer.exe "%USERPROFILE%',
+                      self.verify)
+        self.assertIn("directory-assoc208.txt", self.probe)
+        self.assertIn("HKCR\\Directory\\shell", self.probe)
+        self.assertIn("directory-assoc208.txt", self.rescue)
+        self.assertIn("directory_assoc_done_ok",
+                      self.verify)
+
+    def test_capture_scratch_log_detached(self):
+        self.assertIn("$script:LogFile = $null",
+                      self.capture)
+        # Initial $null at script top + detach after the
+        # scratch deletion (run 422 final-Log death).
+        self.assertGreaterEqual(
+            self.capture.count("$script:LogFile = $null"), 2)
+        self.assertLess(
+            self.capture.index(
+                "Remove-Item -LiteralPath $scratch"),
+            self.capture.rindex("$script:LogFile = $null"))
+
+    def test_spp242_census(self):
+        self.assertIn("SPP242-ENTRY", self.comprobe)
+        self.assertIn("TH32CS_SNAPMODULE32", self.comprobe)
+        self.assertIn("SPP242-MSO99SHA256", self.comprobe)
+        self.assertIn("SPP242-LICEXP", self.comprobe)
+        self.assertIn("RegDeleteKeyA", self.comprobe)
+        self.assertIn('"ClipSVC", 1', self.comprobe)
+        self.assertIn("com-probe.exe\" spp242", self.probe)
+        head = self.probe[
+            self.probe.index("SPP241-ENTRY"):
+            self.probe.index("DIR208-DONE")]
+        self.assertFalse(any(
+            ln.startswith("tasklist /m")
+            for ln in head.splitlines()))
+        for gate in ("spp242_done_ok",
+                     "spp242_osppsvc_plugin_ok",
+                     "spp242_word_mso99_loaded"):
+            self.assertIn(gate, self.verify)
+
+    def test_dark_core_broadcast(self):
+        self.assertIn("theme208bcast", self.theme)
+        self.assertIn("THEME242-BCAST", self.comprobe)
+        self.assertIn("ImmersiveColorSet", self.comprobe)
+        self.assertIn("dark_broadcast_ok", self.verify)
+        self.assertIn("shell-theme-dark-1.png",
+                      self.verify)
+        self.assertIn("theme208.log", self.rescue)

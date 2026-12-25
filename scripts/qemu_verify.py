@@ -737,7 +737,11 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      "input-probe-verdicts.log",
                      "micpe-browser.log",
                      "micpe-browser-ready.txt",
-                     "mso99-probe.txt"):
+                     "mso99-probe.txt",
+                     # Repair-208bj: Directory census +
+                     # theme broadcast evidence.
+                     "directory-assoc208.txt",
+                     "theme208.log"):
             r = subprocess.run([mcopy, "-i", src, f"::MICPE-LOGS/{name}",
                                 str(dest / name)],
                                capture_output=True, text=True, timeout=60)
@@ -1530,6 +1534,14 @@ def shell0714_gates(frames_dir, open_log, ocr_fn):
         gates[f"dark_{n}_ok"] for n in
         ("start", "taskbar", "settings", "explorer",
          "taskmgr", "menu", "desktop")))
+    # Repair-208bj: core reload broadcast evidence.
+    _th208 = ""
+    _thp208 = frames_dir / "rescued-logs" / "theme208.log"
+    if _thp208.exists():
+        _th208 = _thp208.read_text(
+            encoding="utf-8", errors="replace")
+    gates["dark_broadcast_ok"] = "THEME242-BCAST" in _th208
+    gates["dark_broadcast_text"] = _th208[-600:]
     return gates
 
 
@@ -2428,9 +2440,15 @@ def gate_shell(frames_dir):
             r"STATE\s+:\s+4\s+RUNNING", _verd241)) and (
             "SPP237-BAKED-SKIP" in _m218_all
             or "SPP239-BAKED-SKIP" in _m218_all)
-        gates["spp241_plugin_ok"] = (
-            "osppobjs.dll" in _verd241.lower()
-            and "osppsvc.exe" in _verd241.lower())
+        # Repair-208bj: plugin judgement from the spp242
+        # Toolhelp census (tasklist /m broken in PE made
+        # this probe-method False in run 422).
+        gates["spp241_plugin_ok"] = bool(
+            ("osppobjs.dll" in _verd241.lower()
+             and "osppsvc.exe" in _verd241.lower())
+            or _re208i.search(
+                r"SPP242-MODS osppsvc .*osppobjs=1",
+                _verd241))
         gates["spp241_store_ok"] = (
             "SPP241-FINAL tokens-dat-exists=1" in _verd241)
         gates["spp241_text"] = " | ".join(
@@ -2449,7 +2467,14 @@ def gate_shell(frames_dir):
         gates["browser_ready_ok"] = (
             frames_dir / "rescued-logs"
             / "micpe-browser-ready.txt").exists()
-        gates["browser_log_text"] = _blog[-600:]
+        gates["browser_log_text"] = _blog[-4000:]
+        # Repair-208bj direct-invocation discriminator.
+        gates["browser_direct_ok"] = (
+            "BROWSER208-DIRECT arm1" in _blog)
+        gates["browser_running_ok"] = (
+            "BROWSER208-RUNNING" in _blog)
+        gates["browser_failed_both_arms"] = (
+            "BROWSER208-FAILED" in _blog)
         _br_ocr = ""
         for _br_name in ("shell-browser.png", "shell-browser-2.png"):
             _br_ocr += " " + (
@@ -2464,6 +2489,26 @@ def gate_shell(frames_dir):
         gates["mso99_done_ok"] = (
             "MSO99-DONE" in _mso99 and "MSO99-DONE" in _verd241)
         gates["mso99_text"] = _mso99[:20000]
+        # Repair-208bj SPP242 census verdicts.
+        gates["spp242_done_ok"] = "SPP242-DONE" in _mso99
+        gates["spp242_osppsvc_plugin_ok"] = bool(
+            _re208i.search(
+                r"SPP242-MODS osppsvc .*osppobjs=1", _mso99))
+        gates["spp242_word_mso99_loaded"] = bool(
+            _re208i.search(
+                r"SPP242-MODS word-\S+ .*mso99=1", _mso99))
+        gates["spp242_text"] = " | ".join(
+            ln for ln in _mso99.splitlines()
+            if "SPP242" in ln)[:20000]
+        _dir208 = ""
+        _dp208 = (frames_dir / "rescued-logs"
+                  / "directory-assoc208.txt")
+        if _dp208.exists():
+            _dir208 = _dp208.read_text(
+                encoding="utf-8", errors="replace")
+        gates["directory_assoc_done_ok"] = (
+            "DIR208-DONE" in _dir208)
+        gates["directory_assoc_text"] = _dir208[:8000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both
@@ -8556,16 +8601,22 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     _guest_alive_or_bail(qmp, "208-iconprobe",
                                          attempt_dir, sweep=True)
                     _check_shell_deadline(shell_deadline)
+                    # Repair-208bj: open via explorer.exe
+                    # path argument (shell core alias), not
+                    # the Directory association -- run 422
+                    # both association opens failed with
+                    # no registered class. Census of the
+                    # association is in directory-assoc208.
                     qmp.key_combo(["esc"])
                     time.sleep(1)
-                    qmp.key_combo(["meta_l", "r"])
-                    time.sleep(2)
-                    type_text(
-                        qmp,
-                        '"%USERPROFILE%\\Desktop\\micpe-iconprobe"')
-                    qmp.key_combo(["ret"])
-                    time.sleep(8)
-                    time.sleep(4)
+                    if _ensure_console(qmp, attempt_dir,
+                                       desktop_png):
+                        type_text(
+                            qmp,
+                            'explorer.exe "%USERPROFILE%'
+                            '\\Desktop\\micpe-iconprobe"')
+                        qmp.key_combo(["ret"])
+                    time.sleep(12)
                     _ip = qmp.screendump(
                         attempt_dir / "shell-iconprobe.png")
                     _ip_text = ""
@@ -8574,16 +8625,15 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                     name, summary)
                         _ip_text = ocr_text(_ip, "chi_sim+eng") or ""
                     if "red.ico" not in _ip_text:
-                        # Repair-208bi: run 421 folder never
-                        # opened via Run (bare desktop frame).
-                        # Retry through a console start, which
-                        # uses the same association chain.
-                        log("208bi iconprobe retry via console")
+                        # Repair-208bj: retry with the
+                        # fully-qualified explorer.exe alias.
+                        log("208bj iconprobe retry explorer")
                         if _ensure_console(qmp, attempt_dir,
                                            desktop_png):
                             type_text(
                                 qmp,
-                                'start "" "%USERPROFILE%\\Desktop'
+                                '"%WinDir%\\explorer.exe" '
+                                '"%USERPROFILE%\\Desktop'
                                 '\\micpe-iconprobe"')
                             qmp.key_combo(["ret"])
                             time.sleep(12)
@@ -8694,19 +8744,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 tools stage failed: {exc!r}")
                 try:
-                    # Repair-208bi: SkyKakapo loose in WIM;
-                    # launch through micpe-browser.cmd with
-                    # the baked local page, frame the result,
-                    # then close only if the browser identity
-                    # is OCR-confirmed.
+                    # Repair-208bj: direct launcher call
+                    # (no start): micpe-browser.cmd invokes
+                    # skykakapo.exe directly, records
+                    # errorlevel + census, and only returns
+                    # after its bounded arms (~20-40s).
                     _guest_alive_or_bail(qmp, "208-browser")
                     if _ensure_console(qmp, attempt_dir, desktop_png):
                         type_text(
                             qmp,
-                            'start "" %WinDir%\\System32\\micpe-browser.cmd '
+                            '%WinDir%\\System32\\micpe-browser.cmd '
                             '"%USERPROFILE%\\Desktop\\browser208.html"')
                         qmp.key_combo(["ret"])
-                        time.sleep(25)
+                        time.sleep(45)
                         _br = qmp.screendump(
                             attempt_dir / "shell-browser.png")
                         if _br:
@@ -9204,8 +9254,31 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             _save_frame(_std2,
                                         "shell-settings-dark.png",
                                         name, summary)
+                    # Repair-208bj: run 422 settings/
+                    # explorer dark but Start/taskbar
+                    # light (core never reloaded). Always
+                    # run theme208 dark (now broadcasts
+                    # WM_SETTINGCHANGE/WM_THEMECHANGED),
+                    # wait for the core, then open Start
+                    # twice; the judged frame is the
+                    # second open.
+                    if _ensure_console(qmp, attempt_dir,
+                                       desktop_png):
+                        type_text(qmp, "theme208 dark")
+                        qmp.key_combo(["ret"])
+                        time.sleep(8)
                     qmp.key_combo(["meta_l"])
+                    time.sleep(4)
+                    _th1 = qmp.screendump(
+                        attempt_dir / "shell-theme-dark-1.png")
+                    if _th1:
+                        _save_frame(_th1,
+                                    "shell-theme-dark-1.png",
+                                    name, summary)
+                    qmp.key_combo(["esc"])
                     time.sleep(3)
+                    qmp.key_combo(["meta_l"])
+                    time.sleep(4)
                     _th = qmp.screendump(attempt_dir / "shell-theme-dark.png")
                     if _th:
                         _save_frame(_th, "shell-theme-dark.png", name, summary)
