@@ -13580,3 +13580,84 @@ class TestRepair208bjDiscriminators(unittest.TestCase):
         self.assertIn("shell-theme-dark-1.png",
                       self.verify)
         self.assertIn("theme208.log", self.rescue)
+
+
+class TestRepair208bkRound424(unittest.TestCase):
+    """208bk (run 424): first-frame watchdog/calibration,
+    browser MOZ_LOG discriminator, Directory/Folder open
+    association, dark shell-alive guard, no-evidence-cut
+    speedup (OCR cache + poll-early-exit)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.browser = (REPO / "config" / "browser"
+                       / "micpe-browser.cmd").read_text()
+        cls.pecmd = (REPO / "config"
+                     / "PECMD.ini").read_text()
+        cls.hives = (REPO / "config"
+                     / "Edit-MICPEHives.ps1").read_text()
+        cls.launch = (REPO / "tools" / "shell-launch"
+                      / "shell-launch.c").read_text()
+        cls.rescue = (REPO / "config"
+                      / "evtx-rescue.cmd").read_text()
+
+    def test_first_frame_watchdog_calibration(self):
+        self.assertIn("first-frame waiting", self.launch)
+        self.assertIn("desktop-visible elapsed=%ds",
+                      self.launch)
+        self.assertIn("waited < 1800", self.launch)
+        self.assertNotIn("waited < 120", self.launch)
+        self.assertIn("SHORTCUTS-DELAY", self.pecmd)
+        self.assertIn("WAIT 20000", self.pecmd)
+        for gate in ("shell_watch_first_frame_ok",
+                     "shell_watch_heartbeats",
+                     "init_errors_ok", "init_error_count"):
+            self.assertIn(gate, self.verify)
+        self.assertIn("vmware black-screen", self.verify)
+
+    def test_browser_mozlog_discriminator(self):
+        self.assertIn("MOZ_LOG=", self.browser)
+        self.assertIn("MOZ_LOG_FILE=", self.browser)
+        self.assertIn("-console", self.browser)
+        self.assertIn("BROWSER208-CRASHES", self.browser)
+        self.assertIn("micpe-browser-errorlevel.txt",
+                      self.browser)
+        self.assertIn("micpe-browser-console.log",
+                      self.browser)
+        # exe no longer inherits the BLOG handle.
+        self.assertNotIn('"%SKYEXE%" %* >> "%BLOG%"',
+                         self.browser)
+        for gate in ("browser_mozlog_ok",
+                     "browser_errorlevel_ok",
+                     "browser_crashes_census_ok"):
+            self.assertIn(gate, self.verify)
+        self.assertIn("micpe-browser-moz.log", self.rescue)
+
+    def test_directory_folder_open_association(self):
+        self.assertIn("repair-208bk", self.hives)
+        self.assertIn("DelegateExecute", self.hives)
+        self.assertIn(
+            "'%SystemRoot%\\explorer.exe \"%1\"'",
+            self.hives)
+        self.assertIn("directory_assoc_open_ok",
+                      self.verify)
+        # iconprobe extension-hidden calibration.
+        self.assertIn("b.zzz208", self.verify)
+        self.assertIn("iconprobe_open_ok", self.verify)
+
+    def test_dark_shell_alive_guard(self):
+        self.assertIn("shell-alive208.png", self.verify)
+        self.assertIn("dark_shell_alive_ok", self.verify)
+        self.assertIn("dark_shell_alive", self.verify)
+        self.assertIn("if _dark_alive208bk:", self.verify)
+
+    def test_speedup_no_evidence_cut(self):
+        self.assertIn("_OCR_CACHE208BK", self.verify)
+        self.assertIn("_rescue_file_contains208bk",
+                      self.verify)
+        self.assertIn("media221 marker", self.verify)
+        # Caps unchanged: media221 90s, iconprobe 12s.
+        self.assertIn("time.time() + 90", self.verify)
+        self.assertIn("time.time() + 12", self.verify)

@@ -2130,6 +2130,52 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         Copy-InstallKey 'SOFTWARE' "Classes\$assoc" $m "Classes\$assoc"
     }
     Write-Host 'Shell association keys copied (repair-49)'
+    # Repair-208bk: Directory/Folder open association fix.
+    # Run 423 census: HKCR\Directory\shell default=none, no
+    # open verb; Folder open goes through DelegateExecute
+    # CLSID {11dbb47c-...} which is unregistered in PE =
+    # "no registered class" on every folder open via the
+    # association chain (iconprobe, run 422/423). Register
+    # an explicit open command to the explorer.exe alias
+    # (shell core hardlink, Build-MICPE.ps1), make open the
+    # default verb, and drop DelegateExecute so ShellExecute
+    # cannot route back to the missing CLSID. Baked in CI
+    # hive edit (user rule: registry imports in CI, never
+    # post-boot). Read back and throw on mismatch.
+    foreach ($assoc208bk in @('Directory', 'Folder')) {
+        $shellRel208bk = "$($m -replace '^HKLM\\', '')\Classes\$assoc208bk\shell"
+        $shellKey208bk = Open-TargetKey $shellRel208bk
+        if (-not $shellKey208bk) { throw "repair-208bk $assoc208bk shell key cannot be opened/created" }
+        try {
+            $shellKey208bk.SetValue('', 'open', [Microsoft.Win32.RegistryValueKind]::String)
+        } finally { $shellKey208bk.Dispose() }
+        $openRel208bk = "$shellRel208bk\open"
+        $openKey208bk = Open-TargetKey $openRel208bk
+        if (-not $openKey208bk) { throw "repair-208bk $assoc208bk open key cannot be opened/created" }
+        try {
+            if ($null -ne $openKey208bk.GetValue('DelegateExecute', $null)) {
+                $openKey208bk.DeleteValue('DelegateExecute', $false)
+            }
+        } finally { $openKey208bk.Dispose() }
+        $cmdRel208bk = "$openRel208bk\command"
+        $cmdKey208bk = Open-TargetKey $cmdRel208bk
+        if (-not $cmdKey208bk) { throw "repair-208bk $assoc208bk open\command key cannot be opened/created" }
+        try {
+            $cmdKey208bk.SetValue('', '%SystemRoot%\explorer.exe "%1"', [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        } finally { $cmdKey208bk.Dispose() }
+        $cmdRead208bk = Open-TargetKeyRead $cmdRel208bk
+        if (-not $cmdRead208bk) { throw "repair-208bk $assoc208bk open\command readback missing" }
+        try {
+            $cmdVal208bk = $cmdRead208bk.GetValue('', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        } finally { $cmdRead208bk.Dispose() }
+        if ($cmdVal208bk -ne '%SystemRoot%\explorer.exe "%1"') { throw "repair-208bk $assoc208bk open command readback unexpected: '$cmdVal208bk'" }
+        $openRead208bk = Open-TargetKeyRead $openRel208bk
+        try {
+            $delegate208bk = if ($openRead208bk) { $openRead208bk.GetValue('DelegateExecute', $null) } else { 'missing-key' }
+        } finally { if ($openRead208bk) { $openRead208bk.Dispose() } }
+        if ($null -ne $delegate208bk) { throw "repair-208bk $assoc208bk DelegateExecute still present: '$delegate208bk'" }
+        Write-Host "repair-208bk $assoc208bk open command registered: $cmdVal208bk (DelegateExecute removed)"
+    }
     # Pinyin TIP COM registration (content-gates-repair-3): the TIP CLSID
     # {81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E} lives at
     # SOFTWARE\Classes\CLSID\{...} -- NOT under Microsoft\CTF (copied

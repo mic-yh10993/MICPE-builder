@@ -140,37 +140,112 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
          * (services/network/SPP/IME setup) so the desktop is
          * not gated on it; winpeshl no longer runs prep.cmd
          * before the shell. Then log when the taskbar window
-         * appears (boot-to-desktop evidence). */
+         * appears (boot-to-desktop evidence).
+         * Repair-208bk first-frame watchdog/calibration:
+         * the old 60s desktop-visible criterion false-fired
+         * under QEMU TCG (first frame ~304s, run 423) and
+         * must not be read as the VMware black-screen fault
+         * (shell alive, no desktop in 10 min, run 422).
+         * Poll up to 900s, heartbeat every 60s with shell
+         * liveness, stop early if the shell exits, and log
+         * elapsed seconds either way -- QEMU criterion is
+         * visible<=900s; VMware is judged separately on
+         * its own evidence. Prep spawn is deferred until
+         * the taskbar is visible or 30s pass (whichever
+         * first) so prep I/O does not contend with the
+         * shell's first frame; a dead shell spawns prep
+         * immediately so probe evidence still runs. */
         {
-            WCHAR postCmd[MAX_PATH * 2];
-            _snwprintf(postCmd, MAX_PATH * 2,
+            int waited = 0;      /* half-seconds */
+            int prepSpawned = 0;
+            int visible = 0;
+            int shellDead = 0;
+            while (waited < 1800) {
+                if (FindWindowW(L"Shell_TrayWnd", NULL) != NULL) {
+                    visible = 1;
+                    break;
+                }
+                if (WaitForSingleObject(pi.hProcess, 0)
+                        == WAIT_OBJECT_0) {
+                    shellDead = 1;
+                    break;
+                }
+                if (!prepSpawned && waited >= 60) {
+                    /* 30s without a taskbar: prep anyway. */
+                    prepSpawned = 1;
+                    WCHAR postCmd[MAX_PATH * 2];
+                    _snwprintf(postCmd, MAX_PATH * 2,
                        L"\"%s\\System32\\cmd.exe\" /c \"%s\\System32\\prep.cmd\"",
                        g_winDir, g_winDir);
-            STARTUPINFOW psi;
-            PROCESS_INFORMATION ppi;
-            memset(&psi, 0, sizeof(psi));
-            memset(&ppi, 0, sizeof(ppi));
-            psi.cb = sizeof(psi);
-            if (CreateProcessW(NULL, postCmd, NULL, NULL, FALSE,
-                               CREATE_NO_WINDOW, NULL, NULL,
-                               &psi, &ppi)) {
-                LogLine("SHELLWATCH postshell prep spawned");
-                CloseHandle(ppi.hThread);
-                CloseHandle(ppi.hProcess);
-            } else {
-                LogLine("SHELLWATCH postshell spawn failed");
-            }
-            int waited = 0;
-            while (waited < 120) {
-                if (FindWindowW(L"Shell_TrayWnd", NULL) != NULL) {
-                    LogStamped("desktop-visible");
-                    break;
+                    STARTUPINFOW psi;
+                    PROCESS_INFORMATION ppi;
+                    memset(&psi, 0, sizeof(psi));
+                    memset(&ppi, 0, sizeof(ppi));
+                    psi.cb = sizeof(psi);
+                    if (CreateProcessW(NULL, postCmd, NULL, NULL,
+                                       FALSE, CREATE_NO_WINDOW,
+                                       NULL, NULL, &psi, &ppi)) {
+                        LogLine("SHELLWATCH postshell prep spawned");
+                        CloseHandle(ppi.hThread);
+                        CloseHandle(ppi.hProcess);
+                    } else {
+                        LogLine("SHELLWATCH postshell spawn failed");
+                    }
                 }
                 Sleep(500);
                 waited++;
+                if (waited % 120 == 0) {
+                    char buf[128];
+                    _snprintf(buf, sizeof(buf),
+                        "SHELLWATCH first-frame waiting elapsed=%ds "
+                        "shell-alive=1", waited / 2);
+                    buf[sizeof(buf) - 1] = '\0';
+                    LogLine(buf);
+                }
             }
-            if (waited >= 120)
-                LogLine("SHELLWATCH desktop-visible timeout");
+            if (visible) {
+                char buf[128];
+                LogStamped("desktop-visible");
+                _snprintf(buf, sizeof(buf),
+                    "SHELLWATCH desktop-visible elapsed=%ds",
+                    waited / 2);
+                buf[sizeof(buf) - 1] = '\0';
+                LogLine(buf);
+            } else if (shellDead) {
+                char buf[128];
+                _snprintf(buf, sizeof(buf),
+                    "SHELLWATCH desktop-never shell-exited "
+                    "elapsed=%ds", waited / 2);
+                buf[sizeof(buf) - 1] = '\0';
+                LogLine(buf);
+            } else {
+                char buf[160];
+                _snprintf(buf, sizeof(buf),
+                    "SHELLWATCH desktop-visible timeout "
+                    "elapsed=%ds shell-alive=1", waited / 2);
+                buf[sizeof(buf) - 1] = '\0';
+                LogLine(buf);
+            }
+            if (!prepSpawned) {
+                WCHAR postCmd[MAX_PATH * 2];
+                _snwprintf(postCmd, MAX_PATH * 2,
+                   L"\"%s\\System32\\cmd.exe\" /c \"%s\\System32\\prep.cmd\"",
+                   g_winDir, g_winDir);
+                STARTUPINFOW psi;
+                PROCESS_INFORMATION ppi;
+                memset(&psi, 0, sizeof(psi));
+                memset(&ppi, 0, sizeof(ppi));
+                psi.cb = sizeof(psi);
+                if (CreateProcessW(NULL, postCmd, NULL, NULL,
+                                   FALSE, CREATE_NO_WINDOW,
+                                   NULL, NULL, &psi, &ppi)) {
+                    LogLine("SHELLWATCH postshell prep spawned");
+                    CloseHandle(ppi.hThread);
+                    CloseHandle(ppi.hProcess);
+                } else {
+                    LogLine("SHELLWATCH postshell spawn failed");
+                }
+            }
         }
         WaitForSingleObject(pi.hProcess, INFINITE);
         GetExitCodeProcess(pi.hProcess, &exitCode);

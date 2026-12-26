@@ -486,7 +486,36 @@ def _ocr_find_in_region208(path, langs, needles, region):
             region[1] + hit[1] * (region[3] - region[1]))
 
 
+# Repair-208bk: OCR per-frame cache. Gate re-judgement
+# (post-rescue refresh) and producer+gate double reads OCR
+# the same frame bytes repeatedly; cache by (path, size,
+# mtime, langs, crop) so identical frames OCR once. A
+# re-shot frame changes size/mtime and re-OCRs. Evidence
+# unchanged -- same tesseract output, fewer runs.
+_OCR_CACHE208BK = {}
+
+
+def _ocr_cache_key208bk(path, langs, extra):
+    try:
+        st = os.stat(path)
+        return (str(path), st.st_size, st.st_mtime_ns,
+                langs, extra)
+    except OSError:
+        return None
+
+
 def ocr_text(path, langs, crop=None):
+    key = _ocr_cache_key208bk(
+        path, langs, tuple(crop) if crop else None)
+    if key is not None and key in _OCR_CACHE208BK:
+        return _OCR_CACHE208BK[key]
+    out = _ocr_text_uncached(path, langs, crop=crop)
+    if key is not None and out is not None:
+        _OCR_CACHE208BK[key] = out
+    return out
+
+
+def _ocr_text_uncached(path, langs, crop=None):
     """OCR a screenshot with tesseract.
 
     Returns the recognised text, or None when tesseract is unavailable or
@@ -537,6 +566,16 @@ def ocr_text(path, langs, crop=None):
 
 
 def ocr_find_word(path, langs, needles):
+    key = _ocr_cache_key208bk(path, langs, tuple(needles))
+    if key is not None and key in _OCR_CACHE208BK:
+        return _OCR_CACHE208BK[key]
+    out = _ocr_find_word_uncached(path, langs, needles)
+    if key is not None and out is not None:
+        _OCR_CACHE208BK[key] = out
+    return out
+
+
+def _ocr_find_word_uncached(path, langs, needles):
     """Locate a menu label in a screenshot by OCR bounding boxes.
 
     Content-gates-repair-45 (shell stage): context-menu row
@@ -741,7 +780,11 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      # Repair-208bj: Directory census +
                      # theme broadcast evidence.
                      "directory-assoc208.txt",
-                     "theme208.log"):
+                     "theme208.log",
+                     # Repair-208bk browser discriminator.
+                     "micpe-browser-console.log",
+                     "micpe-browser-errorlevel.txt",
+                     "micpe-browser-moz.log"):
             r = subprocess.run([mcopy, "-i", src, f"::MICPE-LOGS/{name}",
                                 str(dest / name)],
                                capture_output=True, text=True, timeout=60)
@@ -750,6 +793,32 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
     except Exception as exc:  # noqa: BLE001
         log(f"rescue logs extraction failed: {exc!r}")
 
+
+
+def _rescue_file_contains208bk(hdd_path, name, needles):
+    """Repair-208bk: completion-marker poll on the harness
+    disk (read-only mcopy while the guest runs). A torn
+    FAT read only delays the signal; the file is re-copied
+    by evtx-rescue every ~60s and extracted for real at
+    attempt end, so evidence is never this copy."""
+    try:
+        mcopy = shutil.which("mcopy")
+        if not mcopy or not hdd_path.exists():
+            return False
+        src = f"{hdd_path}@@{_RESCUE_PART_OFFSET}"
+        with tempfile.TemporaryDirectory() as td:
+            dst = Path(td) / name
+            r = subprocess.run(
+                [mcopy, "-i", src, f"::MICPE-LOGS/{name}",
+                 str(dst)], capture_output=True, text=True,
+                timeout=15)
+            if r.returncode != 0 or not dst.exists():
+                return False
+            body = dst.read_text(encoding="utf-8",
+                                 errors="replace")
+            return any(n in body for n in needles)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def gate_ime(frames_dir):
@@ -1407,10 +1476,20 @@ def shell0714_gates(frames_dir, open_log, ocr_fn):
                                      "chi_sim+eng") or "")
     gates["iconprobe_red_px"] = _probe_red
     gates["iconprobe_ocr_text"] = _probe_text[:200]
-    gates["iconprobe_open_ok"] = bool(
-        "red.ico" in _probe_text and "a.txt" in _probe_text)
+    # Repair-208bk: extensions are hidden in PE explorer
+    # (run 423 frame: a / b.zzz208 / c / red), so red.ico
+    # and a.txt never OCR. b.zzz208 (unknown ext, always
+    # shown) + standalone red are the identity markers;
+    # full names still accepted if extensions ever show.
+    _probe_open208bk = bool(
+        "b.zzz208" in _probe_text
+        or ("red.ico" in _probe_text
+            and "a.txt" in _probe_text))
+    gates["iconprobe_open_ok"] = _probe_open208bk
     gates["filetype_ico_png_ok"] = bool(
-        _probe_red >= 30 and "red.ico" in _probe_text)
+        _probe_red >= 30 and _probe_open208bk
+        and ("red.ico" in _probe_text
+             or _re0714.search(r"\bred\b", _probe_text)))
     gates["filetype_chain_ok"] = bool(
         gates["filetype_txt_registry_ok"]
         and gates["filetype_ico_png_ok"]
@@ -1508,6 +1587,19 @@ def shell0714_gates(frames_dir, open_log, ocr_fn):
         gates[f"dark_{_name}_ok"] = _ok
         gates[f"dark_{_name}_luminance"] = _lum
         gates[f"dark_{_name}_ocr_text"] = _text
+    # Repair-208bk: shell-alive guard. Run 423 theme frames
+    # showed the shell-watch holding console (shell had
+    # exited 1467) whose black luminance masqueraded as a
+    # dark face. Producer shoots shell-alive208.png
+    # (tasklist|findstr MICPE-Shell) before judging dark;
+    # Start/taskbar dark only count with the shell alive.
+    _alive_text208bk = ocr_fn(
+        frames_dir / "shell-alive208.png", "eng") or ""
+    gates["dark_shell_alive_ok"] = (
+        "MICPE-Shell" in _alive_text208bk)
+    gates["dark_shell_alive_text"] = _alive_text208bk[:200]
+    if not gates["dark_shell_alive_ok"]:
+        gates["dark_start_ok"] = False
     # Taskbar strip of the Start-dark frame (bottom 4.5%):
     # dark bar + light clock ink. No OCR marker (clock digits
     # garble); luminance + start-face identity in same frame.
@@ -1950,6 +2042,54 @@ def gate_shell(frames_dir):
         gates["shell_seed_done_ms"] is not None
         and gates["shell_first_frame_ms"] is not None
         and gates["shell_seed_done_ms"] >= gates["shell_first_frame_ms"])
+    # Repair-208bk: shell-watch first-frame criterion
+    # calibration + init-error scan. QEMU TCG first frame
+    # is ~304s (run 423); the old 60s shell-watch timeout
+    # is NOT the VMware black-screen fault (run 422: shell
+    # alive, no desktop in 10 min on real display env) --
+    # judged separately, never conflated. QEMU criterion:
+    # desktop-visible logged within 900s. Heartbeats prove
+    # the shell was alive while waiting. Init-error scan:
+    # access-denied / path-not-found / file-in-use lines in
+    # the PECMD + shell-watch + startnet logs (run 422
+    # VMware cmd errors were a named contention suspect).
+    _sw208bk = ""
+    _swp208bk = frames_dir / "rescued-logs" / "shell-watch.log"
+    if _swp208bk.exists():
+        _sw208bk = _swp208bk.read_text(
+            encoding="utf-8", errors="replace")
+    _vis208bk = _re208i.search(
+        r"SHELLWATCH desktop-visible elapsed=(\d+)s", _sw208bk)
+    gates["shell_watch_first_frame_s"] = (
+        int(_vis208bk.group(1)) if _vis208bk else None)
+    gates["shell_watch_first_frame_ok"] = bool(
+        _vis208bk and int(_vis208bk.group(1)) <= 900)
+    gates["shell_watch_timeout"] = (
+        "desktop-visible timeout" in _sw208bk)
+    gates["shell_watch_heartbeats"] = _sw208bk.count(
+        "first-frame waiting")
+    gates["shell_watch_criterion"] = (
+        "qemu-tcg visible<=900s; vmware black-screen "
+        "judged separately (not this gate)")
+    _init208bk = ""
+    for _if208bk in ("pecmd208.log", "shell-watch.log",
+                     "MICPE-startnet.log"):
+        _ip208bk = frames_dir / "rescued-logs" / _if208bk
+        if _ip208bk.exists():
+            _init208bk += _ip208bk.read_text(
+                encoding="utf-8", errors="replace") + "\n"
+    _init_hits208bk = [
+        ln.strip() for ln in _init208bk.splitlines()
+        if any(m in ln for m in (
+            "拒绝访问", "系统找不到指定的路径",
+            "正在被另一进程使用", "Access is denied",
+            "cannot find the path",
+            "being used by another process"))]
+    gates["init_error_count"] = len(_init_hits208bk)
+    gates["init_errors_ok"] = bool(
+        _init208bk and not _init_hits208bk)
+    gates["init_error_text"] = " | ".join(
+        _init_hits208bk[:6])[:600]
     # Repair-208af (shell v0.7.10): this-PC three faces read
     # imageres -109 direct, settings three faces gear (stock
     # extraction -> Fluent fallback), tray contrast fix.
@@ -2479,6 +2619,21 @@ def gate_shell(frames_dir):
         for _br_name in ("shell-browser.png", "shell-browser-2.png"):
             _br_ocr += " " + (
                 ocr_text(frames_dir / _br_name, "chi_sim+eng") or "")
+        # Repair-208bk: MOZ_LOG/-console/crashes/errorlevel
+        # discriminator evidence (separate files, no BLOG
+        # handle sharing).
+        gates["browser_mozlog_ok"] = (
+            "BROWSER208-MOZLOG" in _blog
+            and "micpe-browser-moz" in _blog)
+        gates["browser_errorlevel_ok"] = bool(
+            _re208i.search(
+                r"BROWSER208-DIRECT arm[12] errorlevel=-?\d+",
+                _blog))
+        gates["browser_crashes_census_ok"] = (
+            "BROWSER208-CRASHES arm1" in _blog)
+        gates["browser_console_ok"] = (
+            frames_dir / "rescued-logs"
+            / "micpe-browser-console.log").exists()
         gates["browser_page_ok"] = "MICPE-BROWSER-208" in _br_ocr
         gates["browser_ocr_text"] = _br_ocr[:300]
         _mso99 = ""
@@ -2508,6 +2663,12 @@ def gate_shell(frames_dir):
                 encoding="utf-8", errors="replace")
         gates["directory_assoc_done_ok"] = (
             "DIR208-DONE" in _dir208)
+        # Repair-208bk: open command baked to explorer.exe
+        # alias; census must show it for Directory/Folder.
+        gates["directory_assoc_open_ok"] = bool(
+            _re208i.search(
+                r"explorer\.exe.{0,8}%1", _dir208,
+                _re208i.I))
         gates["directory_assoc_text"] = _dir208[:8000]
     except Exception:  # noqa: BLE001
         pass
@@ -8507,7 +8668,21 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # shell stages and rescue guarantees
                     # the file, so this wait no longer
                     # bounds probe lifetime.
-                    time.sleep(90)
+                    # Repair-208bk: poll the completion
+                    # marker on the rescue disk every 15s
+                    # and exit early (same 90s cap, same
+                    # early frame; no evidence cut).
+                    _m221_deadline208bk = time.time() + 90
+                    while time.time() < _m221_deadline208bk:
+                        if _rescue_file_contains208bk(
+                                hdd_path,
+                                "com-probe-media221.txt",
+                                ("SPP228-DONE",
+                                 "MEDIA218-DONE")):
+                            log("208bk media221 marker "
+                                "seen, early exit")
+                            break
+                        time.sleep(15)
                     _m218_shot = qmp.screendump(
                         attempt_dir / "media221-early.png")
                     if _m218_shot:
@@ -8616,15 +8791,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             'explorer.exe "%USERPROFILE%'
                             '\\Desktop\\micpe-iconprobe"')
                         qmp.key_combo(["ret"])
-                    time.sleep(12)
-                    _ip = qmp.screendump(
-                        attempt_dir / "shell-iconprobe.png")
+                    # Repair-208bk: poll-early-exit (cap
+                    # 12s unchanged) on the extension-
+                    # hidden identity marker b.zzz208.
+                    _ip = None
                     _ip_text = ""
-                    if _ip:
-                        _save_frame(_ip, "shell-iconprobe.png",
-                                    name, summary)
-                        _ip_text = ocr_text(_ip, "chi_sim+eng") or ""
-                    if "red.ico" not in _ip_text:
+                    _ip_deadline208bk = time.time() + 12
+                    while True:
+                        time.sleep(3)
+                        _ip = qmp.screendump(
+                            attempt_dir / "shell-iconprobe.png")
+                        if _ip:
+                            _save_frame(_ip, "shell-iconprobe.png",
+                                        name, summary)
+                            _ip_text = ocr_text(
+                                _ip, "chi_sim+eng") or ""
+                        if ("b.zzz208" in _ip_text
+                                or "red.ico" in _ip_text
+                                or time.time()
+                                >= _ip_deadline208bk):
+                            break
+                    if ("b.zzz208" not in _ip_text
+                            and "red.ico" not in _ip_text):
                         # Repair-208bj: retry with the
                         # fully-qualified explorer.exe alias.
                         log("208bj iconprobe retry explorer")
@@ -8647,7 +8835,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 _ip_text += " " + (
                                     ocr_text(_ip2, "chi_sim+eng")
                                     or "")
-                    if "red.ico" in _ip_text or "a.txt" in _ip_text:
+                    if ("b.zzz208" in _ip_text
+                            or "red.ico" in _ip_text
+                            or "a.txt" in _ip_text):
                         qmp.key_combo(["alt", "f4"])
                         time.sleep(2)
                     else:
@@ -9262,27 +9452,68 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # wait for the core, then open Start
                     # twice; the judged frame is the
                     # second open.
+                    # Repair-208bk: shell-alive guard
+                    # first -- run 423 theme frames were
+                    # the shell-watch holding console
+                    # (shell exited), black luminance
+                    # masquerading as dark. Census the
+                    # shell process and shoot the proof
+                    # frame the dark gate requires; if
+                    # dead, skip the Start-dark frames
+                    # entirely (gate fails closed on
+                    # missing frames, not on console).
+                    _dark_alive208bk = False
+                    if _ensure_console(qmp, attempt_dir,
+                                       desktop_png):
+                        type_text(
+                            qmp,
+                            "tasklist | findstr /I "
+                            "MICPE-Shell")
+                        qmp.key_combo(["ret"])
+                        time.sleep(4)
+                        _alive_shot208bk = qmp.screendump(
+                            attempt_dir
+                            / "shell-alive208.png")
+                        if _alive_shot208bk:
+                            _save_frame(
+                                _alive_shot208bk,
+                                "shell-alive208.png",
+                                name, summary)
+                            _dark_alive208bk = (
+                                "MICPE-Shell" in (
+                                    ocr_text(
+                                        _alive_shot208bk,
+                                        "eng") or ""))
+                    shell_actions["dark_shell_alive"] = (
+                        _dark_alive208bk)
+                    log("208bk dark shell-alive guard: "
+                        f"{_dark_alive208bk}")
                     if _ensure_console(qmp, attempt_dir,
                                        desktop_png):
                         type_text(qmp, "theme208 dark")
                         qmp.key_combo(["ret"])
                         time.sleep(8)
-                    qmp.key_combo(["meta_l"])
-                    time.sleep(4)
-                    _th1 = qmp.screendump(
-                        attempt_dir / "shell-theme-dark-1.png")
-                    if _th1:
-                        _save_frame(_th1,
-                                    "shell-theme-dark-1.png",
-                                    name, summary)
-                    qmp.key_combo(["esc"])
-                    time.sleep(3)
-                    qmp.key_combo(["meta_l"])
-                    time.sleep(4)
-                    _th = qmp.screendump(attempt_dir / "shell-theme-dark.png")
-                    if _th:
-                        _save_frame(_th, "shell-theme-dark.png", name, summary)
-                    qmp.key_combo(["esc"])
+                    if not _dark_alive208bk:
+                        log("208bk shell dead; Start-dark "
+                            "frames skipped (unjudged, "
+                            "not dark)")
+                    if _dark_alive208bk:
+                        qmp.key_combo(["meta_l"])
+                        time.sleep(4)
+                        _th1 = qmp.screendump(
+                            attempt_dir / "shell-theme-dark-1.png")
+                        if _th1:
+                            _save_frame(_th1,
+                                        "shell-theme-dark-1.png",
+                                        name, summary)
+                        qmp.key_combo(["esc"])
+                        time.sleep(3)
+                        qmp.key_combo(["meta_l"])
+                        time.sleep(4)
+                        _th = qmp.screendump(attempt_dir / "shell-theme-dark.png")
+                        if _th:
+                            _save_frame(_th, "shell-theme-dark.png", name, summary)
+                        qmp.key_combo(["esc"])
 # light and the dark gates fail closed -- correct verdict,
 # theme_sync_ok already reads the same way.
                     # Repair-208bh: dark-face frames while dark
