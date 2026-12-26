@@ -13661,3 +13661,67 @@ class TestRepair208bkRound424(unittest.TestCase):
         # Caps unchanged: media221 90s, iconprobe 12s.
         self.assertIn("time.time() + 90", self.verify)
         self.assertIn("time.time() + 12", self.verify)
+
+
+class TestRepair208blRound425(unittest.TestCase):
+    """208bl (run 425): Folder DelegateExecute command-key
+    delete, file-type census, tool dedupe + 32-bit closure
+    (comdlg32 app-local, SysWOW64 ban kept), SAS HOTK
+    before SHEL + fired log, shell v0.7.15 startup stamps,
+    explicit LINK IconLocation."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.pecmd = (REPO / "config"
+                     / "PECMD.ini").read_text()
+        cls.hives = (REPO / "config"
+                     / "Edit-MICPEHives.ps1").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.wow64 = (REPO / "config"
+                     / "wow64-files.txt").read_text()
+        cls.probe = (REPO / "config"
+                     / "input-probe.cmd").read_text()
+
+    def test_folder_delegate_command_key(self):
+        self.assertIn("repair-208bl", self.hives)
+        for verb in ("opennewprocess", "opennewtab",
+                     "opennewwindow", "explore"):
+            self.assertIn(verb, self.hives)
+        self.assertIn("folder_delegate_gone_ok",
+                      self.verify)
+        self.assertIn("11dbb47c", self.verify)
+
+    def test_tool_closure_no_syswow64_ban_break(self):
+        self.assertIn("/Windows/SysWOW64/oledlg.dll",
+                      self.wow64)
+        self.assertIn("/Windows/SysWOW64/mfc42.dll",
+                      self.wow64)
+        self.assertNotIn("\n/Windows/SysWOW64/comdlg32.dll",
+                         self.wow64)
+        self.assertNotIn("\n/Windows/SysWOW64/gdiplus.dll",
+                         self.wow64)
+        self.assertIn("comdlg32 staged app-local",
+                      self.build)
+        self.assertIn("SysWOW64 copy removed", self.build)
+
+    def test_dedupe_icons_sas_stamps(self):
+        self.assertNotIn("GP.EXE,LINK", self.pecmd)
+        self.assertIn("EasyGhost", self.pecmd)
+        for ln in self.pecmd.splitlines():
+            if "LINK " in ln and not ln.strip().startswith("//"):
+                self.assertTrue(ln.rstrip().endswith(",0"), ln)
+        self.assertLess(self.pecmd.index("HOTK Ctrl+Alt+Del"),
+                        self.pecmd.index("SHEL %SystemRoot%"))
+        self.assertIn("SAS208-FIRED", self.pecmd)
+        self.assertIn("sas_fired_ok", self.verify)
+        self.assertIn("startup_slowest_segment",
+                      self.verify)
+        self.assertIn("0.7.15", self.build)
+        self.assertIn('f"tool_{_tn208bl}_frame_ok"',
+                      self.verify)
+        for name in ("easyghost", "memtest", "wimtool"):
+            self.assertIn(f'"{name}"', self.verify)
+        self.assertIn("tools_all_frame_ok", self.verify)
+        self.assertIn("exefile", self.probe)

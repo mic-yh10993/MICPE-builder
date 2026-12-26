@@ -344,3 +344,16 @@
 /Windows/WinSxS/Manifests/x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.*_none_*.manifest
 /Windows/WinSxS/wow64_microsoft.windows.gdiplus.systemcopy_31bf3856ad364e35_10.0.*_none_*
 /Windows/WinSxS/Manifests/wow64_microsoft.windows.gdiplus.systemcopy_31bf3856ad364e35_10.0.*_none_*.manifest
+
+# repair-208bl: 32-bit tool closure (user VMware run 422:
+# EasyGhost missing oledlg, MEMTEST missing MFC42,
+# WimTool/DiskGenius click-no-response). oledlg/mfc42 are
+# NOT banned SysWOW64 files (ban = gdiplus/comdlg32 pair
+# only); comdlg32 itself stays OUT of SysWOW64 and is
+# staged app-local next to the tools by Build-MICPE.ps1.
+# mfc42u = unicode twin MEMTEST-class MFC apps may bind.
+/Windows/SysWOW64/oledlg.dll
+/Windows/SysWOW64/mfc42.dll
+/Windows/SysWOW64/mfc42u.dll
+/Windows/SysWOW64/zh-CN/comdlg32.dll.mui
+/Windows/SysWOW64/zh-CN/oledlg.dll.mui

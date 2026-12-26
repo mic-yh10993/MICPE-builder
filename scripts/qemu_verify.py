@@ -2042,6 +2042,24 @@ def gate_shell(frames_dir):
         gates["shell_seed_done_ms"] is not None
         and gates["shell_first_frame_ms"] is not None
         and gates["shell_seed_done_ms"] >= gates["shell_first_frame_ms"])
+    # repair-208bl: v0.7.15 startup segment stamps (22
+    # points) -- recover + name the slowest segment so
+    # the 300s first frame localizes to one call.
+    _stamps208bl = [(m.group(1), int(m.group(2)))
+                    for m in _re208i.finditer(
+                        r"startup: ([a-z0-9-]+) (\d+)",
+                        _open_log)]
+    gates["startup_stamps_count"] = len(_stamps208bl)
+    gates["startup_stamps_text"] = " ".join(
+        f"{n}={v}" for n, v in _stamps208bl)[:2000]
+    _gaps208bl = [(b[1] - a[1], a[0], b[0])
+                  for a, b in zip(_stamps208bl,
+                                  _stamps208bl[1:])]
+    _slow208bl = max(_gaps208bl) if _gaps208bl else None
+    gates["startup_slowest_segment"] = (
+        f"{_slow208bl[1]}->{_slow208bl[2]} "
+        f"{_slow208bl[0]}ms" if _slow208bl else "")
+    gates["startup_stamps_ok"] = len(_stamps208bl) >= 10
     # Repair-208bk: shell-watch first-frame criterion
     # calibration + init-error scan. QEMU TCG first frame
     # is ~304s (run 423); the old 60s shell-watch timeout
@@ -2669,6 +2687,14 @@ def gate_shell(frames_dir):
             _re208i.search(
                 r"explorer\.exe.{0,8}%1", _dir208,
                 _re208i.I))
+        # repair-208bl: Folder DelegateExecute CLSID must
+        # be gone from every verb (run 424 census still
+        # carried it under open\\command).
+        gates["folder_delegate_gone_ok"] = bool(
+            _dir208 and "11dbb47c" not in _dir208.lower())
+        gates["assoc_census_text"] = " | ".join(
+            ln.strip() for ln in _dir208.splitlines()
+            if "DelegateExecute" in ln)[:800]
         gates["directory_assoc_text"] = _dir208[:8000]
     except Exception:  # noqa: BLE001
         pass
@@ -2720,6 +2746,10 @@ def gate_shell(frames_dir):
     try:
         _pec208 = frames_dir / "rescued-logs" / "pecmd208.log"
         _hotk208 = _pec208.exists() and "HOTK" in _pec208.read_text(encoding="utf-8", errors="replace")
+        gates["sas_fired_ok"] = bool(
+            _pec208.exists() and "SAS208-FIRED" in
+            _pec208.read_text(encoding="utf-8",
+                              errors="replace"))
         gates["sas_taskmgr_ok"] = bool(
             _hotk208 and ("任务管理器" in _sas_text or "任务管理器" in _sas2_text
                           or "进程" in _sas_text or "进程" in _sas2_text))
@@ -2727,11 +2757,32 @@ def gate_shell(frames_dir):
             gates["sas_menu_ok"] = True
     except Exception:  # noqa: BLE001
         pass
+    _tool_frames208bl = {
+        "diskgenius": "shell-tool-diskgenius.png",
+        "dism": "shell-tool-dism.png",
+        "winntsetup": "shell-tool-winntsetup.png",
+        "easyghost": "shell-tool-easyghost.png",
+        "wimtool": "shell-tool-wimtool.png",
+        "memtest": "shell-tool-memtest.png",
+        "7zfm": "shell-tool-7zfm.png",
+        "keyboard": "shell-tool-keyboard.png",
+    }
+    for _tn208bl, _tf208bl in _tool_frames208bl.items():
+        _tt208bl = ocr_text(frames_dir / _tf208bl,
+                            "chi_sim+eng") or ""
+        gates[f"tool_{_tn208bl}_frame_ok"] = bool(
+            (frames_dir / _tf208bl).exists()
+            and not any(_e in _tt208bl for _e in (
+                "找不到", "无法启动", "Access violation",
+                "没有注册类", "oledlg", "COMDLG32",
+                "MFC42")))
+        gates[f"tool_{_tn208bl}_ocr_text"] = _tt208bl[:200]
     gates["tools_launch_ok"] = any(
-        (frames_dir / _tf).exists()
-        for _tf in ("shell-tool-diskgenius.png", "shell-tool-dism.png",
-                    "shell-tool-winntsetup.png", "shell-tool-cgi.png",
-                    "shell-tool-7zfm.png", "shell-tool-keyboard.png"))
+        gates[f"tool_{_tn208bl}_frame_ok"]
+        for _tn208bl in _tool_frames208bl)
+    gates["tools_all_frame_ok"] = all(
+        gates[f"tool_{_tn208bl}_frame_ok"]
+        for _tn208bl in _tool_frames208bl)
     # Repair-208q: judge the submenu itself, not the first-level
     # menu (run 377 frame showed only 查看/分组依据 rows; the old
     # gate would have passed on first-level text). Require a
@@ -8907,11 +8958,17 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 shortcuts stage failed: {exc!r}")
                 try:
+                    # repair-208bl: per-tool launch coverage
+                    # (CGI deduped to EasyGhost; MEMTEST/
+                    # WimTool/EasyGhost added, run 422
+                    # click-no-response set).
                     _tools208 = [
                         ("shell-tool-diskgenius.png", '%ProgramFiles%\\MICPE-Tools\\DiskGenius.exe'),
                         ("shell-tool-dism.png", '%ProgramFiles%\\MICPE-Tools\\Dism++\\Dism++x64.exe'),
                         ("shell-tool-winntsetup.png", '%ProgramFiles%\\MICPE-Tools\\WinNTSetup\\WinNTSetup.exe'),
-                        ("shell-tool-cgi.png", '%ProgramFiles%\\MICPE-Tools\\GhostCGI\\GP.EXE'),
+                        ("shell-tool-easyghost.png", '%ProgramFiles%\\MICPE-Tools\\GhostCGI\\EasyGhost.exe'),
+                        ("shell-tool-wimtool.png", '%ProgramFiles%\\MICPE-Tools\\WimTools\\WimTool.EXE'),
+                        ("shell-tool-memtest.png", '%ProgramFiles%\\MICPE-Tools\\MEMTEST.EXE'),
                         ("shell-tool-7zfm.png", '%ProgramFiles%\\MICPE-Tools\\7-Zip\\7zFM.exe'),
                         ("shell-tool-keyboard.png", '%ProgramFiles%\\MICPE-Tools\\KeyBoard\\KeyBoard.exe'),
                     ]

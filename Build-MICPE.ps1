@@ -104,6 +104,12 @@ if ($ShellZipPath) {
     $asset = $rel.assets | Where-Object { $_.name -eq 'MICPE-Shell.zip' } | Select-Object -First 1
     if (-not $asset) { throw "MICPE-Shell release $($rel.tag_name) has no MICPE-Shell.zip asset" }
     Log "MICPE-Shell release: $($rel.tag_name) ($($rel.html_url))"
+    # repair-208bl: consume v0.7.15+ (22 startup stamps in
+    # micpe-open.log); never silently ship an older shell.
+    $shellVer208bl = $null
+    if ($rel.tag_name -match '^v(\d+)\.(\d+)\.(\d+)') { $shellVer208bl = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" }
+    if (-not $shellVer208bl -or $shellVer208bl -lt [version]'0.7.15') { throw "repair-208bl MICPE-Shell latest $($rel.tag_name) is older than v0.7.15 (startup stamps required)" }
+    Log "repair-208bl MICPE-Shell version floor ok: $($rel.tag_name) >= v0.7.15"
     Invoke-WebRequest -Uri $asset.browser_download_url -Headers $headers -OutFile $shellZip
     $hash = Get-Sha256 $shellZip
     Log "MICPE-Shell.zip SHA256: $hash"
@@ -642,6 +648,13 @@ if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'PECMD\.e
 if ($winpeshlText -match 'prep\.cmd') { throw 'winpeshl.ini assertion failed: prep.cmd must not gate the shell (repair-67: shell-launch spawns it hidden post-shell)' }
 $pecmdIniStaged = Get-Content -LiteralPath (Join-Path $system32 'PECMD.ini') -Raw -Encoding Default
 if ($pecmdIniStaged -notmatch 'HOTK Ctrl\+Alt\+Del' -or $pecmdIniStaged -notmatch 'shell-launch\.exe' -or $pecmdIniStaged -notmatch 'PECMD208 SHORTCUTS' -or $pecmdIniStaged -notmatch 'SUBPROG') { throw 'PECMD.ini assertion failed: HOTK SAS / shell-launch / shortcuts sections missing (repair-208; shortcuts inlined in main flow since repair-208n)' }
+# repair-208bl: every PECMD LINK carries an explicit
+# IconLocation (target,0) -- WinNTSetup desktop icon was
+# generic in run 422 VMware while the exe opens fine.
+$linkLines208bl = @($pecmdIniStaged -split "`n" | Where-Object { $_ -match 'LINK ' -and $_ -notmatch '^\s*//' })
+$linkNoIcon208bl = @($linkLines208bl | Where-Object { $_ -notmatch ',0\s*$' })
+if ($linkLines208bl.Count -lt 10 -or $linkNoIcon208bl.Count -gt 0) { throw "repair-208bl PECMD LINK IconLocation assertion failed: $($linkLines208bl.Count) links, $($linkNoIcon208bl.Count) without explicit icon" }
+Log "repair-208bl PECMD LINK explicit IconLocation on all $($linkLines208bl.Count) shortcuts"
 Log 'Startup chain staged: winpeshl.ini (wpeinit + PECMD MAIN; PECMD launches shell-launch, prep post-shell hidden, repair-208)'
 
 # --- content-gates-repair-8 (worker-c): native-beep BEL file. This PE
@@ -767,6 +780,12 @@ Get-Content -LiteralPath (Join-Path $config 'wmp-files.txt') |
     ForEach-Object { $want.Add($_) }
 # Repair-208bh: SkyKakapo system-side dependency closure
 # (D3DCompiler_47 / WARP / xul static imports).
+# repair-208bl: SysWOW64 comdlg32.dll extracted ONLY for
+# app-local staging next to the 32-bit tools (relocated +
+# deleted from SysWOW64 after extraction below; the
+# SysWOW64 copy is a proven 0xC000021A trigger and the
+# final-image assertion still forbids it there).
+$want.Add('/Windows/SysWOW64/comdlg32.dll')
 Get-Content -LiteralPath (Join-Path $config 'browser-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
@@ -848,6 +867,26 @@ if ($DwmTier -ne 'Off') {
     Move-Item -LiteralPath $dwminitSrc -Destination $dwminitDst -Force
     Log 'dwminit.dll relocated to System32\MICPE\dwminit-probe.dll (repair-196)'
 }
+
+# repair-208bl: comdlg32 app-local staging. Tools that
+# statically import comdlg32 (EasyGhost/WimTool/
+# DiskGenius, run 422 click-no-response / missing-DLL
+# dialogs) get the real 32-bit DLL beside their exe;
+# KnownDlls32 has no section object without a SysWOW64
+# file, so the loader falls through to the app directory
+# (same mechanism as the Office gdiplus shim). The
+# SysWOW64 copy is then deleted -- it must never ship
+# there (proven bluescreen pair, hard assertion below).
+$comdlgSrc208bl = Join-Path $overlay 'Windows\SysWOW64\comdlg32.dll'
+if (-not (Test-Path -LiteralPath $comdlgSrc208bl)) { throw 'repair-208bl comdlg32.dll extraction missing for app-local staging' }
+foreach ($toolDir208bl in @('Program Files\MICPE-Tools', 'Program Files\MICPE-Tools\GhostCGI', 'Program Files\MICPE-Tools\WimTools', 'Program Files\MICPE-Tools\KeyBoard')) {
+    $dst208bl = Join-Path $overlay "$toolDir208bl\comdlg32.dll"
+    Copy-Item -LiteralPath $comdlgSrc208bl -Destination $dst208bl -Force
+    if (-not (Test-Path -LiteralPath $dst208bl)) { throw "repair-208bl comdlg32 app-local misplaced: $dst208bl" }
+}
+Remove-Item -LiteralPath $comdlgSrc208bl -Force
+if (Test-Path -LiteralPath $comdlgSrc208bl) { throw 'repair-208bl SysWOW64 comdlg32.dll still present after relocation (forbidden)' }
+Log 'repair-208bl comdlg32 staged app-local (MICPE-Tools/GhostCGI/WimTools/KeyBoard), SysWOW64 copy removed'
 
 # --- VC++ 2015-2022 x86 runtime fallback: MSO.dll/WINWORD.EXE link
 # VCRUNTIME140.dll etc. These are inbox on Win11, but if install.wim lacks

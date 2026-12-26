@@ -195,6 +195,13 @@ reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\explorer.exe
 dir "%WinDir%\explorer.exe" >> "%DIRLOG%" 2>&1
 dir "%WinDir%\System32\explorer.exe" >> "%DIRLOG%" 2>&1
 dir "%WinDir%\System32\MICPE\MICPE-Shell" >> "%DIRLOG%" 2>&1
+rem repair-208bl file-type open census (wav/image/start
+rem no-registered-class family): resolved ProgIds + verbs
+rem for media/image/exe/lnk so any remaining
+rem DelegateExecute is named in rescue text.
+for %%E in (.wav .mp3 .jpg .png .exe .lnk) do reg query "HKCR\%%E" >> "%DIRLOG%" 2>&1
+for %%P in (WMP11.AssocFile.WAV PhotoViewer.FileAssoc.Tiff jpegfile pngfile exefile lnkfile) do reg query "HKCR\%%P\shell" /s >> "%DIRLOG%" 2>&1
+dir "%ProgramFiles%\MICPE-Tools\comdlg32.dll" "%ProgramFiles%\MICPE-Tools\GhostCGI\comdlg32.dll" "%ProgramFiles%\MICPE-Tools\WimTools\comdlg32.dll" "%WinDir%\SysWOW64\oledlg.dll" "%WinDir%\SysWOW64\mfc42.dll" "%WinDir%\SysWOW64\comdlg32.dll" >> "%DIRLOG%" 2>&1
 echo DIR208-DONE >> "%DIRLOG%"
 echo DIR208-DONE >> "%VERDICTS%"
 echo WinDir=%WinDir% >> "%LOG%"
