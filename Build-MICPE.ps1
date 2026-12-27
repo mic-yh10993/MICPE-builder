@@ -2105,6 +2105,7 @@ if (-not (Test-InFinal '\Windows\SysWOW64\WinSCard.dll')) { throw 'boot.wim repa
 # fails here instead of shipping a bluescreening image.
 if (Test-InFinal '\Windows\SysWOW64\gdiplus.dll') { throw 'boot.wim SxS assertion failed, FORBIDDEN file present: \Windows\SysWOW64\gdiplus.dll (proven 0xC000021A bluescreen trigger with SysWOW64/ntdll.dll; WinSxS copies only -- see wow64-files.txt)' }
 if (Test-InFinal '\Windows\SysWOW64\comdlg32.dll') { throw 'boot.wim SxS assertion failed, FORBIDDEN file present: \Windows\SysWOW64\comdlg32.dll (proven 0xC000021A bluescreen trigger; see wow64-files.txt)' }
+if (Test-InFinal '\Windows\SysWOW64\wldap32.dll') { throw 'boot.wim assertion failed, FORBIDDEN file present: \Windows\SysWOW64\wldap32.dll (proven single-file 0xC000021A bluescreen trigger, bisect runs 428-439; see wow64-files.txt)' }
 # (repair-14 worker-a, H1) The forwarder shim and the real bytes it
 # forwards to must both be in the final boot.wim, in the Office
 # application directory. The ban above still applies: no SysWOW64

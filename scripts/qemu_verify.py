@@ -2697,7 +2697,7 @@ def gate_shell(frames_dir):
             ln.strip() for ln in _dir208.splitlines()
             if "DelegateExecute" in ln)[:800]
         gates["directory_assoc_text"] = _dir208[:8000]
-        # repair-209 batch1: 95-file census + DiskGenius
+        # repair-209 batch1: 94-file census (wldap32 removed) + DiskGenius
         # bounded launch (alive-after-20s vs exited-early
         # with the recorded exit code).
         _compat209 = ""
@@ -2709,7 +2709,7 @@ def gate_shell(frames_dir):
         gates["compat209_done_ok"] = (
             "COMPAT209-DONE" in _compat209)
         _cm209 = _re208i.search(
-            r"COMPAT209-CENSUS present=(\d+)/95", _compat209)
+            r"COMPAT209-CENSUS present=(\d+)/94", _compat209)
         gates["compat209_census_present"] = (
             int(_cm209.group(1)) if _cm209 else None)
         gates["compat209_diskgenius_alive_ok"] = (

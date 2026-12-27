@@ -13728,7 +13728,8 @@ class TestRepair208blRound425(unittest.TestCase):
 
 
 class TestRepair209Batch1(unittest.TestCase):
-    """repair-209 batch1 (user 2026-12-27): ONLY the 95-name
+    """repair-209 batch1 (user 2026-12-27): 94 of the 95-name (wldap32.dll removed:
+single-file 0xC000021A trigger, bisect runs 428-439)
     WOW64 set difference + DiskGenius exit-code smoke; no
     registry/service/SysWOW64-twin changes this batch."""
 
@@ -13746,16 +13747,16 @@ class TestRepair209Batch1(unittest.TestCase):
         cls.rescue = (REPO / "config"
                       / "evtx-rescue.cmd").read_text()
 
-    def test_95_files_only(self):
+    def test_94_files_only(self):
         tail = self.wow64.split("repair-209 batch1", 1)[1]
         entries = [ln for ln in tail.splitlines()
                    if ln.startswith("/Windows/SysWOW64/")]
-        self.assertEqual(len(entries), 95)
+        self.assertEqual(len(entries), 94)
         self.assertEqual(len(set(e.lower() for e in entries)),
-                         95)
+                         94)
         for banned in ("gdiplus.dll", "comdlg32.dll",
                        "cfgmgr32.dll", "imageres.dll",
-                       "quartz.dll"):
+                       "quartz.dll", "wldap32.dll"):
             self.assertNotIn(
                 f"/Windows/SysWOW64/{banned}",
                 "\n".join(entries).lower().replace(
@@ -13779,3 +13780,6 @@ class TestRepair209Batch1(unittest.TestCase):
                       self.verify)
         self.assertIn("compat209_census_present",
                       self.verify)
+        self.assertIn("/94", self.smoke)
+        self.assertNotIn("wldap32.dll", self.smoke)
+        self.assertIn("SysWOW64\\wldap32.dll", self.build)
