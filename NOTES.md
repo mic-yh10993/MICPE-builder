@@ -48,3 +48,22 @@
   `echo CHSIME-EXIT=%errorlevel%` 并单独截图 `ime-chsime-exitcode-3.png`；-3 帧无该行时
   走与 ctfmon 探针同款的 wmic 看门狗兜底（第二 cmd 杀 ChsIME、Alt+Tab 切回、重打）。
 - 本轮未动：policy 路线、DWM 开关、WOW64 清单、wow64base/wow64con；未推 main、未触发 CI。
+
+## repair-209 第1批（2026-12-27，run 426）
+
+- 单 commit `5c6c011`（repair45/merge，publish=false）：95 个 WOW64 文件（WB2
+  SysWOW64_Basic 差集）+ `config/compat-smoke.cmd`（95 文件 census + DiskGenius
+  有界启动/exit 码）+ 门接线（input-probe 调用、evtx-rescue 抢救 compat209.txt、
+  qemu_verify 解析 compat209_census_present / diskgenius_alive）。本地
+  TestRepair209Batch1 2/2 过。外壳经 latest 取 v0.7.16（zip 3,546,272B，
+  SHA256 b481e756…19fdf2，构建日志 digest 验过）。
+- 结果四层：build success、gate-proof success、office-capture skipped、
+  publish skipped（publish=false）；QEMU BIOS+UEFI 双路 failure，未 publish。
+- QEMU 双路开机即蓝屏 Stop code 0xc000021a（BIOS frame-008 亲看；UEFI 停在
+  TianoCore 转圈后 QEMU exited code 0），桌面未呈现。compat209 未运行：
+  census present/95 无 PE 实测值（构建日志侧 95 中 clb.dll、run64.exe 不在
+  install.wim 被 skip，其余 93 个已提取），DiskGenius alive/exit 码无数据。
+  Word/中文/音量本轮未测到（开机阶段即死，非内容门判定）。
+- 本轮相对 run 425 两个变量同时变：外壳 v0.7.15→v0.7.16 + 95 文件。
+  0xc000021a 归属未判，下一步判别建议：同 commit 以 shell_tag=v0.7.15
+  重跑一次（或反之去掉 95 文件）二分，勿直接猜文件。
