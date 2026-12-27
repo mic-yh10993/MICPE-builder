@@ -67,3 +67,7 @@
 - 本轮相对 run 425 两个变量同时变：外壳 v0.7.15→v0.7.16 + 95 文件。
   0xc000021a 归属未判，下一步判别建议：同 commit 以 shell_tag=v0.7.15
   重跑一次（或反之去掉 95 文件）二分，勿直接猜文件。
+
+## repair-209 95文件蓝屏二分定罪（2026-12-27，runs 428-440）
+- 触发：SysWOW64/wldap32.dll 单文件 0xc000021a（run439单文件蓝屏，BIOS frame-008亲看stop code；链：428 A47未蓝屏/429 B48蓝/430 B1未/431 B2蓝/432 C1未/433 C2蓝/434 D1未/435 D2蓝/436 E1未/437 ulib+webio+wldap32蓝/438 ulib+webio未/439 wldap32蓝）。机理未判，疑KnownDlls32/底包注册表差异，与gdiplus/comdlg32同入硬禁，批次4禁区复审一并查。
+- 保留94文件（6a6d7a4）run440全程：build/gate-proof success、publish skipped、QEMU双路内容门failure、desktop双路True未蓝屏；compat209 census 92/94 missing clb/run64（不在install.wim），DiskGenius双路exit -1073741819 (0xC0000005) EXITED-EARLY alive=False；Word双路False、中文CI双路False、音量BIOS True/UEFI False（同425基线）；首帧约305-309s仍在。
