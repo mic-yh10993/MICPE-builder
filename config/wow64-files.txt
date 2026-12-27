@@ -462,7 +462,7 @@
 /Windows/SysWOW64/webio.dll
 #BISECT-OFF#/Windows/SysWOW64/winbrand.dll
 #BISECT-OFF#/Windows/SysWOW64/winnlsres.dll
-/Windows/SysWOW64/wldap32.dll
+#BISECT-OFF#/Windows/SysWOW64/wldap32.dll
 #BISECT-OFF#/Windows/SysWOW64/wldp.dll
 #BISECT-OFF#/Windows/SysWOW64/wow32.dll
 #BISECT-OFF#/Windows/SysWOW64/ieframe.dll
