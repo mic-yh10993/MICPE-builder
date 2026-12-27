@@ -333,6 +333,13 @@ $theme208Path = Join-Path $system32 'theme208.cmd'
 $theme208Raw = [IO.File]::ReadAllText($theme208Path) -replace "`r`n", "`n" -replace "`n", "`r`n"
 [IO.File]::WriteAllText($theme208Path, $theme208Raw, [Text.Encoding]::ASCII)
 if (-not (Test-Path $theme208Path)) { throw 'repair-208bi theme208.cmd staging failed' }
+# repair-209 batch1: fixed compat smoke (95-file census +
+# DiskGenius exit code; input-probe calls it every build).
+Copy-Item -LiteralPath (Join-Path $config 'compat-smoke.cmd') -Destination $system32
+$compatSmokePath = Join-Path $system32 'compat-smoke.cmd'
+$compatSmokeRaw = [IO.File]::ReadAllText($compatSmokePath) -replace "`r`n", "`n" -replace "`n", "`r`n"
+[IO.File]::WriteAllText($compatSmokePath, $compatSmokeRaw, [Text.Encoding]::ASCII)
+if (-not (Test-Path $compatSmokePath)) { throw 'repair-209 compat-smoke.cmd staging failed' }
 Copy-Item -LiteralPath (Join-Path $config 'input-probe.cmd') -Destination $system32
 # Repair-134: WMI namespace security grant script (run by
 # prep.cmd after Winmgmt starts, before the SPP services).

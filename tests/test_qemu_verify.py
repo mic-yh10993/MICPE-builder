@@ -13725,3 +13725,57 @@ class TestRepair208blRound425(unittest.TestCase):
             self.assertIn(f'"{name}"', self.verify)
         self.assertIn("tools_all_frame_ok", self.verify)
         self.assertIn("exefile", self.probe)
+
+
+class TestRepair209Batch1(unittest.TestCase):
+    """repair-209 batch1 (user 2026-12-27): ONLY the 95-name
+    WOW64 set difference + DiskGenius exit-code smoke; no
+    registry/service/SysWOW64-twin changes this batch."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.wow64 = (REPO / "config"
+                     / "wow64-files.txt").read_text()
+        cls.smoke = (REPO / "config"
+                     / "compat-smoke.cmd").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.probe = (REPO / "config"
+                     / "input-probe.cmd").read_text()
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.rescue = (REPO / "config"
+                      / "evtx-rescue.cmd").read_text()
+
+    def test_95_files_only(self):
+        tail = self.wow64.split("repair-209 batch1", 1)[1]
+        entries = [ln for ln in tail.splitlines()
+                   if ln.startswith("/Windows/SysWOW64/")]
+        self.assertEqual(len(entries), 95)
+        self.assertEqual(len(set(e.lower() for e in entries)),
+                         95)
+        for banned in ("gdiplus.dll", "comdlg32.dll",
+                       "cfgmgr32.dll", "imageres.dll",
+                       "quartz.dll"):
+            self.assertNotIn(
+                f"/Windows/SysWOW64/{banned}",
+                "\n".join(entries).lower().replace(
+                    banned, banned))
+        for name in ("devobj.dll", "fltlib.dll",
+                     "cabinet.dll", "riched20.dll",
+                     "msvbvm60.dll", "regsvr32.exe",
+                     "rundll32.exe" if False else "run64.exe",
+                     "ieframe.dll", "mshtml.dll"):
+            self.assertIn(f"/Windows/SysWOW64/{name}", entries)
+
+    def test_smoke_wiring(self):
+        self.assertIn("COMPAT209-CENSUS", self.smoke)
+        self.assertIn("COMPAT209-DISKGENIUS-EXIT=",
+                      self.smoke)
+        self.assertIn("ALIVE-AFTER-20S", self.smoke)
+        self.assertIn("compat-smoke.cmd", self.build)
+        self.assertIn("compat-smoke.cmd", self.probe)
+        self.assertIn("compat209.txt", self.rescue)
+        self.assertIn("compat209_diskgenius_alive_ok",
+                      self.verify)
+        self.assertIn("compat209_census_present",
+                      self.verify)

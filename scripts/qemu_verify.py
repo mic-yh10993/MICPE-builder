@@ -780,6 +780,7 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      # Repair-208bj: Directory census +
                      # theme broadcast evidence.
                      "directory-assoc208.txt",
+                     "compat209.txt",
                      "theme208.log",
                      # Repair-208bk browser discriminator.
                      "micpe-browser-console.log",
@@ -2696,6 +2697,27 @@ def gate_shell(frames_dir):
             ln.strip() for ln in _dir208.splitlines()
             if "DelegateExecute" in ln)[:800]
         gates["directory_assoc_text"] = _dir208[:8000]
+        # repair-209 batch1: 95-file census + DiskGenius
+        # bounded launch (alive-after-20s vs exited-early
+        # with the recorded exit code).
+        _compat209 = ""
+        _cp209 = (frames_dir / "rescued-logs"
+                  / "compat209.txt")
+        if _cp209.exists():
+            _compat209 = _cp209.read_text(
+                encoding="utf-8", errors="replace")
+        gates["compat209_done_ok"] = (
+            "COMPAT209-DONE" in _compat209)
+        _cm209 = _re208i.search(
+            r"COMPAT209-CENSUS present=(\d+)/95", _compat209)
+        gates["compat209_census_present"] = (
+            int(_cm209.group(1)) if _cm209 else None)
+        gates["compat209_diskgenius_alive_ok"] = (
+            "COMPAT209-DISKGENIUS ALIVE-AFTER-20S"
+            in _compat209)
+        gates["compat209_text"] = " | ".join(
+            ln.strip() for ln in _compat209.splitlines()
+            if "COMPAT209" in ln)[:2000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both

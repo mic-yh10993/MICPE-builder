@@ -204,6 +204,11 @@ for %%P in (WMP11.AssocFile.WAV PhotoViewer.FileAssoc.Tiff jpegfile pngfile exef
 dir "%ProgramFiles%\MICPE-Tools\comdlg32.dll" "%ProgramFiles%\MICPE-Tools\GhostCGI\comdlg32.dll" "%ProgramFiles%\MICPE-Tools\WimTools\comdlg32.dll" "%WinDir%\SysWOW64\oledlg.dll" "%WinDir%\SysWOW64\mfc42.dll" "%WinDir%\SysWOW64\comdlg32.dll" >> "%DIRLOG%" 2>&1
 echo DIR208-DONE >> "%DIRLOG%"
 echo DIR208-DONE >> "%VERDICTS%"
+rem repair-209 batch1 fixed compat smoke: 95-file census +
+rem DiskGenius bounded launch/exit code (compat209.txt,
+rem rescued). Runs early, before the interaction hard cap.
+if exist "%WinDir%\System32\compat-smoke.cmd" call "%WinDir%\System32\compat-smoke.cmd"
+if exist "%WinDir%\Temp\compat209.txt" type "%WinDir%\Temp\compat209.txt" >> "%VERDICTS%"
 echo WinDir=%WinDir% >> "%LOG%"
 echo --- 0 tool presence (if exist; where.exe is absent in this PE, run 108) --- >> "%LOG%"
 echo [BEGIN tools] >> "%LOG%"

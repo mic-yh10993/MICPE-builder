@@ -36,6 +36,8 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     rem repair-208bj: Directory association census +
     rem theme broadcast evidence.
     copy /y "%WinDir%\Temp\directory-assoc208.txt" %%D:\MICPE-LOGS\directory-assoc208.txt >nul 2>&1
+    rem repair-209 batch1 compat smoke evidence.
+    copy /y "%WinDir%\Temp\compat209.txt" %%D:\MICPE-LOGS\compat209.txt >nul 2>&1
     copy /y "%WinDir%\Temp\theme208.log" %%D:\MICPE-LOGS\theme208.log >nul 2>&1
     rem repair-208bk: browser MOZ_LOG/console/errorlevel.
     copy /y "%WinDir%\Temp\micpe-browser-console.log" %%D:\MICPE-LOGS\micpe-browser-console.log >nul 2>&1
