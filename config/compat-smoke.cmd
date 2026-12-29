@@ -1,6 +1,7 @@
 @echo off
 rem repair-209 fixed compat smoke (user 2026-12-27): every build
-rem runs this. Batch 1 scope: 94-file WOW64 census (wldap32 removed, bisect runs 428-439) + DiskGenius
+rem runs this. Batch 2 adds MSI/file-dialog/network/IME/Classes
+rem lines after the DiskGenius leg. Batch 1 scope: 94-file WOW64 census (wldap32 removed, bisect runs 428-439) + DiskGenius
 rem x86 bounded launch with exit code. Later batches extend the
 rem same script (DiskGenius x64 when an x64 build ships in the
 rem tools bundle -- current bundle DiskGenius.exe is PE32 only --
@@ -20,7 +21,7 @@ for %%F in (KBDUS.DLL mlang.dll aclui.dll actxprxy.dll adsldp.dll adsldpc.dll as
 echo COMPAT209-CENSUS present=!PRESENT!/94 missing=[!MISSING!] >> "%LOG%"
 if not exist "%ProgramFiles%\MICPE-Tools\DiskGenius.exe" (
   echo COMPAT209-DISKGENIUS ABSENT >> "%LOG%"
-  goto done
+  goto smoke2
 )
 if exist "%DGEXIT%" del "%DGEXIT%"
 start "compat209-dg" /min cmd /c "%WinDir%\System32\compat-smoke.cmd" dg-child
@@ -34,17 +35,50 @@ goto dgwait
 :dgexited
 type "%DGEXIT%" >> "%LOG%"
 echo COMPAT209-DISKGENIUS EXITED-EARLY waited=!WAITED!s >> "%LOG%"
-goto done
+goto smoke2
 :dgalive
 tasklist | find /I "DiskGenius.exe" >nul
 if errorlevel 1 (
   echo COMPAT209-DISKGENIUS NOT-ALIVE-NO-EXITFILE waited=!WAITED!s >> "%LOG%"
-  goto done
+  goto smoke2
 )
 echo COMPAT209-DISKGENIUS ALIVE-AFTER-20S >> "%LOG%"
 taskkill /IM DiskGenius.exe /F >> "%LOG%" 2>&1
 ping -n 3 127.0.0.1 >nul
 if exist "%DGEXIT%" type "%DGEXIT%" >> "%LOG%"
+:smoke2
+rem --- repair-209 batch2 fixed smoke extensions (bounded, log-only) ---
+echo COMPAT209-SMOKE2-BEGIN %TIME% >> "%LOG%"
+echo COMPAT209-DISKGENIUS-BUNDLE-BEGIN >> "%LOG%"
+dir /s /b "%ProgramFiles%\MICPE-Tools\DiskGenius*.exe" >> "%LOG%" 2>&1
+echo COMPAT209-DISKGENIUS-BUNDLE-END (x64 build absent if only DiskGenius.exe listed) >> "%LOG%"
+for %%K in (".txt" ".msi" ".wav" ".jpg") do (
+  echo COMPAT209-CLASSES %%~K >> "%LOG%"
+  reg query "HKLM\SOFTWARE\Classes\%%~K" /ve >> "%LOG%" 2>&1
+)
+echo COMPAT209-CLASSES Msi.Package-open >> "%LOG%"
+reg query "HKLM\SOFTWARE\Classes\Msi.Package\shell\open\command" /ve >> "%LOG%" 2>&1
+echo COMPAT209-CLASSES Directory-open >> "%LOG%"
+reg query "HKLM\SOFTWARE\Classes\Directory\shell\open\command" /ve >> "%LOG%" 2>&1
+echo COMPAT209-CLASSES http-open >> "%LOG%"
+reg query "HKLM\SOFTWARE\Classes\http\shell\open\command" /ve >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\msiexec.exe" (echo COMPAT209-MSI msiexec=present >> "%LOG%") else (echo COMPAT209-MSI msiexec=ABSENT >> "%LOG%")
+if exist "%WinDir%\System32\msi.dll" (echo COMPAT209-MSI msi64=present >> "%LOG%") else (echo COMPAT209-MSI msi64=ABSENT >> "%LOG%")
+if exist "%WinDir%\SysWOW64\msi.dll" (echo COMPAT209-MSI msi32=present >> "%LOG%") else (echo COMPAT209-MSI msi32=ABSENT >> "%LOG%")
+sc query msiserver | find "STATE" >> "%LOG%" 2>&1
+if errorlevel 1 echo COMPAT209-MSI msiserver-service=not-found >> "%LOG%"
+if exist "%WinDir%\System32\comdlg32.dll" (echo COMPAT209-FILEDIALOG comdlg32-64=present >> "%LOG%") else (echo COMPAT209-FILEDIALOG comdlg32-64=ABSENT >> "%LOG%")
+if exist "%WinDir%\SysWOW64\comdlg32.dll" (echo COMPAT209-FILEDIALOG comdlg32-32=PRESENT-BANNED >> "%LOG%") else (echo COMPAT209-FILEDIALOG comdlg32-32=absent-banned-ok >> "%LOG%")
+if exist "%WinDir%\SysWOW64\wldap32.dll" (echo COMPAT209-BANNED wldap32-32=PRESENT-BANNED >> "%LOG%") else (echo COMPAT209-BANNED wldap32-32=absent-ok >> "%LOG%")
+if exist "%WinDir%\SysWOW64\gdiplus.dll" (echo COMPAT209-BANNED gdiplus-32=PRESENT-BANNED >> "%LOG%") else (echo COMPAT209-BANNED gdiplus-32=absent-ok >> "%LOG%")
+ipconfig | find "IPv4" >> "%LOG%" 2>&1
+if errorlevel 1 echo COMPAT209-NETWORK ipv4=none >> "%LOG%"
+ping -n 1 -w 2000 1.1.1.1 | find "TTL=" >> "%LOG%" 2>&1
+if errorlevel 1 (echo COMPAT209-NETWORK ping-1.1.1.1=no-reply >> "%LOG%") else (echo COMPAT209-NETWORK ping-1.1.1.1=reply >> "%LOG%")
+tasklist | find /I "ctfmon.exe" >> "%LOG%" 2>&1
+if errorlevel 1 (echo COMPAT209-IME ctfmon=not-running >> "%LOG%") else (echo COMPAT209-IME ctfmon=running >> "%LOG%")
+reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LanguageProfile\0x00000804\{FA550B04-5AD7-411F-A5AC-CA038EC515D7}" /v Enable >> "%LOG%" 2>&1
+echo COMPAT209-SMOKE2-DONE %TIME% >> "%LOG%"
 :done
 echo COMPAT209-DONE %TIME% >> "%LOG%"
 endlocal

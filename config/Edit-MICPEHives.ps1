@@ -246,7 +246,14 @@ function Copy-ValueRaw {
     return $true
 }
 
-function Copy-KeyRecursive($src, [string]$srcPath, [string]$destPath) {
+# repair-209 batch2 counters (whole-Classes copy only; the
+# -RewriteDriveX switch is never passed by the older copies, so
+# their behaviour is byte-identical to before).
+$script:B2Keys = 0
+$script:B2Values = 0
+$script:B2Rewrites = 0
+function Copy-KeyRecursive($src, [string]$srcPath, [string]$destPath, [switch]$RewriteDriveX) {
+    if ($RewriteDriveX) { $script:B2Keys++ }
     $dest = $null
     try {
         $dest = Open-TargetKey $destPath
@@ -280,12 +287,27 @@ function Copy-KeyRecursive($src, [string]$srcPath, [string]$destPath) {
             if (-not (Copy-ValueRaw $src $dest $name $srcPath)) { throw "copy: raw value copy failed, refusing to ship an emptied value: $srcPath [$name]" }
             continue
         }
+        if ($RewriteDriveX) {
+            $script:B2Values++
+            # repair-209 batch2 (user five-step #2): install.wim
+            # Classes values carry absolute C:\ paths; the PE
+            # system drive is X:, so rewrite C:\ -> X:\ (and
+            # C:/ -> X:/) in string values. Only the batch2
+            # whole-Classes copy passes the switch.
+            if ($kind -in @('String', 'ExpandString')) {
+                $rewritten = $value -replace '(?i)C:\\', 'X:\' -replace '(?i)C:/', 'X:/'
+                if ($rewritten -ne $value) { $script:B2Rewrites++; $value = $rewritten }
+            } elseif ($kind -eq 'MultiString') {
+                $rewrittenArr = @($value | ForEach-Object { $_ -replace '(?i)C:\\', 'X:\' -replace '(?i)C:/', 'X:/' })
+                if (($rewrittenArr -join "`n") -ne (@($value) -join "`n")) { $script:B2Rewrites++; $value = [string[]]$rewrittenArr }
+            }
+        }
         $dest.SetValue($name, $value, $kind)
     }
     foreach ($sub in $src.GetSubKeyNames()) {
         $child = Open-SourceKey "$srcPath\$sub"
         if (-not $child) { throw "copy: source subkey $srcPath\$sub enumerated but cannot be opened; refusing to ship a partial tree" }
-        Copy-KeyRecursive $child "$srcPath\$sub" "$destPath\$sub"; $child.Dispose()
+        Copy-KeyRecursive $child "$srcPath\$sub" "$destPath\$sub" -RewriteDriveX:$RewriteDriveX; $child.Dispose()
     }
     $dest.Dispose()
 }
@@ -534,6 +556,136 @@ function Assert-DriverDatabasePayload {
             if ($LASTEXITCODE -eq 0) { break }
             Start-Sleep -Seconds 2
             [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        }
+    }
+}
+
+# repair-209 batch2 (user five-step #2, 2026-12-27): whole-tree
+# Classes import from the same-build install.wim SOFTWARE hive.
+# Until now only Classes\CLSID / Interface / TypeLib /
+# WOW6432Node were whole-copied (later in this script, kept);
+# every ProgID, extension, AppID, protocol and shell verb
+# outside those four was hand-written or absent -- the
+# "no registered class" / unknown-icon class of failures.
+# This copy runs FIRST in the SOFTWARE block so every existing
+# special item below (associations, PhotoViewer/WMP direct
+# verbs, SkyKakapo, Directory/Folder DelegateExecute removal,
+# IME TIP, Office/SPP seeds, MSXML WOW mirror) overwrites the
+# whole-tree values exactly as before; the four already-whole
+# subtrees are skipped here because their later whole copies
+# land them (net effect = whole Classes, no double copy of
+# ~37k CLSID/Interface keys). SOFTWARE\WOW6432Node is likewise
+# already whole-copied later. TrustedInstaller-owned source
+# keys and denied target keys go through the existing
+# backup-semantics opens (Open-SourceKey/Open-TargetKey) plus
+# ACL-repair retry; a top-level child that still fails is
+# logged by name in the skipped list and the copy continues
+# (early-debug rule: warn, never silently skip, never block
+# the build before QEMU). C:\ -> X:\ rewrite via
+# Copy-KeyRecursive -RewriteDriveX.
+function Copy-ClassesWholeTree {
+    param([string]$DestMount)
+    if (-not $InstallHiveFolder) { Write-Host 'BATCH2-CLASSES WARNING: no install hive folder; whole-Classes copy skipped'; return }
+    $file = Join-Path $InstallHiveFolder 'SOFTWARE'
+    if (-not (Test-Path -LiteralPath $file)) { Write-Host 'BATCH2-CLASSES WARNING: install SOFTWARE hive not found; whole-Classes copy skipped'; return }
+    $item = Get-Item -LiteralPath $file
+    if ($item.IsReadOnly) { $item.IsReadOnly = $false }
+    $mount = 'HKLM\MICPE_INSTALL_SOFTWARE'
+    Invoke-Reg @('load', $mount, $file)
+    try {
+        $srcRoot = Open-SourceKey 'MICPE_INSTALL_SOFTWARE\Classes'
+        if (-not $srcRoot) { Write-Host 'BATCH2-CLASSES WARNING: Classes not found in install hive; copy skipped'; return }
+        $destMountName = $DestMount -replace '^HKLM\\', ''
+        $alreadyWhole = @('CLSID', 'Interface', 'TypeLib', 'WOW6432Node')
+        $children = @($srcRoot.GetSubKeyNames())
+        $copied = @(); $skipped = @()
+        $script:B2Keys = 0; $script:B2Values = 0; $script:B2Rewrites = 0
+        Write-Host "BATCH2-CLASSES begin: $($children.Count) top-level Classes children in install.wim (skipping already-whole: $($alreadyWhole -join ', '))"
+        foreach ($childName in $children) {
+            if ($alreadyWhole -contains $childName) {
+                Write-Host "BATCH2-CLASSES skip-already-whole: Classes\$childName (whole-copied later in this script)"
+                continue
+            }
+            $child = $null
+            try {
+                $child = Open-SourceKey "MICPE_INSTALL_SOFTWARE\Classes\$childName"
+                if (-not $child) { throw "source child Classes\$childName enumerated but cannot be opened" }
+                try {
+                    Copy-KeyRecursive $child "MICPE_INSTALL_SOFTWARE\Classes\$childName" "$destMountName\Classes\$childName" -RewriteDriveX
+                } catch {
+                    # One ACL-repair retry on the child root, same
+                    # last resort Copy-InstallKey uses.
+                    if (Repair-TargetKeyAcl "$destMountName\Classes\$childName") {
+                        Write-Host "BATCH2-CLASSES ACL repaired, retrying Classes\$childName"
+                        Copy-KeyRecursive $child "MICPE_INSTALL_SOFTWARE\Classes\$childName" "$destMountName\Classes\$childName" -RewriteDriveX
+                    } else { throw }
+                }
+                $copied += $childName
+            } catch {
+                $skipped += $childName
+                Write-Host "BATCH2-CLASSES-SKIPPED Classes\$childName : $($_.Exception.Message)"
+            } finally {
+                if ($child) { $child.Dispose() }
+            }
+        }
+        $srcRoot.Dispose()
+        Write-Host "BATCH2-CLASSES done: children copied=$($copied.Count) skipped=$($skipped.Count) skippedList=[$($skipped -join ', ')] keys=$($script:B2Keys) values=$($script:B2Values) driveRewrites=$($script:B2Rewrites)"
+        if ($skipped.Count -gt 0) { Write-Host "BATCH2-CLASSES WARNING: $($skipped.Count) top-level subtrees skipped (named above); build continues per early-debug rule" }
+    } finally {
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        foreach ($attempt in 1..5) {
+            & reg.exe unload $mount | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 2
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        }
+    }
+}
+
+# repair-209 batch2 readback: after the whole-Classes copy AND
+# every special-item overwrite, the convicted seeds must still
+# read back. Early-debug rule (user 2026-11-24): failures are
+# WARNINGs in the log, never a build stop before QEMU.
+function Test-Batch2Readback {
+    param([string]$DestMount)
+    $root = $DestMount -replace '^HKLM\\', ''
+    $checks = @(
+        @{ Name = 'txt-ext';       Path = 'Classes\.txt';                                  Value = '';                Expect = 'txtfile' },
+        @{ Name = 'txt-cmd';       Path = 'Classes\txtfile\shell\open\command';            Value = '';                Contains = 'notepad' },
+        @{ Name = 'jpg-ext';       Path = 'Classes\.jpg';                                  Value = '';                Any = $true },
+        @{ Name = 'photoviewer';   Path = 'Classes\PhotoViewer.FileAssoc.Tiff\shell\open\command'; Value = '';        Any = $true; NoDelegate = $true },
+        @{ Name = 'wmp-wav';       Path = 'Classes\WMP11.AssocFile.WAV\shell\open\command'; Value = '';               Contains = 'wmplayer'; NoDelegate = $true },
+        @{ Name = 'http-sky';      Path = 'Classes\http\shell\open\command';               Value = '';                Contains = 'SkyKakapo' },
+        @{ Name = 'directory';     Path = 'Classes\Directory\shell\open\command';          Value = '';                Expect = '%SystemRoot%\explorer.exe "%1"'; NoDelegate = $true },
+        @{ Name = 'ime-tip';       Path = 'Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LocalServer32'; Value = ''; Any = $true },
+        @{ Name = 'spp-provider';  Path = 'Classes\CLSID\{6ACB028E-48C0-4A44-964C-E14567C578BA}\InprocServer32'; Value = ''; Any = $true },
+        @{ Name = 'msi-ext';       Path = 'Classes\.msi';                                  Value = '';                Any = $true },
+        @{ Name = 'msi-package';   Path = 'Classes\Msi.Package\shell\open\command';        Value = '';                Any = $true },
+        @{ Name = 'appid';         Path = 'Classes\AppID';                                 Value = $null;             Exists = $true },
+        @{ Name = 'wow-clsid';     Path = 'Classes\WOW6432Node\CLSID';                     Value = $null;             Exists = $true }
+    )
+    foreach ($c in $checks) {
+        try {
+            $key = Open-TargetKeyRead "$root\$($c.Path)"
+            if (-not $key) { Write-Host "BATCH2-READBACK $($c.Name) WARN key-missing $($c.Path)"; continue }
+            try {
+                if ($c.Exists) {
+                    $n = @($key.GetSubKeyNames()).Count
+                    Write-Host "BATCH2-READBACK $($c.Name) OK subkeys=$n $($c.Path)"
+                    continue
+                }
+                $v = $key.GetValue($c.Value, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                $delegate = $key.GetValue('DelegateExecute', $null)
+                $ok = $true; $why = ''
+                if ($c.Expect -and "$v" -ne $c.Expect) { $ok = $false; $why = "expected '$($c.Expect)'" }
+                if ($c.Contains -and "$v" -notlike "*$($c.Contains)*") { $ok = $false; $why = "expected containing '$($c.Contains)'" }
+                if ($c.Any -and -not $v) { $ok = $false; $why = 'empty value' }
+                if ($c.NoDelegate -and $null -ne $delegate) { $ok = $false; $why = "DelegateExecute present: $delegate" }
+                if ($ok) { Write-Host "BATCH2-READBACK $($c.Name) OK value='$v'" }
+                else { Write-Host "BATCH2-READBACK $($c.Name) WARN value='$v' $why ($($c.Path))" }
+            } finally { $key.Dispose() }
+        } catch {
+            Write-Host "BATCH2-READBACK $($c.Name) WARN exception: $($_.Exception.Message)"
         }
     }
 }
@@ -1268,6 +1420,9 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
 
 Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     param($m)
+    # repair-209 batch2: whole Classes first; all special items
+    # below overwrite it (see Copy-ClassesWholeTree).
+    Copy-ClassesWholeTree $m
     $winlogon = Get-ItemProperty -Path "Registry::$m\Microsoft\Windows NT\CurrentVersion\Winlogon" -ErrorAction SilentlyContinue
     Write-Host "Winlogon Shell=$($winlogon.Shell) Userinit=$($winlogon.Userinit)"
     # Repair-190: record the PE base original OneCoreNoBootDWM BEFORE
@@ -2346,6 +2501,9 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         New-ItemProperty -Path $ifeo -Name 'GlobalFlag' -Value 2 -PropertyType DWord -Force | Out-Null
     }
     Write-Host 'Loader snaps: IFEO GlobalFlag=2 (FLG_SHOW_LDR_SNAPS) for WINWORD.EXE + EXCEL.EXE + SNDVOL.EXE'
+    # repair-209 batch2: special-item readback after whole-tree
+    # import + overwrites (warn-only, early-debug rule).
+    Test-Batch2Readback $m
 }
 
 Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
