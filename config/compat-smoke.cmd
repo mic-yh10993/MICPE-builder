@@ -1,5 +1,7 @@
 @echo off
 rem repair-209 fixed compat smoke (user 2026-12-27): every build
+rem Batch 3: census = full WB2 SysWOW64_Basic 234-name pool
+rem minus 3 banned (gdiplus/comdlg32/wldap32) = 231.
 rem runs this. Batch 2 adds MSI/file-dialog/network/IME/Classes
 rem lines after the DiskGenius leg. Batch 1 scope: 94-file WOW64 census (wldap32 removed, bisect runs 428-439) + DiskGenius
 rem x86 bounded launch with exit code. Later batches extend the
@@ -15,13 +17,13 @@ set "DGEXIT=%WinDir%\Temp\compat209-dg-exit.txt"
 echo COMPAT209-BEGIN %DATE% %TIME% > "%LOG%"
 set PRESENT=0
 set MISSING=
-for %%F in (KBDUS.DLL mlang.dll aclui.dll actxprxy.dll adsldp.dll adsldpc.dll asycfilt.dll atlthunk.dll attrib.exe authz.dll avifil32.dll bcp47mrm.dll cabinet.dll clb.dll clip.exe cmd.exe cmdext.dll crtdll.dll cryptdll.dll cryptnet.dll cscapi.dll d3d9.dll d3d12.dll DataExchange.dll davhlpr.dll dbgcore.dll devobj.dll devrtl.dll dfscli.dll directmanipulation.dll dpapi.dll drvstore.dll dui70.dll duser.dll ExplorerFrame.dll FirewallAPI.dll fltlib.dll fwbase.dll fwpolicyiomgr.dll FWPUCLNT.DLL gpapi.dll mscories.dll msdelta.dll msIso.dll mskeyprotect.dll msls31.dll msvbvm60.dll msvcp60.dll msvcrt40.dll mswsock.dll ncryptprov.dll ncryptsslp.dll net.exe net1.exe netmsg.dll normaliz.dll ntasn1.dll ntdsapi.dll ntshrui.dll odbc32.dll olepro32.dll OneCoreUAPCommonProxyStub.dll policymanager.dll rasadhlp.dll reg.exe regedt32.exe regsvr32.exe riched20.dll riched32.dll rtutils.dll run64.exe samlib.dll SensApi.dll shellstyle.dll shfolder.dll spfileq.dll SPInf.dll stdole2.tlb stdole32.tlb StructuredQuery.dll svchost.exe thumbcache.dll tzres.dll ulib.dll UIAnimation.dll UIAutomationCore.dll vbscript.dll webio.dll winbrand.dll winnlsres.dll wldp.dll wow32.dll ieframe.dll mshtml.dll) do (
+for %%F in (KBDUS.DLL DXCore.dll umpdc.dll TextShaping.dll comctl32.dll mlang.dll imageres.dll aclui.dll actxprxy.dll adsldp.dll adsldpc.dll advapi32.dll apphelp.dll asycfilt.dll atlthunk.dll attrib.exe authz.dll avifil32.dll avrt.dll bcrypt.dll bcryptprimitives.dll Bcp47Langs.dll bcp47mrm.dll cabinet.dll cfgmgr32.dll clb.dll clbcatq.dll clip.exe cmd.exe cmdext.dll combase.dll Coremessaging.dll CoreUIComponents.dll crtdll.dll crypt32.dll cryptbase.dll cryptdll.dll cryptnet.dll cryptsp.dll cscapi.dll d2d1.dll d3d9.dll d3d10warp.dll d3d11.dll d3d12.dll DataExchange.dll davhlpr.dll dbgcore.dll dbghelp.dll dcomp.dll ddraw.dll devobj.dll devrtl.dll dfscli.dll dhcpcsvc.dll dhcpcsvc6.dll directmanipulation.dll dllhost.exe dlnashext.dll dnsapi.dll dpapi.dll drvstore.dll dsrole.dll dui70.dll duser.dll dwmapi.dll Dwrite.dll dxgi.dll edputil.dll ExplorerFrame.dll FirewallAPI.dll fltlib.dll fwbase.dll fwpolicyiomgr.dll FWPUCLNT.DLL gdi32.dll gdi32full.dll gpapi.dll hid.dll iertutil.dll imm32.dll InputHost.dll iphlpapi.dll kernel.appcore.dll kernel32.dll kernelbase.dll linkinfo.dll logoncli.dll mfperfhelper.dll mfc42.dll mpr.dll msacm32.dll msacm32.drv msasn1.dll mscms.dll mscories.dll msctf.dll msdelta.dll msi.dll msimg32.dll msIso.dll mskeyprotect.dll msls31.dll msv1_0.dll msvbvm60.dll msvcp60.dll msvcp_win.dll msvcp110_win.dll msvcrt.dll msvcrt40.dll msvfw32.dll mswsock.dll msxml3.dll msxml3r.dll msxml6.dll msxml6r.dll ncrypt.dll ncryptprov.dll ncryptsslp.dll net.exe net1.exe netmsg.dll netapi32.dll netutils.dll normaliz.dll ntasn1.dll ntdll.dll ntdsapi.dll ntlanman.dll ntmarta.dll ntshrui.dll odbc32.dll ole32.dll oleacc.dll oleaccrc.dll oleaut32.dll oledlg.dll olepro32.dll OnDemandConnRouteHelper.dll OneCoreUAPCommonProxyStub.dll pdh.dll policymanager.dll powrprof.dll profapi.dll propsys.dll psapi.dll rasadhlp.dll rasapi32.dll reg.exe regedt32.exe regsvr32.exe riched20.dll riched32.dll rmclient.dll rpcrt4.dll rsaenh.dll rtutils.dll run64.exe rundll32.exe samcli.dll samlib.dll schannel.dll sechost.dll secur32.dll SensApi.dll setupapi.dll SHCore.dll shell32.dll shellstyle.dll shfolder.dll shlwapi.dll slc.dll spfileq.dll SPInf.dll srvcli.dll sspicli.dll stdole2.tlb stdole32.tlb StructuredQuery.dll svchost.exe sxs.dll sxsstore.dll sxstrace.exe TextInputFramework.dll thumbcache.dll twinapi.dll twinapi.appcore.dll tzres.dll ulib.dll ucrtbase.dll UIAnimation.dll UIAutomationCore.dll urlmon.dll user32.dll userenv.dll usp10.dll uxtheme.dll vbscript.dll version.dll webio.dll wimgapi.dll win32u.dll winbrand.dll WindowsCodecs.dll Windows.Globalization.dll windows.storage.dll wininet.dll winmm.dll winmmbase.dll winnlsres.dll winnsi.dll winspool.drv winsta.dll WinTypes.dll wintrust.dll wkscli.dll wldp.dll wow32.dll ws2_32.dll wsock32.dll wtsapi32.dll xmllite.dll AudioSes.dll devenum.dll dsound.dll MMDevAPI.dll msdmo.dll quartz.dll winhttp.dll ieframe.dll mshtml.dll) do (
   if exist "%WinDir%\SysWOW64\%%F" (set /a PRESENT+=1) else set "MISSING=!MISSING! %%F"
 )
-echo COMPAT209-CENSUS present=!PRESENT!/94 missing=[!MISSING!] >> "%LOG%"
+echo COMPAT209-CENSUS present=!PRESENT!/231 missing=[!MISSING!] >> "%LOG%"
 if not exist "%ProgramFiles%\MICPE-Tools\DiskGenius.exe" (
   echo COMPAT209-DISKGENIUS ABSENT >> "%LOG%"
-  goto smoke2
+  goto vc
 )
 if exist "%DGEXIT%" del "%DGEXIT%"
 start "compat209-dg" /min cmd /c "%WinDir%\System32\compat-smoke.cmd" dg-child
@@ -46,6 +48,14 @@ echo COMPAT209-DISKGENIUS ALIVE-AFTER-20S >> "%LOG%"
 taskkill /IM DiskGenius.exe /F >> "%LOG%" 2>&1
 ping -n 3 127.0.0.1 >nul
 if exist "%DGEXIT%" type "%DGEXIT%" >> "%LOG%"
+:vc
+echo COMPAT209-VC-BEGIN >> "%LOG%"
+for %%F in (msvcirt.dll msvcp120_clr0400.dll msvcrt20.dll msvcr100_clr0400.dll msvcr120_clr0400.dll msvcp110.dll msvcp140_clr0400.dll msvcr110.dll ucrtbase_clr0400.dll ucrtbase_enclave.dll vcruntime140_1_clr0400.dll msvcp110_win.dll) do (
+  if exist "%WinDir%\SysWOW64\%%F" (echo COMPAT209-VC %%F=present >> "%LOG%") else (echo COMPAT209-VC %%F=ABSENT >> "%LOG%")
+)
+if exist "%WinDir%\System32\wowreg32.exe" (echo COMPAT209-VC wowreg32-64=present >> "%LOG%") else (echo COMPAT209-VC wowreg32-64=ABSENT >> "%LOG%")
+dir /b "%WinDir%\WinSxS" | findstr /I "vc80 vc90 servicingstack" >> "%LOG%" 2>&1
+echo COMPAT209-VC-END (WinSxS dirs listed above; none = SxS VC face absent) >> "%LOG%"
 :smoke2
 rem --- repair-209 batch2 fixed smoke extensions (bounded, log-only) ---
 echo COMPAT209-SMOKE2-BEGIN %TIME% >> "%LOG%"

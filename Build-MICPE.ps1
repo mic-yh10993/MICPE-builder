@@ -2051,7 +2051,7 @@ function Test-InFinal([string]$wimPath) {
 # source must have the x86 1.0/1.1 + wow64 systemcopy assemblies.
 $sxsChainInstall = @($installPaths | Where-Object { $_ -match 'isolationautomation|systemcompatible|gdiplus' })
 Log "SxS chain in install.wim: isolationautomation/systemcompatible/gdiplus paths ($($sxsChainInstall.Count))"
-$sxsExpected = @($sourcePaths | Where-Object { $_ -match 'WinSxS.*(x86_microsoft\.windows\.(common-controls|isolationautomation|i\.\.utomation\.proxystub|systemcompatible|c\.\.-controls\.resources|gdiplus)|wow64_microsoft\.windows\.gdiplus\.systemcopy)' })
+$sxsExpected = @($sourcePaths | Where-Object { $_ -match 'WinSxS.*(x86_microsoft\.windows\.(common-controls|isolationautomation|i\.\.utomation\.proxystub|systemcompatible|c\.\.-controls\.resources|gdiplus)|wow64_microsoft\.windows\.gdiplus\.systemcopy|x86_microsoft\.vc(80|90)\.crt|x86_policy\.(8|9)\.0\.microsoft\.vc(80|90)\.crt|x86_microsoft-windows-servicingstack)' })
 Log "SxS x86 Win32-assembly entries expected in final boot.wim ($($sxsExpected.Count)):"
 foreach ($p in $sxsExpected) { Log "  SxS expected: $($p.Replace('/', '\'))" }
 $sxsMissing = @($sxsExpected | Where-Object { -not (Test-InFinal $_) })
@@ -2106,6 +2106,18 @@ if (-not (Test-InFinal '\Windows\SysWOW64\WinSCard.dll')) { throw 'boot.wim repa
 if (Test-InFinal '\Windows\SysWOW64\gdiplus.dll') { throw 'boot.wim SxS assertion failed, FORBIDDEN file present: \Windows\SysWOW64\gdiplus.dll (proven 0xC000021A bluescreen trigger with SysWOW64/ntdll.dll; WinSxS copies only -- see wow64-files.txt)' }
 if (Test-InFinal '\Windows\SysWOW64\comdlg32.dll') { throw 'boot.wim SxS assertion failed, FORBIDDEN file present: \Windows\SysWOW64\comdlg32.dll (proven 0xC000021A bluescreen trigger; see wow64-files.txt)' }
 if (Test-InFinal '\Windows\SysWOW64\wldap32.dll') { throw 'boot.wim assertion failed, FORBIDDEN file present: \Windows\SysWOW64\wldap32.dll (proven single-file 0xC000021A bluescreen trigger, bisect runs 428-439; see wow64-files.txt)' }
+# repair-209 batch3 census (warn-only, early-debug rule):
+# every batch3 SysWOW64 name checked against the final
+# boot.wim listing; missing names are logged one by one
+# (absent from install.wim vs base-filtered vs extraction
+# miss is decided by the Skipped lines above), never a
+# build stop before QEMU. compat-smoke.cmd repeats the
+# full 231-name census inside PE.
+$batch3Names = @('umpdc.dll', 'imageres.dll', 'apphelp.dll', 'avrt.dll', 'bcryptprimitives.dll', 'Bcp47Langs.dll', 'cfgmgr32.dll', 'Coremessaging.dll', 'CoreUIComponents.dll', 'd3d10warp.dll', 'dbghelp.dll', 'dcomp.dll', 'ddraw.dll', 'dllhost.exe', 'dlnashext.dll', 'dsrole.dll', 'edputil.dll', 'hid.dll', 'InputHost.dll', 'linkinfo.dll', 'mfperfhelper.dll', 'msacm32.dll', 'msacm32.drv', 'msvcp110_win.dll', 'msvfw32.dll', 'oleaccrc.dll', 'OnDemandConnRouteHelper.dll', 'pdh.dll', 'psapi.dll', 'rasapi32.dll', 'rmclient.dll', 'rundll32.exe', 'twinapi.dll', 'wimgapi.dll', 'WindowsCodecs.dll', 'Windows.Globalization.dll', 'winsta.dll', 'WinTypes.dll', 'wsock32.dll', 'xmllite.dll', 'AudioSes.dll', 'devenum.dll', 'dsound.dll', 'MMDevAPI.dll', 'msdmo.dll', 'quartz.dll', 'msvcirt.dll', 'msvcp120_clr0400.dll', 'msvcrt20.dll', 'msvcr100_clr0400.dll', 'msvcr120_clr0400.dll', 'msvcp110.dll', 'msvcp140_clr0400.dll', 'msvcr110.dll', 'ucrtbase_clr0400.dll', 'ucrtbase_enclave.dll', 'vcruntime140_1_clr0400.dll')
+$batch3Missing = @($batch3Names | Where-Object { -not (Test-InFinal "\Windows\SysWOW64\$_") })
+Log "BATCH3-CENSUS present=$($batch3Names.Count - $batch3Missing.Count)/$($batch3Names.Count) missing=[$($batch3Missing -join ', ')]"
+foreach ($batch3Miss in $batch3Missing) { Log "BATCH3-CENSUS-MISSING SysWOW64\$batch3Miss" }
+if (Test-InFinal '\Windows\System32\wowreg32.exe') { Log 'BATCH3-CENSUS wowreg32-64=present' } else { Log 'BATCH3-CENSUS-MISSING System32\wowreg32.exe' }
 # (repair-14 worker-a, H1) The forwarder shim and the real bytes it
 # forwards to must both be in the final boot.wim, in the Office
 # application directory. The ban above still applies: no SysWOW64

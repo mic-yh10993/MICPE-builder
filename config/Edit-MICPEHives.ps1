@@ -642,7 +642,11 @@ function Copy-ClassesWholeTree {
     }
 }
 
-# repair-209 batch2 readback: after the whole-Classes copy AND
+# repair-209 batch2 readback (batch3 fix: the substring key
+# was named Contains, but $c.Contains on a hashtable is the
+# METHOD, always truthy -- 9 false WARNs in run 441; renamed
+# Needle, and http now matches the micpe-browser.cmd wrapper
+# actually seeded, not the SkyKakapo literal): after the whole-Classes copy AND
 # every special-item overwrite, the convicted seeds must still
 # read back. Early-debug rule (user 2026-11-24): failures are
 # WARNINGs in the log, never a build stop before QEMU.
@@ -651,11 +655,11 @@ function Test-Batch2Readback {
     $root = $DestMount -replace '^HKLM\\', ''
     $checks = @(
         @{ Name = 'txt-ext';       Path = 'Classes\.txt';                                  Value = '';                Expect = 'txtfile' },
-        @{ Name = 'txt-cmd';       Path = 'Classes\txtfile\shell\open\command';            Value = '';                Contains = 'notepad' },
+        @{ Name = 'txt-cmd';       Path = 'Classes\txtfile\shell\open\command';            Value = '';                Needle = 'notepad' },
         @{ Name = 'jpg-ext';       Path = 'Classes\.jpg';                                  Value = '';                Any = $true },
         @{ Name = 'photoviewer';   Path = 'Classes\PhotoViewer.FileAssoc.Tiff\shell\open\command'; Value = '';        Any = $true; NoDelegate = $true },
-        @{ Name = 'wmp-wav';       Path = 'Classes\WMP11.AssocFile.WAV\shell\open\command'; Value = '';               Contains = 'wmplayer'; NoDelegate = $true },
-        @{ Name = 'http-sky';      Path = 'Classes\http\shell\open\command';               Value = '';                Contains = 'SkyKakapo' },
+        @{ Name = 'wmp-wav';       Path = 'Classes\WMP11.AssocFile.WAV\shell\open\command'; Value = '';               Needle = 'wmplayer'; NoDelegate = $true },
+        @{ Name = 'http-sky';      Path = 'Classes\http\shell\open\command';               Value = '';                Needle = 'micpe-browser.cmd' },
         @{ Name = 'directory';     Path = 'Classes\Directory\shell\open\command';          Value = '';                Expect = '%SystemRoot%\explorer.exe "%1"'; NoDelegate = $true },
         @{ Name = 'ime-tip';       Path = 'Classes\CLSID\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LocalServer32'; Value = ''; Any = $true },
         @{ Name = 'spp-provider';  Path = 'Classes\CLSID\{6ACB028E-48C0-4A44-964C-E14567C578BA}\InprocServer32'; Value = ''; Any = $true },
@@ -678,7 +682,7 @@ function Test-Batch2Readback {
                 $delegate = $key.GetValue('DelegateExecute', $null)
                 $ok = $true; $why = ''
                 if ($c.Expect -and "$v" -ne $c.Expect) { $ok = $false; $why = "expected '$($c.Expect)'" }
-                if ($c.Contains -and "$v" -notlike "*$($c.Contains)*") { $ok = $false; $why = "expected containing '$($c.Contains)'" }
+                if ($c.Needle -and "$v" -notlike "*$($c.Needle)*") { $ok = $false; $why = "expected containing '$($c.Needle)'" }
                 if ($c.Any -and -not $v) { $ok = $false; $why = 'empty value' }
                 if ($c.NoDelegate -and $null -ne $delegate) { $ok = $false; $why = "DelegateExecute present: $delegate" }
                 if ($ok) { Write-Host "BATCH2-READBACK $($c.Name) OK value='$v'" }
@@ -885,7 +889,20 @@ function Copy-InstallWinnersX86SxS {
             # advertise them (1.0 -> 1.0.22621.1778, 1.1 ->
             # 1.1.22621.1778; wow64 systemcopy 10.0 -> 10.0.22621.1778).
             'x86_microsoft.windows.gdiplus_*',
-            'wow64_microsoft.windows.gdiplus.systemcopy_*'
+            'wow64_microsoft.windows.gdiplus.systemcopy_*',
+            # (repair-209 batch3) VC80/VC90 CRT + policy and
+            # x86 servicingstack Winners: the assemblies and
+            # manifests land in wow64-files.txt this batch
+            # (WB2 VCRuntime / SysWOW64_Basic reference), so
+            # the store must advertise them. Servicingstack
+            # keys may already exist from the base image;
+            # copying the same-build install values over
+            # them is the parity move, not a new claim.
+            'x86_microsoft.vc80.crt_*',
+            'x86_microsoft.vc90.crt_*',
+            'x86_policy.8.0.microsoft.vc80.crt_*',
+            'x86_policy.9.0.microsoft.vc90.crt_*',
+            'x86_microsoft-windows-servicingstack_*'
         )
         $matchedSubs = @($winners.GetSubKeyNames() | Where-Object {
             $name = $_
@@ -974,11 +991,27 @@ function Copy-InstallIsolatedSxSAssembliesX86 {
             # which stay out; the WinSxS copies are a different thing.
             'x86_microsoft.windows.gdiplus_*'
         )
+        # (repair-209 batch3) VC80/VC90 + policy +
+        # servicingstack values: copied when present,
+        # warn-only when a pattern matches nothing (unlike
+        # the proven P0 patterns above, which throw).
+        $isoPatternsOptional = @(
+            'x86_microsoft.vc80.crt_*',
+            'x86_microsoft.vc90.crt_*',
+            'x86_policy.8.0.microsoft.vc80.crt_*',
+            'x86_policy.9.0.microsoft.vc90.crt_*',
+            'x86_microsoft-windows-servicingstack_*'
+        )
         $allNames = @($src.GetValueNames())
         $matchedNames = @($allNames | Where-Object {
             $name = $_
-            ($isoPatterns | Where-Object { $name -like $_ }).Count -gt 0
+            (($isoPatterns + $isoPatternsOptional) | Where-Object { $name -like $_ }).Count -gt 0
         })
+        foreach ($pattern in $isoPatternsOptional) {
+            $hits = @($matchedNames | Where-Object { $_ -like $pattern })
+            Write-Host "SxS IsolatedSxSAssemblies batch3 pattern $pattern matched $($hits.Count) value(s)"
+            if ($hits.Count -eq 0) { Write-Host "WARNING: SxS IsolatedSxSAssemblies batch3 pattern matched nothing in install.wim: $pattern (warn-only, build continues)" }
+        }
         Write-Host "SxS IsolatedSxSAssemblies x86 SxS assemblies enumerated: $($matchedNames -join ', ')"
         foreach ($pattern in $isoPatterns) {
             $hits = @($matchedNames | Where-Object { $_ -like $pattern })

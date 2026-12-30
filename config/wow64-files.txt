@@ -472,3 +472,98 @@
 /Windows/SysWOW64/wow32.dll
 /Windows/SysWOW64/ieframe.dll
 /Windows/SysWOW64/mshtml.dll
+
+# repair-209 batch3 (user 2026-12-27 five-step plan step 3,
+# approved 2026-12-30): WOW64 whole group. Batch 1 landed the
+# 95-name set difference vs every config list; this lands the
+# remaining 46 SysWOW64 names of the WimBuilder2
+# SysWOW64_Basic 234-name pool that were only present as
+# System32 twins in other lists (cfgmgr32/apphelp/imageres/
+# quartz/dsound/MMDevAPI class) or nowhere (dcomp/wimgapi).
+# 234 - 3 banned (SysWOW64 gdiplus.dll/comdlg32.dll/
+# wldap32.dll, hard assertions in Build-MICPE.ps1, batch 4
+# review) = 231-name pool; compat-smoke.cmd censuses all
+# 231 in PE and names every missing one. Files only from
+# same-build install.wim; absent entries skip-and-log at
+# extraction (clb.dll/run64.exe precedent), base-present
+# entries are filtered by Test-InBase. Also: System32
+# wowreg32.exe (the one WB2 System32-side name never
+# listed), zh-CN MUI for comctl32/mlang (WB2 +mui line;
+# comdlg32 MUI already listed, its DLL stays app-local).
+/Windows/SysWOW64/umpdc.dll
+/Windows/SysWOW64/imageres.dll
+/Windows/SysWOW64/apphelp.dll
+/Windows/SysWOW64/avrt.dll
+/Windows/SysWOW64/bcryptprimitives.dll
+/Windows/SysWOW64/Bcp47Langs.dll
+/Windows/SysWOW64/cfgmgr32.dll
+/Windows/SysWOW64/Coremessaging.dll
+/Windows/SysWOW64/CoreUIComponents.dll
+/Windows/SysWOW64/d3d10warp.dll
+/Windows/SysWOW64/dbghelp.dll
+/Windows/SysWOW64/dcomp.dll
+/Windows/SysWOW64/ddraw.dll
+/Windows/SysWOW64/dllhost.exe
+/Windows/SysWOW64/dlnashext.dll
+/Windows/SysWOW64/dsrole.dll
+/Windows/SysWOW64/edputil.dll
+/Windows/SysWOW64/hid.dll
+/Windows/SysWOW64/InputHost.dll
+/Windows/SysWOW64/linkinfo.dll
+/Windows/SysWOW64/mfperfhelper.dll
+/Windows/SysWOW64/msacm32.dll
+/Windows/SysWOW64/msacm32.drv
+/Windows/SysWOW64/msvcp110_win.dll
+/Windows/SysWOW64/msvfw32.dll
+/Windows/SysWOW64/oleaccrc.dll
+/Windows/SysWOW64/OnDemandConnRouteHelper.dll
+/Windows/SysWOW64/pdh.dll
+/Windows/SysWOW64/psapi.dll
+/Windows/SysWOW64/rasapi32.dll
+/Windows/SysWOW64/rmclient.dll
+/Windows/SysWOW64/rundll32.exe
+/Windows/SysWOW64/twinapi.dll
+/Windows/SysWOW64/wimgapi.dll
+/Windows/SysWOW64/WindowsCodecs.dll
+/Windows/SysWOW64/Windows.Globalization.dll
+/Windows/SysWOW64/winsta.dll
+/Windows/SysWOW64/WinTypes.dll
+/Windows/SysWOW64/wsock32.dll
+/Windows/SysWOW64/xmllite.dll
+/Windows/SysWOW64/AudioSes.dll
+/Windows/SysWOW64/devenum.dll
+/Windows/SysWOW64/dsound.dll
+/Windows/SysWOW64/MMDevAPI.dll
+/Windows/SysWOW64/msdmo.dll
+/Windows/SysWOW64/quartz.dll
+/Windows/System32/wowreg32.exe
+/Windows/SysWOW64/zh-CN/comctl32.dll.mui
+/Windows/SysWOW64/zh-CN/mlang.dll.mui
+# repair-209 batch3 VC runtime SxS face (WB2 VCRuntime x86
+# reference, self-written list): the SysWOW64-side legacy
+# CRT files not already listed (msvcp_win/msvcp60/msvcrt40
+# landed earlier; msvcp110_win is in the 46 above), plus
+# the VC80/VC90 SxS assemblies + manifests + policy
+# manifests and the x86 servicingstack assembly WB2
+# SysWOW64_Basic carries. Winners + IsolatedSxSAssemblies
+# patterns land in Edit-MICPEHives.ps1 same commit;
+# registry import is CI mount-side only.
+/Windows/SysWOW64/msvcirt.dll
+/Windows/SysWOW64/msvcp120_clr0400.dll
+/Windows/SysWOW64/msvcrt20.dll
+/Windows/SysWOW64/msvcr100_clr0400.dll
+/Windows/SysWOW64/msvcr120_clr0400.dll
+/Windows/SysWOW64/msvcp110.dll
+/Windows/SysWOW64/msvcp140_clr0400.dll
+/Windows/SysWOW64/msvcr110.dll
+/Windows/SysWOW64/ucrtbase_clr0400.dll
+/Windows/SysWOW64/ucrtbase_enclave.dll
+/Windows/SysWOW64/vcruntime140_1_clr0400.dll
+/Windows/WinSxS/x86_microsoft.vc80.crt_*
+/Windows/WinSxS/x86_microsoft.vc90.crt_*
+/Windows/WinSxS/Manifests/x86_microsoft.vc80.crt_*.manifest
+/Windows/WinSxS/Manifests/x86_policy.8.0.microsoft.vc80.crt_*.manifest
+/Windows/WinSxS/Manifests/x86_microsoft.vc90.crt_*.manifest
+/Windows/WinSxS/Manifests/x86_policy.9.0.microsoft.vc90.crt_*.manifest
+/Windows/WinSxS/x86_microsoft-windows-servicingstack_*
+/Windows/WinSxS/Manifests/x86_microsoft-windows-servicingstack_*.manifest
