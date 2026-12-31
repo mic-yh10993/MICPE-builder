@@ -590,4 +590,4 @@
 # "234 - 3 banned" note above.
 /Windows/SysWOW64/gdiplus.dll
 /Windows/SysWOW64/comdlg32.dll
-/Windows/SysWOW64/wldap32.dll
+#BISECT-OFF# /Windows/SysWOW64/wldap32.dll (batch4 v2: pair-only variant, run443 all-three BSOD 0xc000021a)

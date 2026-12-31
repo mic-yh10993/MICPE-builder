@@ -2110,10 +2110,14 @@ if (-not (Test-InFinal '\Windows\SysWOW64\WinSCard.dll')) { throw 'boot.wim repa
 # one variant. Listed-but-missing must fail here, not
 # silently ship a partial retest; compat-smoke.cmd
 # censuses all 234 names inside PE.
-foreach ($batch4File in @('gdiplus.dll', 'comdlg32.dll', 'wldap32.dll')) {
+foreach ($batch4File in @('gdiplus.dll', 'comdlg32.dll')) {
     if (-not (Test-InFinal "\Windows\SysWOW64\$batch4File")) { throw "boot.wim repair-209 batch4 assertion failed, missing: \Windows\SysWOW64\$batch4File (forbidden-zone retest file must ship; see wow64-files.txt)" }
     Log "BATCH4-PRESENT SysWOW64\$batch4File"
 }
+# batch4 v2 bisect: wldap32.dll OUT (pair-only variant;
+# run443 all-three BSOD 0xc000021a, BIOS frame-008).
+if (Test-InFinal '\Windows\SysWOW64\wldap32.dll') { throw 'boot.wim repair-209 batch4 v2 assertion failed, FORBIDDEN in pair-only variant: \Windows\SysWOW64\wldap32.dll' }
+Log 'BATCH4-V2 wldap32-absent-ok (pair-only bisect variant, NOT a download/test build)'
 # repair-209 batch3 census (warn-only, early-debug rule):
 # every batch3 SysWOW64 name checked against the final
 # boot.wim listing; missing names are logged one by one
