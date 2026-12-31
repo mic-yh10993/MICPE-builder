@@ -76,6 +76,22 @@ echo BROWSER208-ENV-TEMP home=!HOME! >> "%BLOG%"
 if /i not "%MICPEBROWSERVARIANT%"=="baseline" set SKYARGS=-no-deelevate -new-instance
 if /i "%MICPEBROWSERVARIANT%"=="safe-mode" set SKYARGS=-no-deelevate -new-instance -safe-mode
 if /i "%MICPEBROWSERVARIANT%"=="deelevate" set SKYARGS=-no-deelevate -new-instance -MOZ_LOG=all:5,sync,timestamp -MOZ_LOG_FILE=%WinDir%\Temp\micpe-mozlog
+rem parallel-c swrender (2027-01-01): rendering-layer
+rem discriminator. micpe.cfg already locks layers accel
+rem off + webrender software, but GPU process / D2D /
+rem WebGL may still init and die in PE (no DWM, basic
+rem display). This variant hard-disables every GPU path
+rem via profile user.js (written before launch, both
+rem headless and GUI profiles) + env, and disables the
+rem crash reporter to test whether ConnectToPipe 0x5
+rem (run470 headless console) is the crashhelper pipe.
+rem Pipe census before/after via PowerShell if present.
+if /i "%MICPEBROWSERVARIANT%"=="swrender" (
+set MOZ_DISABLE_GPU_SANDBOX=1
+set MOZ_CRASHREPORTER_DISABLE=1
+set MOZ_ENABLE_WAYLAND=0
+echo BROWSER208-SWRENDER env-set crashreporter-off gpu-sandbox-off >> "%BLOG%"
+)
 echo BROWSER208-ENV userprofile=%USERPROFILE% appdata=%APPDATA% temp=%TEMP% session=%SESSIONNAME% >> "%BLOG%"
 echo micpe-browser launch %DATE% %TIME% args=%* >> "%BLOG%"
 if not exist "%SKYEXE%" echo micpe-browser MISSING exe >> "%BLOG%"
@@ -112,6 +128,8 @@ rem disarms the watchdog when headless exits on its own,
 rem and the timeout-marker proves the watchdog fired).
 echo BROWSER208-HEADLESS arm0 %DATE% %TIME% >> "%BLOG%"
 mkdir "%TEMP%\micpe-ff-headless" 2>nul
+if /i "%MICPEBROWSERVARIANT%"=="swrender" call :swrenderjs "%TEMP%\micpe-ff-headless"
+if /i "%MICPEBROWSERVARIANT%"=="swrender" call :pipecensus before-headless
 del "%TEMP%\micpe-headless-done.txt" 2>nul
 del "%TEMP%\micpe-headless-timeout.txt" 2>nul
 rem watchdog paths unquoted on purpose: %TEMP% has no
@@ -126,6 +144,8 @@ dir "%WinDir%\Temp\micpe-browser-headless.png" >> "%BLOG%" 2>&1
 echo BROWSER208-HEADLESS-CONSOLE-TAIL >> "%BLOG%"
 type "%BCON%" >> "%BLOG%" 2>&1
 echo BROWSER208-HEADLESS-CONSOLE-END >> "%BLOG%"
+if /i "%MICPEBROWSERVARIANT%"=="swrender" call :pipecensus after-headless
+if /i "%MICPEBROWSERVARIANT%"=="swrender" call :swrenderjs "%TEMP%\micpe-ff-profile"
 echo BROWSER208-DIRECT arm1 %DATE% %TIME% >> "%BLOG%"
 "%SKYEXE%" %SKYARGS% %SKYPROFILE% %* >> "%BCON%" 2>&1
 echo BROWSER208-DIRECT arm1 errorlevel=%errorlevel% > "%BERR%"
@@ -174,4 +194,37 @@ rem <prefix>-main.<pid>.moz_log etc. Concat into the
 rem exact rescue name so extraction cannot miss them.
 for %%F in ("%WinDir%\Temp\micpe-mozlog*") do type "%%F" >> "%WinDir%\Temp\micpe-browser-moz.log" 2>nul
 dir "%WinDir%\Temp\micpe-mozlog*" >> "%BLOG%" 2>&1
+exit /b 0
+
+:swrenderjs
+rem %~1 = profile dir; hard software-render prefs.
+mkdir "%~1" 2>nul
+> "%~1\user.js" echo user_pref("layers.acceleration.disabled", true);
+>> "%~1\user.js" echo user_pref("layers.acceleration.force-enabled", false);
+>> "%~1\user.js" echo user_pref("gfx.webrender.software", true);
+>> "%~1\user.js" echo user_pref("gfx.webrender.all", false);
+>> "%~1\user.js" echo user_pref("gfx.webrender.force-disabled", false);
+>> "%~1\user.js" echo user_pref("gfx.direct2d.disabled", true);
+>> "%~1\user.js" echo user_pref("gfx.direct2d.force-enabled", false);
+>> "%~1\user.js" echo user_pref("gfx.canvas.accelerated", false);
+>> "%~1\user.js" echo user_pref("gfx.canvas.accelerated.force-enabled", false);
+>> "%~1\user.js" echo user_pref("webgl.disabled", true);
+>> "%~1\user.js" echo user_pref("webgl.force-enabled", false);
+>> "%~1\user.js" echo user_pref("media.hardware-video-decoding.enabled", false);
+>> "%~1\user.js" echo user_pref("media.ffmpeg.vaapi.enabled", false);
+>> "%~1\user.js" echo user_pref("layers.gpu-process.enabled", false);
+>> "%~1\user.js" echo user_pref("layers.gpu-process.force-enabled", false);
+>> "%~1\user.js" echo user_pref("gfx.webrender.compositor", false);
+>> "%~1\user.js" echo user_pref("widget.windows.compositor", false);
+echo BROWSER208-SWRENDER userjs-written %~1 >> "%BLOG%"
+type "%~1\user.js" >> "%BLOG%" 2>&1
+exit /b 0
+:pipecensus
+rem %~1 = label; named-pipe census + whoami/groups for
+rem ConnectToPipe 0x5 (ERROR_ACCESS_DENIED) attribution.
+echo BROWSER208-PIPE-CENSUS %~1 %DATE% %TIME% >> "%BLOG%"
+whoami >> "%BLOG%" 2>&1
+whoami /groups >> "%BLOG%" 2>&1
+powershell -NoProfile -Command "Get-ChildItem \\.\pipe\ | Select-Object -ExpandProperty Name" >> "%BLOG%" 2>&1
+echo BROWSER208-PIPE-CENSUS-END %~1 errorlevel=%errorlevel% >> "%BLOG%"
 exit /b 0
