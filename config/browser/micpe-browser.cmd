@@ -43,7 +43,7 @@ set MOZ_LOG=timestamp,sync,nsAppShell:5,nsThread:5,ChildProcess:5,IPC:5,nsXPCOM:
 set MOZ_LOG_FILE=%WinDir%\Temp\micpe-browser-moz.log
 echo BROWSER208-MOZLOG %MOZ_LOG% file=%MOZ_LOG_FILE% >> "%BLOG%"
 rem parallel-c discriminator variants (2026-12-31): selected
-rem by MICPE_BROWSER_VARIANT env (workflow input via
+rem by MICPEBROWSERVARIANT env (workflow input via
 rem qemu_verify console prefix; unset = baseline, the
 rem user-shortcut path). Each variant changes ONE layer:
 rem sandbox-off = child-process sandbox env off;
@@ -51,10 +51,10 @@ rem env-temp = HOME/APPDATA/LOCALAPPDATA/TEMP redirected
 rem to a fresh Temp tree; safe-mode = -safe-mode both
 rem arms; headless = --headless --screenshot arm0 first
 rem (engine vs GUI/session layer), GUI arms still run.
-if not defined MICPE_BROWSER_VARIANT set MICPE_BROWSER_VARIANT=baseline
-echo BROWSER208-VARIANT %MICPE_BROWSER_VARIANT% >> "%BLOG%"
+if not defined MICPEBROWSERVARIANT set MICPEBROWSERVARIANT=baseline
+echo BROWSER208-VARIANT %MICPEBROWSERVARIANT% >> "%BLOG%"
 set SKYARGS=
-if /i "%MICPE_BROWSER_VARIANT%"=="sandbox-off" (
+if /i "%MICPEBROWSERVARIANT%"=="sandbox-off" (
 set MOZ_DISABLE_CONTENT_SANDBOX=1
 set MOZ_DISABLE_GMP_SANDBOX=1
 set MOZ_DISABLE_RDD_SANDBOX=1
@@ -63,7 +63,7 @@ set MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1
 set MOZ_DISABLE_UTILITY_SANDBOX=1
 echo BROWSER208-SANDBOX-OFF env-set >> "%BLOG%"
 )
-if /i "%MICPE_BROWSER_VARIANT%"=="env-temp" (
+if /i "%MICPEBROWSERVARIANT%"=="env-temp" (
 mkdir "%WinDir%\Temp\micpe-sky-home\AppData\Roaming" 2>nul
 mkdir "%WinDir%\Temp\micpe-sky-home\AppData\Local\Temp" 2>nul
 set HOME=%WinDir%\Temp\micpe-sky-home
@@ -73,9 +73,9 @@ set TEMP=%WinDir%\Temp\micpe-sky-home\AppData\Local\Temp
 set TMP=!TEMP!
 echo BROWSER208-ENV-TEMP home=!HOME! >> "%BLOG%"
 )
-if /i not "%MICPE_BROWSER_VARIANT%"=="baseline" set SKYARGS=-no-deelevate -new-instance
-if /i "%MICPE_BROWSER_VARIANT%"=="safe-mode" set SKYARGS=-no-deelevate -new-instance -safe-mode
-if /i "%MICPE_BROWSER_VARIANT%"=="deelevate" set SKYARGS=-no-deelevate -new-instance -MOZ_LOG=all:5,sync,timestamp -MOZ_LOG_FILE=%WinDir%\Temp\micpe-mozlog
+if /i not "%MICPEBROWSERVARIANT%"=="baseline" set SKYARGS=-no-deelevate -new-instance
+if /i "%MICPEBROWSERVARIANT%"=="safe-mode" set SKYARGS=-no-deelevate -new-instance -safe-mode
+if /i "%MICPEBROWSERVARIANT%"=="deelevate" set SKYARGS=-no-deelevate -new-instance -MOZ_LOG=all:5,sync,timestamp -MOZ_LOG_FILE=%WinDir%\Temp\micpe-mozlog
 echo BROWSER208-ENV userprofile=%USERPROFILE% appdata=%APPDATA% temp=%TEMP% session=%SESSIONNAME% >> "%BLOG%"
 echo micpe-browser launch %DATE% %TIME% args=%* >> "%BLOG%"
 if not exist "%SKYEXE%" echo micpe-browser MISSING exe >> "%BLOG%"
@@ -99,7 +99,7 @@ echo write-temp errorlevel=%errorlevel% >> "%BLOG%"
 echo micpe-write-test > "%USERPROFILE%\micpe-write-test.txt" 2>> "%BLOG%"
 echo write-profile errorlevel=%errorlevel% >> "%BLOG%"
 dir "%SKYDIR%\PortableData" >> "%BLOG%" 2>&1
-if /i "%MICPE_BROWSER_VARIANT%"=="headless" (
+if /i "%MICPEBROWSERVARIANT%"=="headless" (
 echo BROWSER208-HEADLESS arm0 %DATE% %TIME% >> "%BLOG%"
 "%SKYEXE%" %SKYPROFILE% --headless --screenshot="%WinDir%\Temp\micpe-browser-headless.png" --window-size=1280,800 %* >> "%BCON%" 2>&1
 echo BROWSER208-HEADLESS arm0 errorlevel=!errorlevel! > "%BERR%"

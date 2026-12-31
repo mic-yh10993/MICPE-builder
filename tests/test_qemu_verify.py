@@ -13839,7 +13839,7 @@ class TestParallelCBrowserQemu(unittest.TestCase):
         self.assertIn('"-smp", _smp', self.verify)
         self.assertIn("_br_deadline = time.time() + 55",
                       self.verify)
-        self.assertIn("set MICPE_BROWSER_VARIANT=",
+        self.assertIn("set MICPEBROWSERVARIANT=",
                       self.verify)
 
 

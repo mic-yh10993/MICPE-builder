@@ -9050,7 +9050,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             _bvar = "baseline"
                         type_text(
                             qmp,
-                            f'set MICPE_BROWSER_VARIANT={_bvar}&& '
+                            f'set MICPEBROWSERVARIANT={_bvar}&& '
                             '%WinDir%\\System32\\micpe-browser.cmd '
                             '"%USERPROFILE%\\Desktop\\browser208.html"')
                         qmp.key_combo(["ret"])
