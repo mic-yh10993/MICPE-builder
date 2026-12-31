@@ -16,6 +16,7 @@ rem parallel/nic-driver: detached pnputil job re-enters
 rem this script with arg pnpjob (see :pnpjobsub below);
 rem dispatch before the BEGIN line truncates the log.
 if "%~1"=="pnpjob" goto pnpjobsub
+if "%~1"=="netinitjob" goto netinitjobsub
 echo BATCH5NET-BEGIN %DATE% %TIME% > "%LOG%"
 rem Runtime dirs + SID ACLs (build-time registry ACLs for the
 rem NetworkList key land in CI; the networklist folder ACL
@@ -147,6 +148,55 @@ echo Next >> "%ACLVBS%"
 if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ACLVBS%" >> "%LOG%" 2>&1
 echo BATCH5NET-ACL-CENSUS-EXIT=%ERRORLEVEL% >> "%LOG%"
 echo BATCH5NET-NETCFG-RECONCILE-END %TIME% >> "%LOG%"
+rem parallel/nic-driver NetCfg batch (run 465: Dhcp healed
+rem by ACL, NetCfgInstanceId 0 matches, adapter unbound,
+rem ipv4=none). Census the adapter class instance keys
+rem (Control\Class\{4d36e972...}\00xx) and the NetCfg
+rem component surface, then bounded-run the WinPE network
+rem initialization our chain never ran: wpeutil
+rem InitializeNetwork (WB2 startup call), else netcfg
+rem /v /winpe (installs TCP/IP+NetBIOS+MS Client for
+rem WinPE, Microsoft netcfg doc). Detached + poll cap
+rem ~90s, exits logged, desktop never gated (post-SHEL).
+rem Before/after NetCfgInstanceId + Interfaces census
+rem discriminates component-absent vs init-never-run.
+echo BATCH5NET-NETCFG-CENSUS-BEGIN %TIME% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s >> "%LOG%" 2>&1
+echo BATCH5NET-CLASS-EXIT=%ERRORLEVEL% >> "%LOG%"
+pnputil /enum-devices /class Net /drivers >> "%LOG%" 2>&1
+echo BATCH5NET-ENUMDRIVERS-EXIT=%ERRORLEVEL% >> "%LOG%"
+for %%F in (netcfg.exe netcfgx.dll netshell.dll netman.dll ncobjapi.dll wpeutil.exe) do (
+  if exist "%WinDir%\System32\%%F" (echo BATCH5NET-COMP %%F=present >> "%LOG%") else (echo BATCH5NET-COMP %%F=ABSENT >> "%LOG%")
+)
+reg query "HKLM\SOFTWARE\Classes\CLSID\{C9F6D5E1-2647-11D1-AA34-00805FC1270E}" /s >> "%LOG%" 2>&1
+echo BATCH5NET-CNETCFG-CLSID-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NETCFG-CENSUS-END %TIME% >> "%LOG%"
+set "NETINITDONE=%WinDir%\Temp\batch5-netinit-done.txt"
+if exist "%NETINITDONE%" del /q "%NETINITDONE%" >nul 2>&1
+echo BATCH5NET-NETINIT-BEGIN %TIME% >> "%LOG%"
+start /b cmd /c "%~f0" netinitjob
+set NWAIT=0
+:netinitwait
+if exist "%NETINITDONE%" goto netinitok
+if !NWAIT! GEQ 45 goto netinittimeout
+ping -n 3 127.0.0.1 >nul
+set /a NWAIT+=1
+goto netinitwait
+:netinitok
+echo BATCH5NET-NETINIT=done waited=!NWAIT! >> "%LOG%"
+goto netinitdone
+:netinittimeout
+echo BATCH5NET-NETINIT=timeout waited=!NWAIT! >> "%LOG%"
+:netinitdone
+echo BATCH5NET-NETCFG-AFTER-BEGIN %TIME% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v NetCfgInstanceId >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v NetCfgInstanceId >> "%LOG%" 2>&1
+echo BATCH5NET-CLASS-NETCFG-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+ipconfig /all >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-AFTER-END %TIME% >> "%LOG%"
 call :startsvc NSI
 call :startsvc Tcpip
 call :startsvc Tcpip6
@@ -233,4 +283,26 @@ echo BATCH5NET-PNPUTIL-SCAN-EXIT=%ERRORLEVEL% >> "%LOG%"
 pnputil /enum-devices /class Net >> "%LOG%" 2>&1
 echo BATCH5NET-PNPUTIL-ENUM-EXIT=%ERRORLEVEL% >> "%LOG%"
 echo done > "%WinDir%\Temp\batch5-pnp-done.txt"
+exit /b 0
+:netinitjobsub
+rem Detached WinPE network init job (own cmd, inherited
+rem LOG). wpeutil InitializeNetwork first (WB2 form);
+rem netcfg /v /winpe second either way so its verbose
+rem binding output lands in the log as discrimination
+rem evidence. Each exit logged; done marker last.
+if exist "%WinDir%\System32\wpeutil.exe" goto netinitwpe
+echo BATCH5NET-WPEUTIL=absent >> "%LOG%"
+goto netinitcfg
+:netinitwpe
+"%WinDir%\System32\wpeutil.exe" InitializeNetwork >> "%LOG%" 2>&1
+echo BATCH5NET-WPEUTIL-INIT-EXIT=%ERRORLEVEL% >> "%LOG%"
+:netinitcfg
+if exist "%WinDir%\System32\netcfg.exe" goto netinitrun
+echo BATCH5NET-NETCFGEXE=absent >> "%LOG%"
+goto netinitjobdone
+:netinitrun
+"%WinDir%\System32\netcfg.exe" /v /winpe >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-WINPE-EXIT=%ERRORLEVEL% >> "%LOG%"
+:netinitjobdone
+echo done > "%WinDir%\Temp\batch5-netinit-done.txt"
 exit /b 0

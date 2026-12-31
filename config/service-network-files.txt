@@ -152,3 +152,21 @@
 /Windows/System32/iphlpsvc.dll
 /Windows/System32/wship6.dll
 /Windows/System32/nsisvc.dll
+
+# --- parallel/nic-driver NetCfg batch (run 465: Dhcp healed
+# by ACL, NetCfgInstanceId 0 matches, adapter unbound) ---
+# NetCfg generation surface: netcfg.exe /winpe installs
+# TCP/IP+NetBIOS+MS Client for WinPE (Microsoft netcfg
+# doc); wpeutil InitializeNetwork is the WB2 startup call.
+# Neither was ever run by our chain, and none of these
+# binaries were whitelisted. Same-build install.wim only;
+# absent names logged by BATCH5-CENSUS, never fabricated.
+/Windows/System32/netcfg.exe
+/Windows/System32/netcfgx.dll
+/Windows/System32/netshell.dll
+/Windows/System32/netman.dll
+/Windows/System32/ncobjapi.dll
+/Windows/System32/wpeutil.exe
+/Windows/System32/zh-CN/netcfg.exe.mui
+/Windows/System32/zh-CN/netcfgx.dll.mui
+/Windows/System32/zh-CN/netshell.dll.mui
