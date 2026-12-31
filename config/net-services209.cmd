@@ -17,6 +17,7 @@ rem this script with arg pnpjob (see :pnpjobsub below);
 rem dispatch before the BEGIN line truncates the log.
 if "%~1"=="pnpjob" goto pnpjobsub
 if "%~1"=="netinitjob" goto netinitjobsub
+if "%~1"=="netstartjob" goto netstartjobsub
 echo BATCH5NET-BEGIN %DATE% %TIME% > "%LOG%"
 rem Runtime dirs + SID ACLs (build-time registry ACLs for the
 rem NetworkList key land in CI; the networklist folder ACL
@@ -197,6 +198,7 @@ echo BATCH5NET-NETSH-IFACE-EXIT=%ERRORLEVEL% >> "%LOG%"
 netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
 netsh interface ipv6 show interfaces >> "%LOG%" 2>&1
 echo BATCH5NET-LINKAGE-CENSUS-END %TIME% >> "%LOG%"
+call :tcpipprobe PREINIT
 set "NETINITDONE=%WinDir%\Temp\batch5-netinit-done.txt"
 if exist "%NETINITDONE%" del /q "%NETINITDONE%" >nul 2>&1
 echo BATCH5NET-NETINIT-BEGIN %TIME% >> "%LOG%"
@@ -232,6 +234,8 @@ echo BATCH5NET-ENUMNET-CONNECTED-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
 netsh interface show interface >> "%LOG%" 2>&1
 echo BATCH5NET-LINKAGE-AFTER-END >> "%LOG%"
 echo BATCH5NET-NETCFG-AFTER-END %TIME% >> "%LOG%"
+call :tcpipprobe POSTINIT
+call :netstartbounded
 call :startsvc NSI
 call :startsvc Tcpip
 call :startsvc Tcpip6
@@ -284,9 +288,90 @@ netsh interface show interface >> "%LOG%" 2>&1
 netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
 reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Linkage" /s >> "%LOG%" 2>&1
 echo BATCH5NET-NDIS-FINAL-END >> "%LOG%"
+call :tcpipprobe FINAL
+call :tcpipevents
 echo BATCH5NET-DONE %TIME% >> "%LOG%"
 endlocal
 exit /b 0
+:tcpipprobe
+rem %1 = PREINIT/POSTINIT/FINAL. Tcpip driver load-timing
+rem probe (run 471: registry/NetCfg/NDIS binding complete,
+rem Tcpip runtime creates no adapter interface). State +
+rem Start/ImagePath/Depend per protocol driver, driver
+rem file census, full Tcpip/Tcpip6/Afd/NSI Parameters
+rem export, winsock catalog summary. Read-only, bounded
+rem by construction (queries only), never fatal.
+echo BATCH5NET-TCPIPPROBE-%~1-BEGIN %TIME% >> "%LOG%"
+for %%S in (Tcpip Tcpip6 NSI Afd NetBT Dhcp) do (
+  echo BATCH5NET-TCPIPPROBE-%~1-Q %%S >> "%LOG%"
+  sc query %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-TCPIPPROBE-%~1-Q-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+  sc qc %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-TCPIPPROBE-%~1-QC-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+)
+for %%S in (Tcpip NSI Afd Dhcp) do (
+  echo BATCH5NET-TCPIPPROBE-%~1-ENUMDEPEND %%S >> "%LOG%"
+  sc enumdepend %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-TCPIPPROBE-%~1-ENUMDEPEND-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+)
+for %%F in (drivers\tcpip.sys drivers\tcpip6.sys drivers\afd.sys drivers\netbt.sys drivers\nsiproxy.sys drivers\ndis.sys drivers\kdnic.sys nsi.dll dhcpcore.dll tcpipcfg.dll) do (
+  if exist "%WinDir%\System32\%%F" (for %%G in ("%WinDir%\System32\%%F") do echo BATCH5NET-TCPIPPROBE-%~1-FILE %%F=present size=%%~zG >> "%LOG%") else (echo BATCH5NET-TCPIPPROBE-%~1-FILE %%F=ABSENT >> "%LOG%")
+)
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-TCPIP-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters" /s >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-TCPIP-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-TCPIP6-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters" /s >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-TCPIP6-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-AFD-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Afd\Parameters" /s >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-AFD-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-NSI-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\NSI\Parameters" /s >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-NSI-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-TCPIPPROBE-%~1-WINSOCK-BEGIN >> "%LOG%"
+netsh winsock show catalog | find /c /v "" >> "%LOG%" 2>&1
+netsh winsock show catalog | findstr /i /c:"MSAFD" /c:"Tcpip" /c:"Afd" >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPPROBE-%~1-WINSOCK-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-TCPIPPROBE-%~1-END %TIME% >> "%LOG%"
+goto :eof
+:netstartbounded
+rem Bounded net start attempts (detached job + ~20s poll,
+rem same discipline as pnp/netinit jobs): records the
+rem exact net start error text/code per protocol driver
+rem (already-running vs dependency vs load failure).
+set "NSDONE=%WinDir%\Temp\batch5-netstart-done.txt"
+if exist "%NSDONE%" del /q "%NSDONE%" >nul 2>&1
+echo BATCH5NET-NETSTART-BEGIN %TIME% >> "%LOG%"
+start /b cmd /c "%~f0" netstartjob
+set NSWAIT=0
+:netstartwait
+if exist "%NSDONE%" goto netstartok
+if !NSWAIT! GEQ 10 goto netstarttimeout
+ping -n 3 127.0.0.1 >nul
+set /a NSWAIT+=1
+goto netstartwait
+:netstartok
+echo BATCH5NET-NETSTART=done waited=!NSWAIT! >> "%LOG%"
+goto :eof
+:netstarttimeout
+echo BATCH5NET-NETSTART=timeout waited=!NSWAIT! >> "%LOG%"
+goto :eof
+:tcpipevents
+rem System event log Tcpip/Dhcp/NSI errors, newest 20,
+rem full text (bounded). Provider names cover kernel
+rem Tcpip/Dhcp sources and the modern channel providers.
+echo BATCH5NET-TCPIPEVENTS-BEGIN %TIME% >> "%LOG%"
+if exist "%WinDir%\System32\wevtutil.exe" goto tcpipeventsrun
+echo BATCH5NET-WEVTUTIL=absent >> "%LOG%"
+goto :eof
+:tcpipeventsrun
+wevtutil qe System "/q:*[System[(Provider[@Name='Tcpip'] or Provider[@Name='Dhcp'] or Provider[@Name='NSI'] or Provider[@Name='Microsoft-Windows-Dhcp-Client'] or Provider[@Name='Microsoft-Windows-TCPIP'] or Provider[@Name='NetBT'] or Provider[@Name='Microsoft-Windows-DNS-Client'])]]" /f:text /c:20 /rd:true >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPEVENTS-EXIT=%ERRORLEVEL% >> "%LOG%"
+wevtutil qe System /f:text /c:5 /rd:true >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPEVENTS-ANY-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-TCPIPEVENTS-END %TIME% >> "%LOG%"
+goto :eof
 :startsvc
 rem %1 = service name. Detached start + bounded RUNNING poll
 rem (~20s cap), STATE + exit evidence either way.
@@ -363,4 +448,15 @@ echo BATCH5NET-NETCFG-SP-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
 echo BATCH5NET-NETCFG-BIND-AFTER-END >> "%LOG%"
 :netinitjobdone
 echo done > "%WinDir%\Temp\batch5-netinit-done.txt"
+exit /b 0
+
+:netstartjobsub
+rem Detached net start job: sequential attempts, each
+rem exit logged, done marker last (parent polls ~20s).
+for %%S in (NSI Tcpip Tcpip6 NetBT Afd) do (
+  echo BATCH5NET-NETSTART-TRY %%S %TIME% >> "%LOG%"
+  net start %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-NETSTART-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+)
+echo done > "%WinDir%\Temp\batch5-netstart-done.txt"
 exit /b 0

@@ -1523,6 +1523,90 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     New-ItemProperty -Path $tcpipParams -Name 'Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $tcpipParams -Name 'NV Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
     Write-Host 'BATCH5-PROTO Hostname=MIC-PE re-applied after Tcpip whole-key copy'
+
+    # parallel/nic-driver Tcpip runtime probe batch (run 471
+    # follow-up): registry/NetCfg/NDIS binding complete yet
+    # Tcpip creates no adapter interface at runtime. Build-
+    # side full-value comparison of the shipped Parameters
+    # trees against same-build install (CI hive mount only,
+    # read-only, warn-only per early-debug rule; NO registry
+    # change in this batch -- evidence first). Every missing
+    # /extra/differing value is one BATCH5-TCPIPPARAM-DIFF
+    # line; identical trees print the checked count only.
+    # Hostname/NV Hostname differ by design (MIC-PE).
+    try {
+        $cmpFile5 = if ($InstallHiveFolder) { Join-Path $InstallHiveFolder 'SYSTEM' } else { $null }
+        if ($cmpFile5 -and (Test-Path -LiteralPath $cmpFile5)) {
+            Invoke-Reg @('load', 'HKLM\MICPE_INSTALL_SYSTEM', $cmpFile5)
+            try {
+                foreach ($cmpSvc5 in @('Tcpip', 'Tcpip6', 'Afd', 'NSI')) {
+                    $script:CmpChecked5 = 0; $script:CmpDiffs5 = 0
+                    $cmpWalk5 = {
+                        param($SrcK, $DstK, $Rel)
+                        $srcNames = if ($SrcK) { @($SrcK.GetValueNames()) } else { @() }
+                        $dstNames = if ($DstK) { @($DstK.GetValueNames()) } else { @() }
+                        foreach ($vn in $srcNames) {
+                            $script:CmpChecked5++
+                            if ($dstNames -notcontains $vn) {
+                                $script:CmpDiffs5++
+                                Write-Host "BATCH5-TCPIPPARAM-DIFF $Rel [$vn] missing-in-pe install=[$($SrcK.GetValue($vn))]"
+                            } else {
+                                $sv = $SrcK.GetValue($vn); $dv = $DstK.GetValue($vn)
+                                $ss = if ($sv -is [byte[]]) { [BitConverter]::ToString($sv) } elseif ($sv -is [array]) { $sv -join '|' } else { "$sv" }
+                                $ds = if ($dv -is [byte[]]) { [BitConverter]::ToString($dv) } elseif ($dv -is [array]) { $dv -join '|' } else { "$dv" }
+                                if ($ss -ne $ds -or $SrcK.GetValueKind($vn) -ne $DstK.GetValueKind($vn)) {
+                                    $script:CmpDiffs5++
+                                    Write-Host "BATCH5-TCPIPPARAM-DIFF $Rel [$vn] install=[$ss] pe=[$ds]"
+                                }
+                            }
+                        }
+                        foreach ($vn in $dstNames) {
+                            if ($srcNames -notcontains $vn) {
+                                $script:CmpDiffs5++
+                                Write-Host "BATCH5-TCPIPPARAM-DIFF $Rel [$vn] extra-in-pe pe=[$($DstK.GetValue($vn))]"
+                            }
+                        }
+                        $srcSubs = if ($SrcK) { @($SrcK.GetSubKeyNames()) } else { @() }
+                        $dstSubs = if ($DstK) { @($DstK.GetSubKeyNames()) } else { @() }
+                        foreach ($sn in ($srcSubs + $dstSubs | Select-Object -Unique)) {
+                            $sChild = if ($srcSubs -contains $sn) { $SrcK.OpenSubKey($sn) } else { $null }
+                            $dChild = if ($dstSubs -contains $sn) { $DstK.OpenSubKey($sn) } else { $null }
+                            try { & $cmpWalk5 $sChild $dChild "$Rel\$sn" }
+                            finally {
+                                if ($sChild) { $sChild.Dispose() }
+                                if ($dChild) { $dChild.Dispose() }
+                            }
+                        }
+                    }
+                    $srcRoot5 = Open-SourceKey "MICPE_INSTALL_SYSTEM\ControlSet001\Services\$cmpSvc5\Parameters"
+                    $dstRoot5 = Open-TargetKeyRead "$($m -replace '^HKLM\\', '')\$cs\Services\$cmpSvc5\Parameters"
+                    try {
+                        if (-not $srcRoot5) { Write-Host "BATCH5-TCPIPPARAM $cmpSvc5 install Parameters absent" }
+                        elseif (-not $dstRoot5) { Write-Host "BATCH5-TCPIPPARAM $cmpSvc5 WARNING pe Parameters absent after copy" }
+                        else {
+                            & $cmpWalk5 $srcRoot5 $dstRoot5 "$cmpSvc5\Parameters"
+                            Write-Host "BATCH5-TCPIPPARAM $cmpSvc5 checked=$script:CmpChecked5 diffs=$script:CmpDiffs5"
+                        }
+                    } finally {
+                        if ($srcRoot5) { $srcRoot5.Dispose() }
+                        if ($dstRoot5) { $dstRoot5.Dispose() }
+                    }
+                }
+            } finally {
+                [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+                foreach ($attempt in 1..5) {
+                    & reg.exe unload 'HKLM\MICPE_INSTALL_SYSTEM' | Out-Null
+                    if ($LASTEXITCODE -eq 0) { break }
+                    Start-Sleep -Seconds 2
+                    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+                }
+            }
+        } else {
+            Write-Host 'BATCH5-TCPIPPARAM WARNING no install hive; comparison skipped'
+        }
+    } catch {
+        Write-Host "BATCH5-TCPIPPARAM WARNING comparison failed: $($_.Exception.Message)"
+    }
     Copy-InstallKey 'SYSTEM' 'ControlSet001\Control\Network' $m "$cs\Control\Network" -RewriteDriveX
     Write-Host 'BATCH5-PROTO Control\Network copied (NDIS class/binding registry)'
     # parallel/nic-driver ACL batch (run 461 follow-up):
