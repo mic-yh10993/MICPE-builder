@@ -101,12 +101,31 @@ echo write-profile errorlevel=%errorlevel% >> "%BLOG%"
 dir "%SKYDIR%\PortableData" >> "%BLOG%" 2>&1
 rem parallel-c: headless arm0 ALWAYS first (core-render
 rem evidence independent of GUI/session/occlusion), own
-rem temp profile, background+minimized so a headless hang
-rem cannot block the GUI arms; png census at exit below.
+rem temp profile. Foreground bounded wait (run467 re-judge:
+rem background start /min lost the exit code, so a headless
+rem crash could not be told from a background kill / still
+rem running at census). Direct foreground invocation gives
+rem the real errorlevel + console tail; a watchdog cmd caps
+rem it at ~90s (headless runs before any GUI arm, so the
+rem image-name kill cannot hit a GUI process; the done-flag
+rem disarms the watchdog when headless exits on its own,
+rem and the timeout-marker proves the watchdog fired).
 echo BROWSER208-HEADLESS arm0 %DATE% %TIME% >> "%BLOG%"
 mkdir "%TEMP%\micpe-ff-headless" 2>nul
-start /min "micpe-headless" "%SKYEXE%" -profile "%TEMP%\micpe-ff-headless" -no-remote %SKYARGS% --headless --screenshot="%WinDir%\Temp\micpe-browser-headless.png" --window-size=1280,800 %*
-echo BROWSER208-HEADLESS arm0 launched >> "%BLOG%"
+del "%TEMP%\micpe-headless-done.txt" 2>nul
+del "%TEMP%\micpe-headless-timeout.txt" 2>nul
+rem watchdog paths unquoted on purpose: %TEMP% has no
+rem spaces in PE and nested quotes break cmd /c parsing.
+start /min "micpe-headless-watchdog" cmd /c "ping -n 91 127.0.0.1 >nul & if not exist %TEMP%\micpe-headless-done.txt echo timeout > %TEMP%\micpe-headless-timeout.txt & if not exist %TEMP%\micpe-headless-done.txt taskkill /f /im firefox.exe & if not exist %TEMP%\micpe-headless-done.txt taskkill /f /im skykakapo.exe"
+"%SKYEXE%" -profile "%TEMP%\micpe-ff-headless" -no-remote %SKYARGS% --headless --screenshot="%WinDir%\Temp\micpe-browser-headless.png" --window-size=1280,800 %* >> "%BCON%" 2>&1
+set HLERR=%errorlevel%
+echo done > "%TEMP%\micpe-headless-done.txt"
+echo BROWSER208-HEADLESS-DONE errorlevel=%HLERR% %DATE% %TIME% >> "%BLOG%"
+if exist "%TEMP%\micpe-headless-timeout.txt" echo BROWSER208-HEADLESS-TIMEOUT-KILLED watchdog-90s >> "%BLOG%"
+dir "%WinDir%\Temp\micpe-browser-headless.png" >> "%BLOG%" 2>&1
+echo BROWSER208-HEADLESS-CONSOLE-TAIL >> "%BLOG%"
+type "%BCON%" >> "%BLOG%" 2>&1
+echo BROWSER208-HEADLESS-CONSOLE-END >> "%BLOG%"
 echo BROWSER208-DIRECT arm1 %DATE% %TIME% >> "%BLOG%"
 "%SKYEXE%" %SKYARGS% %SKYPROFILE% %* >> "%BCON%" 2>&1
 echo BROWSER208-DIRECT arm1 errorlevel=%errorlevel% > "%BERR%"

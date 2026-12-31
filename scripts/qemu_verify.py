@@ -9034,9 +9034,29 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             'start /min %WinDir%\\System32\\micpe-browser.cmd '
                             '"%USERPROFILE%\\Desktop\\browser208.html"')
                         qmp.key_combo(["ret"])
+                        # parallel-c run467 re-judge: the
+                        # parent console stayed foreground and
+                        # occluded the browser frame. Minimize
+                        # it (Alt+Space, N) right after launch:
+                        # the launcher is /min and its headless
+                        # arm0 now runs foreground-bounded
+                        # (~90s cap) before any GUI window can
+                        # exist, so focus is still the parent
+                        # console and the minimize cannot hit
+                        # the browser. Deadline 150->240s so
+                        # the bounded headless arm cannot eat
+                        # the GUI evidence window; OCR hit
+                        # still exits early.
+                        time.sleep(2)
+                        qmp.key_combo(["alt", "spc"])
+                        time.sleep(1)
+                        qmp.key_combo(["n"])
+                        time.sleep(1)
+                        log("208-browser parent console "
+                            "minimized before screenshot poll")
                         _br = None
                         _br_text = ""
-                        _br_deadline = time.time() + 150
+                        _br_deadline = time.time() + 240
                         while time.time() < _br_deadline:
                             time.sleep(5)
                             _br = qmp.screendump(
