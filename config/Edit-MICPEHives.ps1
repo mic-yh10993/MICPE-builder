@@ -1487,6 +1487,44 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
             Write-Host "BATCH5-DRV $drv5 MISSING after copy (counted, not blind-filled)"
         }
     }
+    # parallel/nic-driver protocol layer (run 458 follow-up):
+    # PnP bound the e1000 (device started, nete1g3e.inf) yet
+    # ipconfig showed NO adapter and Dhcp died exit 5,
+    # netprofm exit 21. The batch5 chain copied the user-mode
+    # services but never the protocol driver keys they depend
+    # on: Dhcp DependOnService=[NSI,Afd], netprofm=[NSI,RpcSs,
+    # TcpIp]. The only Tcpip write before this was the repair-
+    # 208 Hostname stub (Tcpip\Parameters created empty), so
+    # the ADK boot base may carry no Tcpip/Afd/NSI/NetBT driver
+    # registration at all -- NDIS then has no protocol to bind
+    # the started miniport to, no interface is created, and
+    # Dhcp (LocalService) fails opening the stack (exit 5).
+    # WB2 never copies these because its winre base already
+    # carries the stack (only tcpipreg is copied there).
+    # Copy each protocol driver key WHOLE from same-build
+    # install (Start/ImagePath/Parameters verbatim, C:->X:),
+    # AllowStart each, log one BATCH5-PROTO line per key with
+    # Start/ImagePath/Depend read back. Hostname=MIC-PE is
+    # re-applied after the Tcpip copy (install value would
+    # otherwise overwrite the repair-208 stub). Control\Network
+    # (NDIS class/binding registry) copies whole too.
+    foreach ($proto5 in @('Tcpip', 'Tcpip6', 'NetBT', 'Afd', 'NSI', 'tcpipreg', 'Dnscache', 'iphlpsvc')) {
+        Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$proto5" $m "$cs\Services\$proto5" -RewriteDriveX
+        New-Item -Path "Registry::$m\Setup\AllowStart\$proto5" -Force | Out-Null
+        $proto5Path = "Registry::$m\$cs\Services\$proto5"
+        if (Test-Path -Path $proto5Path) {
+            $proto5Props = Get-ItemProperty -Path $proto5Path -ErrorAction SilentlyContinue
+            Write-Host "BATCH5-PROTO $proto5 Start=$($proto5Props.Start) Type=$($proto5Props.Type) ImagePath=$($proto5Props.ImagePath) DependOnService=[$($proto5Props.DependOnService -join ',')] ObjectName=$($proto5Props.ObjectName)"
+        } else {
+            Write-Host "BATCH5-PROTO $proto5 MISSING after copy (counted, not blind-filled)"
+        }
+    }
+    New-Item -Path $tcpipParams -Force | Out-Null
+    New-ItemProperty -Path $tcpipParams -Name 'Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $tcpipParams -Name 'NV Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
+    Write-Host 'BATCH5-PROTO Hostname=MIC-PE re-applied after Tcpip whole-key copy'
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Control\Network' $m "$cs\Control\Network" -RewriteDriveX
+    Write-Host 'BATCH5-PROTO Control\Network copied (NDIS class/binding registry)'
     # Network class/setup registry (WB2 _networklist +
     # full_functional references): NetworkSetup2 filters/
     # plugins (ms_pacer QoS filter removed, WB2 parity),

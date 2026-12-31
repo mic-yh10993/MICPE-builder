@@ -131,3 +131,24 @@
 /Windows/System32/appinfoext.dll
 /Windows/System32/zh-CN/profsvc.dll.mui
 /Windows/System32/zh-CN/appinfo.dll.mui
+
+# --- parallel/nic-driver protocol layer (run 458: NIC bound
+# and started, ipconfig still no adapter, Dhcp exit 5) ---
+# Protocol driver binaries + INF for the keys copied whole
+# in Edit-MICPEHives.ps1 (Tcpip/Tcpip6/NetBT/Afd/NSI/
+# tcpipreg/Dnscache/iphlpsvc). Same-build install.wim only,
+# absent names logged by BATCH5-CENSUS, never fabricated.
+/Windows/System32/drivers/tcpip.sys
+/Windows/System32/drivers/netbt.sys
+/Windows/System32/drivers/afd.sys
+/Windows/System32/drivers/nsiproxy.sys
+/Windows/System32/drivers/ndis.sys
+/Windows/System32/drivers/ksecdd.sys
+/Windows/System32/drivers/tcpipreg.sys
+/Windows/System32/drivers/tdx.sys
+/Windows/INF/nettcpip.inf
+/Windows/INF/netbt.inf
+/Windows/System32/dnsrslvr.dll
+/Windows/System32/iphlpsvc.dll
+/Windows/System32/wship6.dll
+/Windows/System32/nsisvc.dll

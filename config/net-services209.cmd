@@ -78,6 +78,46 @@ goto pnpdone
 :pnptimeout
 echo BATCH5NET-PNPUTIL=timeout waited=!PWAIT! >> "%LOG%"
 :pnpdone
+rem parallel/nic-driver protocol census (run 458: e1000
+rem bound+started, ipconfig no adapter, Dhcp exit 5,
+rem netprofm exit 21). After pnputil, before Dhcp: query
+rem every protocol driver Dhcp/netprofm depend on
+rem (NSI/Afd/TcpIp) plus Tcpip6/NetBT/NDIS, dump the
+rem Tcpip Parameters + Interfaces registry census and
+rem the NDIS class key, and record Dhcp's service SID /
+rem account / required privileges (exit-5 surface).
+rem Then bounded-start the protocol drivers in dependency
+rem order (NSI -> Tcpip -> Tcpip6 -> NetBT -> Afd) with
+rem the same detached+poll discipline; a driver already
+rem RUNNING (Start=1 at boot) polls out immediately.
+echo BATCH5NET-PROTO-CENSUS-BEGIN %TIME% >> "%LOG%"
+for %%S in (Tcpip Tcpip6 NetBT Afd NSI NDIS tcpipreg Dnscache iphlpsvc Dhcp) do (
+  echo BATCH5NET-PROTO-Q %%S >> "%LOG%"
+  sc query %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-PROTO-Q-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+)
+sc qc Dhcp >> "%LOG%" 2>&1
+sc showsid Dhcp >> "%LOG%" 2>&1
+echo BATCH5NET-DHCP-SHOWSID-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Dhcp" >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters" /s >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters" >> "%LOG%" 2>&1
+echo BATCH5NET-INTERFACES-CENSUS >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" /s >> "%LOG%" 2>&1
+echo BATCH5NET-INTERFACES-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces" /s >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}" /s >> "%LOG%" 2>&1
+echo BATCH5NET-NDISCLASS-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+echo BATCH5NET-PROTO-CENSUS-END %TIME% >> "%LOG%"
+call :startsvc NSI
+call :startsvc Tcpip
+call :startsvc Tcpip6
+call :startsvc NetBT
+call :startsvc Afd
+echo BATCH5NET-INTERFACES-AFTER-PROTO >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" /s >> "%LOG%" 2>&1
+ipconfig /all >> "%LOG%" 2>&1
 rem Ordered chain: Dhcp (address) -> netprofm (network list)
 rem -> NlaSvc (location awareness, depends on netprofm) ->
 rem WcmSvc -> Wlansvc (both need netprofm present) ->
