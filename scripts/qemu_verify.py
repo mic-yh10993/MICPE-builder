@@ -2694,6 +2694,23 @@ def gate_shell(frames_dir):
         gates["spp247_text"] = " | ".join(
             ln for ln in _mso99.splitlines()
             if "SPP247" in ln or "DLGWATCH" in ln)[:60000]
+        # Parallel line B SPP248: clean first-launch Word
+        # census (probe head, single launch, t10/30/60/90
+        # dlg-watch). pre_clean proves no Word ran before;
+        # census_ok proves the t90 segment was reached.
+        gates["spp248_done_ok"] = "SPP248-DONE" in _mso99
+        gates["spp248_pre_clean_ok"] = (
+            "SPP248-PRE winword-absent=1" in _mso99)
+        gates["spp248_census_ok"] = (
+            "SPP248-CENSUS t90" in _mso99
+            and "DLGWATCH-CANDIDATE" in _mso99)
+        gates["spp248_opusapp_ok"] = bool(
+            _re208i.search(
+                r"DLGWATCH-WINDOW .*class=OpusApp .*WORD-OWNED"
+                r" VISIBLE", _mso99))
+        gates["spp248_text"] = " | ".join(
+            ln for ln in _mso99.splitlines()
+            if "SPP248" in ln or "DLGWATCH" in ln)[:90000]
         _dir208 = ""
         _dp208 = (frames_dir / "rescued-logs"
                   / "directory-assoc208.txt")

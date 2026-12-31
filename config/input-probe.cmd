@@ -114,6 +114,56 @@ rem verdicts file below holds <=20 deciding lines total and is paged
 rem FIRST (input-probe-show.cmd), so the discriminators survive any
 rem later truncation. VERDICTS-END missing = probe never finished.
 echo === VERDICTS %DATE% %TIME% === > "%VERDICTS%"
+rem Parallel line B SPP248: CLEAN FIRST LAUNCH census.
+rem Run 469 SPP247 saw WINWORD sole visible window #32770
+rem "Microsoft Word" safe-mode prompt (last start failed,
+rem Yes/No, focus No), no OpusApp main window -- but that
+rem boot had already launched+terminated Word several
+rem times (SPP242 com-probe, SPP246 x3, SPP247 itself), so
+rem the prompt may be probe-kill resiliency, not the (6)
+rem root. SPP248 runs FIRST in the probe, before SPP241
+rem dstatus and before any Word launch/terminate this
+rem boot: prove WINWORD absent, census Resiliency keys
+rem read-only, launch WINWORD /q exactly once, dlg-watch
+rem census (class/title/child text/focus) at t10/t30/t60/
+rem t90, then terminate the one Word it launched and
+rem re-census Resiliency (does the kill write it?).
+rem No license-install surface touched.
+set "MSO99LOG=%WinDir%\Temp\mso99-probe.txt"
+set "OFF16=%ProgramFiles%\Office2016\Office16"
+echo SPP248-BEGIN %DATE% %TIME% > "%MSO99LOG%"
+echo SPP248-ENTRY >> "%VERDICTS%"
+tasklist | find /I "WINWORD.EXE" >nul 2>&1
+set SPP248PRE=%errorlevel%
+if %SPP248PRE% GEQ 1 echo SPP248-PRE winword-absent=1 >> "%MSO99LOG%"
+if %SPP248PRE% EQU 0 echo SPP248-PRE winword-absent=0 >> "%MSO99LOG%"
+tasklist /v | find /I "WINWORD.EXE" >> "%MSO99LOG%" 2>&1
+echo SPP248-RESILIENCY-PRE-BEGIN >> "%MSO99LOG%"
+reg query "HKCU\Software\Microsoft\Office\16.0\Word\Resiliency" /s >> "%MSO99LOG%" 2>&1
+echo SPP248-RESILIENCY-PRE-END exit=%errorlevel% >> "%MSO99LOG%"
+reg query "HKCU\Software\Microsoft\Office\16.0\Word\Options" /v FirstRun >> "%MSO99LOG%" 2>&1
+if not exist "%OFF16%\WINWORD.EXE" echo SPP248-LAUNCH winword-present=0 >> "%MSO99LOG%"
+if exist "%OFF16%\WINWORD.EXE" echo SPP248-LAUNCH %TIME% winword-present=1 >> "%MSO99LOG%"
+if exist "%OFF16%\WINWORD.EXE" start "" "%OFF16%\WINWORD.EXE" /q
+ping -n 11 127.0.0.1 >nul 2>&1
+call :spp248_census t10
+ping -n 21 127.0.0.1 >nul 2>&1
+call :spp248_census t30
+ping -n 31 127.0.0.1 >nul 2>&1
+call :spp248_census t60
+ping -n 31 127.0.0.1 >nul 2>&1
+call :spp248_census t90
+taskkill /F /IM WINWORD.EXE >> "%MSO99LOG%" 2>&1
+ping -n 3 127.0.0.1 >nul 2>&1
+tasklist | find /I "WINWORD.EXE" >nul 2>&1
+set SPP248POST=%errorlevel%
+if %SPP248POST% GEQ 1 echo SPP248-POST winword-absent=1 >> "%MSO99LOG%"
+if %SPP248POST% EQU 0 echo SPP248-POST winword-absent=0 >> "%MSO99LOG%"
+echo SPP248-RESILIENCY-POST-BEGIN >> "%MSO99LOG%"
+reg query "HKCU\Software\Microsoft\Office\16.0\Word\Resiliency" /s >> "%MSO99LOG%" 2>&1
+echo SPP248-RESILIENCY-POST-END exit=%errorlevel% >> "%MSO99LOG%"
+echo SPP248-DONE %TIME% >> "%MSO99LOG%"
+findstr /C:"SPP248-" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 rem Repair-208bi SPP241 (moved to probe head, before
 rem com-probe section 18; run 421 verdicts never rescued
 rem and the late section timed out): osppsvc trigger
@@ -147,7 +197,7 @@ rem service states, module hosts, Application fault events,
 rem ldr-snaps Word lines if present. Full text to
 rem mso99-probe.txt (rescue), deciding lines to verdicts.
 set "MSO99LOG=%WinDir%\Temp\mso99-probe.txt"
-echo MSO99-BEGIN %DATE% %TIME% > "%MSO99LOG%"
+echo MSO99-BEGIN %DATE% %TIME% >> "%MSO99LOG%"
 echo MSO99-ENTRY >> "%VERDICTS%"
 for %%F in ("%ProgramFiles%\Office2016\Office16\MSO99LWIN32CLIENT.DLL" "%ProgramFiles(x86)%\Common Files\Microsoft Shared\Office16\MSO99LWIN32CLIENT.DLL" "%ProgramFiles%\Common Files\Microsoft Shared\Office16\MSO99LWIN32CLIENT.DLL" "%WinDir%\SysWOW64\MSO99LWIN32CLIENT.DLL") do dir "%%~F" >> "%MSO99LOG%" 2>&1
 for %%F in ("%ProgramFiles%\Office2016\Office16\MSO99LWIN32CLIENT.DLL" "%ProgramFiles%\Office2016\Office16\MSO.DLL" "%ProgramFiles%\Office2016\Office16\WINWORD.EXE") do if exist "%%~F" echo MSO99-FILE %%~F size=%%~zF >> "%VERDICTS%"
@@ -225,6 +275,12 @@ ping -n 3 127.0.0.1 >nul 2>&1
 echo SPP247-DONE >> "%MSO99LOG%"
 findstr /C:"SPP247-CF" /C:"SPP247-REG" /C:"SPP247-WORDWIN" /C:"SPP247-DLGWATCH" /C:"DLGWATCH-CANDIDATE" /C:"SPP247-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 goto :spp246_after
+:spp248_census
+echo SPP248-CENSUS %~1 %TIME% >> "%MSO99LOG%"
+tasklist /v | find /I "WINWORD.EXE" >> "%MSO99LOG%" 2>&1
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" >> "%MSO99LOG%" 2>&1
+echo SPP248-DLGWATCH %~1 exit=%errorlevel% >> "%MSO99LOG%"
+goto :eof
 :spp247_dir
 echo SPP247-CF-DIR %~1 >> "%MSO99LOG%"
 if not exist "%~1" echo SPP247-CF %~1 exists=0 >> "%MSO99LOG%"
