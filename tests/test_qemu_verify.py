@@ -13582,10 +13582,11 @@ class TestRepair208bjDiscriminators(unittest.TestCase):
         self.assertIn("theme208.log", self.rescue)
 
 
-class TestParallelWordSpp243(unittest.TestCase):
-    """Parallel line B SPP243: osppsvc plugin trigger
-    arms (data\\Directory forms + Objects intermediate
-    ModuleId), restart/dstatus/poll, full restore."""
+class TestParallelWordSpp244(unittest.TestCase):
+    """Parallel line B SPP244: SPP243 A1/B arms rerun
+    with inslic as trigger surface (Directory REG_SZ
+    absolute + Objects intermediate ModuleId),
+    restart/inslic/dstatus/poll, full restore."""
 
     @classmethod
     def setUpClass(cls):
@@ -13596,25 +13597,26 @@ class TestParallelWordSpp243(unittest.TestCase):
         cls.probe = (REPO / "config"
                      / "input-probe.cmd").read_text()
 
-    def test_spp243_arms(self):
-        self.assertIn("SPP243-ENTRY", self.comprobe)
-        self.assertIn('"spp243"', self.comprobe)
+    def test_spp244_arms(self):
+        self.assertIn("SPP244-ENTRY", self.comprobe)
+        self.assertIn('"spp244"', self.comprobe)
         self.assertIn("armA1", self.comprobe)
-        self.assertIn("armA2", self.comprobe)
         self.assertIn("armB", self.comprobe)
-        self.assertIn("REG_EXPAND_SZ", self.comprobe)
+        self.assertIn("SPP244-INSLIC-TOTAL",
+                      self.comprobe)
+        self.assertIn("/inslic:", self.comprobe)
         self.assertIn(
             "ba38975c-7786-44bc-b924-147c77920328",
             self.comprobe)
-        self.assertIn("SPP243-RESTORE", self.comprobe)
+        self.assertIn("SPP244-RESTORE", self.comprobe)
         self.assertIn("RegDeleteValueA", self.comprobe)
-        self.assertIn("SPP243-DSTATUS-TEXT",
+        self.assertIn("SPP244-DSTATUS-TEXT",
                       self.comprobe)
-        self.assertIn('com-probe.exe" spp243', self.probe)
-        for gate in ("spp243_done_ok",
-                     "spp243_plugin_ok",
-                     "spp243_store_ok",
-                     "spp243_text"):
+        self.assertIn('com-probe.exe" spp244', self.probe)
+        for gate in ("spp244_done_ok",
+                     "spp244_plugin_ok",
+                     "spp244_store_ok",
+                     "spp244_text"):
             self.assertIn(gate, self.verify)
 
 
