@@ -893,11 +893,7 @@ foreach ($toolDir208bl in @('Program Files\MICPE-Tools', 'Program Files\MICPE-To
     Copy-Item -LiteralPath $comdlgSrc208bl -Destination $dst208bl -Force
     if (-not (Test-Path -LiteralPath $dst208bl)) { throw "repair-208bl comdlg32 app-local misplaced: $dst208bl" }
 }
-# batch4 v3 bisect (gdiplus-only): SysWOW64 comdlg32
-# copy deleted after app-local staging, as pre-batch4.
-Remove-Item -LiteralPath $comdlgSrc208bl -Force
-if (Test-Path -LiteralPath $comdlgSrc208bl) { throw 'batch4 v3 SysWOW64 comdlg32.dll still present after relocation (forbidden in gdiplus-only variant)' }
-Log 'repair-209 batch4 v3 comdlg32 staged app-local, SysWOW64 copy removed (gdiplus-only bisect variant)'
+Log 'repair-209 batch4 v4 comdlg32 staged app-local, SysWOW64 copy KEPT (comdlg32-only bisect variant)'
 
 # --- VC++ 2015-2022 x86 runtime fallback: MSO.dll/WINWORD.EXE link
 # VCRUNTIME140.dll etc. These are inbox on Win11, but if install.wim lacks
@@ -2114,18 +2110,19 @@ if (-not (Test-InFinal '\Windows\SysWOW64\WinSCard.dll')) { throw 'boot.wim repa
 # one variant. Listed-but-missing must fail here, not
 # silently ship a partial retest; compat-smoke.cmd
 # censuses all 234 names inside PE.
-foreach ($batch4File in @('gdiplus.dll')) {
+foreach ($batch4File in @('comdlg32.dll')) {
     if (-not (Test-InFinal "\Windows\SysWOW64\$batch4File")) { throw "boot.wim repair-209 batch4 assertion failed, missing: \Windows\SysWOW64\$batch4File (forbidden-zone retest file must ship; see wow64-files.txt)" }
     Log "BATCH4-PRESENT SysWOW64\$batch4File"
 }
-# batch4 v3 bisect: comdlg32.dll + wldap32.dll OUT
-# (gdiplus-only variant; run443 all-three BSOD
-# 0xc000021a frame-008, run444 pair-only BSOD-form
-# legs ~3min QEMU exited code 0).
-foreach ($batch4Out in @('comdlg32.dll', 'wldap32.dll')) {
-    if (Test-InFinal "\Windows\SysWOW64\$batch4Out") { throw "boot.wim repair-209 batch4 v3 assertion failed, FORBIDDEN in gdiplus-only variant: \Windows\SysWOW64\$batch4Out" }
+# batch4 v4 bisect: gdiplus.dll + wldap32.dll OUT
+# (comdlg32-only variant; run443 all-three BSOD
+# 0xc000021a frame-008, run444 pair-only BSOD-form,
+# run445 gdiplus-only BSOD-form -- gdiplus convicted
+# single in batch2+3 environment).
+foreach ($batch4Out in @('gdiplus.dll', 'wldap32.dll')) {
+    if (Test-InFinal "\Windows\SysWOW64\$batch4Out") { throw "boot.wim repair-209 batch4 v4 assertion failed, FORBIDDEN in comdlg32-only variant: \Windows\SysWOW64\$batch4Out" }
 }
-Log 'BATCH4-V3 comdlg32+wldap32-absent-ok (gdiplus-only bisect variant, NOT a download/test build)'
+Log 'BATCH4-V4 gdiplus+wldap32-absent-ok (comdlg32-only bisect variant, NOT a download/test build)'
 # repair-209 batch3 census (warn-only, early-debug rule):
 # every batch3 SysWOW64 name checked against the final
 # boot.wim listing; missing names are logged one by one
