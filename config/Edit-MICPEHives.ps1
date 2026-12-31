@@ -1525,6 +1525,48 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     Write-Host 'BATCH5-PROTO Hostname=MIC-PE re-applied after Tcpip whole-key copy'
     Copy-InstallKey 'SYSTEM' 'ControlSet001\Control\Network' $m "$cs\Control\Network" -RewriteDriveX
     Write-Host 'BATCH5-PROTO Control\Network copied (NDIS class/binding registry)'
+    # parallel/nic-driver ACL batch (run 461 follow-up):
+    # protocol keys copied and Interfaces GUIDs generated
+    # (EnableDHCP=1) yet Dhcp still died exit 5 and
+    # ipconfig enumerated no adapter. Dhcp runs as
+    # LocalService (S-1-5-19) with service SID
+    # S-1-5-80-2940520708-3855866260-481812779-327648279-
+    # 1710889582 (sc showsid, run 461 log); the copied
+    # Tcpip/Dhcp parameter keys keep install-hive DACLs
+    # that may not grant either identity write access to
+    # the runtime-created Interfaces\<GUID> children.
+    # Grant BOTH identities FullControl with container+
+    # object inheritance on the parameter roots at build
+    # time (CI hive edit, no in-PE registry import), so
+    # GUID children created by PnP/NDIS at runtime inherit
+    # the grant. Read back every rule as BATCH5-ACL-TCPIP
+    # census lines; warn-only per early-debug rule.
+    $dhcpSid5 = 'S-1-5-80-2940520708-3855866260-481812779-327648279-1710889582'
+    $aclRoots5 = @(
+        "$cs\Services\Tcpip\Parameters",
+        "$cs\Services\Tcpip\Parameters\Interfaces",
+        "$cs\Services\Tcpip6\Parameters",
+        "$cs\Services\Tcpip6\Parameters\Interfaces",
+        "$cs\Services\Dhcp\Parameters",
+        "$cs\Services\NetBT\Parameters\Interfaces"
+    )
+    foreach ($aclRoot5 in $aclRoots5) {
+        $aclPath5 = "Registry::$m\$aclRoot5"
+        try {
+            if (-not (Test-Path -Path $aclPath5)) { New-Item -Path $aclPath5 -Force | Out-Null }
+            $aclObj5 = Get-Acl -Path $aclPath5
+            foreach ($grant5 in @(@{ Sid = $dhcpSid5; Label = 'DhcpSvc' }, @{ Sid = 'S-1-5-19'; Label = 'LocalService' })) {
+                $sidObj5 = New-Object System.Security.Principal.SecurityIdentifier($grant5.Sid)
+                $ruleObj5 = New-Object System.Security.AccessControl.RegistryAccessRule($sidObj5, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+                $aclObj5.AddAccessRule($ruleObj5)
+            }
+            Set-Acl -Path $aclPath5 -AclObject $aclObj5
+            $back5 = (Get-Acl -Path $aclPath5).Access | ForEach-Object { "$($_.IdentityReference):$($_.RegistryRights):$($_.InheritanceFlags):$($_.AccessControlType)" }
+            Write-Host "BATCH5-ACL-TCPIP $aclRoot5 rules=[$($back5 -join '; ')]"
+        } catch {
+            Write-Host "BATCH5-ACL-TCPIP $aclRoot5 WARNING grant failed: $($_.Exception.Message)"
+        }
+    }
     # Network class/setup registry (WB2 _networklist +
     # full_functional references): NetworkSetup2 filters/
     # plugins (ms_pacer QoS filter removed, WB2 parity),

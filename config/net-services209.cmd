@@ -110,6 +110,43 @@ reg query "HKLM\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc
 echo BATCH5NET-NDISCLASS-EXIT=%ERRORLEVEL% >> "%LOG%"
 netsh interface show interface >> "%LOG%" 2>&1
 echo BATCH5NET-PROTO-CENSUS-END %TIME% >> "%LOG%"
+rem parallel/nic-driver ACL batch (run 461 follow-up):
+rem reconcile adapter NetCfgInstanceId values under the
+rem NDIS class key against Tcpip/Tcpip6 Interfaces GUID
+rem children, census route table + netsh interface
+rem state, and dump the runtime DACL of the parameter
+rem roots (build-time grant: Dhcp service SID +
+rem LocalService FullControl inheritable; powershell is
+rem absent in this PE, so WMI StdRegProv via cscript
+rem VBScript, every failure marker logged, never fatal).
+echo BATCH5NET-NETCFG-RECONCILE-BEGIN %TIME% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v NetCfgInstanceId >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces" >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+echo BATCH5NET-NETSH-IPV4-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+echo BATCH5NET-ROUTE-CENSUS-BEGIN >> "%LOG%"
+route print >> "%LOG%" 2>&1
+echo BATCH5NET-ROUTE-EXIT=%ERRORLEVEL% >> "%LOG%"
+set "ACLVBS=%WinDir%\Temp\batch5-acl-census.vbs"
+echo On Error Resume Next > "%ACLVBS%"
+echo Const HKLM = ^&H80000002 >> "%ACLVBS%"
+echo Set r = GetObject("winmgmts:\\.\root\default:StdRegProv") >> "%ACLVBS%"
+echo paths = Array("SYSTEM\CurrentControlSet\Services\Tcpip\Parameters","SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces","SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces","SYSTEM\CurrentControlSet\Services\Dhcp\Parameters") >> "%ACLVBS%"
+echo For Each p In paths >> "%ACLVBS%"
+echo   rc = r.GetSecurityDescriptor(HKLM, p, desc) >> "%ACLVBS%"
+echo   WScript.Echo "BATCH5NET-ACL " ^& p ^& " rc=" ^& rc >> "%ACLVBS%"
+echo   If rc = 0 Then >> "%ACLVBS%"
+echo     For Each ace In desc.DACL >> "%ACLVBS%"
+echo       WScript.Echo "BATCH5NET-ACL-ACE " ^& ace.Trustee.SIDString ^& " mask=" ^& ace.AccessMask ^& " flags=" ^& ace.AceFlags ^& " type=" ^& ace.AceType >> "%ACLVBS%"
+echo     Next >> "%ACLVBS%"
+echo   End If >> "%ACLVBS%"
+echo Next >> "%ACLVBS%"
+if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ACLVBS%" >> "%LOG%" 2>&1
+echo BATCH5NET-ACL-CENSUS-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NETCFG-RECONCILE-END %TIME% >> "%LOG%"
 call :startsvc NSI
 call :startsvc Tcpip
 call :startsvc Tcpip6
@@ -149,6 +186,10 @@ goto ipdone
 echo BATCH5NET-IPV4=none waited=!WAITED! >> "%LOG%"
 :ipdone
 ipconfig /all >> "%LOG%" 2>&1
+echo BATCH5NET-ROUTE-AFTER-DHCP >> "%LOG%"
+route print >> "%LOG%" 2>&1
+netsh interface ipv4 show config >> "%LOG%" 2>&1
+echo BATCH5NET-NETSH-CONFIG-EXIT=%ERRORLEVEL% >> "%LOG%"
 ping -n 1 -w 2000 10.0.2.2 | find "TTL=" >> "%LOG%" 2>&1
 if errorlevel 1 (echo BATCH5NET-PING-GATEWAY=no-reply >> "%LOG%") else (echo BATCH5NET-PING-GATEWAY=reply >> "%LOG%")
 echo BATCH5NET-DONE %TIME% >> "%LOG%"
