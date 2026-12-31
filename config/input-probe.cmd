@@ -194,7 +194,51 @@ for %%F in ("%WinDir%\Temp\spp246-dumps\*.dmp") do echo SPP246-DUMP %%~nxF size=
 reg delete "HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\WINWORD.EXE" /f >> "%MSO99LOG%" 2>&1
 echo SPP246-DONE >> "%MSO99LOG%"
 findstr /C:"SPP246-FILE" /C:"SPP246-SYSWOW64" /C:"SPP246-DIR" /C:"SPP246-LAUNCH" /C:"SPP246-DUMP" /C:"SPP246-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
+rem Parallel line B SPP247: Common Files MSO/MSO99 landing,
+rem registry queries WITH key-name echo (SPP246 missing-key
+rem identity was unjudged), Word window title/dialog text
+rem census while Word alive (tasklist /v + dlg-watch).
+echo SPP247-BEGIN >> "%MSO99LOG%"
+call :spp247_dir "%ProgramFiles%\Common Files\Microsoft Shared\Office16"
+call :spp247_dir "%ProgramFiles(x86)%\Common Files\Microsoft Shared\Office16"
+call :spp247_dir "%ProgramFiles%\Common Files\Microsoft Shared\Office15"
+call :spp247_dir "%ProgramFiles(x86)%\Common Files\Microsoft Shared\Office15"
+call :spp247_dir "%ProgramFiles%\Office2016\Common Files\Microsoft Shared\Office16"
+call :spp247_reg "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Word\InstallRoot"
+call :spp247_reg "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\InstallRoot"
+call :spp247_reg "HKLM\SOFTWARE\Microsoft\Office\16.0\Common\InstallRoot"
+call :spp247_reg "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\Licensing"
+call :spp247_reg "HKLM\SOFTWARE\WOW6432Node\Microsoft\OfficeSoftwareProtectionPlatform\data"
+call :spp247_reg "HKCU\Software\Microsoft\Office\16.0\Word\Options"
+call :spp247_reg "HKCR\Word.Document.12\shell\Open\command"
+call :spp247_reg "HKLM\SOFTWARE\Classes\Wow6432Node\Word.Document.12\shell\Open\command"
+call :spp247_reg "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\General"
+call :spp247_reg "HKCU\Software\Microsoft\Office\16.0\Common\General"
+echo SPP247-WORDWIN-BEGIN >> "%MSO99LOG%"
+start "" "%OFF16%\WINWORD.EXE" /q
+for /L %%I in (1,1,10) do ping -n 3 127.0.0.1 >nul 2>&1
+tasklist /v | find /I "WINWORD.EXE" >> "%MSO99LOG%" 2>&1
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" >> "%MSO99LOG%" 2>&1
+echo SPP247-DLGWATCH-EXIT exit=%errorlevel% >> "%MSO99LOG%"
+taskkill /F /IM WINWORD.EXE >> "%MSO99LOG%" 2>&1
+ping -n 3 127.0.0.1 >nul 2>&1
+echo SPP247-DONE >> "%MSO99LOG%"
+findstr /C:"SPP247-CF" /C:"SPP247-REG" /C:"SPP247-WORDWIN" /C:"SPP247-DLGWATCH" /C:"DLGWATCH-CANDIDATE" /C:"SPP247-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 goto :spp246_after
+:spp247_dir
+echo SPP247-CF-DIR %~1 >> "%MSO99LOG%"
+if not exist "%~1" echo SPP247-CF %~1 exists=0 >> "%MSO99LOG%"
+if not exist "%~1" goto :eof
+echo SPP247-CF %~1 exists=1 >> "%MSO99LOG%"
+dir "%~1" >> "%MSO99LOG%" 2>&1
+for %%F in (MSO.DLL MSO99LWIN32CLIENT.DLL MSOXMLMF.DLL MSOINTL.DLL OART.DLL) do if exist "%~1\%%F" echo SPP247-CF-FILE %~1\%%F present=1 >> "%MSO99LOG%"
+for %%F in (MSO.DLL MSO99LWIN32CLIENT.DLL MSOXMLMF.DLL MSOINTL.DLL OART.DLL) do if not exist "%~1\%%F" echo SPP247-CF-FILE %~1\%%F present=0 >> "%MSO99LOG%"
+goto :eof
+:spp247_reg
+echo SPP247-REG-BEGIN key=%~1 >> "%MSO99LOG%"
+reg query "%~1" >> "%MSO99LOG%" 2>&1
+echo SPP247-REG-END key=%~1 exit=%errorlevel% >> "%MSO99LOG%"
+goto :eof
 :spp246_launch
 set "SPP246APP=%~1"
 if not exist "%OFF16%\%SPP246APP%.EXE" (echo SPP246-LAUNCH %SPP246APP% present=0 >> "%MSO99LOG%" & goto :eof)

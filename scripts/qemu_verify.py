@@ -2683,6 +2683,17 @@ def gate_shell(frames_dir):
         gates["spp246_text"] = " | ".join(
             ln for ln in _mso99.splitlines()
             if "SPP246" in ln)[:60000]
+        # Parallel line B SPP247: Common Files landing,
+        # named registry queries, Word window/dialog census.
+        gates["spp247_done_ok"] = "SPP247-DONE" in _mso99
+        gates["spp247_cf_mso_ok"] = bool(
+            _re208i.search(
+                r"SPP247-CF-FILE .*MSO\.DLL present=1", _mso99))
+        gates["spp247_dlg_candidate_ok"] = (
+            "DLGWATCH-CANDIDATE" in _mso99)
+        gates["spp247_text"] = " | ".join(
+            ln for ln in _mso99.splitlines()
+            if "SPP247" in ln or "DLGWATCH" in ln)[:60000]
         _dir208 = ""
         _dp208 = (frames_dir / "rescued-logs"
                   / "directory-assoc208.txt")
