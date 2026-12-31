@@ -1587,7 +1587,7 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # for / performs extraction before launching, so a link
     # clicked during extraction still opens. All values are
     # baked here at build time (no in-PE registry import).
-    $skyExe = 'X:\Program Files\SkyKakapo\skykakapo.exe'
+    $skyExe = if ($env:MICPE_BROWSER_ENGINE -like 'firefox*') { 'X:\Program Files\SkyKakapo\firefox.exe' } else { 'X:\Program Files\SkyKakapo\skykakapo.exe' }
     $skyCmd = '"X:\Windows\System32\cmd.exe" /c X:\Windows\System32\micpe-browser.cmd -osint -url "%1"'
     foreach ($skyProg in @(@('SkyKakapoHTML', 'SkyKakapo HTML Document'), @('SkyKakapoURL', 'SkyKakapo URL'))) {
         $skyProgPath = "Registry::$m\Classes\$($skyProg[0])"

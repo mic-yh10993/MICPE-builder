@@ -36,6 +36,11 @@ on:
         type: choice
         options: [baseline, deelevate, sandbox-off, env-temp, safe-mode, headless]
         default: baseline
+      browser_engine:
+        description: Browser engine (parallel-c; skykakapo baseline, firefox162 stable zh-CN, firefox-esr153 zh-CN)
+        type: choice
+        options: [skykakapo, firefox162, firefox-esr153]
+        default: skykakapo
       publish:
         description: Publish ISO release from this dispatch (even if QEMU content gates fail; build must succeed)
         type: boolean
@@ -572,6 +577,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          $env:MICPE_BROWSER_ENGINE = '${{ inputs.browser_engine }}'
           $tag = if ('${{ inputs.shell_tag }}') { '${{ inputs.shell_tag }}' } else { 'latest' }
           # Repair-190 DWM four-tier bisect: push runs use the Files
           # tier (closure files land, DWM stays off, no registry

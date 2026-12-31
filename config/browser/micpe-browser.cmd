@@ -27,6 +27,15 @@ rem layer (appshell/thread/IPC/child); unknown module
 rem names are ignored by Gecko, never fatal.
 set SKYDIR=%ProgramFiles%\SkyKakapo
 set SKYEXE=%SKYDIR%\skykakapo.exe
+set SKYPROFILE=
+rem parallel-c official Firefox: same layout, firefox.exe,
+rem temporary profile under %TEMP% (no persistence, disk
+rem cache off in micpe.cfg so scratch cannot grow).
+if exist "%SKYDIR%\firefox.exe" (
+set SKYEXE=%SKYDIR%\firefox.exe
+mkdir "%TEMP%\micpe-ff-profile" 2>nul
+set SKYPROFILE=-profile "%TEMP%\micpe-ff-profile"
+)
 set BLOG=%WinDir%\Temp\micpe-browser.log
 set BCON=%WinDir%\Temp\micpe-browser-console.log
 set BERR=%WinDir%\Temp\micpe-browser-errorlevel.txt
@@ -75,10 +84,10 @@ echo ready %DATE% %TIME% > "%WinDir%\Temp\micpe-browser-ready.txt"
 echo micpe-browser ready loose-in-wim >> "%BLOG%"
 echo BROWSER208-CENSUS-BEGIN >> "%BLOG%"
 dir "%SKYDIR%" >> "%BLOG%" 2>&1
-for %%F in (skykakapo.exe xul.dll mozglue.dll nss3.dll tmemutil.dll msvcp140.dll libEGL.dll libGLESv2.dll) do dir "%SKYDIR%\%%F" >> "%BLOG%" 2>&1
+for %%F in (skykakapo.exe firefox.exe xul.dll mozglue.dll nss3.dll tmemutil.dll msvcp140.dll libEGL.dll libGLESv2.dll) do dir "%SKYDIR%\%%F" >> "%BLOG%" 2>&1
 for %%F in (D3DCompiler_47.dll d3d11.dll dxgi.dll d2d1.dll dwrite.dll d3d10warp.dll) do dir "%WinDir%\System32\%%F" >> "%BLOG%" 2>&1
 type "%SKYDIR%\tmemutil.ini" >> "%BLOG%" 2>&1
-tasklist | findstr /I "skykakapo" >> "%BLOG%" 2>&1
+tasklist | findstr /I "skykakapo firefox" >> "%BLOG%" 2>&1
 echo BROWSER208-WRITE-TEST portabledata >> "%BLOG%"
 mkdir "%SKYDIR%\PortableData" 2>> "%BLOG%"
 echo mkdir-portabledata errorlevel=%errorlevel% >> "%BLOG%"
@@ -92,25 +101,25 @@ echo write-profile errorlevel=%errorlevel% >> "%BLOG%"
 dir "%SKYDIR%\PortableData" >> "%BLOG%" 2>&1
 if /i "%MICPE_BROWSER_VARIANT%"=="headless" (
 echo BROWSER208-HEADLESS arm0 %DATE% %TIME% >> "%BLOG%"
-"%SKYEXE%" --headless --screenshot="%WinDir%\Temp\micpe-browser-headless.png" --window-size=1280,800 %* >> "%BCON%" 2>&1
+"%SKYEXE%" %SKYPROFILE% --headless --screenshot="%WinDir%\Temp\micpe-browser-headless.png" --window-size=1280,800 %* >> "%BCON%" 2>&1
 echo BROWSER208-HEADLESS arm0 errorlevel=!errorlevel! > "%BERR%"
 type "%BERR%" >> "%BLOG%" 2>&1
 dir "%WinDir%\Temp\micpe-browser-headless.png" >> "%BLOG%" 2>&1
 echo BROWSER208-HEADLESS-DONE >> "%BLOG%"
 )
 echo BROWSER208-DIRECT arm1 %DATE% %TIME% >> "%BLOG%"
-"%SKYEXE%" %SKYARGS% %* >> "%BCON%" 2>&1
+"%SKYEXE%" %SKYARGS% %SKYPROFILE% %* >> "%BCON%" 2>&1
 echo BROWSER208-DIRECT arm1 errorlevel=%errorlevel% > "%BERR%"
 type "%BERR%" >> "%BLOG%" 2>&1
 ping -n 16 127.0.0.1 >nul
-tasklist | findstr /I skykakapo >> "%BLOG%" 2>&1
+tasklist | findstr /I "skykakapo firefox" >> "%BLOG%" 2>&1
 echo BROWSER208-CENSUS arm1 findstr-errorlevel=%errorlevel% >> "%BLOG%"
 dir "%SKYDIR%\PortableData" >> "%BLOG%" 2>&1
 echo BROWSER208-CRASHES arm1 >> "%BLOG%"
 dir /s /b "%SKYDIR%\PortableData\*.dmp" >> "%BLOG%" 2>&1
 dir /s /b "%APPDATA%\Mozilla\Firefox\Crash Reports" >> "%BLOG%" 2>&1
 dir "%WinDir%\Temp\micpe-browser-moz*" >> "%BLOG%" 2>&1
-tasklist | findstr /I skykakapo >nul 2>&1
+tasklist | findstr /I "skykakapo firefox" >nul 2>&1
 if not errorlevel 1 goto running
 echo BROWSER208-DIRECT arm2 temp-profile %DATE% %TIME% >> "%BLOG%"
 mkdir "%TEMP%\micpe-sky-profile" 2>nul
@@ -118,7 +127,7 @@ mkdir "%TEMP%\micpe-sky-profile" 2>nul
 echo BROWSER208-DIRECT arm2 errorlevel=%errorlevel% > "%BERR%"
 type "%BERR%" >> "%BLOG%" 2>&1
 ping -n 16 127.0.0.1 >nul
-tasklist | findstr /I skykakapo >> "%BLOG%" 2>&1
+tasklist | findstr /I "skykakapo firefox" >> "%BLOG%" 2>&1
 echo BROWSER208-CENSUS arm2 findstr-errorlevel=%errorlevel% >> "%BLOG%"
 dir "%TEMP%\micpe-sky-profile" >> "%BLOG%" 2>&1
 echo BROWSER208-CRASHES arm2 >> "%BLOG%"
@@ -129,7 +138,7 @@ dir /s /b "%APPDATA%\Mozilla\Firefox\Crash Reports" >> "%BLOG%" 2>&1
 dir "%WinDir%\Temp\micpe-browser-moz*" >> "%BLOG%" 2>&1
 echo BROWSER208-CONSOLE-TAIL >> "%BLOG%"
 type "%BCON%" >> "%BLOG%" 2>&1
-tasklist | findstr /I skykakapo >nul 2>&1
+tasklist | findstr /I "skykakapo firefox" >nul 2>&1
 if not errorlevel 1 goto running
 echo BROWSER208-FAILED no-process both-arms >> "%BLOG%"
 call :mozcat

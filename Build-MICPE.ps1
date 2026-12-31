@@ -404,6 +404,86 @@ Copy-Item -LiteralPath $pecmdSrc -Destination (Join-Path $system32 'PECMD.exe') 
 $pecmdIniText = Get-Content -LiteralPath (Join-Path $config 'PECMD.ini') -Raw -Encoding UTF8
 [IO.File]::WriteAllText((Join-Path $system32 'PECMD.ini'), $pecmdIniText, [Text.Encoding]::GetEncoding(936))
 Log 'PECMD staged: System32\PECMD.exe (4.0 x64, hash pinned) + PECMD.ini GBK (repair-208)'
+# --- parallel-c official Firefox (user 2026-12-31:
+# SkyKakapo too old, switch to official Firefox x64 zh-CN
+# + slim script + independent config; temporary profile,
+# no persistence). Engine selected by workflow input
+# MICPE_BROWSER_ENGINE; default skykakapo keeps the
+# 208bh/208bi route below untouched. Official installer
+# from ftp.mozilla.org, SHA256 pinned from Mozilla
+# SHA256SUMS (verified locally 2026-12-31 both hashes).
+# Slim set measured locally: Stable 162.0.2 slim 55 files
+# 312.4MiB, WIM LZX 116.87MiB; ESR 153.9.0 slim 54 files
+# 297.1MiB, WIM LZX 110.0MiB (SkyKakapo tier2 117.98MiB).
+# Layout keeps Program Files\SkyKakapo for this
+# discriminator round (rename on merge); exe is
+# firefox.exe, launcher auto-detects. policies.json +
+# autoconfig cfg staged; no tmemutil portable layer.
+$browserEngine = $env:MICPE_BROWSER_ENGINE
+if (-not $browserEngine) { $browserEngine = 'skykakapo' }
+if ($browserEngine -like 'firefox*') {
+    $ffMap = @{
+        'firefox162' = @{ ver = '162.0.2'; sha = '6afeb09540618de84cb373eba8c1c80be3625eae8249e90169920eea703ee759' }
+        'firefox-esr153' = @{ ver = '153.9.0esr'; sha = 'ef247943407d1d4abaaff6b8a08860ac61a81766b6f14ef8eb189ccdb2588561' }
+    }
+    if (-not $ffMap.ContainsKey($browserEngine)) { throw "unknown MICPE_BROWSER_ENGINE: $browserEngine" }
+    $ffVer = $ffMap[$browserEngine].ver
+    $ffSha = $ffMap[$browserEngine].sha
+    $ffExe = Join-Path $work "Firefox Setup $ffVer.exe"
+    Invoke-WebRequest -Uri "https://ftp.mozilla.org/pub/firefox/releases/$ffVer/win64/zh-CN/Firefox%20Setup%20$ffVer.exe" -OutFile $ffExe
+    $ffHash = Get-Sha256 $ffExe
+    if ($ffHash -ne $ffSha) { throw "Firefox $ffVer installer SHA256 mismatch: $ffHash vs $ffSha" }
+    # Installer is a 7z SFX: payload starts at the last
+    # 7z signature; slice it out, then extract with 7z.
+    $ffBytes = [IO.File]::ReadAllBytes($ffExe)
+    $ffSig = [byte[]](0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C)
+    $ffOff = -1
+    for ($i = $ffBytes.Length - 6; $i -ge 0; $i--) {
+        if ($ffBytes[$i] -eq $ffSig[0] -and $ffBytes[$i+1] -eq $ffSig[1] -and $ffBytes[$i+2] -eq $ffSig[2] -and $ffBytes[$i+3] -eq $ffSig[3] -and $ffBytes[$i+4] -eq $ffSig[4] -and $ffBytes[$i+5] -eq $ffSig[5]) { $ffOff = $i; break }
+    }
+    if ($ffOff -lt 0) { throw "Firefox $ffVer installer: 7z payload signature not found" }
+    $ff7zFile = Join-Path $work 'firefox-payload.7z'
+    [IO.File]::WriteAllBytes($ff7zFile, $ffBytes[$ffOff..($ffBytes.Length - 1)])
+    $browserStage = Join-Path $work 'micpe-browser-stage'
+    $browser7z = Join-Path $toolsDst '7-zip\7z.exe'
+    if (-not (Test-Path -LiteralPath $browser7z)) { throw "Firefox staging needs tools 7z.exe, missing: $browser7z" }
+    & $browser7z x -y "-o$browserStage" $ff7zFile | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Firefox $ffVer payload extract failed: rc=$LASTEXITCODE" }
+    $ffCore = Join-Path $browserStage 'core'
+    if (-not (Test-Path -LiteralPath (Join-Path $ffCore 'firefox.exe'))) { throw "Firefox $ffVer payload has no core\firefox.exe" }
+    # Slim script: drop installer/updater/maintenance,
+    # crash reporter, ML/WebGPU compilers, notification
+    # helpers and decoration (same tier as SkyKakapo
+    # tier2; core xul/omni.ja/nss/PDF.js retained).
+    foreach ($ffDrop in @('dxcompiler.dll', 'onnxruntime.dll', 'mozinference.dll',
+            'crashreporter.exe', 'uninstall', 'fonts', 'updater.exe',
+            'notification-helper.exe', 'browser\components\shell\assets\kit.gif',
+            'nmhproxy.exe', 'maintenanceservice.exe',
+            'maintenanceservice_installer.exe', 'browser\confused_fox.pdf',
+            'pingsender.exe', 'default-browser-agent.exe', 'desktop-launcher',
+            'precomplete', 'removed-files', 'updater.ini', 'update-settings.ini')) {
+        $ffDropPath = Join-Path $ffCore $ffDrop
+        if (Test-Path -LiteralPath $ffDropPath) { Remove-Item -LiteralPath $ffDropPath -Recurse -Force }
+    }
+    $browserDst = Join-Path $overlay 'Program Files\SkyKakapo'
+    New-Item -ItemType Directory -Force -Path $browserDst | Out-Null
+    Copy-Item -Path (Join-Path $ffCore '*') -Destination $browserDst -Recurse -Force
+    New-Item -ItemType Directory -Force -Path (Join-Path $browserDst 'defaults\pref') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $browserDst 'distribution') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $config 'browser\micpe.cfg') -Destination $browserDst -Force
+    Copy-Item -LiteralPath (Join-Path $config 'browser\autoconfig.js') -Destination (Join-Path $browserDst 'defaults\pref') -Force
+    Copy-Item -LiteralPath (Join-Path $config 'browser\policies.json') -Destination (Join-Path $browserDst 'distribution') -Force
+    foreach ($browserCfg in @('firefox.exe', 'xul.dll', 'omni.ja', 'browser\omni.ja', 'micpe.cfg', 'defaults\pref\autoconfig.js', 'distribution\policies.json')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $browserDst $browserCfg))) { throw "Firefox overlay staging misplaced: $browserCfg" }
+    }
+    $ffLoose = @(Get-ChildItem -LiteralPath $browserDst -Recurse -File)
+    $ffBytesTotal = ($ffLoose | Measure-Object -Property Length -Sum).Sum
+    Copy-Item -LiteralPath (Join-Path $config 'browser\micpe-browser.cmd') -Destination $system32 -Force
+    $browserCmdPath = Join-Path $system32 'micpe-browser.cmd'
+    $browserCmdRaw = [IO.File]::ReadAllText($browserCmdPath) -replace "`r`n", "`n" -replace "`n", "`r`n"
+    [IO.File]::WriteAllText($browserCmdPath, $browserCmdRaw, [Text.Encoding]::ASCII)
+    Log "Firefox $ffVer zh-CN staged loose slim: $($ffLoose.Count) files, $ffBytesTotal bytes under Program Files\SkyKakapo (parallel-c discriminator layout), policies+autoconfig, temp profile"
+} else {
 # --- Repair-208bh/208bi: SkyKakapo browser (tete009
 # successor). User 2026-12-25 17:02 approved loose-file
 # direct-in-WIM: run 421 proved archive extraction to the
@@ -459,6 +539,7 @@ $browserCmdRaw = [IO.File]::ReadAllText($browserCmdPath) -replace "`r`n", "`n" -
 [IO.File]::WriteAllText($browserCmdPath, $browserCmdRaw, [Text.Encoding]::ASCII)
 if (-not (Test-Path -LiteralPath $browserCmdPath)) { throw 'repair-208bh micpe-browser.cmd staging failed' }
 Log "SkyKakapo browser staged loose: $browserCount manifest files + portable/autoconfig config under Program Files\SkyKakapo, no archive in WIM (repair-208bi)"
+}
 # --- content-gates-repair-13 B: native COM activation probe. The exe is
 # compiled in CI before this script runs (build.yml "Compile COM probe":
 # cl.exe on tools/com-probe/com-probe.c) and MUST be present: the probe
@@ -2337,13 +2418,14 @@ foreach ($ospp64f in @('OSPPWMI.DLL','OSPPC.DLL','OSPPCEXT.DLL','OSPPOBJS.DLL','
 }
 # Repair-208bi: SkyKakapo loose files + config + launcher
 # and the system-side dependency closure in final image.
+$browserExeFinal = if ($env:MICPE_BROWSER_ENGINE -like 'firefox*') { '\Program Files\SkyKakapo\firefox.exe' } else { '\Program Files\SkyKakapo\skykakapo.exe' }
 foreach ($browserFinal in @(
-        '\Program Files\SkyKakapo\skykakapo.exe',
+        $browserExeFinal,
         '\Program Files\SkyKakapo\xul.dll',
         '\Program Files\SkyKakapo\omni.ja',
         '\Program Files\SkyKakapo\browser\omni.ja',
         '\Program Files\SkyKakapo\application.ini',
-        '\Program Files\SkyKakapo\tmemutil.ini',
+        $(if ($env:MICPE_BROWSER_ENGINE -like 'firefox*') { '\Program Files\SkyKakapo\distribution\policies.json' } else { '\Program Files\SkyKakapo\tmemutil.ini' }),
         '\Program Files\SkyKakapo\micpe.cfg',
         '\Program Files\SkyKakapo\defaults\pref\autoconfig.js',
         '\Windows\System32\micpe-browser.cmd',

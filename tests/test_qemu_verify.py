@@ -13841,3 +13841,50 @@ class TestParallelCBrowserQemu(unittest.TestCase):
                       self.verify)
         self.assertIn("set MICPE_BROWSER_VARIANT=",
                       self.verify)
+
+
+class TestParallelCFirefoxEngine(unittest.TestCase):
+    """parallel-c official Firefox (2026-12-31): zh-CN
+    Stable/ESR slim staging, hash pinned, policies +
+    autoconfig, temporary profile, disk cache off."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.browser = (REPO / "config" / "browser"
+                       / "micpe-browser.cmd").read_text()
+        cls.workflow = (REPO / ".github" / "workflows"
+                        / "build.yml").read_text()
+        cls.cfg = (REPO / "config" / "browser"
+                   / "micpe.cfg").read_text()
+        cls.policies = (REPO / "config" / "browser"
+                        / "policies.json").read_text()
+
+    def test_engine_input_and_hashes(self):
+        self.assertIn("browser_engine:", self.workflow)
+        self.assertIn("firefox162", self.workflow)
+        self.assertIn("firefox-esr153", self.workflow)
+        self.assertIn("MICPE_BROWSER_ENGINE",
+                      self.workflow)
+        self.assertIn("ftp.mozilla.org/pub/firefox/"
+                      "releases/", self.build)
+        self.assertIn("win64/zh-CN", self.build)
+        self.assertIn("6afeb09540618de84cb373eba8c1c80be"
+                      "3625eae8249e90169920eea703ee759",
+                      self.build)
+        self.assertIn("ef247943407d1d4abaaff6b8a08860ac"
+                      "61a81766b6f14ef8eb189ccdb2588561",
+                      self.build)
+
+    def test_slim_and_config(self):
+        for drop in ("dxcompiler.dll", "onnxruntime.dll",
+                     "crashreporter.exe", "updater.exe",
+                     "maintenanceservice.exe"):
+            self.assertIn(drop, self.build)
+        self.assertIn("policies.json", self.build)
+        self.assertIn("DisableAppUpdate", self.policies)
+        self.assertIn("DisablePocket", self.policies)
+        self.assertIn('browser.cache.disk.enable", false',
+                      self.cfg)
+        self.assertIn("micpe-ff-profile", self.browser)
+        self.assertIn("firefox.exe", self.browser)
