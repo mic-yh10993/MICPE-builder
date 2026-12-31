@@ -168,6 +168,14 @@ rem census), ClipSVC config/deps/start-attempt/restore.
 if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" spp242 >> "%MSO99LOG%" 2>&1
 echo SPP242-EXIT exit=%errorlevel% >> "%MSO99LOG%"
 findstr /C:"SPP242-MODS osppsvc" /C:"SPP242-WORD" /C:"SPP242-LICEXP" /C:"SPP242-MSO99VER" /C:"SPP242-MSO99SHA256" /C:"ClipSVC" /C:"SPP242-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
+rem Parallel line B SPP243: osppsvc plugin on-demand
+rem trigger arms (data\Directory REG_SZ vs EXPAND_SZ,
+rem + Objects intermediate ModuleId), restart+dstatus
+rem trigger+poll per arm, full restore. Full text to
+rem mso99-probe.txt (rescue), verdict lines to verdicts.
+if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" spp243 >> "%MSO99LOG%" 2>&1
+echo SPP243-EXIT exit=%errorlevel% >> "%MSO99LOG%"
+findstr /C:"SPP243-BASE" /C:"SPP243-ARM-VERDICT" /C:"SPP243-DSTATUS arm" /C:"SPP243-FINAL" /C:"SPP243-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:80 /f:text /rd:true > "%WinDir%\Temp\mso99-events.txt" 2>&1
 if exist "%WinDir%\Temp\mso99-events.txt" findstr /I /C:"MSO99" /C:"WINWORD" /C:"0xD9A1" "%WinDir%\Temp\mso99-events.txt" >> "%MSO99LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" findstr /I /C:"MSO99" /C:"FAULT" /C:"Exception" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%MSO99LOG%" 2>&1

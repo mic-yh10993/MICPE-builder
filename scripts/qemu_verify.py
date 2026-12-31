@@ -2674,6 +2674,18 @@ def gate_shell(frames_dir):
         gates["spp242_text"] = " | ".join(
             ln for ln in _mso99.splitlines()
             if "SPP242" in ln)[:20000]
+        # Parallel line B SPP243: Directory/ModuleId arms.
+        gates["spp243_done_ok"] = "SPP243-DONE" in _mso99
+        gates["spp243_plugin_ok"] = bool(
+            _re208i.search(
+                r"SPP243-ARM-VERDICT \S+ plugin=1", _mso99))
+        gates["spp243_store_ok"] = bool(
+            _re208i.search(
+                r"SPP243-ARM-VERDICT \S+ plugin=\d tokens=1",
+                _mso99))
+        gates["spp243_text"] = " | ".join(
+            ln for ln in _mso99.splitlines()
+            if "SPP243" in ln)[:60000]
         _dir208 = ""
         _dp208 = (frames_dir / "rescued-logs"
                   / "directory-assoc208.txt")

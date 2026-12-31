@@ -13582,6 +13582,42 @@ class TestRepair208bjDiscriminators(unittest.TestCase):
         self.assertIn("theme208.log", self.rescue)
 
 
+class TestParallelWordSpp243(unittest.TestCase):
+    """Parallel line B SPP243: osppsvc plugin trigger
+    arms (data\\Directory forms + Objects intermediate
+    ModuleId), restart/dstatus/poll, full restore."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.comprobe = (REPO / "tools" / "com-probe"
+                        / "com-probe.c").read_text()
+        cls.probe = (REPO / "config"
+                     / "input-probe.cmd").read_text()
+
+    def test_spp243_arms(self):
+        self.assertIn("SPP243-ENTRY", self.comprobe)
+        self.assertIn('"spp243"', self.comprobe)
+        self.assertIn("armA1", self.comprobe)
+        self.assertIn("armA2", self.comprobe)
+        self.assertIn("armB", self.comprobe)
+        self.assertIn("REG_EXPAND_SZ", self.comprobe)
+        self.assertIn(
+            "ba38975c-7786-44bc-b924-147c77920328",
+            self.comprobe)
+        self.assertIn("SPP243-RESTORE", self.comprobe)
+        self.assertIn("RegDeleteValueA", self.comprobe)
+        self.assertIn("SPP243-DSTATUS-TEXT",
+                      self.comprobe)
+        self.assertIn('com-probe.exe" spp243', self.probe)
+        for gate in ("spp243_done_ok",
+                     "spp243_plugin_ok",
+                     "spp243_store_ok",
+                     "spp243_text"):
+            self.assertIn(gate, self.verify)
+
+
 class TestRepair208bkRound424(unittest.TestCase):
     """208bk (run 424): first-frame watchdog/calibration,
     browser MOZ_LOG discriminator, Directory/Folder open
