@@ -171,6 +171,32 @@ for %%F in (netcfg.exe netcfgx.dll netshell.dll netman.dll ncobjapi.dll wpeutil.
 reg query "HKLM\SOFTWARE\Classes\CLSID\{C9F6D5E1-2647-11D1-AA34-00805FC1270E}" /s >> "%LOG%" 2>&1
 echo BATCH5NET-CNETCFG-CLSID-EXIT=%ERRORLEVEL% >> "%LOG%"
 echo BATCH5NET-NETCFG-CENSUS-END %TIME% >> "%LOG%"
+rem parallel/nic-driver binding census (run 468: registry
+rem binding complete, Tcpip runtime enumerates no adapter
+rem interface, netcfg slash form rejected). Before init:
+rem Tcpip/Tcpip6 Linkage Bind/Export/Route full census,
+rem adapter Linkage, Control\Network Connection subkeys,
+rem NDIS adapter connection status full text.
+echo BATCH5NET-LINKAGE-CENSUS-BEGIN %TIME% >> "%LOG%"
+for %%K in (Tcpip Tcpip6 NetBT Dhcp) do (
+  echo BATCH5NET-LINKAGE %%K >> "%LOG%"
+  reg query "HKLM\SYSTEM\CurrentControlSet\Services\%%K\Linkage" /s >> "%LOG%" 2>&1
+  echo BATCH5NET-LINKAGE-EXIT %%K=!ERRORLEVEL! >> "%LOG%"
+)
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /f Linkage >> "%LOG%" 2>&1
+echo BATCH5NET-CLASS-LINKAGE-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}" /s >> "%LOG%" 2>&1
+echo BATCH5NET-CONTROLNETWORK-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NDIS-STATUS-BEGIN >> "%LOG%"
+pnputil /enum-devices /class Net >> "%LOG%" 2>&1
+echo BATCH5NET-ENUMNET-EXIT=%ERRORLEVEL% >> "%LOG%"
+pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
+echo BATCH5NET-ENUMNET-CONNECTED-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+echo BATCH5NET-NETSH-IFACE-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+netsh interface ipv6 show interfaces >> "%LOG%" 2>&1
+echo BATCH5NET-LINKAGE-CENSUS-END %TIME% >> "%LOG%"
 set "NETINITDONE=%WinDir%\Temp\batch5-netinit-done.txt"
 if exist "%NETINITDONE%" del /q "%NETINITDONE%" >nul 2>&1
 echo BATCH5NET-NETINIT-BEGIN %TIME% >> "%LOG%"
@@ -196,6 +222,15 @@ echo BATCH5NET-CLASS-NETCFG-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
 reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" >> "%LOG%" 2>&1
 netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
 ipconfig /all >> "%LOG%" 2>&1
+echo BATCH5NET-LINKAGE-AFTER-BEGIN >> "%LOG%"
+for %%K in (Tcpip Tcpip6) do (
+  reg query "HKLM\SYSTEM\CurrentControlSet\Services\%%K\Linkage" /s >> "%LOG%" 2>&1
+  echo BATCH5NET-LINKAGE-AFTER-EXIT %%K=!ERRORLEVEL! >> "%LOG%"
+)
+pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
+echo BATCH5NET-ENUMNET-CONNECTED-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+echo BATCH5NET-LINKAGE-AFTER-END >> "%LOG%"
 echo BATCH5NET-NETCFG-AFTER-END %TIME% >> "%LOG%"
 call :startsvc NSI
 call :startsvc Tcpip
@@ -242,6 +277,13 @@ netsh interface ipv4 show config >> "%LOG%" 2>&1
 echo BATCH5NET-NETSH-CONFIG-EXIT=%ERRORLEVEL% >> "%LOG%"
 ping -n 1 -w 2000 10.0.2.2 | find "TTL=" >> "%LOG%" 2>&1
 if errorlevel 1 (echo BATCH5NET-PING-GATEWAY=no-reply >> "%LOG%") else (echo BATCH5NET-PING-GATEWAY=reply >> "%LOG%")
+echo BATCH5NET-NDIS-FINAL-BEGIN >> "%LOG%"
+pnputil /enum-devices /class Net >> "%LOG%" 2>&1
+pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
+netsh interface show interface >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Linkage" /s >> "%LOG%" 2>&1
+echo BATCH5NET-NDIS-FINAL-END >> "%LOG%"
 echo BATCH5NET-DONE %TIME% >> "%LOG%"
 endlocal
 exit /b 0
@@ -287,7 +329,7 @@ exit /b 0
 :netinitjobsub
 rem Detached WinPE network init job (own cmd, inherited
 rem LOG). wpeutil InitializeNetwork first (WB2 form);
-rem netcfg /v /winpe second either way so its verbose
+rem netcfg -v -winpe second either way so its verbose
 rem binding output lands in the log as discrimination
 rem evidence. Each exit logged; done marker last.
 if exist "%WinDir%\System32\wpeutil.exe" goto netinitwpe
@@ -301,8 +343,24 @@ if exist "%WinDir%\System32\netcfg.exe" goto netinitrun
 echo BATCH5NET-NETCFGEXE=absent >> "%LOG%"
 goto netinitjobdone
 :netinitrun
-"%WinDir%\System32\netcfg.exe" /v /winpe >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-BIND-BEFORE-BEGIN >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -s n >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-SN-BEFORE-EXIT=%ERRORLEVEL% >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -b ms_tcpip >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-BTCPIP-BEFORE-EXIT=%ERRORLEVEL% >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -s p >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-SP-BEFORE-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NETCFG-BIND-BEFORE-END >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -v -winpe >> "%LOG%" 2>&1
 echo BATCH5NET-NETCFG-WINPE-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NETCFG-BIND-AFTER-BEGIN >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -s n >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-SN-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -b ms_tcpip >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-BTCPIP-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -s p >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-SP-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NETCFG-BIND-AFTER-END >> "%LOG%"
 :netinitjobdone
 echo done > "%WinDir%\Temp\batch5-netinit-done.txt"
 exit /b 0
