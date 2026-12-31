@@ -99,14 +99,14 @@ echo write-temp errorlevel=%errorlevel% >> "%BLOG%"
 echo micpe-write-test > "%USERPROFILE%\micpe-write-test.txt" 2>> "%BLOG%"
 echo write-profile errorlevel=%errorlevel% >> "%BLOG%"
 dir "%SKYDIR%\PortableData" >> "%BLOG%" 2>&1
-if /i "%MICPEBROWSERVARIANT%"=="headless" (
+rem parallel-c: headless arm0 ALWAYS first (core-render
+rem evidence independent of GUI/session/occlusion), own
+rem temp profile, background+minimized so a headless hang
+rem cannot block the GUI arms; png census at exit below.
 echo BROWSER208-HEADLESS arm0 %DATE% %TIME% >> "%BLOG%"
-"%SKYEXE%" %SKYPROFILE% --headless --screenshot="%WinDir%\Temp\micpe-browser-headless.png" --window-size=1280,800 %* >> "%BCON%" 2>&1
-echo BROWSER208-HEADLESS arm0 errorlevel=!errorlevel! > "%BERR%"
-type "%BERR%" >> "%BLOG%" 2>&1
-dir "%WinDir%\Temp\micpe-browser-headless.png" >> "%BLOG%" 2>&1
-echo BROWSER208-HEADLESS-DONE >> "%BLOG%"
-)
+mkdir "%TEMP%\micpe-ff-headless" 2>nul
+start /min "micpe-headless" "%SKYEXE%" -profile "%TEMP%\micpe-ff-headless" -no-remote %SKYARGS% --headless --screenshot="%WinDir%\Temp\micpe-browser-headless.png" --window-size=1280,800 %*
+echo BROWSER208-HEADLESS arm0 launched >> "%BLOG%"
 echo BROWSER208-DIRECT arm1 %DATE% %TIME% >> "%BLOG%"
 "%SKYEXE%" %SKYARGS% %SKYPROFILE% %* >> "%BCON%" 2>&1
 echo BROWSER208-DIRECT arm1 errorlevel=%errorlevel% > "%BERR%"
@@ -140,10 +140,12 @@ echo BROWSER208-CONSOLE-TAIL >> "%BLOG%"
 type "%BCON%" >> "%BLOG%" 2>&1
 tasklist | findstr /I "skykakapo firefox" >nul 2>&1
 if not errorlevel 1 goto running
+dir "%WinDir%\Temp\micpe-browser-headless.png" >> "%BLOG%" 2>&1
 echo BROWSER208-FAILED no-process both-arms >> "%BLOG%"
 call :mozcat
 exit /b 2
 :running
+dir "%WinDir%\Temp\micpe-browser-headless.png" >> "%BLOG%" 2>&1
 echo BROWSER208-RUNNING %DATE% %TIME% >> "%BLOG%"
 call :mozcat
 exit /b 0

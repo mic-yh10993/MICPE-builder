@@ -8996,6 +8996,79 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 shortcuts stage failed: {exc!r}")
                 try:
+                    # Repair-208bj: direct launcher call
+                    # (no start): micpe-browser.cmd invokes
+                    # skykakapo.exe directly, records
+                    # errorlevel + census, and only returns
+                    # after its bounded arms (~20-40s).
+                    _guest_alive_or_bail(qmp, "208-browser")
+                    if _ensure_console(qmp, attempt_dir, desktop_png):
+                        # parallel-c: variant env prefix (one
+                        # layer per run, dispatched in parallel);
+                        # poll-early-exit replaces fixed 45+10s
+                        # sleeps, cap unchanged (55s), both
+                        # evidence frames still saved.
+                        _bvar = os.environ.get(
+                            "MICPE_BROWSER_VARIANT", "baseline")
+                        if _bvar not in ("baseline", "deelevate",
+                                         "sandbox-off",
+                                         "env-temp", "safe-mode",
+                                         "headless"):
+                            _bvar = "baseline"
+                        # parallel-c run460: screenshot was
+                        # occluded by cmd + on-screen keyboard
+                        # left by tools stage. Browser stage now
+                        # runs BEFORE tools; still kill any
+                        # keyboard and launch minimized so the
+                        # page itself is what the frame judges.
+                        type_text(qmp, 'taskkill /f /im KeyBoard.exe')
+                        qmp.key_combo(["ret"])
+                        time.sleep(2)
+                        type_text(
+                            qmp,
+                            f'set MICPEBROWSERVARIANT={_bvar}')
+                        qmp.key_combo(["ret"])
+                        time.sleep(1)
+                        type_text(
+                            qmp,
+                            'start /min %WinDir%\\System32\\micpe-browser.cmd '
+                            '"%USERPROFILE%\\Desktop\\browser208.html"')
+                        qmp.key_combo(["ret"])
+                        _br = None
+                        _br_text = ""
+                        _br_deadline = time.time() + 150
+                        while time.time() < _br_deadline:
+                            time.sleep(5)
+                            _br = qmp.screendump(
+                                attempt_dir / "shell-browser.png")
+                            if _br:
+                                _br_text = (
+                                    ocr_text(_br, "chi_sim+eng")
+                                    or "")
+                                if ("MICPE-BROWSER-208" in _br_text
+                                        or "SkyKakapo" in _br_text
+                                        or "Firefox" in _br_text):
+                                    break
+                        if _br:
+                            _save_frame(_br, "shell-browser.png",
+                                        name, summary)
+                        _br2 = qmp.screendump(
+                            attempt_dir / "shell-browser-2.png")
+                        if _br2:
+                            _save_frame(_br2, "shell-browser-2.png",
+                                        name, summary)
+                            _br_text += " " + (
+                                ocr_text(_br2, "chi_sim+eng")
+                                or "")
+                        if ("MICPE-BROWSER-208" in _br_text
+                                or "SkyKakapo" in _br_text):
+                            qmp.key_combo(["ctrl", "q"])
+                            time.sleep(3)
+                except _ShellStageBail:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions 208 browser stage failed: {exc!r}")
+                try:
                     # repair-208bl: per-tool launch coverage
                     # (CGI deduped to EasyGhost; MEMTEST/
                     # WimTool/EasyGhost added, run 422
@@ -9028,65 +9101,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions 208 tools stage failed: {exc!r}")
-                try:
-                    # Repair-208bj: direct launcher call
-                    # (no start): micpe-browser.cmd invokes
-                    # skykakapo.exe directly, records
-                    # errorlevel + census, and only returns
-                    # after its bounded arms (~20-40s).
-                    _guest_alive_or_bail(qmp, "208-browser")
-                    if _ensure_console(qmp, attempt_dir, desktop_png):
-                        # parallel-c: variant env prefix (one
-                        # layer per run, dispatched in parallel);
-                        # poll-early-exit replaces fixed 45+10s
-                        # sleeps, cap unchanged (55s), both
-                        # evidence frames still saved.
-                        _bvar = os.environ.get(
-                            "MICPE_BROWSER_VARIANT", "baseline")
-                        if _bvar not in ("baseline", "deelevate",
-                                         "sandbox-off",
-                                         "env-temp", "safe-mode",
-                                         "headless"):
-                            _bvar = "baseline"
-                        type_text(
-                            qmp,
-                            f'set MICPEBROWSERVARIANT={_bvar}&& '
-                            '%WinDir%\\System32\\micpe-browser.cmd '
-                            '"%USERPROFILE%\\Desktop\\browser208.html"')
-                        qmp.key_combo(["ret"])
-                        _br = None
-                        _br_text = ""
-                        _br_deadline = time.time() + 55
-                        while time.time() < _br_deadline:
-                            time.sleep(5)
-                            _br = qmp.screendump(
-                                attempt_dir / "shell-browser.png")
-                            if _br:
-                                _br_text = (
-                                    ocr_text(_br, "chi_sim+eng")
-                                    or "")
-                                if ("MICPE-BROWSER-208" in _br_text
-                                        or "SkyKakapo" in _br_text):
-                                    break
-                        if _br:
-                            _save_frame(_br, "shell-browser.png",
-                                        name, summary)
-                        _br2 = qmp.screendump(
-                            attempt_dir / "shell-browser-2.png")
-                        if _br2:
-                            _save_frame(_br2, "shell-browser-2.png",
-                                        name, summary)
-                            _br_text += " " + (
-                                ocr_text(_br2, "chi_sim+eng")
-                                or "")
-                        if ("MICPE-BROWSER-208" in _br_text
-                                or "SkyKakapo" in _br_text):
-                            qmp.key_combo(["ctrl", "q"])
-                            time.sleep(3)
-                except _ShellStageBail:
-                    raise
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions 208 browser stage failed: {exc!r}")
                 try:
                     _guest_alive_or_bail(qmp, "208-sas", attempt_dir, sweep=True)
                     # SAS menu via PECMD HOTK (Ctrl+Alt+Del).
