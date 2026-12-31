@@ -589,5 +589,5 @@
 # Supersedes the wldap32 REMOVED note and the batch3
 # "234 - 3 banned" note above.
 /Windows/SysWOW64/gdiplus.dll
-/Windows/SysWOW64/comdlg32.dll
+#BISECT-OFF# /Windows/SysWOW64/comdlg32.dll (batch4 v3: gdiplus-only variant, run444 pair-only BSOD-form)
 #BISECT-OFF# /Windows/SysWOW64/wldap32.dll (batch4 v2: pair-only variant, run443 all-three BSOD 0xc000021a)
