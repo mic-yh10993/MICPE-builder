@@ -588,6 +588,18 @@
 # frame/log evidence before any further run.
 # Supersedes the wldap32 REMOVED note and the batch3
 # "234 - 3 banned" note above.
-#BISECT-OFF# /Windows/SysWOW64/gdiplus.dll (batch4 v4: comdlg32-only variant, run445 gdiplus-only BSOD-form)
-#BISECT-OFF# /Windows/SysWOW64/comdlg32.dll (batch4 v5: wldap32-only variant, run446 comdlg32-only BSOD-form)
-/Windows/SysWOW64/wldap32.dll
+# /Windows/SysWOW64/gdiplus.dll -- BANNED (batch4 final)
+# /Windows/SysWOW64/comdlg32.dll -- BANNED in SysWOW64 (batch4 final; app-local copies kept)
+# /Windows/SysWOW64/wldap32.dll -- BANNED (batch4 final)
+# batch4 FINAL (2026-12-31): retest verdict -- all three
+# STILL single-file 0xC000021A triggers in the batch2+3
+# environment. Evidence chain: run443 all-three BSOD
+# (BIOS frame-008 stop code 0xc000021a) -> run444
+# pair-only BSOD-form -> run445 gdiplus-only BSOD-form
+# -> run446 comdlg32-only BSOD-form -> run447
+# wldap32-only BSOD-form (QEMU legs ~3min, exited code
+# 0, same form as run439). Retained set = none of the
+# trio; hard bans restored in Build-MICPE.ps1, census
+# back to 231. Mechanism still unjudged (KnownDlls32 /
+# base-registry suspect); WB2 difference remains open
+# for batch5 service/network review.

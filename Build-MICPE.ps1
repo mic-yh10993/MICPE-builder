@@ -789,10 +789,10 @@ Get-Content -LiteralPath (Join-Path $config 'wmp-files.txt') |
 # (D3DCompiler_47 / WARP / xul static imports).
 # repair-208bl: SysWOW64 comdlg32.dll extracted for
 # app-local staging next to the 32-bit tools.
-# repair-209 batch4: the SysWOW64 copy now SHIPS too
-# (forbidden-zone retest, also listed in wow64-files.txt;
-# $want is de-duplicated below) and the final-image
-# assertion requires it present instead of forbidding it.
+# repair-209 batch4 final: retest convicted comdlg32
+# single again (run446), so the SysWOW64 copy is
+# deleted after staging and hard-banned in the final
+# image assertion below, as pre-batch4.
 $want.Add('/Windows/SysWOW64/comdlg32.dll')
 Get-Content -LiteralPath (Join-Path $config 'browser-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
@@ -893,11 +893,12 @@ foreach ($toolDir208bl in @('Program Files\MICPE-Tools', 'Program Files\MICPE-To
     Copy-Item -LiteralPath $comdlgSrc208bl -Destination $dst208bl -Force
     if (-not (Test-Path -LiteralPath $dst208bl)) { throw "repair-208bl comdlg32 app-local misplaced: $dst208bl" }
 }
-# batch4 v5 bisect (wldap32-only): SysWOW64 comdlg32
-# copy deleted after app-local staging, as pre-batch4.
+# batch4 final: SysWOW64 comdlg32 copy deleted after
+# app-local staging (comdlg32-only run446 BSOD-form;
+# app-local copies beside tools are kept).
 Remove-Item -LiteralPath $comdlgSrc208bl -Force
-if (Test-Path -LiteralPath $comdlgSrc208bl) { throw 'batch4 v5 SysWOW64 comdlg32.dll still present after relocation (forbidden in wldap32-only variant)' }
-Log 'repair-209 batch4 v5 comdlg32 staged app-local, SysWOW64 copy removed (wldap32-only bisect variant)'
+if (Test-Path -LiteralPath $comdlgSrc208bl) { throw 'batch4 final SysWOW64 comdlg32.dll still present after relocation (forbidden)' }
+Log 'repair-209 batch4 final comdlg32 staged app-local (MICPE-Tools/GhostCGI/WimTools/KeyBoard), SysWOW64 copy removed'
 
 # --- VC++ 2015-2022 x86 runtime fallback: MSO.dll/WINWORD.EXE link
 # VCRUNTIME140.dll etc. These are inbox on Win11, but if install.wim lacks
@@ -2101,34 +2102,23 @@ if (-not (Test-InFinal '\Windows\SysWOW64\msvcp_win.dll')) { throw 'boot.wim WOW
 # firmwares -- see wow64-files.txt). Listed-but-skipped must fail the
 # build here, not silently ship the same broken OSPP chain.
 if (-not (Test-InFinal '\Windows\SysWOW64\WinSCard.dll')) { throw 'boot.wim repair-208au assertion failed, missing: \Windows\SysWOW64\WinSCard.dll (OSPPCEXT32 static import; run 407 altered load gle=126)' }
-# repair-209 batch4: forbidden-zone retest presence
-# assertions (replace the former hard bans). History:
-# gdiplus.dll + comdlg32.dll were convicted 2026-12-08
-# (commit 96581cd, minus-one bisect, 0xC000021A paired
-# with SysWOW64/ntdll.dll); wldap32.dll was convicted
-# 2026-12-27 as a single-file trigger (bisect runs
-# 428-439). Batch2 (whole Classes tree, run 441) and
-# batch3 (WOW64 whole group + VC SxS, run 442) changed
-# the environment since, and WimBuilder2 ships all
-# three in SysWOW64 long-term, so all three return in
-# one variant. Listed-but-missing must fail here, not
-# silently ship a partial retest; compat-smoke.cmd
-# censuses all 234 names inside PE.
-foreach ($batch4File in @('wldap32.dll')) {
-    if (-not (Test-InFinal "\Windows\SysWOW64\$batch4File")) { throw "boot.wim repair-209 batch4 assertion failed, missing: \Windows\SysWOW64\$batch4File (forbidden-zone retest file must ship; see wow64-files.txt)" }
-    Log "BATCH4-PRESENT SysWOW64\$batch4File"
+# repair-209 batch4 FINAL hard bans: forbidden-zone
+# retest (2026-12-31) convicted all three SysWOW64
+# files as single-file 0xC000021A triggers AGAIN in
+# the batch2 (whole Classes) + batch3 (WOW64 whole
+# group) environment: run443 all-three BSOD (BIOS
+# frame-008 stop code 0xc000021a), run444 pair-only,
+# run445 gdiplus-only, run446 comdlg32-only, run447
+# wldap32-only (legs ~3min BSOD-form). Original
+# convictions: gdiplus/comdlg32 2026-12-08 commit
+# 96581cd, wldap32 2026-12-27 bisect runs 428-439.
+# Retained set = none of the trio; comdlg32 stays
+# app-local beside tools, gdiplus stays WinSxS/shim.
+# compat-smoke.cmd censuses 231 names inside PE.
+foreach ($batch4Banned in @('gdiplus.dll', 'comdlg32.dll', 'wldap32.dll')) {
+    if (Test-InFinal "\Windows\SysWOW64\$batch4Banned") { throw "boot.wim repair-209 batch4 assertion failed, FORBIDDEN file present: \Windows\SysWOW64\$batch4Banned (single-file 0xC000021A trigger re-convicted batch4 runs 443-447; see wow64-files.txt)" }
+    Log "BATCH4-BANNED-ABSENT-OK SysWOW64\$batch4Banned"
 }
-# batch4 v5 bisect: gdiplus.dll + comdlg32.dll OUT
-# (wldap32-only variant; run443 all-three BSOD
-# 0xc000021a frame-008, run444 pair-only BSOD-form,
-# run445 gdiplus-only BSOD-form, run446 comdlg32-only
-# BSOD-form -- gdiplus and comdlg32 each convicted
-# single in batch2+3 environment; wldap32 single
-# retest in new environment still owed).
-foreach ($batch4Out in @('gdiplus.dll', 'comdlg32.dll')) {
-    if (Test-InFinal "\Windows\SysWOW64\$batch4Out") { throw "boot.wim repair-209 batch4 v5 assertion failed, FORBIDDEN in wldap32-only variant: \Windows\SysWOW64\$batch4Out" }
-}
-Log 'BATCH4-V5 gdiplus+comdlg32-absent-ok (wldap32-only bisect variant, NOT a download/test build)'
 # repair-209 batch3 census (warn-only, early-debug rule):
 # every batch3 SysWOW64 name checked against the final
 # boot.wim listing; missing names are logged one by one
