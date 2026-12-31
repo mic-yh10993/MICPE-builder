@@ -16899,8 +16899,8 @@ static void RunThemeBcast242(FILE *f)
 }
 /*208BJ-C-END*/
 
-/*244-C-BEGIN*/
-/* Parallel line B SPP244: osppsvc plugin on-demand
+/*245-C-BEGIN*/
+/* Parallel line B SPP245: osppsvc plugin on-demand
  * trigger discrimination. Proven so far: WOW OSPP\data
  * key baked -> osppsvc resident; SPP239 ETW sequence
  * after data-key open: data\Directory value
@@ -16924,27 +16924,27 @@ static void RunThemeBcast242(FILE *f)
  * same. Restore deletes every self-created value,
  * restarts, re-censuses; tokens/cache created during
  * arms (absent at baseline) are recorded then removed.
- * Standalone mode `com-probe.exe spp244`, stdout only;
+ * Standalone mode `com-probe.exe spp245`, stdout only;
  * input-probe.cmd appends it to mso99-probe.txt. */
-static const char *kOsppWow244 =
+static const char *kOsppWow245 =
     "SOFTWARE\\WOW6432Node\\Microsoft"
     "\\OfficeSoftwareProtectionPlatform";
-static const char *kOsppNat244 =
+static const char *kOsppNat245 =
     "SOFTWARE\\Microsoft"
     "\\OfficeSoftwareProtectionPlatform";
-static const char *kModuleId244 =
+static const char *kModuleId245 =
     "ba38975c-7786-44bc-b924-147c77920328";
-static char gMissing244[32][512];
-static int gMissing244N = 0;
+static char gMissing245[32][512];
+static int gMissing245N = 0;
 
-static void RegVal244(FILE *f, const char *tag,
+static void RegVal245(FILE *f, const char *tag,
                       const char *path, const char *name)
 {
     HKEY hk = NULL;
     LONG rc = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0,
                             KEY_READ, &hk);
     if (rc != 0 || hk == NULL) {
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-REG %s open=%ld path=%s value=%s",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-REG %s open=%ld path=%s value=%s",
                  tag, (long)rc, path, name);
         return;
     }
@@ -16956,23 +16956,23 @@ static void RegVal244(FILE *f, const char *tag,
         if (q == 0) {
             buf[len < sizeof(buf) ? len : sizeof(buf) - 1] = 0;
             if (typ == REG_DWORD && len >= 4)
-                EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-REG %s type=%lu dword=%lu path=%s value=%s",
+                EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-REG %s type=%lu dword=%lu path=%s value=%s",
                          tag, (unsigned long)typ,
                          (unsigned long)*(DWORD *)buf,
                          path, name);
             else
-                EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-REG %s type=%lu data=%s path=%s value=%s",
+                EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-REG %s type=%lu data=%s path=%s value=%s",
                          tag, (unsigned long)typ, buf,
                          path, name);
         } else {
-            EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-REG %s query=%ld path=%s value=%s",
+            EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-REG %s query=%ld path=%s value=%s",
                      tag, (long)q, path, name);
         }
     }
     RegCloseKey(hk);
 }
 
-static void ObjectsWalk244(FILE *f, const char *view,
+static void ObjectsWalk245(FILE *f, const char *view,
                            const char *path, int depth,
                            int collect)
 {
@@ -16987,7 +16987,7 @@ static void ObjectsWalk244(FILE *f, const char *view,
     rc = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0,
                        KEY_READ, &hk);
     if (rc != 0 || hk == NULL) {
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-OBJ %s open=%ld path=%s",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-OBJ %s open=%ld path=%s",
                  view, (long)rc, path);
         return;
     }
@@ -16998,16 +16998,16 @@ static void ObjectsWalk244(FILE *f, const char *view,
                                   : sizeof(modId) - 1] = 0;
     qSvc = RegQueryValueExA(hk, "IsService", NULL, NULL,
                             (LPBYTE)&isSvc, &svcLen);
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-OBJ %s depth=%d moduleid=%s isservice=%s%lu path=%s",
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-OBJ %s depth=%d moduleid=%s isservice=%s%lu path=%s",
              view, depth,
              qMod == 0 ? modId : "ABSENT",
              qSvc == 0 ? "" : "ABSENT-",
              (unsigned long)(qSvc == 0 ? isSvc : 0), path);
     if (collect && qMod != 0 && depth > 0
-        && gMissing244N < 32) {
-        snprintf(gMissing244[gMissing244N],
-                 sizeof(gMissing244[0]), "%s", path);
-        gMissing244N++;
+        && gMissing245N < 32) {
+        snprintf(gMissing245[gMissing245N],
+                 sizeof(gMissing245[0]), "%s", path);
+        gMissing245N++;
     }
     for (i = 0; ; i++) {
         char sub[256], child[768];
@@ -17016,12 +17016,12 @@ static void ObjectsWalk244(FILE *f, const char *view,
                                NULL, NULL, NULL);
         if (e != 0) break;
         snprintf(child, sizeof(child), "%s\\%s", path, sub);
-        ObjectsWalk244(f, view, child, depth + 1, collect);
+        ObjectsWalk245(f, view, child, depth + 1, collect);
     }
     RegCloseKey(hk);
 }
 
-static int StoreCensus244(FILE *f, const char *tag)
+static int StoreCensus245(FILE *f, const char *tag)
 {
     char dir[MAX_PATH], pat[MAX_PATH];
     WIN32_FIND_DATAA fd;
@@ -17042,7 +17042,7 @@ static int StoreCensus244(FILE *f, const char *tag)
             if (_stricmp(fd.cFileName, "tokens.dat") == 0)
                 tokens = 1;
             if (count <= 20)
-                EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-STORE %s entry=%s size=%lu dir=%d",
+                EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-STORE %s entry=%s size=%lu dir=%d",
                          tag, fd.cFileName,
                          (unsigned long)fd.nFileSizeLow,
                          (fd.dwFileAttributes
@@ -17051,14 +17051,14 @@ static int StoreCensus244(FILE *f, const char *tag)
         } while (FindNextFileA(h, &fd));
         FindClose(h);
     } else {
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-STORE %s findfail gle=%lu dir=%s",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-STORE %s findfail gle=%lu dir=%s",
                  tag, (unsigned long)GetLastError(), dir);
     }
     {
         char cache[MAX_PATH];
         snprintf(cache, sizeof(cache),
                  "%s\\cache\\cache.dat", dir);
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-STORE %s count=%d tokens=%d cache=%d",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-STORE %s count=%d tokens=%d cache=%d",
                  tag, count, tokens,
                  GetFileAttributesA(cache)
                          != INVALID_FILE_ATTRIBUTES
@@ -17067,21 +17067,21 @@ static int StoreCensus244(FILE *f, const char *tag)
     return tokens;
 }
 
-static int Mods244(FILE *f, const char *tag)
+static int Mods245(FILE *f, const char *tag)
 {
     DWORD pid = Pid242("osppsvc.exe");
     HANDLE h;
     MODULEENTRY32 me;
     int total = 0, osppobjs = 0;
     if (pid == 0) {
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-MODS %s pid=0 absent osppobjs=0",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-MODS %s pid=0 absent osppobjs=0",
                  tag);
         return 0;
     }
     h = CreateToolhelp32Snapshot(
         TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
     if (h == INVALID_HANDLE_VALUE) {
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-MODS %s pid=%lu snapfail gle=%lu osppobjs=0",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-MODS %s pid=%lu snapfail gle=%lu osppobjs=0",
                  tag, (unsigned long)pid,
                  (unsigned long)GetLastError());
         return 0;
@@ -17093,19 +17093,19 @@ static int Mods244(FILE *f, const char *tag)
             if (_stricmp(me.szModule, "osppobjs.dll") == 0)
                 osppobjs = 1;
             if (Interesting242(me.szModule))
-                EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-MOD %s %s size=%lu path=%s",
+                EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-MOD %s %s size=%lu path=%s",
                          tag, me.szModule,
                          (unsigned long)me.modBaseSize,
                          me.szExePath);
         } while (Module32Next(h, &me));
     }
     CloseHandle(h);
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-MODS %s pid=%lu total=%d osppobjs=%d",
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-MODS %s pid=%lu total=%d osppobjs=%d",
              tag, (unsigned long)pid, total, osppobjs);
     return osppobjs;
 }
 
-static DWORD SvcState244(SC_HANDLE svc, DWORD *pidOut)
+static DWORD SvcState245(SC_HANDLE svc, DWORD *pidOut)
 {
     BYTE buf[256];
     DWORD need = 0;
@@ -17120,7 +17120,7 @@ static DWORD SvcState244(SC_HANDLE svc, DWORD *pidOut)
     return ((DWORD *)buf)[1];
 }
 
-static void Restart244(FILE *f, const char *tag)
+static void Restart245(FILE *f, const char *tag)
 {
     SC_HANDLE scm = OpenSCManagerA(NULL, NULL,
                                    SC_MANAGER_CONNECT);
@@ -17131,49 +17131,49 @@ static void Restart244(FILE *f, const char *tag)
     DWORD state, pid = 0;
     int i;
     if (svc == NULL) {
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-RESTART %s openfail gle=%lu",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-RESTART %s openfail gle=%lu",
                  tag, (unsigned long)GetLastError());
         if (scm != NULL) CloseServiceHandle(scm);
         return;
     }
-    state = SvcState244(svc, &pid);
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-RESTART %s pre state=%lu pid=%lu",
+    state = SvcState245(svc, &pid);
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-RESTART %s pre state=%lu pid=%lu",
              tag, (unsigned long)state,
              (unsigned long)pid);
     if (state != SERVICE_STOPPED && state != 0) {
         SERVICE_STATUS ss;
         BOOL ok = ControlService(svc, SERVICE_CONTROL_STOP,
                                  &ss);
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-RESTART %s stop ok=%d gle=%lu",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-RESTART %s stop ok=%d gle=%lu",
                  tag, ok ? 1 : 0,
                  (unsigned long)GetLastError());
         for (i = 0; i < 40; i++) {
-            state = SvcState244(svc, &pid);
+            state = SvcState245(svc, &pid);
             if (state == SERVICE_STOPPED) break;
             Sleep(500);
         }
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-RESTART %s stopped state=%lu polls=%d",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-RESTART %s stopped state=%lu polls=%d",
                  tag, (unsigned long)state, i);
     }
     {
         BOOL ok = StartServiceA(svc, 0, NULL);
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-RESTART %s start ok=%d gle=%lu",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-RESTART %s start ok=%d gle=%lu",
                  tag, ok ? 1 : 0,
                  (unsigned long)GetLastError());
     }
     for (i = 0; i < 40; i++) {
-        state = SvcState244(svc, &pid);
+        state = SvcState245(svc, &pid);
         if (state == SERVICE_RUNNING) break;
         Sleep(500);
     }
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-RESTART %s post state=%lu pid=%lu polls=%d",
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-RESTART %s post state=%lu pid=%lu polls=%d",
              tag, (unsigned long)state,
              (unsigned long)pid, i);
     CloseServiceHandle(svc);
     CloseServiceHandle(scm);
 }
 
-static void Dstatus244(FILE *f, const char *tag)
+static void Dstatus245(FILE *f, const char *tag)
 {
     char cmd[1024], outPath[MAX_PATH], vbs[MAX_PATH];
     char cscript[MAX_PATH];
@@ -17183,7 +17183,7 @@ static void Dstatus244(FILE *f, const char *tag)
     HANDLE hOut;
     DWORD waitRc, exitCode = 0xFFFFFFFFUL;
     ExpandEnvironmentStringsA(
-        "%WinDir%\\Temp\\spp244-dstatus.txt",
+        "%WinDir%\\Temp\\spp245-dstatus.txt",
         outPath, sizeof(outPath));
     ExpandEnvironmentStringsA(
         "%ProgramFiles%\\Office2016\\Office16\\OSPP.VBS",
@@ -17210,21 +17210,21 @@ static void Dstatus244(FILE *f, const char *tag)
     if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE,
                         CREATE_NO_WINDOW, NULL, NULL,
                         &si, &pi)) {
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-DSTATUS %s createfail gle=%lu cmd=%s",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-DSTATUS %s createfail gle=%lu cmd=%s",
                  tag, (unsigned long)GetLastError(), cmd);
         if (hOut != INVALID_HANDLE_VALUE) CloseHandle(hOut);
         return;
     }
     waitRc = WaitForSingleObject(pi.hProcess, 30000);
     if (waitRc == WAIT_TIMEOUT) {
-        TerminateProcess(pi.hProcess, 0x244);
+        TerminateProcess(pi.hProcess, 0x245);
         WaitForSingleObject(pi.hProcess, 5000);
     }
     GetExitCodeProcess(pi.hProcess, &exitCode);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     if (hOut != INVALID_HANDLE_VALUE) CloseHandle(hOut);
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-DSTATUS %s wait=%lu exit=%lu timeout=%d",
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-DSTATUS %s wait=%lu exit=%lu timeout=%d",
              tag, (unsigned long)waitRc,
              (unsigned long)exitCode,
              waitRc == WAIT_TIMEOUT ? 1 : 0);
@@ -17241,42 +17241,68 @@ static void Dstatus244(FILE *f, const char *tag)
                                  || line[L - 1] == '\r'))
                     line[--L] = 0;
                 if (L == 0) continue;
-                EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-DSTATUS-TEXT %s %.220s",
+                EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-DSTATUS-TEXT %s %.220s",
                          tag, line);
                 n++;
             }
             fclose(in);
         }
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-DSTATUS %s lines=%d",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-DSTATUS %s lines=%d",
                  tag, n);
     }
 }
 
-static void SetDirectory244(FILE *f, const char *tag,
+static void SetDirectory245(FILE *f, const char *tag,
                             DWORD typ, const char *data)
 {
     char path[512];
     HKEY hk = NULL;
     LONG rc;
-    snprintf(path, sizeof(path), "%s\\data", kOsppWow244);
+    snprintf(path, sizeof(path), "%s\\data", kOsppWow245);
     rc = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0,
                        KEY_READ | KEY_WRITE, &hk);
     if (rc != 0 || hk == NULL) {
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-SETDIR %s open=%ld",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-SETDIR %s open=%ld",
                  tag, (long)rc);
         return;
     }
     rc = RegSetValueExA(hk, "Directory", 0, typ,
                         (const BYTE *)data,
                         (DWORD)strlen(data) + 1);
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-SETDIR %s rc=%ld type=%lu data=%s",
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-SETDIR %s rc=%ld type=%lu data=%s",
              tag, (long)rc, (unsigned long)typ, data);
     RegCloseKey(hk);
-    RegVal244(f, tag, path, "Directory");
+    RegVal245(f, tag, path, "Directory");
 }
 
 
-static void Inslic244(FILE *f, const char *tag)
+
+static void Evt245(FILE *f, const char *tag)
+{
+    char cmd[1024], outPath[MAX_PATH];
+    STARTUPINFOA si; PROCESS_INFORMATION pi; SECURITY_ATTRIBUTES sa; HANDLE hOut;
+    ExpandEnvironmentStringsA("%WinDir%\\Temp\\spp245-evt.txt", outPath, sizeof(outPath));
+    snprintf(cmd,sizeof(cmd),"cmd.exe /c wevtutil qe Application /c:20 /rd:true /f:text 2>&1 & wevtutil qe System /c:20 /rd:true /f:text 2>&1");
+    memset(&sa,0,sizeof(sa)); sa.nLength=sizeof(sa); sa.bInheritHandle=TRUE;
+    hOut=CreateFileA(outPath,GENERIC_WRITE,FILE_SHARE_READ,&sa,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
+    memset(&si,0,sizeof(si)); si.cb=sizeof(si); si.dwFlags=STARTF_USESTDHANDLES; si.hStdOutput=hOut; si.hStdError=hOut; si.hStdInput=GetStdHandle(STD_INPUT_HANDLE);
+    memset(&pi,0,sizeof(pi));
+    if(!CreateProcessA(NULL,cmd,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi)){
+        EmitLang(f,"COM-PROBE-TF-SPP245 SPP245-EVT %s createfail gle=%lu",tag,(unsigned long)GetLastError());
+        if(hOut!=INVALID_HANDLE_VALUE)CloseHandle(hOut); return; }
+    if(WaitForSingleObject(pi.hProcess,30000)==WAIT_TIMEOUT)TerminateProcess(pi.hProcess,0x245);
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    if(hOut!=INVALID_HANDLE_VALUE)CloseHandle(hOut);
+    { FILE *in=fopen(outPath,"rb"); char buf[16384]; size_t r=0; char *p2,*e2; int ln=0,hit=0;
+      if(in){r=fread(buf,1,sizeof(buf)-1,in);buf[r]=0;fclose(in);}
+      p2=buf; while(p2<buf+r && ln<200){ e2=strchr(p2,'\n'); if(e2)*e2=0;
+        if(strstr(p2,"SPP")||strstr(p2,"osppsvc")||strstr(p2,"Office")||strstr(p2,"Source:")||strstr(p2,"Event ID")){
+          EmitLang(f,"COM-PROBE-TF-SPP245 SPP245-EVT %s %s",tag,p2); hit++; }
+        if(!e2)break; p2=e2+1; ln++; }
+      EmitLang(f,"COM-PROBE-TF-SPP245 SPP245-EVT-TOTAL %s bytes=%lu hits=%d",tag,(unsigned long)r,hit); }
+}
+
+static void Inslic245(FILE *f, const char *tag)
 {
     char licDir[MAX_PATH], pat[MAX_PATH], vbs[MAX_PATH];
     char cscript[MAX_PATH], outPath[MAX_PATH];
@@ -17284,11 +17310,11 @@ static void Inslic244(FILE *f, const char *tag)
     ExpandEnvironmentStringsA("%ProgramFiles(x86)%\\Common Files\\Microsoft Shared\\OfficeSoftwareProtectionPlatform\\Licenses", licDir, sizeof(licDir));
     ExpandEnvironmentStringsA("%ProgramFiles%\\Office2016\\Office16\\OSPP.VBS", vbs, sizeof(vbs));
     ExpandEnvironmentStringsA("%WinDir%\\System32\\cscript.exe", cscript, sizeof(cscript));
-    ExpandEnvironmentStringsA("%WinDir%\\Temp\\spp244-inslic.txt", outPath, sizeof(outPath));
+    ExpandEnvironmentStringsA("%WinDir%\\Temp\\spp245-inslic.txt", outPath, sizeof(outPath));
     snprintf(pat, sizeof(pat), "%s\\*.xrm-ms", licDir);
     h = FindFirstFileA(pat, &fd);
     if (h == INVALID_HANDLE_VALUE) {
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-INSLIC %s findfail gle=%lu dir=%s", tag, (unsigned long)GetLastError(), licDir);
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-INSLIC %s findfail gle=%lu dir=%s", tag, (unsigned long)GetLastError(), licDir);
         return;
     }
     do {
@@ -17303,11 +17329,11 @@ static void Inslic244(FILE *f, const char *tag)
         si.hStdOutput=hOut; si.hStdError=hOut; si.hStdInput=GetStdHandle(STD_INPUT_HANDLE);
         memset(&pi,0,sizeof(pi));
         if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
-            EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-INSLIC %s file=%s createfail gle=%lu", tag, fd.cFileName, (unsigned long)GetLastError());
+            EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-INSLIC %s file=%s createfail gle=%lu", tag, fd.cFileName, (unsigned long)GetLastError());
             err++; if (hOut!=INVALID_HANDLE_VALUE) CloseHandle(hOut); continue;
         }
         waitRc = WaitForSingleObject(pi.hProcess, 30000);
-        if (waitRc == WAIT_TIMEOUT) { TerminateProcess(pi.hProcess, 0x244); WaitForSingleObject(pi.hProcess, 5000); to++; }
+        if (waitRc == WAIT_TIMEOUT) { TerminateProcess(pi.hProcess, 0x245); WaitForSingleObject(pi.hProcess, 5000); to++; }
         GetExitCodeProcess(pi.hProcess, &exitCode);
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
         if (hOut!=INVALID_HANDLE_VALUE) CloseHandle(hOut);
@@ -17318,98 +17344,105 @@ static void Inslic244(FILE *f, const char *tag)
                 if (strstr(buf,"successfully")||strstr(buf,"Successfully")) succ=1;
                 if (strstr(buf,"ERROR")) erro=1; }
             if (succ && !erro) ok++; else err++;
-            EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-INSLIC %s file=%s wait=%lu exit=%lu timeout=%d succ=%d err=%d", tag, fd.cFileName, (unsigned long)waitRc, (unsigned long)exitCode, waitRc==WAIT_TIMEOUT?1:0, succ, erro);
+            EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-INSLIC %s file=%s wait=%lu exit=%lu timeout=%d succ=%d err=%d bytes=%lu", tag, fd.cFileName, (unsigned long)waitRc, (unsigned long)exitCode, waitRc==WAIT_TIMEOUT?1:0, succ, erro, (unsigned long)r);
+            /* SPP245: full inslic text, line by line, to pin the error code */
+            { char *p2=buf,*e2; int ln=0;
+              while(p2<buf+r && ln<40){ e2=strchr(p2,'\n'); if(e2)*e2=0;
+                if(*p2) EmitLang(f,"COM-PROBE-TF-SPP245 SPP245-INSLIC-TEXT %s file=%s line=%d %s",tag,fd.cFileName,ln,p2);
+                if(!e2)break; p2=e2+1; ln++; } }
         }
     } while (FindNextFileA(h, &fd));
     FindClose(h);
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-INSLIC-TOTAL %s total=%d ok=%d err=%d timeout=%d", tag, n, ok, err, to);
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-INSLIC-TOTAL %s total=%d ok=%d err=%d timeout=%d", tag, n, ok, err, to);
 }
 
-static void Arm244(FILE *f, const char *tag, DWORD dirTyp,
+static void Arm245(FILE *f, const char *tag, DWORD dirTyp,
                    const char *dirData, int addModuleIds,
                    int *pluginOut, int *tokensOut)
 {
     int i, plugin = 0, tokens = 0;
     char pollTag[64];
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-ARM %s begin dirtype=%lu moduleids=%d",
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-ARM %s begin dirtype=%lu moduleids=%d",
              tag, (unsigned long)dirTyp,
-             addModuleIds ? gMissing244N : 0);
-    SetDirectory244(f, tag, dirTyp, dirData);
+             addModuleIds ? gMissing245N : 0);
+    SetDirectory245(f, tag, dirTyp, dirData);
     if (addModuleIds) {
-        for (i = 0; i < gMissing244N; i++) {
+        for (i = 0; i < gMissing245N; i++) {
             HKEY hk = NULL;
             LONG rc = RegOpenKeyExA(
-                HKEY_LOCAL_MACHINE, gMissing244[i], 0,
+                HKEY_LOCAL_MACHINE, gMissing245[i], 0,
                 KEY_READ | KEY_WRITE, &hk);
             if (rc == 0 && hk != NULL) {
                 rc = RegSetValueExA(
                     hk, "ModuleId", 0, REG_SZ,
-                    (const BYTE *)kModuleId244,
-                    (DWORD)strlen(kModuleId244) + 1);
+                    (const BYTE *)kModuleId245,
+                    (DWORD)strlen(kModuleId245) + 1);
                 RegCloseKey(hk);
             }
-            EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-ADDMOD %s rc=%ld path=%s",
-                     tag, (long)rc, gMissing244[i]);
+            EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-ADDMOD %s rc=%ld path=%s",
+                     tag, (long)rc, gMissing245[i]);
         }
     }
-    Restart244(f, tag);
+    Restart245(f, tag);
     snprintf(pollTag, sizeof(pollTag), "%s-pretrigger",
              tag);
-    if (Mods244(f, pollTag)) plugin = 1;
-    Inslic244(f, tag);
-    Dstatus244(f, tag);
+    if (Mods245(f, pollTag)) plugin = 1;
+    Evt245(f, tag);
+    Inslic245(f, tag);
+    Evt245(f, tag);
+    Dstatus245(f, tag);
     for (i = 0; i < 3; i++) {
         Sleep(4000);
         snprintf(pollTag, sizeof(pollTag), "%s-poll%d",
                  tag, i);
-        if (Mods244(f, pollTag)) plugin = 1;
-        if (StoreCensus244(f, pollTag)) tokens = 1;
+        if (Mods245(f, pollTag)) plugin = 1;
+        if (StoreCensus245(f, pollTag)) tokens = 1;
         if (plugin && tokens) break;
     }
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-ARM-VERDICT %s plugin=%d tokens=%d",
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-ARM-VERDICT %s plugin=%d tokens=%d",
              tag, plugin, tokens);
     *pluginOut = plugin;
     *tokensOut = tokens;
 }
 
-static void RunSpp244(FILE *f)
+static void RunSpp245(FILE *f)
 {
     char path[768];
     int baseTokens, i;
     int plugA1 = 0, tokA1 = 0;
     int plugB = 0, tokB = 0, plugBase, plugRest;
     int tokRest;
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-ENTRY ptrsize=%u",
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-ENTRY ptrsize=%u",
              (unsigned)sizeof(void *));
     /* Baseline census. */
-    snprintf(path, sizeof(path), "%s\\data", kOsppWow244);
-    RegVal244(f, "base-wow", path, "Directory");
-    snprintf(path, sizeof(path), "%s\\data", kOsppNat244);
-    RegVal244(f, "base-native", path, "Directory");
+    snprintf(path, sizeof(path), "%s\\data", kOsppWow245);
+    RegVal245(f, "base-wow", path, "Directory");
+    snprintf(path, sizeof(path), "%s\\data", kOsppNat245);
+    RegVal245(f, "base-native", path, "Directory");
     snprintf(path, sizeof(path), "%s\\Plugins\\Modules\\%s",
-             kOsppWow244, kModuleId244);
-    RegVal244(f, "base-wow", path, "ManifestFile");
-    RegVal244(f, "base-wow", path, "PluginFile");
+             kOsppWow245, kModuleId245);
+    RegVal245(f, "base-wow", path, "ManifestFile");
+    RegVal245(f, "base-wow", path, "PluginFile");
     snprintf(path, sizeof(path), "%s\\Plugins",
-             kOsppWow244);
-    RegVal244(f, "base-wow", path, "ActivePlugins");
-    gMissing244N = 0;
+             kOsppWow245);
+    RegVal245(f, "base-wow", path, "ActivePlugins");
+    gMissing245N = 0;
     snprintf(path, sizeof(path), "%s\\Plugins\\Objects",
-             kOsppWow244);
-    ObjectsWalk244(f, "wow", path, 0, 1);
+             kOsppWow245);
+    ObjectsWalk245(f, "wow", path, 0, 1);
     snprintf(path, sizeof(path), "%s\\Plugins\\Objects",
-             kOsppNat244);
-    ObjectsWalk244(f, "native", path, 0, 0);
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-BASE missing-moduleid-nodes=%d",
-             gMissing244N);
-    plugBase = Mods244(f, "base");
-    baseTokens = StoreCensus244(f, "base");
+             kOsppNat245);
+    ObjectsWalk245(f, "native", path, 0, 0);
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-BASE missing-moduleid-nodes=%d",
+             gMissing245N);
+    plugBase = Mods245(f, "base");
+    baseTokens = StoreCensus245(f, "base");
     /* Arms. */
-    Arm244(f, "armA1", REG_SZ,
+    Arm245(f, "armA1", REG_SZ,
            "X:\\ProgramData\\Microsoft"
            "\\OfficeSoftwareProtectionPlatform",
            0, &plugA1, &tokA1);
-    Arm244(f, "armB", REG_SZ,
+    Arm245(f, "armB", REG_SZ,
            "X:\\ProgramData\\Microsoft"
            "\\OfficeSoftwareProtectionPlatform",
            1, &plugB, &tokB);
@@ -17417,7 +17450,7 @@ static void RunSpp244(FILE *f)
      * was ABSENT at baseline per SPP239; if it existed
      * the base census above records it and this delete
      * is still the recorded restore (heal not baked). */
-    snprintf(path, sizeof(path), "%s\\data", kOsppWow244);
+    snprintf(path, sizeof(path), "%s\\data", kOsppWow245);
     {
         HKEY hk = NULL;
         LONG rc = RegOpenKeyExA(HKEY_LOCAL_MACHINE, path,
@@ -17427,29 +17460,29 @@ static void RunSpp244(FILE *f)
             rc = RegDeleteValueA(hk, "Directory");
             RegCloseKey(hk);
         }
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-RESTORE directory-delete rc=%ld",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-RESTORE directory-delete rc=%ld",
                  (long)rc);
     }
-    for (i = 0; i < gMissing244N; i++) {
+    for (i = 0; i < gMissing245N; i++) {
         HKEY hk = NULL;
         LONG rc = RegOpenKeyExA(HKEY_LOCAL_MACHINE,
-                                gMissing244[i], 0,
+                                gMissing245[i], 0,
                                 KEY_READ | KEY_WRITE, &hk);
         if (rc == 0 && hk != NULL) {
             rc = RegDeleteValueA(hk, "ModuleId");
             RegCloseKey(hk);
         }
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-RESTORE moduleid-delete rc=%ld path=%s",
-                 (long)rc, gMissing244[i]);
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-RESTORE moduleid-delete rc=%ld path=%s",
+                 (long)rc, gMissing245[i]);
     }
-    Restart244(f, "restore");
-    snprintf(path, sizeof(path), "%s\\data", kOsppWow244);
-    RegVal244(f, "restore-wow", path, "Directory");
+    Restart245(f, "restore");
+    snprintf(path, sizeof(path), "%s\\data", kOsppWow245);
+    RegVal245(f, "restore-wow", path, "Directory");
     snprintf(path, sizeof(path),
-             "%s\\Plugins\\Objects\\msft:rm", kOsppWow244);
-    RegVal244(f, "restore-wow", path, "ModuleId");
-    plugRest = Mods244(f, "restore");
-    tokRest = StoreCensus244(f, "restore");
+             "%s\\Plugins\\Objects\\msft:rm", kOsppWow245);
+    RegVal245(f, "restore-wow", path, "ModuleId");
+    plugRest = Mods245(f, "restore");
+    tokRest = StoreCensus245(f, "restore");
     if (!baseTokens && tokRest) {
         char tok[MAX_PATH], cache[MAX_PATH];
         ExpandEnvironmentStringsA(
@@ -17460,16 +17493,16 @@ static void RunSpp244(FILE *f)
             "%ProgramData%\\Microsoft"
             "\\OfficeSoftwareProtectionPlatform"
             "\\cache\\cache.dat", cache, sizeof(cache));
-        EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-RESTORE tokens-created-during-arms delete=%d cache-delete=%d heal-recorded-only",
+        EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-RESTORE tokens-created-during-arms delete=%d cache-delete=%d heal-recorded-only",
                  DeleteFileA(tok) ? 1 : 0,
                  DeleteFileA(cache) ? 1 : 0);
-        tokRest = StoreCensus244(f, "restore-final");
+        tokRest = StoreCensus245(f, "restore-final");
     }
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-FINAL base-plugin=%d base-tokens=%d armA1-plugin=%d armA1-tokens=%d armB-plugin=%d armB-tokens=%d restore-plugin=%d restore-tokens=%d heal-recorded-only-next-round-bake",
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-FINAL base-plugin=%d base-tokens=%d armA1-plugin=%d armA1-tokens=%d armB-plugin=%d armB-tokens=%d restore-plugin=%d restore-tokens=%d heal-recorded-only-next-round-bake",
              plugBase, baseTokens, plugA1, tokA1, plugB, tokB, plugRest, tokRest);
-    EmitLang(f, "COM-PROBE-TF-SPP244 SPP244-DONE");
+    EmitLang(f, "COM-PROBE-TF-SPP245 SPP245-DONE");
 }
-/*244-C-END*/
+/*245-C-END*/
 
 int main(int argc, char **argv)
 {
@@ -17565,8 +17598,8 @@ int main(int argc, char **argv)
         return 0;
     }
     if (argc > 1 && argv[1] != NULL &&
-        strcmp(argv[1], "spp244") == 0) {
-        RunSpp244(NULL);
+        strcmp(argv[1], "spp245") == 0) {
+        RunSpp245(NULL);
         return 0;
     }
     if (argc > 1 && argv[1] != NULL &&

@@ -168,14 +168,14 @@ rem census), ClipSVC config/deps/start-attempt/restore.
 if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" spp242 >> "%MSO99LOG%" 2>&1
 echo SPP242-EXIT exit=%errorlevel% >> "%MSO99LOG%"
 findstr /C:"SPP242-MODS osppsvc" /C:"SPP242-WORD" /C:"SPP242-LICEXP" /C:"SPP242-MSO99VER" /C:"SPP242-MSO99SHA256" /C:"ClipSVC" /C:"SPP242-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
-rem Parallel line B SPP244: osppsvc plugin on-demand
+rem Parallel line B SPP245: osppsvc plugin on-demand
 rem inslic-trigger arms (data\Directory REG_SZ absolute,
 rem + Objects intermediate ModuleId), restart+dstatus
 rem inslic+dstatus trigger+poll per arm, full restore. Full text to
 rem mso99-probe.txt (rescue), verdict lines to verdicts.
-if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" spp244 >> "%MSO99LOG%" 2>&1
-echo SPP244-EXIT exit=%errorlevel% >> "%MSO99LOG%"
-findstr /C:"SPP244-BASE" /C:"SPP244-ARM-VERDICT" /C:"SPP244-INSLIC-TOTAL" /C:"SPP244-DSTATUS arm" /C:"SPP244-FINAL" /C:"SPP244-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
+if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" spp245 >> "%MSO99LOG%" 2>&1
+echo SPP245-EXIT exit=%errorlevel% >> "%MSO99LOG%"
+findstr /C:"SPP245-BASE" /C:"SPP245-ARM-VERDICT" /C:"SPP245-INSLIC-TOTAL" /C:"SPP245-DSTATUS arm" /C:"SPP245-FINAL" /C:"SPP245-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:80 /f:text /rd:true > "%WinDir%\Temp\mso99-events.txt" 2>&1
 if exist "%WinDir%\Temp\mso99-events.txt" findstr /I /C:"MSO99" /C:"WINWORD" /C:"0xD9A1" "%WinDir%\Temp\mso99-events.txt" >> "%MSO99LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" findstr /I /C:"MSO99" /C:"FAULT" /C:"Exception" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%MSO99LOG%" 2>&1

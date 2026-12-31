@@ -13582,8 +13582,8 @@ class TestRepair208bjDiscriminators(unittest.TestCase):
         self.assertIn("theme208.log", self.rescue)
 
 
-class TestParallelWordSpp244(unittest.TestCase):
-    """Parallel line B SPP244: SPP243 A1/B arms rerun
+class TestParallelWordSpp245(unittest.TestCase):
+    """Parallel line B SPP245: SPP243 A1/B arms rerun
     with inslic as trigger surface (Directory REG_SZ
     absolute + Objects intermediate ModuleId),
     restart/inslic/dstatus/poll, full restore."""
@@ -13597,26 +13597,26 @@ class TestParallelWordSpp244(unittest.TestCase):
         cls.probe = (REPO / "config"
                      / "input-probe.cmd").read_text()
 
-    def test_spp244_arms(self):
-        self.assertIn("SPP244-ENTRY", self.comprobe)
-        self.assertIn('"spp244"', self.comprobe)
+    def test_spp245_arms(self):
+        self.assertIn("SPP245-ENTRY", self.comprobe)
+        self.assertIn('"spp245"', self.comprobe)
         self.assertIn("armA1", self.comprobe)
         self.assertIn("armB", self.comprobe)
-        self.assertIn("SPP244-INSLIC-TOTAL",
+        self.assertIn("SPP245-INSLIC-TOTAL",
                       self.comprobe)
         self.assertIn("/inslic:", self.comprobe)
         self.assertIn(
             "ba38975c-7786-44bc-b924-147c77920328",
             self.comprobe)
-        self.assertIn("SPP244-RESTORE", self.comprobe)
+        self.assertIn("SPP245-RESTORE", self.comprobe)
         self.assertIn("RegDeleteValueA", self.comprobe)
-        self.assertIn("SPP244-DSTATUS-TEXT",
+        self.assertIn("SPP245-DSTATUS-TEXT",
                       self.comprobe)
-        self.assertIn('com-probe.exe" spp244', self.probe)
-        for gate in ("spp244_done_ok",
-                     "spp244_plugin_ok",
-                     "spp244_store_ok",
-                     "spp244_text"):
+        self.assertIn('com-probe.exe" spp245', self.probe)
+        for gate in ("spp245_done_ok",
+                     "spp245_plugin_ok",
+                     "spp245_store_ok",
+                     "spp245_text"):
             self.assertIn(gate, self.verify)
 
 
