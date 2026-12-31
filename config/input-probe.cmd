@@ -168,14 +168,45 @@ rem census), ClipSVC config/deps/start-attempt/restore.
 if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" spp242 >> "%MSO99LOG%" 2>&1
 echo SPP242-EXIT exit=%errorlevel% >> "%MSO99LOG%"
 findstr /C:"SPP242-MODS osppsvc" /C:"SPP242-WORD" /C:"SPP242-LICEXP" /C:"SPP242-MSO99VER" /C:"SPP242-MSO99SHA256" /C:"ClipSVC" /C:"SPP242-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
-rem Parallel line B SPP245: osppsvc plugin on-demand
-rem inslic-trigger arms (data\Directory REG_SZ absolute,
-rem + Objects intermediate ModuleId), restart+dstatus
-rem inslic+dstatus trigger+poll per arm, full restore. Full text to
-rem mso99-probe.txt (rescue), verdict lines to verdicts.
-if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" spp245 >> "%MSO99LOG%" 2>&1
-echo SPP245-EXIT exit=%errorlevel% >> "%MSO99LOG%"
-findstr /C:"SPP245-BASE" /C:"SPP245-ARM-VERDICT" /C:"SPP245-INSLIC-TOTAL" /C:"SPP245-DSTATUS arm" /C:"SPP245-FINAL" /C:"SPP245-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
+rem Parallel line B SPP246: NON-license Word (6) census.
+rem No license-install surface. File landing,
+rem DLL presence closure, registry closure, WER dump,
+rem bounded launch exit/alive for Word/Excel/PowerPoint.
+echo SPP246-BEGIN >> "%MSO99LOG%"
+set "OFF16=%ProgramFiles%\Office2016\Office16"
+for %%F in (WINWORD.EXE EXCEL.EXE POWERPNT.EXE MSO.DLL MSO99LWIN32CLIENT.DLL WWLIB.DLL VCRUNTIME140.DLL MSVCP140.DLL MSVCR100.DLL) do if exist "%OFF16%\%%F" (for %%G in ("%OFF16%\%%F") do echo SPP246-FILE %%F present=1 size=%%~zG >> "%MSO99LOG%") else echo SPP246-FILE %%F present=0 >> "%MSO99LOG%"
+dir "%OFF16%" >> "%MSO99LOG%" 2>&1
+for %%F in (vcruntime140.dll msvcp140.dll msvcr100.dll msvcp100.dll ucrtbase.dll api-ms-win-crt-runtime-l1-1-0.dll gdiplus.dll comdlg32.dll riched20.dll msftedit.dll oledlg.dll) do if exist "%WinDir%\SysWOW64\%%F" (echo SPP246-SYSWOW64 %%F present=1 >> "%MSO99LOG%") else echo SPP246-SYSWOW64 %%F present=0 >> "%MSO99LOG%"
+for %%D in ("%APPDATA%\Microsoft\Office" "%APPDATA%\Microsoft\Templates" "%LOCALAPPDATA%\Microsoft\Office" "%ProgramData%\Microsoft\Office") do (if exist "%%~D" (echo SPP246-DIR %%~D exists=1 >> "%MSO99LOG%" & dir "%%~D" >> "%MSO99LOG%" 2>&1) else echo SPP246-DIR %%~D exists=0 >> "%MSO99LOG%")
+echo probe246> "%WinDir%\Temp\spp246-write-test.txt" 2>nul
+if exist "%WinDir%\Temp\spp246-write-test.txt" echo SPP246-TEMP-WRITE ok=1 >> "%MSO99LOG%"
+reg query "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Word\InstallRoot" >> "%MSO99LOG%" 2>&1
+reg query "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\InstallRoot" >> "%MSO99LOG%" 2>&1
+reg query "HKCU\Software\Microsoft\Office\16.0\Word\Options" >> "%MSO99LOG%" 2>&1
+reg query "HKCR\Word.Document.12\shell\Open\command" >> "%MSO99LOG%" 2>&1
+reg query "HKLM\SOFTWARE\Classes\Wow6432Node\Word.Document.12\shell\Open\command" >> "%MSO99LOG%" 2>&1
+reg add "HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\WINWORD.EXE" /v DumpFolder /t REG_EXPAND_SZ /d "%WinDir%\Temp\spp246-dumps" /f >> "%MSO99LOG%" 2>&1
+reg add "HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\WINWORD.EXE" /v DumpType /t REG_DWORD /d 1 /f >> "%MSO99LOG%" 2>&1
+if not exist "%WinDir%\Temp\spp246-dumps" mkdir "%WinDir%\Temp\spp246-dumps" 2>nul
+for %%A in (WINWORD EXCEL POWERPNT) do call :spp246_launch %%A
+dir "%WinDir%\Temp\spp246-dumps" >> "%MSO99LOG%" 2>&1
+for %%F in ("%WinDir%\Temp\spp246-dumps\*.dmp") do echo SPP246-DUMP %%~nxF size=%%~zF >> "%MSO99LOG%"
+reg delete "HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\WINWORD.EXE" /f >> "%MSO99LOG%" 2>&1
+echo SPP246-DONE >> "%MSO99LOG%"
+findstr /C:"SPP246-FILE" /C:"SPP246-SYSWOW64" /C:"SPP246-DIR" /C:"SPP246-LAUNCH" /C:"SPP246-DUMP" /C:"SPP246-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
+goto :spp246_after
+:spp246_launch
+set "SPP246APP=%~1"
+if not exist "%OFF16%\%SPP246APP%.EXE" (echo SPP246-LAUNCH %SPP246APP% present=0 >> "%MSO99LOG%" & goto :eof)
+start "" "%OFF16%\%SPP246APP%.EXE" /q
+set SPP246ALIVE=0
+for /L %%I in (1,1,15) do (ping -n 2 127.0.0.1 >nul 2>&1 & tasklist | find /I "%SPP246APP%.EXE" >nul 2>&1 && set SPP246ALIVE=1)
+echo SPP246-LAUNCH %SPP246APP% alive_after_15s=%SPP246ALIVE% >> "%MSO99LOG%"
+tasklist /v | find /I "%SPP246APP%.EXE" >> "%MSO99LOG%" 2>&1
+taskkill /F /IM %SPP246APP%.EXE >> "%MSO99LOG%" 2>&1
+ping -n 3 127.0.0.1 >nul 2>&1
+goto :eof
+:spp246_after
 if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:80 /f:text /rd:true > "%WinDir%\Temp\mso99-events.txt" 2>&1
 if exist "%WinDir%\Temp\mso99-events.txt" findstr /I /C:"MSO99" /C:"WINWORD" /C:"0xD9A1" "%WinDir%\Temp\mso99-events.txt" >> "%MSO99LOG%" 2>&1
 if exist "%WinDir%\Temp\ldr-snaps-winword.txt" findstr /I /C:"MSO99" /C:"FAULT" /C:"Exception" "%WinDir%\Temp\ldr-snaps-winword.txt" >> "%MSO99LOG%" 2>&1
