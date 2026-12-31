@@ -567,3 +567,27 @@
 /Windows/WinSxS/Manifests/x86_policy.9.0.microsoft.vc90.crt_*.manifest
 /Windows/WinSxS/x86_microsoft-windows-servicingstack_*
 /Windows/WinSxS/Manifests/x86_microsoft-windows-servicingstack_*.manifest
+
+# repair-209 batch4 (user 2026-12-27 five-step plan step 4,
+# approved 2026-12-31): forbidden-zone retest. The three
+# SysWOW64 files banned as 0xC000021A triggers --
+# gdiplus.dll + comdlg32.dll (2026-12-08 minus-one bisect,
+# commit 96581cd, paired with SysWOW64/ntdll.dll) and
+# wldap32.dll (2026-12-27 bisect runs 428-439, single-file
+# trigger) -- return together in ONE variant now that
+# batch2 (whole Classes tree) and batch3 (WOW64 whole
+# group + VC SxS) changed the registry/file environment
+# (WimBuilder2 ships all three in SysWOW64 long-term).
+# Same-build install.wim bytes, whitelist lines below.
+# Build-MICPE.ps1 hard-ban assertions become presence
+# assertions; compat-smoke census 231 -> 234 (full WB2
+# pool). comdlg32 app-local copies beside the 32-bit
+# tools are KEPT (redundant once SysWOW64 copy exists,
+# removing them would be a second variable). If this
+# variant bluescreens, bisect to the single file by
+# frame/log evidence before any further run.
+# Supersedes the wldap32 REMOVED note and the batch3
+# "234 - 3 banned" note above.
+/Windows/SysWOW64/gdiplus.dll
+/Windows/SysWOW64/comdlg32.dll
+/Windows/SysWOW64/wldap32.dll

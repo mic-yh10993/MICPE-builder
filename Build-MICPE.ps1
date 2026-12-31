@@ -787,11 +787,12 @@ Get-Content -LiteralPath (Join-Path $config 'wmp-files.txt') |
     ForEach-Object { $want.Add($_) }
 # Repair-208bh: SkyKakapo system-side dependency closure
 # (D3DCompiler_47 / WARP / xul static imports).
-# repair-208bl: SysWOW64 comdlg32.dll extracted ONLY for
-# app-local staging next to the 32-bit tools (relocated +
-# deleted from SysWOW64 after extraction below; the
-# SysWOW64 copy is a proven 0xC000021A trigger and the
-# final-image assertion still forbids it there).
+# repair-208bl: SysWOW64 comdlg32.dll extracted for
+# app-local staging next to the 32-bit tools.
+# repair-209 batch4: the SysWOW64 copy now SHIPS too
+# (forbidden-zone retest, also listed in wow64-files.txt;
+# $want is de-duplicated below) and the final-image
+# assertion requires it present instead of forbidding it.
 $want.Add('/Windows/SysWOW64/comdlg32.dll')
 Get-Content -LiteralPath (Join-Path $config 'browser-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
@@ -878,12 +879,13 @@ if ($DwmTier -ne 'Off') {
 # repair-208bl: comdlg32 app-local staging. Tools that
 # statically import comdlg32 (EasyGhost/WimTool/
 # DiskGenius, run 422 click-no-response / missing-DLL
-# dialogs) get the real 32-bit DLL beside their exe;
-# KnownDlls32 has no section object without a SysWOW64
-# file, so the loader falls through to the app directory
-# (same mechanism as the Office gdiplus shim). The
-# SysWOW64 copy is then deleted -- it must never ship
-# there (proven bluescreen pair, hard assertion below).
+# dialogs) get the real 32-bit DLL beside their exe.
+# repair-209 batch4: the SysWOW64 copy is NO LONGER
+# deleted -- it ships as part of the forbidden-zone
+# retest (presence assertion below). App-local copies
+# are kept: redundant once the SysWOW64 copy exists,
+# but removing them would add a second variable to
+# this variant.
 $comdlgSrc208bl = Join-Path $overlay 'Windows\SysWOW64\comdlg32.dll'
 if (-not (Test-Path -LiteralPath $comdlgSrc208bl)) { throw 'repair-208bl comdlg32.dll extraction missing for app-local staging' }
 foreach ($toolDir208bl in @('Program Files\MICPE-Tools', 'Program Files\MICPE-Tools\GhostCGI', 'Program Files\MICPE-Tools\WimTools', 'Program Files\MICPE-Tools\KeyBoard')) {
@@ -891,9 +893,7 @@ foreach ($toolDir208bl in @('Program Files\MICPE-Tools', 'Program Files\MICPE-To
     Copy-Item -LiteralPath $comdlgSrc208bl -Destination $dst208bl -Force
     if (-not (Test-Path -LiteralPath $dst208bl)) { throw "repair-208bl comdlg32 app-local misplaced: $dst208bl" }
 }
-Remove-Item -LiteralPath $comdlgSrc208bl -Force
-if (Test-Path -LiteralPath $comdlgSrc208bl) { throw 'repair-208bl SysWOW64 comdlg32.dll still present after relocation (forbidden)' }
-Log 'repair-208bl comdlg32 staged app-local (MICPE-Tools/GhostCGI/WimTools/KeyBoard), SysWOW64 copy removed'
+Log 'repair-209 batch4 comdlg32 staged app-local (MICPE-Tools/GhostCGI/WimTools/KeyBoard), SysWOW64 copy KEPT (forbidden-zone retest)'
 
 # --- VC++ 2015-2022 x86 runtime fallback: MSO.dll/WINWORD.EXE link
 # VCRUNTIME140.dll etc. These are inbox on Win11, but if install.wim lacks
@@ -2097,15 +2097,23 @@ if (-not (Test-InFinal '\Windows\SysWOW64\msvcp_win.dll')) { throw 'boot.wim WOW
 # firmwares -- see wow64-files.txt). Listed-but-skipped must fail the
 # build here, not silently ship the same broken OSPP chain.
 if (-not (Test-InFinal '\Windows\SysWOW64\WinSCard.dll')) { throw 'boot.wim repair-208au assertion failed, missing: \Windows\SysWOW64\WinSCard.dll (OSPPCEXT32 static import; run 407 altered load gle=126)' }
-# (repair-13 worker-a, E2) Hard ban: the two SysWOW64 bluescreen
-# triggers must NEVER land in the final boot.wim, even though the
-# WinSxS GdiPlus assembly copies are added this round. The ban is on
-# the SysWOW64 files, not on the WinSxS assembly -- if a future list
-# change (or a Test-InBase miss) ever pulls either file in, the build
-# fails here instead of shipping a bluescreening image.
-if (Test-InFinal '\Windows\SysWOW64\gdiplus.dll') { throw 'boot.wim SxS assertion failed, FORBIDDEN file present: \Windows\SysWOW64\gdiplus.dll (proven 0xC000021A bluescreen trigger with SysWOW64/ntdll.dll; WinSxS copies only -- see wow64-files.txt)' }
-if (Test-InFinal '\Windows\SysWOW64\comdlg32.dll') { throw 'boot.wim SxS assertion failed, FORBIDDEN file present: \Windows\SysWOW64\comdlg32.dll (proven 0xC000021A bluescreen trigger; see wow64-files.txt)' }
-if (Test-InFinal '\Windows\SysWOW64\wldap32.dll') { throw 'boot.wim assertion failed, FORBIDDEN file present: \Windows\SysWOW64\wldap32.dll (proven single-file 0xC000021A bluescreen trigger, bisect runs 428-439; see wow64-files.txt)' }
+# repair-209 batch4: forbidden-zone retest presence
+# assertions (replace the former hard bans). History:
+# gdiplus.dll + comdlg32.dll were convicted 2026-12-08
+# (commit 96581cd, minus-one bisect, 0xC000021A paired
+# with SysWOW64/ntdll.dll); wldap32.dll was convicted
+# 2026-12-27 as a single-file trigger (bisect runs
+# 428-439). Batch2 (whole Classes tree, run 441) and
+# batch3 (WOW64 whole group + VC SxS, run 442) changed
+# the environment since, and WimBuilder2 ships all
+# three in SysWOW64 long-term, so all three return in
+# one variant. Listed-but-missing must fail here, not
+# silently ship a partial retest; compat-smoke.cmd
+# censuses all 234 names inside PE.
+foreach ($batch4File in @('gdiplus.dll', 'comdlg32.dll', 'wldap32.dll')) {
+    if (-not (Test-InFinal "\Windows\SysWOW64\$batch4File")) { throw "boot.wim repair-209 batch4 assertion failed, missing: \Windows\SysWOW64\$batch4File (forbidden-zone retest file must ship; see wow64-files.txt)" }
+    Log "BATCH4-PRESENT SysWOW64\$batch4File"
+}
 # repair-209 batch3 census (warn-only, early-debug rule):
 # every batch3 SysWOW64 name checked against the final
 # boot.wim listing; missing names are logged one by one
