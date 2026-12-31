@@ -42,7 +42,8 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     rem repair-208bk: browser MOZ_LOG/console/errorlevel.
     copy /y "%WinDir%\Temp\micpe-browser-console.log" %%D:\MICPE-LOGS\micpe-browser-console.log >nul 2>&1
     copy /y "%WinDir%\Temp\micpe-browser-errorlevel.txt" %%D:\MICPE-LOGS\micpe-browser-errorlevel.txt >nul 2>&1
-    copy /y "%WinDir%\Temp\micpe-browser-moz.log" %%D:\MICPE-LOGS\micpe-browser-moz.log >nul 2>&1
+    copy /y "%WinDir%\Temp\micpe-browser-moz*" %%D:\MICPE-LOGS\ >nul 2>&1
+    copy /y "%WinDir%\Temp\micpe-browser-headless.png" %%D:\MICPE-LOGS\micpe-browser-headless.png >nul 2>&1
     rem repair-208: com-probe full text (DWM203/EVT203 verdicts
     rem live here; run 357 console frames were polluted and the
     rem text never reached the rescue volume).

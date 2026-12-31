@@ -1,4 +1,5 @@
 @echo off
+setlocal EnableDelayedExpansion
 rem MICPE browser launcher (repair-208bj): SkyKakapo
 rem files loose in WIM (208bi). Run 422 start still
 rem failed "not enough memory" both paths (QEMU 4GB,
@@ -32,6 +33,41 @@ set BERR=%WinDir%\Temp\micpe-browser-errorlevel.txt
 set MOZ_LOG=timestamp,sync,nsAppShell:5,nsThread:5,ChildProcess:5,IPC:5,nsXPCOM:5
 set MOZ_LOG_FILE=%WinDir%\Temp\micpe-browser-moz.log
 echo BROWSER208-MOZLOG %MOZ_LOG% file=%MOZ_LOG_FILE% >> "%BLOG%"
+rem parallel-c discriminator variants (2026-12-31): selected
+rem by MICPE_BROWSER_VARIANT env (workflow input via
+rem qemu_verify console prefix; unset = baseline, the
+rem user-shortcut path). Each variant changes ONE layer:
+rem sandbox-off = child-process sandbox env off;
+rem env-temp = HOME/APPDATA/LOCALAPPDATA/TEMP redirected
+rem to a fresh Temp tree; safe-mode = -safe-mode both
+rem arms; headless = --headless --screenshot arm0 first
+rem (engine vs GUI/session layer), GUI arms still run.
+if not defined MICPE_BROWSER_VARIANT set MICPE_BROWSER_VARIANT=baseline
+echo BROWSER208-VARIANT %MICPE_BROWSER_VARIANT% >> "%BLOG%"
+set SKYARGS=
+if /i "%MICPE_BROWSER_VARIANT%"=="sandbox-off" (
+set MOZ_DISABLE_CONTENT_SANDBOX=1
+set MOZ_DISABLE_GMP_SANDBOX=1
+set MOZ_DISABLE_RDD_SANDBOX=1
+set MOZ_DISABLE_GPU_SANDBOX=1
+set MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1
+set MOZ_DISABLE_UTILITY_SANDBOX=1
+echo BROWSER208-SANDBOX-OFF env-set >> "%BLOG%"
+)
+if /i "%MICPE_BROWSER_VARIANT%"=="env-temp" (
+mkdir "%WinDir%\Temp\micpe-sky-home\AppData\Roaming" 2>nul
+mkdir "%WinDir%\Temp\micpe-sky-home\AppData\Local\Temp" 2>nul
+set HOME=%WinDir%\Temp\micpe-sky-home
+set APPDATA=%WinDir%\Temp\micpe-sky-home\AppData\Roaming
+set LOCALAPPDATA=%WinDir%\Temp\micpe-sky-home\AppData\Local
+set TEMP=%WinDir%\Temp\micpe-sky-home\AppData\Local\Temp
+set TMP=!TEMP!
+echo BROWSER208-ENV-TEMP home=!HOME! >> "%BLOG%"
+)
+if /i not "%MICPE_BROWSER_VARIANT%"=="baseline" set SKYARGS=-no-deelevate -new-instance
+if /i "%MICPE_BROWSER_VARIANT%"=="safe-mode" set SKYARGS=-no-deelevate -new-instance -safe-mode
+if /i "%MICPE_BROWSER_VARIANT%"=="deelevate" set SKYARGS=-no-deelevate -new-instance -MOZ_LOG=all:5,sync,timestamp -MOZ_LOG_FILE=%WinDir%\Temp\micpe-mozlog
+echo BROWSER208-ENV userprofile=%USERPROFILE% appdata=%APPDATA% temp=%TEMP% session=%SESSIONNAME% >> "%BLOG%"
 echo micpe-browser launch %DATE% %TIME% args=%* >> "%BLOG%"
 if not exist "%SKYEXE%" echo micpe-browser MISSING exe >> "%BLOG%"
 if not exist "%SKYEXE%" exit /b 1
@@ -54,8 +90,16 @@ echo write-temp errorlevel=%errorlevel% >> "%BLOG%"
 echo micpe-write-test > "%USERPROFILE%\micpe-write-test.txt" 2>> "%BLOG%"
 echo write-profile errorlevel=%errorlevel% >> "%BLOG%"
 dir "%SKYDIR%\PortableData" >> "%BLOG%" 2>&1
+if /i "%MICPE_BROWSER_VARIANT%"=="headless" (
+echo BROWSER208-HEADLESS arm0 %DATE% %TIME% >> "%BLOG%"
+"%SKYEXE%" --headless --screenshot="%WinDir%\Temp\micpe-browser-headless.png" --window-size=1280,800 %* >> "%BCON%" 2>&1
+echo BROWSER208-HEADLESS arm0 errorlevel=!errorlevel! > "%BERR%"
+type "%BERR%" >> "%BLOG%" 2>&1
+dir "%WinDir%\Temp\micpe-browser-headless.png" >> "%BLOG%" 2>&1
+echo BROWSER208-HEADLESS-DONE >> "%BLOG%"
+)
 echo BROWSER208-DIRECT arm1 %DATE% %TIME% >> "%BLOG%"
-"%SKYEXE%" %* >> "%BCON%" 2>&1
+"%SKYEXE%" %SKYARGS% %* >> "%BCON%" 2>&1
 echo BROWSER208-DIRECT arm1 errorlevel=%errorlevel% > "%BERR%"
 type "%BERR%" >> "%BLOG%" 2>&1
 ping -n 16 127.0.0.1 >nul
@@ -70,7 +114,7 @@ tasklist | findstr /I skykakapo >nul 2>&1
 if not errorlevel 1 goto running
 echo BROWSER208-DIRECT arm2 temp-profile %DATE% %TIME% >> "%BLOG%"
 mkdir "%TEMP%\micpe-sky-profile" 2>nul
-"%SKYEXE%" -profile "%TEMP%\micpe-sky-profile" -no-remote -console %* >> "%BCON%" 2>&1
+"%SKYEXE%" -profile "%TEMP%\micpe-sky-profile" -no-remote -console %SKYARGS% %* >> "%BCON%" 2>&1
 echo BROWSER208-DIRECT arm2 errorlevel=%errorlevel% > "%BERR%"
 type "%BERR%" >> "%BLOG%" 2>&1
 ping -n 16 127.0.0.1 >nul
@@ -88,7 +132,16 @@ type "%BCON%" >> "%BLOG%" 2>&1
 tasklist | findstr /I skykakapo >nul 2>&1
 if not errorlevel 1 goto running
 echo BROWSER208-FAILED no-process both-arms >> "%BLOG%"
+call :mozcat
 exit /b 2
 :running
 echo BROWSER208-RUNNING %DATE% %TIME% >> "%BLOG%"
+call :mozcat
+exit /b 0
+:mozcat
+rem MOZ_LOG_FILE is a prefix: real files are
+rem <prefix>-main.<pid>.moz_log etc. Concat into the
+rem exact rescue name so extraction cannot miss them.
+for %%F in ("%WinDir%\Temp\micpe-mozlog*") do type "%%F" >> "%WinDir%\Temp\micpe-browser-moz.log" 2>nul
+dir "%WinDir%\Temp\micpe-mozlog*" >> "%BLOG%" 2>&1
 exit /b 0

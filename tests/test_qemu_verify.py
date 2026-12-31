@@ -13633,7 +13633,7 @@ class TestRepair208bkRound424(unittest.TestCase):
                      "browser_errorlevel_ok",
                      "browser_crashes_census_ok"):
             self.assertIn(gate, self.verify)
-        self.assertIn("micpe-browser-moz.log", self.rescue)
+        self.assertIn("micpe-browser-moz*", self.rescue)
 
     def test_directory_folder_open_association(self):
         self.assertIn("repair-208bk", self.hives)
@@ -13783,3 +13783,61 @@ single-file 0xC000021A trigger, bisect runs 428-439)
         self.assertIn("/94", self.smoke)
         self.assertNotIn("wldap32.dll", self.smoke)
         self.assertIn("SysWOW64\\wldap32.dll", self.build)
+
+
+class TestParallelCBrowserQemu(unittest.TestCase):
+    """parallel-c (2026-12-31): SkyKakapo variant
+    discriminator + QEMU -smp A/B + browser poll-early-exit,
+    dispatched as parallel runs, no evidence cut."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.browser = (REPO / "config" / "browser"
+                       / "micpe-browser.cmd").read_text()
+        cls.workflow = (REPO / ".github" / "workflows"
+                        / "build.yml").read_text()
+        cls.rescue = (REPO / "config"
+                      / "evtx-rescue.cmd").read_text()
+
+    def test_workflow_inputs(self):
+        self.assertIn("qemu_smp:", self.workflow)
+        self.assertIn("browser_variant:", self.workflow)
+        self.assertIn("MICPE_QEMU_SMP=", self.workflow)
+        self.assertIn("MICPE_BROWSER_VARIANT=",
+                      self.workflow)
+        for variant in ("deelevate", "sandbox-off", "env-temp",
+                        "safe-mode", "headless"):
+            self.assertIn(variant, self.workflow)
+            self.assertIn(variant, self.browser)
+            self.assertIn(variant, self.verify)
+
+    def test_browser_variants(self):
+        self.assertIn("BROWSER208-VARIANT", self.browser)
+        self.assertIn("MOZ_DISABLE_CONTENT_SANDBOX=1",
+                      self.browser)
+        self.assertIn("micpe-sky-home", self.browser)
+        self.assertIn("-safe-mode", self.browser)
+        self.assertIn("-no-deelevate", self.browser)
+        self.assertIn("-new-instance", self.browser)
+        self.assertIn("-MOZ_LOG=all:5", self.browser)
+        self.assertIn("--headless", self.browser)
+        self.assertIn("micpe-browser-headless.png",
+                      self.browser)
+        self.assertIn("micpe-browser-headless.png",
+                      self.rescue)
+        self.assertIn("EnableDelayedExpansion",
+                      self.browser)
+        for gate in ("browser_variant_ok",
+                     "browser_headless_ok"):
+            self.assertIn(gate, self.verify)
+
+    def test_smp_and_poll_early_exit(self):
+        self.assertIn('os.environ.get("MICPE_QEMU_SMP"',
+                      self.verify)
+        self.assertIn('"-smp", _smp', self.verify)
+        self.assertIn("_br_deadline = time.time() + 55",
+                      self.verify)
+        self.assertIn("set MICPE_BROWSER_VARIANT=",
+                      self.verify)

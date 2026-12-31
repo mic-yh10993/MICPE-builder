@@ -785,7 +785,8 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      # Repair-208bk browser discriminator.
                      "micpe-browser-console.log",
                      "micpe-browser-errorlevel.txt",
-                     "micpe-browser-moz.log"):
+                     "micpe-browser-moz.log",
+                     "micpe-browser-headless.png"):
             r = subprocess.run([mcopy, "-i", src, f"::MICPE-LOGS/{name}",
                                 str(dest / name)],
                                capture_output=True, text=True, timeout=60)
@@ -2654,6 +2655,14 @@ def gate_shell(frames_dir):
             frames_dir / "rescued-logs"
             / "micpe-browser-console.log").exists()
         gates["browser_page_ok"] = "MICPE-BROWSER-208" in _br_ocr
+        # parallel-c variant discriminator gates.
+        gates["browser_variant_ok"] = (
+            "BROWSER208-VARIANT" in _blog)
+        _hl = (frames_dir / "rescued-logs"
+               / "micpe-browser-headless.png")
+        gates["browser_headless_ok"] = (
+            "BROWSER208-HEADLESS-DONE" in _blog
+            and _hl.exists() and _hl.stat().st_size > 0)
         gates["browser_ocr_text"] = _br_ocr[:300]
         _mso99 = ""
         _mp99 = frames_dir / "rescued-logs" / "mso99-probe.txt"
@@ -5869,8 +5878,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             "-device", "floppy,drive=fl202",
             "-drive", "id=fl202,if=none,format=raw,file=/dev/null",
         ]
+    # parallel-c: -smp A/B via workflow input (2 = calibrated
+    # baseline; 4 = speedup probe, timing gates judged per-leg).
+    _smp = os.environ.get("MICPE_QEMU_SMP", "2")
+    if _smp not in ("2", "4"):
+        _smp = "2"
+    result["qemu_smp"] = _smp
     args = [
-        qemu, "-m", "4096", "-smp", "2",
+        qemu, "-m", "4096", "-smp", _smp,
         "-boot", "order=d",
         "-drive", f"file={iso},format=raw,media=cdrom,readonly=on",
     ] + _disk_args + _vga_args + [
@@ -9021,29 +9036,49 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # after its bounded arms (~20-40s).
                     _guest_alive_or_bail(qmp, "208-browser")
                     if _ensure_console(qmp, attempt_dir, desktop_png):
+                        # parallel-c: variant env prefix (one
+                        # layer per run, dispatched in parallel);
+                        # poll-early-exit replaces fixed 45+10s
+                        # sleeps, cap unchanged (55s), both
+                        # evidence frames still saved.
+                        _bvar = os.environ.get(
+                            "MICPE_BROWSER_VARIANT", "baseline")
+                        if _bvar not in ("baseline", "deelevate",
+                                         "sandbox-off",
+                                         "env-temp", "safe-mode",
+                                         "headless"):
+                            _bvar = "baseline"
                         type_text(
                             qmp,
+                            f'set MICPE_BROWSER_VARIANT={_bvar}&& '
                             '%WinDir%\\System32\\micpe-browser.cmd '
                             '"%USERPROFILE%\\Desktop\\browser208.html"')
                         qmp.key_combo(["ret"])
-                        time.sleep(45)
-                        _br = qmp.screendump(
-                            attempt_dir / "shell-browser.png")
+                        _br = None
+                        _br_text = ""
+                        _br_deadline = time.time() + 55
+                        while time.time() < _br_deadline:
+                            time.sleep(5)
+                            _br = qmp.screendump(
+                                attempt_dir / "shell-browser.png")
+                            if _br:
+                                _br_text = (
+                                    ocr_text(_br, "chi_sim+eng")
+                                    or "")
+                                if ("MICPE-BROWSER-208" in _br_text
+                                        or "SkyKakapo" in _br_text):
+                                    break
                         if _br:
                             _save_frame(_br, "shell-browser.png",
                                         name, summary)
-                        time.sleep(10)
                         _br2 = qmp.screendump(
                             attempt_dir / "shell-browser-2.png")
                         if _br2:
                             _save_frame(_br2, "shell-browser-2.png",
                                         name, summary)
-                        _br_text = ""
-                        for _brf in (_br, _br2):
-                            if _brf:
-                                _br_text += " " + (
-                                    ocr_text(_brf, "chi_sim+eng")
-                                    or "")
+                            _br_text += " " + (
+                                ocr_text(_br2, "chi_sim+eng")
+                                or "")
                         if ("MICPE-BROWSER-208" in _br_text
                                 or "SkyKakapo" in _br_text):
                             qmp.key_combo(["ctrl", "q"])

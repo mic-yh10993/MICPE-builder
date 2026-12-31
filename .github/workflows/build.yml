@@ -26,6 +26,16 @@ on:
         type: choice
         options: [std, vmware]
         default: std
+      qemu_smp:
+        description: QEMU vCPU count (parallel-c A/B; 2 = calibrated baseline, 4 = speedup probe)
+        type: choice
+        options: ['2', '4']
+        default: '2'
+      browser_variant:
+        description: SkyKakapo discriminator variant (parallel-c; baseline/deelevate/sandbox-off/env-temp/safe-mode/headless)
+        type: choice
+        options: [baseline, deelevate, sandbox-off, env-temp, safe-mode, headless]
+        default: baseline
       publish:
         description: Publish ISO release from this dispatch (even if QEMU content gates fail; build must succeed)
         type: boolean
@@ -647,7 +657,7 @@ jobs:
       - name: QEMU boot screenshot verification
         timeout-minutes: 150
         run: |
-          MICPE_QEMU_DISK=${{ inputs.qemu_disk }} MICPE_QEMU_AUDIO=${{ inputs.qemu_audio }} MICPE_QEMU_VARIANT=${{ inputs.qemu_variant }} python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 125 --firmware ${{ matrix.firmware }}
+          MICPE_QEMU_DISK=${{ inputs.qemu_disk }} MICPE_QEMU_AUDIO=${{ inputs.qemu_audio }} MICPE_QEMU_VARIANT=${{ inputs.qemu_variant }} MICPE_QEMU_SMP=${{ inputs.qemu_smp }} MICPE_BROWSER_VARIANT=${{ inputs.browser_variant }} python3 scripts/qemu_verify.py --iso image/MICPE.iso --outdir qemu-verify --timeout-minutes 125 --firmware ${{ matrix.firmware }}
 
       - name: Upload QEMU verification evidence
         if: always()
