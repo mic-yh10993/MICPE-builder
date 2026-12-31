@@ -13783,3 +13783,65 @@ single-file 0xC000021A trigger, bisect runs 428-439)
         self.assertIn("/94", self.smoke)
         self.assertNotIn("wldap32.dll", self.smoke)
         self.assertIn("SysWOW64\\wldap32.dll", self.build)
+
+
+class TestRepair209Batch5(unittest.TestCase):
+    """repair-209 batch5 (user five-step #5): service/network
+    whole chain + MSI + ProfSvc/Appinfo demand-start;
+    forbidden trio stays banned (review only)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.files = (REPO / "config"
+                     / "service-network-files.txt").read_text()
+        cls.hives = (REPO / "config"
+                     / "Edit-MICPEHives.ps1").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.smoke = (REPO / "config"
+                     / "compat-smoke.cmd").read_text()
+        cls.starter = (REPO / "config"
+                       / "net-services209.cmd").read_text()
+        cls.pecmd = (REPO / "config"
+                     / "PECMD.ini").read_text()
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.rescue = (REPO / "config"
+                      / "evtx-rescue.cmd").read_text()
+
+    def test_whitelist_no_banned(self):
+        entries = [ln for ln in self.files.splitlines()
+                   if ln.startswith("/Windows/")]
+        self.assertGreater(len(entries), 60)
+        self.assertEqual(len(set(e.lower() for e in entries)),
+                         len(entries))
+        for banned in ("gdiplus.dll", "comdlg32.dll",
+                       "wldap32.dll"):
+            self.assertNotIn(f"/Windows/SysWOW64/{banned}",
+                             "\n".join(entries).lower())
+        for name in ("msiexec.exe", "netprofmsvc.dll",
+                     "nlasvc.dll", "wlansvc.dll",
+                     "wcmsvc.dll", "dhcpcore.dll",
+                     "profsvc.dll", "appinfo.dll"):
+            self.assertIn(f"/Windows/System32/{name}",
+                          entries)
+
+    def test_service_chain_wiring(self):
+        for svc in ("Dhcp", "netprofm", "NlaSvc", "WcmSvc",
+                    "Wlansvc", "ProfSvc", "Appinfo",
+                    "msiserver"):
+            self.assertIn(svc, self.hives)
+            self.assertIn(svc, self.starter)
+        self.assertIn("BATCH5-SVC", self.hives)
+        self.assertIn("BATCH5-KNOWNDLLS", self.hives)
+        self.assertIn("BATCH5-CENSUS", self.build)
+        self.assertIn("service-network-files.txt",
+                      self.build)
+        self.assertIn("net-services209.cmd", self.build)
+        self.assertLess(
+            self.pecmd.index("SHEL %SystemRoot%"),
+            self.pecmd.index("net-services209.cmd"))
+        self.assertIn("batch5-net.log", self.rescue)
+        self.assertIn("compat209_network_ipv4_ok",
+                      self.verify)
+        self.assertIn("compat209_msi_ok", self.verify)
+        self.assertIn("msiserver-running=yes", self.smoke)

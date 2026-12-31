@@ -340,6 +340,13 @@ $compatSmokePath = Join-Path $system32 'compat-smoke.cmd'
 $compatSmokeRaw = [IO.File]::ReadAllText($compatSmokePath) -replace "`r`n", "`n" -replace "`n", "`r`n"
 [IO.File]::WriteAllText($compatSmokePath, $compatSmokeRaw, [Text.Encoding]::ASCII)
 if (-not (Test-Path $compatSmokePath)) { throw 'repair-209 compat-smoke.cmd staging failed' }
+# repair-209 batch5: ordered bounded service/network starter
+# (PECMD EXEC after SHEL; CRLF for cmd label handling).
+Copy-Item -LiteralPath (Join-Path $config 'net-services209.cmd') -Destination $system32
+$netServicesPath = Join-Path $system32 'net-services209.cmd'
+$netServicesRaw = [IO.File]::ReadAllText($netServicesPath) -replace "`r`n", "`n" -replace "`n", "`r`n"
+[IO.File]::WriteAllText($netServicesPath, $netServicesRaw, [Text.Encoding]::ASCII)
+if (-not (Test-Path $netServicesPath)) { throw 'repair-209 batch5 net-services209.cmd staging failed' }
 Copy-Item -LiteralPath (Join-Path $config 'input-probe.cmd') -Destination $system32
 # Repair-134: WMI namespace security grant script (run by
 # prep.cmd after Winmgmt starts, before the SPP services).
@@ -795,6 +802,13 @@ Get-Content -LiteralPath (Join-Path $config 'wmp-files.txt') |
 # image assertion below, as pre-batch4.
 $want.Add('/Windows/SysWOW64/comdlg32.dll')
 Get-Content -LiteralPath (Join-Path $config 'browser-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { $want.Add($_) }
+# repair-209 batch5: service/network whole-chain whitelist
+# (netprofm/NlaSvc/WcmSvc/Wlansvc/Dhcp + msiserver/MSI +
+# ProfSvc/Appinfo; same-build install.wim only, census
+# below logs every missing name).
+Get-Content -LiteralPath (Join-Path $config 'service-network-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
 # content-gates-repair-10: the P0 shared catalog for the x86 SxS
@@ -2131,6 +2145,30 @@ $batch3Missing = @($batch3Names | Where-Object { -not (Test-InFinal "\Windows\Sy
 Log "BATCH3-CENSUS present=$($batch3Names.Count - $batch3Missing.Count)/$($batch3Names.Count) missing=[$($batch3Missing -join ', ')]"
 foreach ($batch3Miss in $batch3Missing) { Log "BATCH3-CENSUS-MISSING SysWOW64\$batch3Miss" }
 if (Test-InFinal '\Windows\System32\wowreg32.exe') { Log 'BATCH3-CENSUS wowreg32-64=present' } else { Log 'BATCH3-CENSUS-MISSING System32\wowreg32.exe' }
+# repair-209 batch5 census (warn-only, early-debug rule):
+# every service-network-files.txt entry checked against the
+# final boot.wim listing; wildcard entries count present
+# when any final path matches. Missing names log one by
+# one (absent from install.wim vs base-filtered vs
+# extraction miss is decided by the Skipped lines above).
+# compat-smoke.cmd repeats the service/MSI/network verdicts
+# inside PE; the volume delta is read off the boot.wim/ISO
+# byte lines at the end of this build vs run 448.
+$batch5Entries = @(Get-Content -LiteralPath (Join-Path $config 'service-network-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') })
+$batch5Missing = @()
+foreach ($b5Entry in $batch5Entries) {
+    $b5Win = $b5Entry.Replace('/', '\')
+    if ($b5Win.Contains('*')) {
+        $b5Rx = '^' + [regex]::Escape($b5Win).Replace('\*', '[^\\]*') + '(\\.*)?$'
+        $b5Hit = @($finalPaths | Where-Object { $_ -match $b5Rx }).Count -gt 0
+    } else {
+        $b5Hit = Test-InFinal $b5Win
+    }
+    if (-not $b5Hit) { $batch5Missing += $b5Entry }
+}
+Log "BATCH5-CENSUS present=$($batch5Entries.Count - $batch5Missing.Count)/$($batch5Entries.Count) missing=[$($batch5Missing -join ', ')]"
+foreach ($b5Miss in $batch5Missing) { Log "BATCH5-CENSUS-MISSING $b5Miss" }
 # (repair-14 worker-a, H1) The forwarder shim and the real bytes it
 # forwards to must both be in the final boot.wim, in the Office
 # application directory. The ban above still applies: no SysWOW64

@@ -1,0 +1,117 @@
+# repair-209 batch5 (user five-step #5, 2026-12-31): service /
+# network whole chain. Whitelist only; every path extracted from
+# the same-build install.wim, base-present entries filtered by
+# Build-MICPE.ps1, absent entries logged one by one (Skipped +
+# BATCH5-CENSUS), never fabricated. File sets follow the
+# WimBuilder2 component references (_networklist.bat,
+# full_functional.bat, MSI/main.bat, Explorer submain.bat
+# ProfSvc/Appinfo note) read as reference only; the build code
+# and registry copies are MICPE's own (Edit-MICPEHives.ps1).
+# Chain order: driver -> service key -> dependency -> start
+# (config/net-services209.cmd, PECMD-launched after SHEL).
+#
+# --- NIC / WLAN drivers (driver layer) ---
+# e1000 (QEMU/VMware) DriverStore package already lands via
+# audio-files.txt; the INF itself was missing, so PnP had no
+# INF to bind from the INF directory.
+/Windows/INF/net1e64.inf
+/Windows/INF/netnwifi.inf
+/Windows/INF/ndiscap.inf
+/Windows/INF/netvwifibus.inf
+/Windows/INF/netvwififlt.inf
+/Windows/INF/netvwifimp.inf
+/Windows/System32/drivers/NativeWifiP.sys
+/Windows/System32/drivers/nwifi.sys
+/Windows/System32/drivers/vwifibus.sys
+/Windows/System32/drivers/vwififlt.sys
+/Windows/System32/drivers/WdiWiFi.sys
+/Windows/System32/drivers/ndiscap.sys
+/Windows/System32/DriverStore/FileRepository/netnwifi.inf_amd64_*
+/Windows/System32/DriverStore/FileRepository/ndiscap.inf_amd64_*
+/Windows/System32/DriverStore/FileRepository/netvwifibus.inf_amd64_*
+/Windows/System32/DriverStore/FileRepository/netvwififlt.inf_amd64_*
+/Windows/System32/DriverStore/FileRepository/netvwifimp.inf_amd64_*
+# --- netprofm (Network List Manager) ---
+/Windows/System32/netprofm.dll
+/Windows/System32/netprofmsvc.dll
+/Windows/System32/nlmproxy.dll
+/Windows/System32/nlmgp.dll
+/Windows/System32/nlmsprep.dll
+/Windows/System32/npmproxy.dll
+/Windows/System32/pnidui.dll
+/Windows/System32/ImplatSetup.dll
+/Windows/System32/networklist/*
+/Windows/System32/Wbem/netprofm.mof
+/Windows/System32/zh-CN/netprofmsvc.dll.mui
+# --- NlaSvc (Network Location Awareness) ---
+/Windows/System32/nlasvc.dll
+/Windows/System32/nlaapi.dll
+/Windows/System32/nlahc.dll
+/Windows/System32/Wbem/nlasvc.mof
+/Windows/System32/zh-CN/nlasvc.dll.mui
+# --- WcmSvc (Windows Connection Manager) ---
+/Windows/System32/wcmsvc.dll
+/Windows/System32/wcmapi.dll
+/Windows/System32/wcmcsp.dll
+/Windows/System32/NetworkUXBroker.dll
+/Windows/System32/zh-CN/wcmsvc.dll.mui
+# --- Wlansvc (WLAN AutoConfig) + dot3/EapHost core ---
+/Windows/System32/wlansvc.dll
+/Windows/System32/wlancfg.dll
+/Windows/System32/WLanConn.dll
+/Windows/System32/wlandlg.dll
+/Windows/System32/wlanext.exe
+/Windows/System32/WLanHC.dll
+/Windows/System32/wlanhlp.dll
+/Windows/System32/WlanMediaManager.dll
+/Windows/System32/WlanMM.dll
+/Windows/System32/wlanmsm.dll
+/Windows/System32/wlansec.dll
+/Windows/System32/wlansvcpal.dll
+/Windows/System32/wlanui.dll
+/Windows/System32/wlanutil.dll
+/Windows/System32/WlanRadioManager.dll
+/Windows/System32/VAN.dll
+/Windows/System32/dot3api.dll
+/Windows/System32/dot3svc.dll
+/Windows/System32/eappcfg.dll
+/Windows/System32/eapphost.dll
+/Windows/System32/eappprxy.dll
+/Windows/System32/eapsvc.dll
+/Windows/System32/Wbem/wlan.mof
+/Windows/System32/zh-CN/wlansvc.dll.mui
+# --- Dhcp client (64-bit side; SysWOW64 dhcpcsvc already in) ---
+/Windows/System32/dhcpcore.dll
+/Windows/System32/dhcpcsvc.dll
+/Windows/System32/dhcpcsvc6.dll
+/Windows/System32/zh-CN/dhcpcsvc.dll.mui
+# --- MSI / msiserver (64-bit binaries were absent, run 448) ---
+/Windows/System32/msiexec.exe
+/Windows/System32/msi.dll
+/Windows/System32/msihnd.dll
+/Windows/System32/msiltcfg.dll
+/Windows/System32/msimsg.dll
+/Windows/System32/msisip.dll
+/Windows/System32/zh-CN/msiexec.exe.mui
+/Windows/System32/zh-CN/msi.dll.mui
+/Windows/SysWOW64/msiexec.exe
+/Windows/SysWOW64/msihnd.dll
+/Windows/SysWOW64/msiltcfg.dll
+/Windows/SysWOW64/msimsg.dll
+/Windows/SysWOW64/msisip.dll
+/Windows/System32/Wbem/msi.mof
+/Windows/System32/Wbem/msiprov.dll
+/Windows/System32/Wbem/zh-CN/msi.mfl
+/Windows/AppPatch/msimain.sdb
+/Windows/AppPatch/sysmain.sdb
+# --- ProfSvc / Appinfo (audit count was 0 repo-wide; gap
+# confirmed against the WB2 Explorer component note, so the
+# files land with the service keys, demand-start only) ---
+/Windows/System32/profsvc.dll
+/Windows/System32/profsvcext.dll
+/Windows/System32/provsvc.dll
+/Windows/System32/objsel.dll
+/Windows/System32/appinfo.dll
+/Windows/System32/appinfoext.dll
+/Windows/System32/zh-CN/profsvc.dll.mui
+/Windows/System32/zh-CN/appinfo.dll.mui

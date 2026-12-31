@@ -2716,6 +2716,19 @@ def gate_shell(frames_dir):
         gates["compat209_diskgenius_alive_ok"] = (
             "COMPAT209-DISKGENIUS ALIVE-AFTER-20S"
             in _compat209)
+        # repair-209 batch5: network/MSI verdicts from the
+        # same smoke log (ipv4 line is the ipconfig IPv4
+        # row, or the explicit ipv4=none marker).
+        gates["compat209_network_ipv4_ok"] = (
+            "IPv4" in _compat209
+            and "ipv4=none" not in _compat209)
+        gates["compat209_msi_ok"] = (
+            "COMPAT209-MSI msiexec=present" in _compat209
+            and "msiserver-running=yes" in _compat209)
+        gates["compat209_batch5_text"] = " | ".join(
+            ln.strip() for ln in _compat209.splitlines()
+            if "BATCH5" in ln or "COMPAT209-NETWORK" in ln
+            or "COMPAT209-MSI" in ln)[:2000]
         gates["compat209_text"] = " | ".join(
             ln.strip() for ln in _compat209.splitlines()
             if "COMPAT209" in ln)[:2000]

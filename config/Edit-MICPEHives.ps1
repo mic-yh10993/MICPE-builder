@@ -695,7 +695,12 @@ function Test-Batch2Readback {
 }
 
 function Copy-InstallKey {
-    param([string]$HiveName, [string]$SourceKey, [string]$DestMount, [string]$DestKey, [switch]$Critical, [string[]]$VerifySubkeys)
+    # repair-209 batch5: -RewriteDriveX forwards the batch2
+    # C:\ -> X:\ string rewrite to Copy-KeyRecursive (service
+    # and Installer keys carry absolute C:\ paths; the PE
+    # system drive is X: and must not steal the real system
+    # drive letter). Older callers do not pass it.
+    param([string]$HiveName, [string]$SourceKey, [string]$DestMount, [string]$DestKey, [switch]$Critical, [string[]]$VerifySubkeys, [switch]$RewriteDriveX)
     if (-not $InstallHiveFolder) {
         if ($Critical) { throw "critical install key $SourceKey cannot be copied: no install hive folder given" }
         return
@@ -726,7 +731,7 @@ function Copy-InstallKey {
         # idempotent: same values land on the same keys again.
         for ($attempt = 1; $attempt -le 3 -and -not $copied; $attempt++) {
             try {
-                Copy-KeyRecursive $srcRoot $srcPath "$destMountName\$DestKey"
+                Copy-KeyRecursive $srcRoot $srcPath "$destMountName\$DestKey" -RewriteDriveX:$RewriteDriveX
                 Write-Host "copied install key $SourceKey -> $DestKey"
                 $copied = $true
             } catch {
@@ -1403,8 +1408,11 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
         $svcPath = "Registry::$m\$cs\Services\$svc"
         if (Test-Path -Path $svcPath) { New-ItemProperty -Path $svcPath -Name 'Start' -Value 2 -PropertyType DWord -Force | Out-Null }
     }
-    $netprofmPath = "Registry::$m\$cs\Services\netprofm"
-    if (Test-Path -Path $netprofmPath) { New-ItemProperty -Path $netprofmPath -Name 'Start' -Value 2 -PropertyType DWord -Force | Out-Null }
+    # repair-209 batch5 supersedes the old netprofm Start=2
+    # pin: the whole service key now copies from install
+    # below and starts demand-ordered post-shell (WB2 sets
+    # Start=3 + a startup starter; auto-start in PE with the
+    # ServiceDll absent was the run-448 silent-failure shape).
     New-Item -Path "Registry::$m\Setup\AllowStart\netprofm" -Force | Out-Null
     # Text Input Management Service (service DLL: InputService.dll).
     # Microsoft Learn (IME common issues): "If the Text Input Management
@@ -1423,6 +1431,102 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
         New-Item -Path "Registry::$m\Setup\AllowStart\$svc" -Force | Out-Null
         $svcPath = "Registry::$m\$cs\Services\$svc"
         if (Test-Path -Path $svcPath) { New-ItemProperty -Path $svcPath -Name 'Start' -Value 2 -PropertyType DWord -Force | Out-Null }
+    }
+    # repair-209 batch5 (user five-step #5): service/network
+    # whole chain. Each service key copies WHOLE from the
+    # same-build install.wim (C:\ -> X:\ rewritten), then the
+    # MICPE special items overwrite: Start=3 (demand) +
+    # AllowStart for every service, so nothing auto-starts in
+    # front of logon/the desktop; PECMD launches
+    # net-services209.cmd after SHEL and it starts them in
+    # dependency order with a per-service cap + log. Files
+    # land via config/service-network-files.txt. Every item
+    # logs one BATCH5-SVC line (ImagePath/Start/Depend/
+    # ServiceDll read back) so a missing layer is named in
+    # the build log, never guessed. Warn-only on a missing
+    # install key (early-debug rule), except the readback of
+    # a copied key is always printed.
+    # ProfSvc/Appinfo: audit count was 0 repo-wide before
+    # this batch (no file, no key); the gap is real, so both
+    # land demand-start like the rest instead of blind
+    # auto-start (ProfSvc in front of logon is a hang risk).
+    $script:Batch5Svchost = @{}
+    foreach ($svc5 in @('Dhcp', 'netprofm', 'NlaSvc', 'WcmSvc', 'Wlansvc', 'ProfSvc', 'Appinfo', 'msiserver')) {
+        Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$svc5" $m "$cs\Services\$svc5" -RewriteDriveX
+        New-Item -Path "Registry::$m\Setup\AllowStart\$svc5" -Force | Out-Null
+        $svc5Path = "Registry::$m\$cs\Services\$svc5"
+        if (Test-Path -Path $svc5Path) {
+            New-ItemProperty -Path $svc5Path -Name 'Start' -Value 3 -PropertyType DWord -Force | Out-Null
+            if ($svc5 -eq 'Wlansvc') {
+                # WB2 full_functional dependency override: the
+                # install DependOnService can pull EapHost and
+                # friends that PE does not carry; the WLAN
+                # chain that exists here is nativewifip +
+                # Ndisuio + wcmsvc (keys copied below).
+                New-ItemProperty -Path $svc5Path -Name 'DependOnService' -Value @('nativewifip', 'RpcSs', 'Ndisuio', 'wcmsvc') -PropertyType MultiString -Force | Out-Null
+            }
+            $svc5Props = Get-ItemProperty -Path $svc5Path -ErrorAction SilentlyContinue
+            $svc5Dll = (Get-ItemProperty -Path "$svc5Path\Parameters" -Name 'ServiceDll' -ErrorAction SilentlyContinue).ServiceDll
+            Write-Host "BATCH5-SVC $svc5 Start=$($svc5Props.Start) ImagePath=$($svc5Props.ImagePath) DependOnService=[$($svc5Props.DependOnService -join ',')] ObjectName=$($svc5Props.ObjectName) ServiceDll=$svc5Dll"
+            if ($svc5Props.ImagePath -match '-k\s+(\S+)') { $script:Batch5Svchost[$svc5] = $Matches[1] }
+        } else {
+            Write-Host "BATCH5-SVC $svc5 MISSING after copy (install key absent or copy skipped; counted, not blind-filled)"
+        }
+    }
+    # WLAN driver service keys (driver layer of the chain;
+    # demand-start driver services, Start verbatim from
+    # install, AllowStart so SCM may load them in PE).
+    foreach ($drv5 in @('NativeWifiP', 'Ndisuio', 'vwifibus', 'vwififlt', 'WdiWiFi', 'Ndiscap')) {
+        Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$drv5" $m "$cs\Services\$drv5" -RewriteDriveX
+        New-Item -Path "Registry::$m\Setup\AllowStart\$drv5" -Force | Out-Null
+        $drv5Path = "Registry::$m\$cs\Services\$drv5"
+        if (Test-Path -Path $drv5Path) {
+            $drv5Props = Get-ItemProperty -Path $drv5Path -ErrorAction SilentlyContinue
+            Write-Host "BATCH5-DRV $drv5 Start=$($drv5Props.Start) ImagePath=$($drv5Props.ImagePath)"
+        } else {
+            Write-Host "BATCH5-DRV $drv5 MISSING after copy (counted, not blind-filled)"
+        }
+    }
+    # Network class/setup registry (WB2 _networklist +
+    # full_functional references): NetworkSetup2 filters/
+    # plugins (ms_pacer QoS filter removed, WB2 parity),
+    # NetworkUXManager, RadioManagement, VAN, and the
+    # EventLog source keys for WLAN/MSI evidence.
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Control\NetworkSetup2' $m "$cs\Control\NetworkSetup2" -RewriteDriveX
+    $pacer5 = "Registry::$m\$cs\Control\NetworkSetup2\Filters\{B5F4D659-7DAA-4565-8E41-BE220ED60542}"
+    if (Test-Path -Path $pacer5) {
+        Remove-Item -Path $pacer5 -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host 'BATCH5-REG NetworkSetup2 ms_pacer filter removed'
+    }
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Control\NetworkUXManager' $m "$cs\Control\NetworkUXManager" -RewriteDriveX
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Control\RadioManagement' $m "$cs\Control\RadioManagement" -RewriteDriveX
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Control\VAN' $m "$cs\Control\VAN" -RewriteDriveX
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\EventLog\System\Microsoft-Windows-WLAN-AutoConfig' $m "$cs\Services\EventLog\System\Microsoft-Windows-WLAN-AutoConfig" -RewriteDriveX
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\EventLog\Application\MsiInstaller' $m "$cs\Services\EventLog\Application\MsiInstaller" -RewriteDriveX
+    Write-Host 'BATCH5-REG NetworkSetup2/NetworkUXManager/RadioManagement/VAN/EventLog-sources copied'
+    # repair-209 batch5 forbidden-zone mechanism review
+    # (review only, NO unban: SysWOW64 gdiplus/comdlg32/
+    # wldap32 stay hard-banned in Build-MICPE.ps1). WB2
+    # never touches KnownDLLs (zero hits in its tree) and
+    # ships the trio in SysWOW64 on an install/winre-derived
+    # SYSTEM hive; our base is the ADK boot.wim hive. Log
+    # the base hive's KnownDLLs surface verbatim so the
+    # difference is evidence, not suspicion: which of the
+    # trio smss would section-map at boot if the file
+    # existed, plus DllDirectory/DllDirectory32.
+    $kd5Path = "Registry::$m\$cs\Control\Session Manager\KnownDLLs"
+    $kd5 = Get-ItemProperty -Path $kd5Path -ErrorAction SilentlyContinue
+    if ($kd5) {
+        $kd5Names = @($kd5.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { $_.Name })
+        Write-Host "BATCH5-KNOWNDLLS count=$($kd5Names.Count) DllDirectory=$($kd5.DllDirectory) DllDirectory32=$($kd5.DllDirectory32)"
+        foreach ($trio5 in @('gdiplus.dll', 'comdlg32.dll', 'wldap32.dll')) {
+            $kd5Hit = $kd5Names | Where-Object { $_ -ieq $trio5 }
+            if ($kd5Hit) { Write-Host "BATCH5-KNOWNDLLS $trio5 LISTED value=$($kd5.$kd5Hit)" }
+            else { Write-Host "BATCH5-KNOWNDLLS $trio5 not-listed" }
+        }
+        Write-Host "BATCH5-KNOWNDLLS all=[$($kd5Names -join ',')]"
+    } else {
+        Write-Host 'BATCH5-KNOWNDLLS key-missing in base SYSTEM hive'
     }
     # WOW64: the kernel finds the 32-bit subsystem through the Session
     # Manager SubSystems "Wow" value; without it a 32-bit exe fails with
@@ -2534,6 +2638,72 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         New-ItemProperty -Path $ifeo -Name 'GlobalFlag' -Value 2 -PropertyType DWord -Force | Out-Null
     }
     Write-Host 'Loader snaps: IFEO GlobalFlag=2 (FLG_SHOW_LDR_SNAPS) for WINWORD.EXE + EXCEL.EXE + SNDVOL.EXE'
+    # repair-209 batch5 SOFTWARE side of the service/network
+    # chain (whole-key copies from install, C:\ -> X:\
+    # rewritten, special items after): NetworkList (+ SID
+    # ACLs), WcmSvc/WlanSvc policy+settings, MSI Installer
+    # keys + CryptSIP OID registrations (both bitnesses),
+    # and svchost group membership for every batch5 service
+    # whose ImagePath names a group (parsed from the copied
+    # SYSTEM keys above; a service absent from its group
+    # value is never hosted -- run 114 lesson). All
+    # warn-only with one BATCH5 line per item.
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\NetworkList' $m 'Microsoft\Windows NT\CurrentVersion\NetworkList' -RewriteDriveX
+    $nl5 = "Registry::$m\Microsoft\Windows NT\CurrentVersion\NetworkList"
+    if (Test-Path -Path $nl5) {
+        # Service SIDs (WB2 _networklist reference): netprofm
+        # full on NetworkList, NlaSvc full on NetworkList\Nla,
+        # Everyone full on Permissions. SID-form rules so a
+        # zh-CN runner/PE name resolution cannot silently
+        # drop the grant. Warn-only: a failed ACL is logged
+        # and the runtime starter still tries the service.
+        $nl5Grants = @(
+            @{ Path = $nl5; Sid = 'S-1-5-80-3635958274-2059881490-2225992882-984577281-633327304'; Label = 'netprofm' },
+            @{ Path = "$nl5\Nla"; Sid = 'S-1-5-80-3141615172-2057878085-1754447212-2405740020-3916490453'; Label = 'NlaSvc' },
+            @{ Path = "$nl5\Permissions"; Sid = 'S-1-1-0'; Label = 'Everyone' }
+        )
+        foreach ($g5 in $nl5Grants) {
+            try {
+                if (-not (Test-Path -Path $g5.Path)) { New-Item -Path $g5.Path -Force | Out-Null }
+                $acl5 = Get-Acl -Path $g5.Path
+                $sid5 = New-Object System.Security.Principal.SecurityIdentifier($g5.Sid)
+                $rule5 = New-Object System.Security.AccessControl.RegistryAccessRule($sid5, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+                $acl5.AddAccessRule($rule5)
+                Set-Acl -Path $g5.Path -AclObject $acl5
+                Write-Host "BATCH5-ACL NetworkList $($g5.Label) $($g5.Sid) FullControl granted"
+            } catch {
+                Write-Host "BATCH5-ACL NetworkList $($g5.Label) WARNING grant failed: $($_.Exception.Message)"
+            }
+        }
+    } else {
+        Write-Host 'BATCH5-ACL NetworkList MISSING after copy (counted, not blind-filled)'
+    }
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\wcmsvc' $m 'Microsoft\wcmsvc' -RewriteDriveX
+    Copy-InstallKey 'SOFTWARE' 'Policies\Microsoft\Windows\WcmSvc' $m 'Policies\Microsoft\Windows\WcmSvc' -RewriteDriveX
+    Copy-InstallKey 'SOFTWARE' 'Microsoft\WlanSvc' $m 'Microsoft\WlanSvc' -RewriteDriveX
+    Write-Host 'BATCH5-REG wcmsvc/WcmSvc-policy/WlanSvc copied'
+    foreach ($wow5 in @('', 'Wow6432Node\')) {
+        Copy-InstallKey 'SOFTWARE' "${wow5}Microsoft\Windows\CurrentVersion\Installer" $m "${wow5}Microsoft\Windows\CurrentVersion\Installer" -RewriteDriveX
+        foreach ($sip5 in @('CryptSIPDllCreateIndirectData', 'CryptSIPDllGetSignedDataMsg', 'CryptSIPDllIsMyFileType2', 'CryptSIPDllPutSignedDataMsg', 'CryptSIPDllRemoveSignedDataMsg', 'CryptSIPDllVerifyIndirectData')) {
+            Copy-InstallKey 'SOFTWARE' "${wow5}Microsoft\Cryptography\OID\EncodingType 0\$sip5\{000C10F1-0000-0000-C000-000000000046}" $m "${wow5}Microsoft\Cryptography\OID\EncodingType 0\$sip5\{000C10F1-0000-0000-C000-000000000046}" -RewriteDriveX
+        }
+    }
+    Write-Host 'BATCH5-REG Installer + CryptSIP OID (both bitnesses) copied'
+    if ($script:Batch5Svchost) {
+        $svchost5Path = "Registry::$m\Microsoft\Windows NT\CurrentVersion\Svchost"
+        foreach ($svc5 in $script:Batch5Svchost.Keys) {
+            $grp5 = $script:Batch5Svchost[$svc5]
+            $members5 = (Get-ItemProperty -Path $svchost5Path -Name $grp5 -ErrorAction SilentlyContinue).$grp5
+            if ($null -eq $members5) {
+                Write-Host "BATCH5-SVCHOST $svc5 WARNING group $grp5 value missing; membership not added (never clobber a group)"
+            } elseif (@($members5) -notcontains $svc5) {
+                New-ItemProperty -Path $svchost5Path -Name $grp5 -Value (@($members5) + $svc5) -PropertyType MultiString -Force | Out-Null
+                Write-Host "BATCH5-SVCHOST $svc5 added to $grp5"
+            } else {
+                Write-Host "BATCH5-SVCHOST $svc5 already in $grp5"
+            }
+        }
+    }
     # repair-209 batch2: special-item readback after whole-tree
     # import + overwrites (warn-only, early-debug rule).
     Test-Batch2Readback $m

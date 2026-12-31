@@ -85,6 +85,28 @@ ipconfig | find "IPv4" >> "%LOG%" 2>&1
 if errorlevel 1 echo COMPAT209-NETWORK ipv4=none >> "%LOG%"
 ping -n 1 -w 2000 1.1.1.1 | find "TTL=" >> "%LOG%" 2>&1
 if errorlevel 1 (echo COMPAT209-NETWORK ping-1.1.1.1=no-reply >> "%LOG%") else (echo COMPAT209-NETWORK ping-1.1.1.1=reply >> "%LOG%")
+rem --- repair-209 batch5 service/network verdicts ---
+rem Service states as the ordered starter left them; MSI
+rem gets one bounded start attempt here (demand service,
+rem idle-stop is normal, RUNNING at query time is the
+rem verdict). Gateway ping separates local-address from
+rem routed reachability (QEMU user-net gateway 10.0.2.2).
+for %%S in (Dhcp netprofm NlaSvc WcmSvc Wlansvc ProfSvc Appinfo msiserver) do (
+  sc query %%S | find "STATE" >> "%LOG%" 2>&1
+  if errorlevel 1 echo COMPAT209-BATCH5-SVC %%S=not-found >> "%LOG%"
+)
+start /b sc start msiserver >> "%LOG%" 2>&1
+ping -n 6 127.0.0.1 >nul
+sc query msiserver | find "RUNNING" >nul 2>&1
+if errorlevel 1 (echo COMPAT209-MSI msiserver-running=no >> "%LOG%") else (echo COMPAT209-MSI msiserver-running=yes >> "%LOG%")
+ping -n 1 -w 2000 10.0.2.2 | find "TTL=" >> "%LOG%" 2>&1
+if errorlevel 1 (echo COMPAT209-NETWORK ping-gateway=no-reply >> "%LOG%") else (echo COMPAT209-NETWORK ping-gateway=reply >> "%LOG%")
+for %%F in (netprofmsvc.dll nlasvc.dll nlaapi.dll wcmsvc.dll wlansvc.dll dhcpcore.dll dhcpcsvc.dll msiexec.exe msihnd.dll profsvc.dll appinfo.dll) do (
+  if exist "%WinDir%\System32\%%F" (echo COMPAT209-BATCH5-FILE %%F=present >> "%LOG%") else (echo COMPAT209-BATCH5-FILE %%F=ABSENT >> "%LOG%")
+)
+echo COMPAT209-BATCH5-IPCONFIG-BEGIN >> "%LOG%"
+ipconfig /all >> "%LOG%" 2>&1
+echo COMPAT209-BATCH5-IPCONFIG-END >> "%LOG%"
 tasklist | find /I "ctfmon.exe" >> "%LOG%" 2>&1
 if errorlevel 1 (echo COMPAT209-IME ctfmon=not-running >> "%LOG%") else (echo COMPAT209-IME ctfmon=running >> "%LOG%")
 reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LanguageProfile\0x00000804\{FA550B04-5AD7-411F-A5AC-CA038EC515D7}" /v Enable >> "%LOG%" 2>&1
