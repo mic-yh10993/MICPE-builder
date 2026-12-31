@@ -12,6 +12,10 @@ rem imports registry. Log: %WinDir%\Temp\batch5-net.log
 rem (evtx-rescue copies it to MICPE-LOGS).
 setlocal EnableDelayedExpansion
 set "LOG=%WinDir%\Temp\batch5-net.log"
+rem parallel/nic-driver: detached pnputil job re-enters
+rem this script with arg pnpjob (see :pnpjobsub below);
+rem dispatch before the BEGIN line truncates the log.
+if "%~1"=="pnpjob" goto pnpjobsub
 echo BATCH5NET-BEGIN %DATE% %TIME% > "%LOG%"
 rem Runtime dirs + SID ACLs (build-time registry ACLs for the
 rem NetworkList key land in CI; the networklist folder ACL
@@ -34,6 +38,46 @@ if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\msi.dll" "
 echo BATCH5NET-REGSVR32-MSI64-EXIT=%ERRORLEVEL% >> "%LOG%"
 if exist "%WinDir%\SysWOW64\regsvr32.exe" if exist "%WinDir%\SysWOW64\msi.dll" "%WinDir%\SysWOW64\regsvr32.exe" /S "%WinDir%\SysWOW64\msi.dll" >> "%LOG%" 2>&1
 echo BATCH5NET-REGSVR32-MSI32-EXIT=%ERRORLEVEL% >> "%LOG%"
+rem parallel/nic-driver: bind the Intel e1 NIC driver
+rem BEFORE Dhcp. Run 450: service chain started but
+rem ipconfig had no adapter at all -- the guessed
+rem net1e64 INF/DriverStore names matched nothing in
+rem install.wim, so no e1 package ever landed. The
+rem whitelist now carries e1-family wildcards
+rem (net1*/nete1* INF + DriverStore, e1*.sys); here
+rem pnputil stages+installs whatever real INF landed
+rem and rescans devices so PnP binds the e1000
+rem (QEMU/VMware) before Dhcp asks for an address.
+rem Bounded like everything else in this script: one
+rem detached job, polled at most ~30s for its done
+rem marker, every exit code into batch5-net.log; on
+rem timeout the chain proceeds anyway (detached job
+rem keeps running, desktop already up -- this script
+rem is PECMD-launched after SHEL and never gates it).
+rem /enum-devices /class Net at the end of the job is
+rem the adapter-enumeration evidence either way.
+if exist "%WinDir%\System32\pnputil.exe" goto pnpbind
+echo BATCH5NET-PNPUTIL=absent >> "%LOG%"
+goto pnpdone
+:pnpbind
+set "PNPDONE=%WinDir%\Temp\batch5-pnp-done.txt"
+if exist "%PNPDONE%" del /q "%PNPDONE%" >nul 2>&1
+echo BATCH5NET-PNPUTIL-BEGIN %TIME% >> "%LOG%"
+dir /b "%WinDir%\INF\net1*.inf" "%WinDir%\INF\nete1*.inf" >> "%LOG%" 2>&1
+start /b cmd /c "%~f0" pnpjob
+set PWAIT=0
+:pnpwait
+if exist "%PNPDONE%" goto pnpok
+if !PWAIT! GEQ 15 goto pnptimeout
+ping -n 3 127.0.0.1 >nul
+set /a PWAIT+=1
+goto pnpwait
+:pnpok
+echo BATCH5NET-PNPUTIL=done waited=!PWAIT! >> "%LOG%"
+goto pnpdone
+:pnptimeout
+echo BATCH5NET-PNPUTIL=timeout waited=!PWAIT! >> "%LOG%"
+:pnpdone
 rem Ordered chain: Dhcp (address) -> netprofm (network list)
 rem -> NlaSvc (location awareness, depends on netprofm) ->
 rem WcmSvc -> Wlansvc (both need netprofm present) ->
@@ -95,3 +139,17 @@ goto :eof
 echo BATCH5NET-SVC %~1=not-running waited=!SWAIT! >> "%LOG%"
 sc queryex %~1 >> "%LOG%" 2>&1
 goto :eof
+:pnpjobsub
+rem Detached pnputil job (own cmd, inherited LOG). Each
+rem step on its own line so %ERRORLEVEL% is that step's
+rem exit; done marker last, parent polls it ~30s max.
+pnputil /add-driver "%WinDir%\INF\net1*.inf" /install >> "%LOG%" 2>&1
+echo BATCH5NET-PNPUTIL-ADD-NET1-EXIT=%ERRORLEVEL% >> "%LOG%"
+pnputil /add-driver "%WinDir%\INF\nete1*.inf" /install >> "%LOG%" 2>&1
+echo BATCH5NET-PNPUTIL-ADD-NETE1-EXIT=%ERRORLEVEL% >> "%LOG%"
+pnputil /scan-devices >> "%LOG%" 2>&1
+echo BATCH5NET-PNPUTIL-SCAN-EXIT=%ERRORLEVEL% >> "%LOG%"
+pnputil /enum-devices /class Net >> "%LOG%" 2>&1
+echo BATCH5NET-PNPUTIL-ENUM-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo done > "%WinDir%\Temp\batch5-pnp-done.txt"
+exit /b 0
