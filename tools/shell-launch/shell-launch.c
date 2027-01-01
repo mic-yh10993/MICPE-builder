@@ -10,14 +10,19 @@
  *      %WinDir%\Temp\shell-watch.log,
  *   2. CreateProcess MICPE-Shell.exe -winpe (the core's PE mode:
  *      forces startup_desktop, sets _isWinPE) and waits for it,
- *   3. on shell exit records SHELLWATCH exit=<dec> (0x<hex>),
- *      appends tasklist + recent Application errors (WER fault
- *      module/offset) to the log,
- *   4. AllocConsole, prints the log, then holds the session open
+ *   3. on shell exit records SHELLWATCH exit=<dec> (0x<hex>) and
+ *      relaunches the shell automatically (parallel/
+ *      shell-watch-relaunch; user 503 VMware: killing the shell
+ *      popped this wrapper's holding console and the shell only
+ *      came back after the console was closed -- PECMD SHEL then
+ *      restarted the wrapper). No console is allocated on the
+ *      relaunch path; prep.cmd spawns on the first attempt only.
+ *   4. Crash-loop guard: 5 exits with uptime <60s each (or 50
+ *      attempts total) gives up -- appends tasklist + recent
+ *      Application errors (WER fault module/offset) to the log,
+ *      AllocConsole, prints the log, then holds the session open
  *      (SHELLWATCH-HOLD every 30s) so a dead shell no longer ends
  *      the WinPE session before evidence is captured.
- * A healthy shell never returns from the wait, so step 3-4 are
- * unreachable in the good case.
  */
 #include <windows.h>
 #include <stdio.h>
@@ -112,7 +117,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     _snwprintf(g_logPath, MAX_PATH, L"%s\\Temp\\shell-watch.log", g_winDir);
 
     LogStamped("start");
-    LogLine("SHELLWATCH launch: MICPE-Shell.exe -winpe");
+    int attempt = 0;
+    int rapidExits = 0;
+    int prepSpawned = 0;
+    for (;;) {
+    attempt++;
+    ULONGLONG launchTick = GetTickCount64();
+    {
+        char buf[128];
+        _snprintf(buf, sizeof(buf),
+                  "SHELLWATCH launch: MICPE-Shell.exe -winpe attempt=%d",
+                  attempt);
+        buf[sizeof(buf) - 1] = '\0';
+        LogLine(buf);
+    }
 
     WCHAR shellPath[MAX_PATH];
     _snwprintf(shellPath, MAX_PATH,
@@ -157,7 +175,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
          * immediately so probe evidence still runs. */
         {
             int waited = 0;      /* half-seconds */
-            int prepSpawned = 0;
             int visible = 0;
             int shellDead = 0;
             while (waited < 1800) {
@@ -227,6 +244,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                 LogLine(buf);
             }
             if (!prepSpawned) {
+                prepSpawned = 1;
                 WCHAR postCmd[MAX_PATH * 2];
                 _snwprintf(postCmd, MAX_PATH * 2,
                    L"\"%s\\System32\\cmd.exe\" /c \"%s\\System32\\prep.cmd\"",
@@ -257,6 +275,34 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         buf[sizeof(buf) - 1] = '\0';
         LogLine(buf);
     }
+
+    {
+        DWORD uptimeS = (DWORD)((GetTickCount64() - launchTick) / 1000);
+        if (uptimeS >= 60)
+            rapidExits = 0;
+        else
+            rapidExits++;
+        if (rapidExits >= 5 || attempt >= 50) {
+            char buf[160];
+            _snprintf(buf, sizeof(buf),
+                      "SHELLWATCH giveup attempt=%d rapid=%d uptime=%lus",
+                      attempt, rapidExits, (unsigned long)uptimeS);
+            buf[sizeof(buf) - 1] = '\0';
+            LogLine(buf);
+            break;
+        }
+        DWORD delayS = uptimeS >= 60 ? 1
+                       : (rapidExits * 2 > 10 ? 10 : rapidExits * 2);
+        char buf[160];
+        _snprintf(buf, sizeof(buf),
+                  "SHELLWATCH relaunch attempt=%d delay=%lus uptime=%lus rapid=%d",
+                  attempt + 1, (unsigned long)delayS,
+                  (unsigned long)uptimeS, rapidExits);
+        buf[sizeof(buf) - 1] = '\0';
+        LogLine(buf);
+        Sleep(delayS * 1000);
+    }
+    } /* relaunch loop */
 
     WCHAR cmd[MAX_PATH * 2];
     _snwprintf(cmd, MAX_PATH * 2, L"\"%s\\System32\\tasklist.exe\"",

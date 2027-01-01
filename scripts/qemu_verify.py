@@ -2248,6 +2248,24 @@ def gate_shell(frames_dir):
         "desktop-visible timeout" in _sw208bk)
     gates["shell_watch_heartbeats"] = _sw208bk.count(
         "first-frame waiting")
+    # parallel/shell-watch-relaunch: killing the shell must
+    # auto-relaunch it with no holding console (user 503
+    # VMware: console popped, shell returned only after the
+    # console was closed). The kill stage in shell-actions
+    # taskkills MICPE-Shell.exe once; rescued log must show
+    # exit + relaunch + a second desktop-visible, and no
+    # giveup/holding lines.
+    gates["shell_watch_exit_count"] = _sw208bk.count(
+        "SHELLWATCH exit=")
+    gates["shell_watch_relaunch_count"] = _sw208bk.count(
+        "SHELLWATCH relaunch")
+    gates["shell_watch_visible_count"] = _sw208bk.count(
+        "SHELLWATCH desktop-visible elapsed=")
+    gates["shell_watch_relaunch_ok"] = bool(
+        gates["shell_watch_relaunch_count"] >= 1
+        and gates["shell_watch_visible_count"] >= 2
+        and "SHELLWATCH giveup" not in _sw208bk
+        and "holding session" not in _sw208bk)
     gates["shell_watch_criterion"] = (
         "qemu-tcg visible<=900s; vmware black-screen "
         "judged separately (not this gate)")
@@ -11086,6 +11104,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions watchdog frame failed: {exc!r}")
+                # parallel/shell-watch-relaunch: kill the shell
+                # once; shell-launch must relaunch it directly
+                # (no holding console). Frame after a bounded
+                # wait; gate_shell judges from rescued log.
+                try:
+                    _guest_alive_or_bail(qmp, "shell-relaunch",
+                                         attempt_dir, sweep=True)
+                    qmp.key_combo(["meta_l", "r"])
+                    time.sleep(2)
+                    type_text(qmp, "taskkill /f /im MICPE-Shell.exe")
+                    qmp.key_combo(["ret"])
+                    time.sleep(45)
+                    _rl = qmp.screendump(
+                        attempt_dir / "shell-relaunch-after.png")
+                    if _rl:
+                        _save_frame(_rl, "shell-relaunch-after.png",
+                                    name, summary)
+                        shell_actions["relaunch_shot"] = True
+                except _ShellStageBail:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions relaunch frame failed: {exc!r}")
             except _ShellStageBail:
                 log("shell-actions stage bailed at its soft deadline; "
                     "frames shot so far kept as evidence")
