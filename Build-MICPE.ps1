@@ -708,8 +708,8 @@ $linkNoIcon208bl = @($linkLines208bl | Where-Object { $_ -notmatch ',0\s*$' })
 if ($linkLines208bl.Count -lt 10 -or $linkNoIcon208bl.Count -gt 0) { throw "repair-208bl PECMD LINK IconLocation assertion failed: $($linkLines208bl.Count) links, $($linkNoIcon208bl.Count) without explicit icon" }
 # Init screen (2027-01-01): fullscreen LOGO + text from
 # INIT until shortcuts rebuilt, then bare LOGO fades out.
-if ($pecmdIniStaged -notmatch 'INITSCREEN-ON' -or $pecmdIniStaged -notmatch 'INITSCREEN-OFF' -or $pecmdIniStaged -notmatch 'Branding') { throw 'PECMD.ini assertion failed: init screen LOGO/TEXT/INITSCREEN markers missing' }
-Log 'Init screen staged: PECMD fullscreen LOGO wallpaper + MICPE initializing text until shortcuts done'
+if ($pecmdIniStaged -notmatch 'INITSCREEN-ON' -or $pecmdIniStaged -notmatch 'INITSCREEN-OFF' -or $pecmdIniStaged -notmatch 'LOGO #0x0B2A5B') { throw 'PECMD.ini assertion failed: init screen LOGO/TEXT/INITSCREEN markers missing' }
+Log 'Init screen staged: PECMD fullscreen solid LOGO + MICPE initializing text until shortcuts done'
 Log "repair-208bl PECMD LINK explicit IconLocation on all $($linkLines208bl.Count) shortcuts"
 Log 'Startup chain staged: winpeshl.ini (wpeinit + PECMD MAIN; PECMD launches shell-launch, prep post-shell hidden, repair-208)'
 
