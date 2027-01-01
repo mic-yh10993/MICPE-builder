@@ -2732,6 +2732,15 @@ def gate_shell(frames_dir):
         gates["compat209_text"] = " | ".join(
             ln.strip() for ln in _compat209.splitlines()
             if "COMPAT209" in ln)[:2000]
+        # parallel/easyghost-tools: per-tool bounded launch
+        # verdicts + EasyGhost arms + loader-snaps lines.
+        gates["compat209_tools_text"] = " | ".join(
+            ln.strip() for ln in _compat209.splitlines()
+            if "COMPAT209-TOOL" in ln
+            or "COMPAT209-EASYGHOST" in ln)[:4000]
+        gates["compat209_easyghost_snaps_text"] = " | ".join(
+            ln.strip() for ln in _compat209.splitlines()
+            if "LDRSNAPS" in ln)[:4000]
     except Exception:  # noqa: BLE001
         pass
     # Repair-208ak: G0 final verdict -- run 397 UEFI both
@@ -2802,6 +2811,10 @@ def gate_shell(frames_dir):
         "memtest": "shell-tool-memtest.png",
         "7zfm": "shell-tool-7zfm.png",
         "keyboard": "shell-tool-keyboard.png",
+        "bootice": "shell-tool-bootice.png",
+        "gohash": "shell-tool-gohash.png",
+        "winosinfo": "shell-tool-winosinfo.png",
+        "cpuz": "shell-tool-cpuz.png",
     }
     for _tn208bl, _tf208bl in _tool_frames208bl.items():
         _tt208bl = ocr_text(frames_dir / _tf208bl,
@@ -2811,7 +2824,7 @@ def gate_shell(frames_dir):
             and not any(_e in _tt208bl for _e in (
                 "找不到", "无法启动", "Access violation",
                 "没有注册类", "oledlg", "COMDLG32",
-                "MFC42")))
+                "MFC42", "0xc0000142", "无法正常启动")))
         gates[f"tool_{_tn208bl}_ocr_text"] = _tt208bl[:200]
     gates["tools_launch_ok"] = any(
         gates[f"tool_{_tn208bl}_frame_ok"]
@@ -9007,6 +9020,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         ("shell-tool-memtest.png", '%ProgramFiles%\\MICPE-Tools\\MEMTEST.EXE'),
                         ("shell-tool-7zfm.png", '%ProgramFiles%\\MICPE-Tools\\7-Zip\\7zFM.exe'),
                         ("shell-tool-keyboard.png", '%ProgramFiles%\\MICPE-Tools\\KeyBoard\\KeyBoard.exe'),
+                        ("shell-tool-bootice.png", '%ProgramFiles%\\MICPE-Tools\\BOOTICE.exe'),
+                        ("shell-tool-gohash.png", '%ProgramFiles%\\MICPE-Tools\\GoHash.EXE'),
+                        ("shell-tool-winosinfo.png", '%ProgramFiles%\\MICPE-Tools\\WinosInfo.exe'),
+                        ("shell-tool-cpuz.png", '%ProgramFiles%\\MICPE-Tools\\cpuz.exe'),
                     ]
                     for _tframe, _tpath in _tools208:
                         _guest_alive_or_bail(qmp, "208-tools")

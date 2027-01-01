@@ -13845,3 +13845,52 @@ class TestRepair209Batch5(unittest.TestCase):
                       self.verify)
         self.assertIn("compat209_msi_ok", self.verify)
         self.assertIn("msiserver-running=yes", self.smoke)
+
+
+class EasyGhostToolsSmokeTests(unittest.TestCase):
+    """parallel/easyghost-tools: per-tool bounded launch smoke
+    in compat-smoke.cmd + EasyGhost 0xc0000142 arms (ldr-snaps
+    IFEO, oledlg/gdiplus app-local, comdlg32 rename-away, all
+    restored); SysWOW64 trio ban untouched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.smoke = (REPO / "config"
+                     / "compat-smoke.cmd").read_text()
+        cls.hives = (REPO / "config"
+                     / "Edit-MICPEHives.ps1").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+
+    def test_all_tools_bounded_launch(self):
+        for key in ("7zfm", "bootice", "dism", "easyghost",
+                    "gohash", "memtest", "wimtool",
+                    "winntsetup", "winosinfo", "cpuz",
+                    "keyboard"):
+            self.assertIn(f"call :toolrun {key} ", self.smoke)
+        self.assertIn("COMPAT209-TOOL", self.smoke)
+        self.assertIn("dlg-watch.exe", self.smoke)
+
+    def test_easyghost_arms_and_ifeo(self):
+        for arm in ("easyghost-oledlgapp",
+                    "easyghost-gdiplusapp",
+                    "easyghost-nocomdlg"):
+            self.assertIn(arm, self.smoke)
+        self.assertIn("ldr-snaps-easyghost.txt", self.smoke)
+        self.assertIn("'EasyGhost.exe'", self.hives)
+        self.assertIn("'EasyGhost.exe'", self.build)
+        # arms restore: oledlg/gdiplus copies deleted,
+        # comdlg32 renamed back
+        self.assertIn("del \"%ProgramFiles%\\MICPE-Tools"
+                      "\\GhostCGI\\oledlg.dll\"", self.smoke)
+        self.assertIn("comdlg32.dll.off\" comdlg32.dll",
+                      self.smoke)
+
+    def test_frame_gates_expanded(self):
+        for name in ("bootice", "gohash", "winosinfo",
+                     "cpuz"):
+            self.assertIn(f"shell-tool-{name}.png",
+                          self.verify)
+        self.assertIn("0xc0000142", self.verify)
+        self.assertIn("compat209_tools_text", self.verify)

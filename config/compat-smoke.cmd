@@ -11,6 +11,7 @@ rem plus one MSI, file dialog, network, IME; IME/tool frames
 rem already run as qemu gates meanwhile).
 rem Child mode: run DiskGenius in foreground, record exit code.
 if /I "%~1"=="dg-child" goto dgchild
+if /I "%~1"=="tool-child" goto toolchild
 setlocal EnableDelayedExpansion
 set "LOG=%WinDir%\Temp\compat209.txt"
 set "DGEXIT=%WinDir%\Temp\compat209-dg-exit.txt"
@@ -59,6 +60,56 @@ echo COMPAT209-VC-END (WinSxS dirs listed above; none = SxS VC face absent) >> "
 :smoke2
 rem --- repair-209 batch2 fixed smoke extensions (bounded, log-only) ---
 echo COMPAT209-SMOKE2-BEGIN %TIME% >> "%LOG%"
+rem --- parallel/easyghost-tools: per-tool bounded launch smoke ---
+rem Every shipped tool gets one bounded launch: census, alive
+rem after ~12s vs exited-early with exit code, then taskkill.
+rem DiskGenius keeps its dedicated 20s leg above. Frame gates
+rem in qemu_verify are separate; this log is the exit-code
+rem truth (frame OCR false-positived EasyGhost in run 425).
+echo COMPAT209-TOOLS-BEGIN %TIME% >> "%LOG%"
+call :toolrun 7zfm "%ProgramFiles%\MICPE-Tools\7-zip\7zFM.exe" 7zFM.exe
+call :toolrun bootice "%ProgramFiles%\MICPE-Tools\BOOTICE.exe" BOOTICE.exe
+call :toolrun dism "%ProgramFiles%\MICPE-Tools\Dism++\Dism++x64.exe" Dism++x64.exe
+call :toolrun easyghost "%ProgramFiles%\MICPE-Tools\GhostCGI\EasyGhost.exe" EasyGhost.exe
+call :toolrun gohash "%ProgramFiles%\MICPE-Tools\GoHash.EXE" GoHash.EXE
+call :toolrun memtest "%ProgramFiles%\MICPE-Tools\MEMTEST.EXE" MEMTEST.EXE
+call :toolrun wimtool "%ProgramFiles%\MICPE-Tools\WimTools\WimTool.EXE" WimTool.EXE
+call :toolrun winntsetup "%ProgramFiles%\MICPE-Tools\WinNTSetup\WinNTSetup.exe" WinNTSetup.exe
+call :toolrun winosinfo "%ProgramFiles%\MICPE-Tools\WinosInfo.exe" WinosInfo.exe
+call :toolrun cpuz "%ProgramFiles%\MICPE-Tools\cpuz.exe" cpuz.exe
+call :toolrun keyboard "%ProgramFiles%\MICPE-Tools\KeyBoard\KeyBoard.exe" KeyBoard.exe
+echo COMPAT209-TOOLS-DONE %TIME% >> "%LOG%"
+rem --- EasyGhost 0xc0000142 discrimination (single-variable arms) ---
+rem Offline PE census: EasyGhost.exe PE32, 12 static imports
+rem (KERNEL32/USER32/ADVAPI32/SHELL32/ole32/OLEAUT32/SHLWAPI/
+rem oledlg/OLEACC/GDI32/WINSPOOL/COMDLG32), no delay imports,
+rem comctl32 v6 SxS manifest. oledlg is in SysWOW64, comdlg32
+rem app-local beside the exe (SysWOW64 copy banned). 0142 is
+rem DLL-init failure, not missing-DLL. Arms, each restored:
+rem  snaps = ldr-snaps loader trace (IFEO GlobalFlag=2 baked)
+rem  oledlgapp = oledlg.dll copied app-local beside EasyGhost
+rem  gdiplusapp = Office16 32-bit gdiplus.dll copied app-local
+rem  nocomdlg = app-local comdlg32 renamed away (proves whether
+rem    the app-local copy is the one being loaded/init-failing)
+echo COMPAT209-EASYGHOST-CENSUS-BEGIN >> "%LOG%"
+dir "%ProgramFiles%\MICPE-Tools\GhostCGI\EasyGhost.exe" "%ProgramFiles%\MICPE-Tools\GhostCGI\comdlg32.dll" "%WinDir%\SysWOW64\oledlg.dll" "%WinDir%\SysWOW64\comdlg32.dll" >> "%LOG%" 2>&1
+echo COMPAT209-EASYGHOST-CENSUS-END >> "%LOG%"
+if exist "%WinDir%\System32\ldr-snaps.exe" (
+  "%WinDir%\System32\ldr-snaps.exe" --timeout 20000 --kill-on-timeout "%ProgramFiles%\MICPE-Tools\GhostCGI\EasyGhost.exe" >> "%LOG%" 2>&1
+  echo COMPAT209-EASYGHOST-SNAPS-RC=%errorlevel% >> "%LOG%"
+  if exist "%WinDir%\Temp\ldr-snaps-easyghost.txt" type "%WinDir%\Temp\ldr-snaps-easyghost.txt" >> "%LOG%"
+)
+copy /y "%WinDir%\SysWOW64\oledlg.dll" "%ProgramFiles%\MICPE-Tools\GhostCGI\oledlg.dll" >> "%LOG%" 2>&1
+call :toolrun easyghost-oledlgapp "%ProgramFiles%\MICPE-Tools\GhostCGI\EasyGhost.exe" EasyGhost.exe
+del "%ProgramFiles%\MICPE-Tools\GhostCGI\oledlg.dll" >> "%LOG%" 2>&1
+if exist "%ProgramFiles%\Office2016\Office16\gdiplus.dll" copy /y "%ProgramFiles%\Office2016\Office16\gdiplus.dll" "%ProgramFiles%\MICPE-Tools\GhostCGI\gdiplus.dll" >> "%LOG%" 2>&1
+call :toolrun easyghost-gdiplusapp "%ProgramFiles%\MICPE-Tools\GhostCGI\EasyGhost.exe" EasyGhost.exe
+del "%ProgramFiles%\MICPE-Tools\GhostCGI\gdiplus.dll" >> "%LOG%" 2>&1
+ren "%ProgramFiles%\MICPE-Tools\GhostCGI\comdlg32.dll" comdlg32.dll.off >> "%LOG%" 2>&1
+call :toolrun easyghost-nocomdlg "%ProgramFiles%\MICPE-Tools\GhostCGI\EasyGhost.exe" EasyGhost.exe
+ren "%ProgramFiles%\MICPE-Tools\GhostCGI\comdlg32.dll.off" comdlg32.dll >> "%LOG%" 2>&1
+echo COMPAT209-EASYGHOST-ARMS-DONE %TIME% >> "%LOG%"
+
 echo COMPAT209-DISKGENIUS-BUNDLE-BEGIN >> "%LOG%"
 dir /s /b "%ProgramFiles%\MICPE-Tools\DiskGenius*.exe" >> "%LOG%" 2>&1
 echo COMPAT209-DISKGENIUS-BUNDLE-END (x64 build absent if only DiskGenius.exe listed) >> "%LOG%"
@@ -118,4 +169,45 @@ exit /b 0
 :dgchild
 "%ProgramFiles%\MICPE-Tools\DiskGenius.exe"
 echo COMPAT209-DISKGENIUS-EXIT=%errorlevel% > "%WinDir%\Temp\compat209-dg-exit.txt"
+exit /b 0
+
+:toolrun
+rem %1=key %2=exe path %3=image name. Bounded ~12s.
+if not exist %2 (
+  echo COMPAT209-TOOL %~1 verdict=ABSENT path=%~2 >> "%LOG%"
+  goto :eof
+)
+set "TEXIT=%WinDir%\Temp\compat209-tool-%~1-exit.txt"
+if exist "%TEXIT%" del "%TEXIT%"
+start "compat209-%~1" /min cmd /c "%WinDir%\System32\compat-smoke.cmd" tool-child %~1 %2
+set TWAIT=0
+:toolwait
+if exist "%TEXIT%" goto toolexited
+if !TWAIT! GEQ 12 goto toolalive
+ping -n 2 127.0.0.1 >nul
+set /a TWAIT+=1
+goto toolwait
+:toolexited
+type "%TEXIT%" >> "%LOG%"
+echo COMPAT209-TOOL %~1 verdict=EXITED-EARLY waited=!TWAIT!s >> "%LOG%"
+goto :eof
+:toolalive
+tasklist | find /I "%~3" >nul
+if errorlevel 1 (
+  echo COMPAT209-TOOL %~1 verdict=NOT-ALIVE-NO-EXITFILE waited=!TWAIT!s >> "%LOG%"
+  goto :eof
+)
+echo COMPAT209-TOOL %~1 verdict=ALIVE-AFTER-12S >> "%LOG%"
+rem Window census while alive: #32770 dialog vs real main
+rem window separates loader-error-dialog-alive (EasyGhost
+rem 0xc0000142 shape) from a genuinely opened tool.
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" >nul 2>&1
+if exist "%WinDir%\Temp\dlg-watch.txt" findstr /I /C:"%~3" "%WinDir%\Temp\dlg-watch.txt" >> "%LOG%" 2>&1
+taskkill /IM "%~3" /F >> "%LOG%" 2>&1
+ping -n 3 127.0.0.1 >nul
+if exist "%TEXIT%" type "%TEXIT%" >> "%LOG%"
+goto :eof
+:toolchild
+%3
+echo COMPAT209-TOOL %~2 exit=%errorlevel% > "%WinDir%\Temp\compat209-tool-%~2-exit.txt"
 exit /b 0
