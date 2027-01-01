@@ -19,6 +19,12 @@
 # censused in micpe-browser.cmd, not added.
 # publish=false NOT for download.
 /Windows/System32/opengl32.dll
+# run486 census: opengl32 in place both legs, only missing
+# graphics DLL left is glu32.dll; browser still no page,
+# SWGL framebuffer line timing-dependent. Single-variable
+# arm: add glu32 only (imports opengl32/gdi32/kernel32,
+# all in image). publish=false NOT for download.
+/Windows/System32/glu32.dll
 /Windows/System32/WindowsCodecs.dll
 /Windows/System32/propsys.dll
 /Windows/System32/cfgmgr32.dll
