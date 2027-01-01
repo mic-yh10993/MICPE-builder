@@ -93,3 +93,10 @@
 - AsUser 两臂：特权启用/恢复双路 ok=1 gle=0（含 SeIncreaseQuota，初始 assign/quota 均 0）；A exit=0x80070005 comp=0 复现；B dup+session pin 双路 created 后 exit=0x80070005（1093/234ms）comp=0；C restricted S-1-5-90-0 双路 created 后 exit=0xC0000022（156/141ms）comp=0。
 - 判读：启动机制面与本轮可构造的 token 内容变体清除；C 只是 restricting SID 不等于真实 DWM-<n> token，账户/session 创建面仍未被直接测到。下一步单变量：ApiPort/MPCManager 对象目录+SD/DACL 只读 census，看 ACL 是否只认 S-1-5-90-0-1。
 - 证据：~/workspace/micpe-builder-bisect/content-gates-repair-45/run519-dwm/（verdict.md、bios/、uefi/、range_extract.py；Range 提取，未下 ISO/WIM）。
+
+## DWM206 ApiPort/MPCManager 连接 ACL 只读 census — run 522（2027-01-02，34fbc10，Manual，publish=false）
+- 探针（probe-only 只读）：NT 对象目录枚举（\、\Windows、\Sessions、\Sessions\1{,\Windows,\Windows\WindowStations,\BaseNamedObjects}、\RPC Control、\BaseNamedObjects、\KernelObjects）+ 目录 SD/DACL/SDDL 读回 + 候选名目录打开探测（不连 ALPC）+ MPCManager 注册表 SD 解码 + CoreMessagingRegistrar census。本地 TestDwm204+205+206 7/7、stub clang 语法过；CI build/gate-proof success、publish skipped、QEMU 双路 failure（内容门）。
+- 先报三项：BIOS desktop=True 首帧 7109ms、Word False、中文全 False、音量 True；UEFI desktop=True 首帧 6157ms、Word False、中文全 False、音量 False。无回归，DWM205 对照 A/B 0x80070005、C 0xC0000022、comp=0 双路。
+- census 双路一致：ApiPort 在 \Windows 与 \Sessions\1\Windows 均为 ALPC Port（探测 0xC0000024 TYPE_MISMATCH），SbApiPort 同在，DwmApiPort 不存在（0xC0000034）；\Sessions\1\Windows DACL Everyone CCDCRC + SYSTEM 全权 + S-1-5-90-0-1 全权（\Windows 为 90-0-0），目录 ACL 不设 90-only 门。MPCManager 无同名端口（RPC/BNO/session-BNO 均 0xC0000034），CoreMessagingRegistrar RUNNING；注册表 MPCManager SD 有效 220B，ACE=CO/IU/SY/BA/capability×2，无 90 组、SYSTEM 全权。TransientObjects 共 6 子键，WM_RegistrarServer 与 WM_WindowManagerRPC\Server 未解码。
+- 判读：ApiPort/MPCManager 连接 ACL 只读可达面清除；ApiPort 对象自身 SD 用户态无只读路径（句柄仅 CSRSS）。下一步：只读解码 WM_* 两条 TransientObjects SD，阴性即定罪 DWM 账户/session 创建面（winlogon 链）。
+- 证据：~/workspace/micpe-builder-bisect/content-gates-repair-45/run522-dwm/（verdict.md、bios/、uefi/；Range 提取，未下 ISO/WIM，home 余 49G）。
