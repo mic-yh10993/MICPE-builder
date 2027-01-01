@@ -78,3 +78,10 @@
 - BIOS 证据（Range 提取 summary+rescued 日志，未下 ISO/WIM）：station=WinSta0、desktop=Default；WinSta0 DACL 12 ACE（含 S-1-5-96-0-1、S-1-5-90-0-1、RC/BA/SY），Default 7 ACE（96/90/RC/SY 0xF01FF），Winlogon 仅 BA+SY、Disconnect 仅 SY，三桌面 open-read/open-create-switch 均 gle=0。Themes RUNNING（state=4、start=2、LocalSystem、svchost netsvcs、themeservice.dll、netsvcs member=1、AllowStart rc=0）；UxSms OpenService gle=1060、注册表不存在（22631 已移除，预期）。
 - 对照结果：三档 dwm.exe 均 CreateProcess 成功后 exit=0x80070005（281/938/610ms）、composition=0。结论：station/desktop ACL 与桌面指派不是门，Themes 服务面健康；拒绝发生在 dwm 内部。下一单变量：token/account 面（DWM-0/Window Manager 组，以 DWM 账户 token 拉 dwm）或 ApiPort/MPCManager 连接 ACL。UEFI 早退无 rescued 日志、BIOS 同探针桌面存活，归属未判。
 - 证据：~/workspace/micpe-builder-bisect/content-gates-repair-45/run506-dwm/（verdict.md、bios/、uefi/、range_extract.py）。
+
+## DWM205 token/account 单变量判别 — run 515（2027-01-01，parallel/dwm-bisect 509c573，Manual，publish=false）
+- 先报三项：BIOS Word False、中文全 False、音量 sndvol_window=True、desktop=True 首帧 4781ms；UEFI Word False、中文全 False、音量 sndvol_window=False、desktop=True 首帧 4578ms（tray_single 双路 True）。QEMU 内容门层，VMware 未验，中间变体不可下载实测。
+- 探针（probe-only）：com-probe DWM205 token census + DWM-0/DWM-1/Window Manager Group lookup + LSA logon sessions + 三臂 token 单变量（A baseline / B dup+session pin / C restricted S-1-5-90-0）。本地 TestDwm204+TestDwm205 4/4；CI build/gate-proof success、publish skipped、QEMU 双路 failure。
+- census 双路一致：SYSTEM token groups=5、无 90-0/90-0-session 组、无 logon SID；DWM-0/DWM-1/Window Manager Group 与 S-1-5-90-0/-1 全 gle=1332，S-1-5-96-0-1=UMFD-1 可解析；LSA 6 sessions 无 DWM 账户 session。
+- 三臂：A exit=0x80070005 comp=0 复现；B/C token 构造全成功但 CreateProcessWithTokenW 双路 gle=1060，dwm 未拉起——token 内容未判（疑 seclogon 服务缺失，待 census），account 面缺失事实成立。下一步：同 token 改 CreateProcessAsUserW + census seclogon。
+- 证据：~/workspace/micpe-builder-bisect/content-gates-repair-45/run515-dwm/（verdict.md、bios/、uefi/；Range 提取，未下 ISO/WIM）。
