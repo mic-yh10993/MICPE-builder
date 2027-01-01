@@ -1336,13 +1336,26 @@ static void RunDwm204(FILE *f)
  *     reproduces the 0x80070005 control);
  *   B DuplicateTokenEx to a primary token +
  *     SetTokenInformation(TokenSessionId = current
- *     session), CreateProcessWithTokenW;
+ *     session), CreateProcessAsUserW;
  *   C CreateRestrictedToken adding restricting SID
- *     S-1-5-90-0, CreateProcessWithTokenW.
- * API failures record gle and are never forced. Privileges
- * SeImpersonate/SeAssignPrimaryToken/SeTcb are enabled on
- * our own token only after arm A (so A stays the untouched
- * control) and disabled again after arm C. Probe-only:
+ *     S-1-5-90-0, CreateProcessAsUserW.
+ * Run 515 used CreateProcessWithTokenW for B/C and both
+ * arms failed at the API entry gle=1060
+ * (ERROR_SERVICE_DOES_NOT_EXIST) before dwm.exe was ever
+ * launched, so the token content went unjudged. This
+ * round changes ONLY the launch API to
+ * CreateProcessAsUserW (same B/C tokens, same lpDesktop
+ * inherit, same env), which does not go through the
+ * Secondary Logon (seclogon) service, and adds a
+ * read-only seclogon census (SCM/open/state/config/
+ * registry/ServiceDll + seclogon.dll file presence) to
+ * attribute the 1060. API failures record gle and are
+ * never forced. Privileges SeImpersonate/
+ * SeAssignPrimaryToken/SeIncreaseQuota/SeTcb are enabled
+ * on our own token only after arm A (so A stays the
+ * untouched control; AsUser requires assign-primary +
+ * increase-quota) with each AdjustTokenPrivileges result
+ * recorded, and disabled again after arm C. Probe-only:
  * image behaviour unchanged. */
 static void Dwm205SidText(PSID sid, WCHAR *buf, DWORD cch)
 {
@@ -1509,7 +1522,7 @@ static void Dwm205Census(FILE *f, HANDLE tok)
     if (buf != NULL) {
         TOKEN_PRIVILEGES *tp = (TOKEN_PRIVILEGES *)buf;
         DWORD i, enabled = 0;
-        int imp = -1, assign = -1, tcb = -1;
+        int imp = -1, assign = -1, tcb = -1, quota = -1;
         for (i = 0; i < tp->PrivilegeCount && i < 64; i++) {
             WCHAR name[128];
             DWORD nl = 128, gle;
@@ -1531,15 +1544,19 @@ static void Dwm205Census(FILE *f, HANDLE tok)
             if (lstrcmpW(name, L"SeTcbPrivilege") == 0)
                 tcb = (tp->Privileges[i].Attributes &
                        SE_PRIVILEGE_ENABLED) ? 1 : 0;
+            if (lstrcmpW(name,
+                    L"SeIncreaseQuotaPrivilege") == 0)
+                quota = (tp->Privileges[i].Attributes &
+                         SE_PRIVILEGE_ENABLED) ? 1 : 0;
             EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-PRIV idx=%lu name=%ls attr=0x%08X ok=%d gle=%lu",
                      (unsigned long)i, name,
                      (unsigned)tp->Privileges[i].Attributes,
                      ok ? 1 : 0,
                      (unsigned long)(ok ? 0 : gle));
         }
-        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-PRIVSUM count=%lu enabled=%lu impersonate=%d assign-primary=%d tcb=%d",
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-PRIVSUM count=%lu enabled=%lu impersonate=%d assign-primary=%d increase-quota=%d tcb=%d",
                  (unsigned long)tp->PrivilegeCount,
-                 (unsigned long)enabled, imp, assign, tcb);
+                 (unsigned long)enabled, imp, assign, quota, tcb);
         HeapFree(GetProcessHeap(), 0, buf);
     }
     buf = Dwm205TokInfo(f, tok, TokenRestrictedSids,
@@ -1702,6 +1719,59 @@ static void Dwm205LaunchWait(FILE *f, const char *tag,
     }
 }
 
+/* seclogon census (read-only): run 515 B/C both failed in
+ * CreateProcessWithTokenW gle=1060, suspected missing
+ * Secondary Logon service. Record SCM/open gle (1060 =
+ * service does not exist), state/pid if present, the full
+ * config/registry/ServiceDll face via Dwm204Svc, and
+ * whether seclogon.dll exists on disk at all. Never
+ * starts or stops anything. */
+static void Dwm205SeclogonCensus(FILE *f)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+                                   SC_MANAGER_CONNECT);
+    DWORD scmGle = scm != NULL ? 0 : GetLastError();
+    SC_HANDLE h = NULL;
+    DWORD openGle = 0, state = 0, pid = 0;
+    int present = 0;
+    WCHAR dllPath[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    BOOL dllOk;
+    if (scm != NULL) {
+        h = OpenServiceW(scm, L"seclogon",
+                         SERVICE_QUERY_STATUS |
+                         SERVICE_QUERY_CONFIG);
+        openGle = h != NULL ? 0 : GetLastError();
+        present = h != NULL ? 1 : 0;
+        if (h != NULL) {
+            SERVICE_STATUS_PROCESS ssp;
+            DWORD need = 0;
+            memset(&ssp, 0, sizeof(ssp));
+            if (QueryServiceStatusEx(h,
+                    SC_STATUS_PROCESS_INFO, (LPBYTE)&ssp,
+                    sizeof(ssp), &need)) {
+                state = ssp.dwCurrentState;
+                pid = ssp.dwProcessId;
+            }
+            CloseServiceHandle(h);
+        }
+        CloseServiceHandle(scm);
+    }
+    GetSystemDirectoryW(dllPath, MAX_PATH);
+    lstrcatW(dllPath, L"\\seclogon.dll");
+    memset(&fad, 0, sizeof(fad));
+    dllOk = GetFileAttributesExW(dllPath,
+                GetFileExInfoStandard, &fad);
+    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-SECLOGON scm-ok=%d scm-gle=%lu present=%d open-gle=%lu state=%lu pid=%lu dll-present=%d dll-size=%lu dll-gle=%lu",
+             scm != NULL ? 1 : 0, (unsigned long)scmGle,
+             present, (unsigned long)openGle,
+             (unsigned long)state, (unsigned long)pid,
+             dllOk ? 1 : 0,
+             (unsigned long)(dllOk ? fad.nFileSizeLow : 0),
+             (unsigned long)(dllOk ? 0 : GetLastError()));
+    Dwm204Svc(f, L"seclogon");
+}
+
 static void RunDwm205(FILE *f)
 {
     HANDLE tok = NULL;
@@ -1735,6 +1805,7 @@ static void RunDwm205(FILE *f)
     Dwm205LookupSidStr(f, "sid-90-0-1", L"S-1-5-90-0-1");
     Dwm205LookupSidStr(f, "sid-96-0-1", L"S-1-5-96-0-1");
     Dwm205LogonSessions(f);
+    Dwm205SeclogonCensus(f);
     if (sizeof(void *) == 4) {
         EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH-SKIP x86");
         EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-DONE");
@@ -1801,6 +1872,8 @@ static void RunDwm205(FILE *f)
             Dwm205SetPriv(f, tok, L"SeImpersonatePrivilege", 1);
             Dwm205SetPriv(f, tok,
                           L"SeAssignPrimaryTokenPrivilege", 1);
+            Dwm205SetPriv(f, tok,
+                          L"SeIncreaseQuotaPrivilege", 1);
             Dwm205SetPriv(f, tok, L"SeTcbPrivilege", 1);
             /* Arm B: duplicated primary token, session pinned. */
             {
@@ -1848,15 +1921,16 @@ static void RunDwm205(FILE *f)
                     si.lpDesktop = NULL;
                     memset(&pi, 0, sizeof(pi));
                     t0 = GetTickCount();
-                    if (!CreateProcessWithTokenW(dup, 0, dwmPath,
-                            NULL, CREATE_UNICODE_ENVIRONMENT,
+                    if (!CreateProcessAsUserW(dup, dwmPath,
+                            NULL, NULL, NULL, FALSE,
+                            CREATE_UNICODE_ENVIRONMENT,
                             env, NULL, &si, &pi)) {
-                        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH B-dup-session create-failed gle=%lu elapsed=%lu comp=%d",
+                        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH B-dup-session api=CreateProcessAsUserW create-failed gle=%lu elapsed=%lu comp=%d",
                                  (unsigned long)GetLastError(),
                                  (unsigned long)(GetTickCount() - t0),
                                  Dwm204Comp());
                     } else {
-                        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH B-dup-session created pid=%lu comp-before=%d",
+                        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH B-dup-session api=CreateProcessAsUserW created pid=%lu comp-before=%d",
                                  (unsigned long)pi.dwProcessId,
                                  Dwm204Comp());
                         Dwm205LaunchWait(f, "B-dup-session",
@@ -1917,16 +1991,17 @@ static void RunDwm205(FILE *f)
                         si.lpDesktop = NULL;
                         memset(&pi, 0, sizeof(pi));
                         t0 = GetTickCount();
-                        if (!CreateProcessWithTokenW(restr, 0,
-                                dwmPath, NULL,
+                        if (!CreateProcessAsUserW(restr,
+                                dwmPath, NULL, NULL, NULL,
+                                FALSE,
                                 CREATE_UNICODE_ENVIRONMENT,
                                 env, NULL, &si, &pi)) {
-                            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH C-restricted-90 create-failed gle=%lu elapsed=%lu comp=%d",
+                            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH C-restricted-90 api=CreateProcessAsUserW create-failed gle=%lu elapsed=%lu comp=%d",
                                      (unsigned long)GetLastError(),
                                      (unsigned long)(GetTickCount() - t0),
                                      Dwm204Comp());
                         } else {
-                            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH C-restricted-90 created pid=%lu comp-before=%d",
+                            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH C-restricted-90 api=CreateProcessAsUserW created pid=%lu comp-before=%d",
                                      (unsigned long)pi.dwProcessId,
                                      Dwm204Comp());
                             Dwm205LaunchWait(f, "C-restricted-90",
@@ -1942,6 +2017,8 @@ static void RunDwm205(FILE *f)
                 Sleep(1000);
             }
             Dwm205SetPriv(f, tok, L"SeTcbPrivilege", 0);
+            Dwm205SetPriv(f, tok,
+                          L"SeIncreaseQuotaPrivilege", 0);
             Dwm205SetPriv(f, tok,
                           L"SeAssignPrimaryTokenPrivilege", 0);
             Dwm205SetPriv(f, tok, L"SeImpersonatePrivilege", 0);

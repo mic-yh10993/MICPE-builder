@@ -13894,7 +13894,12 @@ class TestDwm205TokenAccount(unittest.TestCase):
     sessions; launch arms vary ONLY the token (A baseline
     CreateProcess, B DuplicateTokenEx+TokenSessionId pin,
     C CreateRestrictedToken restricting SID S-1-5-90-0),
-    lpDesktop inherit pinned. Probe-only."""
+    lpDesktop inherit pinned. Run 515 B/C died in
+    CreateProcessWithTokenW gle=1060 before dwm launched;
+    this round swaps ONLY the launch API to
+    CreateProcessAsUserW (SeIncreaseQuotaPrivilege enabled
+    + recorded) and censuses seclogon to attribute the
+    1060. Probe-only."""
 
     @classmethod
     def setUpClass(cls):
@@ -13928,8 +13933,9 @@ class TestDwm205TokenAccount(unittest.TestCase):
                        "SetTokenInformation(dup,",
                        "TokenSessionId, &curSession",
                        "CreateRestrictedToken(tok, 0, 0, NULL,",
-                       "CreateProcessWithTokenW(dup, 0, dwmPath,",
-                       "CreateProcessWithTokenW(restr, 0,",
+                       "CreateProcessAsUserW(dup, dwmPath,",
+                       "CreateProcessAsUserW(restr,",
+                       "api=CreateProcessAsUserW",
                        "dwm205-launch-done.flag",
                        "DWM205-LAUNCH-SKIP x86",
                        "si.lpDesktop = NULL"):
@@ -13937,3 +13943,18 @@ class TestDwm205TokenAccount(unittest.TestCase):
         # census/launch wiring into rescued evidence
         self.assertIn("DWM205 DWM204 DWM203", self.verify)
         self.assertIn('"DWM190 DWM204 DWM205"', self.prepbg)
+
+    def test_seclogon_census_and_quota_privilege(self):
+        for needle in ("Dwm205SeclogonCensus(f)",
+                       "DWM205-SECLOGON",
+                       'OpenServiceW(scm, L"seclogon"',
+                       'Dwm204Svc(f, L"seclogon")',
+                       r'L"\\seclogon.dll"',
+                       "dll-present=%d",
+                       'L"SeIncreaseQuotaPrivilege", 1',
+                       'L"SeIncreaseQuotaPrivilege", 0',
+                       "increase-quota=%d"):
+            self.assertIn(needle, self.c)
+        # the 1060 entry point must be gone from launch code
+        # (comment mentions of the run-515 history are fine)
+        self.assertNotIn("!CreateProcessWithTokenW", self.c)
