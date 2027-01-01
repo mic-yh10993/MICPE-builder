@@ -9083,6 +9083,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # text or SAS-opened taskmgr + HOTK log.
                     qmp.key_combo(["ctrl", "alt", "delete"])
                     time.sleep(1)
+                    # parallel/sas-fired discriminator below
+                    # after the Del shots: Ctrl+Alt+End.
                     _sas = qmp.screendump(attempt_dir / "shell-sas-menu.png")
                     if _sas:
                         _save_frame(_sas, "shell-sas-menu.png", name, summary)
@@ -9103,7 +9105,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # menu frame proves it is up, so SAS208
                     # returns and CHOICE logs; Esc alone left
                     # the SUB modal and FIRED unflushed.
+                    qmp.key_combo(["ctrl", "alt", "end"])
+                    time.sleep(3)
+                    _sasend = qmp.screendump(attempt_dir / "shell-sas-end.png")
+                    if _sasend:
+                        _save_frame(_sasend, "shell-sas-end.png", name, summary)
                     _sasmenu_text = ocr_text(_sas, "chi_sim+eng") or "" if _sas else ""
+                    if not _sasmenu_text or "重置" not in _sasmenu_text:
+                        _sasmenu_text = ocr_text(_sasend, "chi_sim+eng") or "" if _sasend else _sasmenu_text
                     if "重置" in _sasmenu_text:
                         qmp.key_combo(["y"])
                         time.sleep(5)
