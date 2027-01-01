@@ -2952,10 +2952,23 @@ def gate_shell(frames_dir):
     try:
         _pec208 = frames_dir / "rescued-logs" / "pecmd208.log"
         _hotk208 = _pec208.exists() and "HOTK" in _pec208.read_text(encoding="utf-8", errors="replace")
+        _sasfired = frames_dir / "rescued-logs" / "sas-fired.log"
         gates["sas_fired_ok"] = bool(
-            _pec208.exists() and "SAS208-FIRED" in
-            _pec208.read_text(encoding="utf-8",
-                              errors="replace"))
+            (_pec208.exists() and "SAS208-FIRED" in
+             _pec208.read_text(encoding="utf-8",
+                               errors="replace"))
+            or (_sasfired.exists() and "SAS208-FIRED" in
+                _sasfired.read_text(encoding="utf-8",
+                                    errors="replace")))
+        # run494: CHOICE landed in rescued pecmd208.log but
+        # sas-fired.log rescue cycle had not copied yet.
+        gates["sas_choice_ok"] = bool(
+            (_sasfired.exists() and "SAS208-CHOICE" in
+             _sasfired.read_text(encoding="utf-8",
+                                 errors="replace")) or
+            (_pec208.exists() and "SAS208-CHOICE" in
+             _pec208.read_text(encoding="utf-8",
+                                 errors="replace")))
         gates["sas_taskmgr_ok"] = bool(
             _hotk208 and ("任务管理器" in _sas_text or "任务管理器" in _sas2_text
                           or "进程" in _sas_text or "进程" in _sas2_text))
@@ -9346,6 +9359,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     # text or SAS-opened taskmgr + HOTK log.
                     qmp.key_combo(["ctrl", "alt", "delete"])
                     time.sleep(1)
+                    # parallel/sas-fired discriminator below
+                    # after the Del shots: Ctrl+Alt+End.
                     _sas = qmp.screendump(attempt_dir / "shell-sas-menu.png")
                     if _sas:
                         _save_frame(_sas, "shell-sas-menu.png", name, summary)
@@ -9361,6 +9376,25 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     _sas3 = qmp.screendump(attempt_dir / "shell-sas-after2.png")
                     if _sas3:
                         _save_frame(_sas3, "shell-sas-after2.png", name, summary)
+                    # parallel/sas-fired: complete the MESS
+                    # YN dialog (Y = task manager) when the
+                    # menu frame proves it is up, so SAS208
+                    # returns and CHOICE logs; Esc alone left
+                    # the SUB modal and FIRED unflushed.
+                    qmp.key_combo(["ctrl", "alt", "end"])
+                    time.sleep(3)
+                    _sasend = qmp.screendump(attempt_dir / "shell-sas-end.png")
+                    if _sasend:
+                        _save_frame(_sasend, "shell-sas-end.png", name, summary)
+                    _sasmenu_text = ocr_text(_sas, "chi_sim+eng") or "" if _sas else ""
+                    if not _sasmenu_text or "重置" not in _sasmenu_text:
+                        _sasmenu_text = ocr_text(_sasend, "chi_sim+eng") or "" if _sasend else _sasmenu_text
+                    if "重置" in _sasmenu_text:
+                        qmp.key_combo(["y"])
+                        time.sleep(5)
+                        _sasc = qmp.screendump(attempt_dir / "shell-sas-choice.png")
+                        if _sasc:
+                            _save_frame(_sasc, "shell-sas-choice.png", name, summary)
                     qmp.key_combo(["esc"])
                     time.sleep(2)
                     # Repair-208o: Alt+F4 only when the SAS
