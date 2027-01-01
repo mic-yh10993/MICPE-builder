@@ -132,6 +132,7 @@ rem No license-install surface touched.
 set "MSO99LOG=%WinDir%\Temp\mso99-probe.txt"
 set "OFF16=%ProgramFiles%\Office2016\Office16"
 echo SPP248-BEGIN %DATE% %TIME% > "%MSO99LOG%"
+echo SPP253-ENTRY %DATE% %TIME% >> "%MSO99LOG%"
 echo SPP252-ENTRY %DATE% %TIME% >> "%MSO99LOG%"
 echo SPP251-ENTRY %DATE% %TIME% >> "%MSO99LOG%"
 echo SPP251-ENTRY >> "%VERDICTS%"
@@ -150,10 +151,15 @@ rem AppData/Templates/Local/ProgramData Office trees.
 call :spp249_dirs pre
 if not exist "%OFF16%\WINWORD.EXE" echo SPP248-LAUNCH winword-present=0 >> "%MSO99LOG%"
 if exist "%OFF16%\WINWORD.EXE" echo SPP248-LAUNCH %TIME% winword-present=1 >> "%MSO99LOG%"
-if exist "%OFF16%\WINWORD.EXE" start "" "%OFF16%\WINWORD.EXE" /q
-ping -n 11 127.0.0.1 >nul 2>&1
-call :spp248_census t10
-ping -n 21 127.0.0.1 >nul 2>&1
+rem SPP253: com-probe launches the same single clean
+rem WINWORD /q and polls 100ms module-table diff +
+rem window/dialog moment + exit code for 30s (no debug
+rem API), leaving Word alive for SPP249/t60/t90 below.
+rem Fallback to the old start+wait only if com-probe is
+rem absent or its CreateProcess failed (exit 2).
+if exist "%OFF16%\WINWORD.EXE" if exist "%WinDir%\System32\com-probe.exe" call :spp253_launch
+if exist "%OFF16%\WINWORD.EXE" if not exist "%WinDir%\System32\com-probe.exe" start "" "%OFF16%\WINWORD.EXE" /q
+if exist "%OFF16%\WINWORD.EXE" if not exist "%WinDir%\System32\com-probe.exe" ping -n 31 127.0.0.1 >nul 2>&1
 call :spp248_census t30
 rem SPP249: full module list + import closure while the
 rem (6) dialog is up (com-probe spp249, read-only).
@@ -164,7 +170,12 @@ ping -n 31 127.0.0.1 >nul 2>&1
 call :spp248_census t60
 ping -n 31 127.0.0.1 >nul 2>&1
 call :spp248_census t90
-taskkill /F /IM WINWORD.EXE >> "%MSO99LOG%" 2>&1
+rem SPP253 close phase: WM_CLOSE the dialog/main window
+rem and poll 100ms diffs to the natural exit code;
+rem taskkill only as fallback if Word is still listed.
+if exist "%WinDir%\System32\com-probe.exe" call :spp253_close
+tasklist | find /I "WINWORD.EXE" >nul 2>&1
+if %errorlevel% EQU 0 taskkill /F /IM WINWORD.EXE >> "%MSO99LOG%" 2>&1
 ping -n 3 127.0.0.1 >nul 2>&1
 tasklist | find /I "WINWORD.EXE" >nul 2>&1
 set SPP248POST=%errorlevel%
@@ -187,10 +198,12 @@ if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Ap
 if exist "%WinDir%\Temp\spp249-events.txt" findstr /I /C:"WINWORD" /C:"Office" /C:"SideBySide" "%WinDir%\Temp\spp249-events.txt" >> "%MSO99LOG%" 2>&1
 for %%F in (prntvpt.dll t2embed.dll davclnt.dll hlink.dll Csi.dll msipc.dll SLWGA.dll WSCAPI.dll) do call :spp249_file "%WinDir%\SysWOW64\%%F"
 echo SPP249-CMD-DONE %TIME% >> "%MSO99LOG%"
+echo SPP253-DONE %TIME% >> "%MSO99LOG%"
 echo SPP252-DONE %TIME% >> "%MSO99LOG%"
 echo SPP251-DONE %TIME% >> "%MSO99LOG%"
 echo SPP248-DONE %TIME% >> "%MSO99LOG%"
 findstr /C:"SPP248-" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
+findstr /C:"SPP253-BEGIN" /C:"SPP253-LAUNCH" /C:"SPP253-DIALOG" /C:"SPP253-CHILD" /C:"SPP253-OPUSAPP" /C:"SPP253-EXIT" /C:"SPP253-SUMMARY" /C:"SPP253-CLOSE" /C:"SPP253-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 findstr /C:"SPP252-" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 findstr /C:"SPP251-" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 findstr /C:"SPP249-MODS" /C:"SPP249-IMPORTS" /C:"SPP249-REG" /C:"SPP249-FILE" /C:"SPP249-DIRS" /C:"SPP249-CMD-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
@@ -310,6 +323,17 @@ echo SPP248-CENSUS %~1 %TIME% >> "%MSO99LOG%"
 tasklist /v | find /I "WINWORD.EXE" >> "%MSO99LOG%" 2>&1
 if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" >> "%MSO99LOG%" 2>&1
 echo SPP248-DLGWATCH %~1 exit=%errorlevel% >> "%MSO99LOG%"
+goto :eof
+:spp253_launch
+"%WinDir%\System32\com-probe.exe" spp253 >> "%MSO99LOG%" 2>&1
+set SPP253RC=%errorlevel%
+echo SPP253-PROBE-EXIT phase=launch exit=%SPP253RC% >> "%MSO99LOG%"
+if %SPP253RC% EQU 2 start "" "%OFF16%\WINWORD.EXE" /q
+if %SPP253RC% EQU 2 ping -n 31 127.0.0.1 >nul 2>&1
+goto :eof
+:spp253_close
+"%WinDir%\System32\com-probe.exe" spp253 close >> "%MSO99LOG%" 2>&1
+echo SPP253-PROBE-EXIT phase=close exit=%errorlevel% >> "%MSO99LOG%"
 goto :eof
 :spp249_reg
 echo SPP249-REG-BEGIN key=%~1 >> "%MSO99LOG%"

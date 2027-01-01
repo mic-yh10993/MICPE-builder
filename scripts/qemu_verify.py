@@ -2752,6 +2752,37 @@ def gate_shell(frames_dir):
         gates["spp252_text"] = " | ".join(
             ln.strip() for ln in _mso99.splitlines()
             if "SPP252" in ln)[:20000]
+        # Parallel line B SPP253: 100ms polling timeline
+        # (module diff + dialog moment + exit code, no
+        # debug API) on the SPP248 clean first launch.
+        gates["spp253_done_ok"] = (
+            "SPP253-ENTRY" in _mso99
+            and "SPP253-DONE" in _mso99
+            and "SPP253-SUMMARY phase=launch" in _mso99
+            and "SPP253-SUMMARY phase=close" in _mso99)
+        gates["spp253_mods_ok"] = (
+            _mso99.count("SPP253-MOD-ADD phase=launch") >= 10
+            and bool(_re208i.search(
+                r"SPP253-SUMMARY phase=launch .*"
+                r"mods_final=[1-9]", _mso99)))
+        gates["spp253_dialog_ok"] = bool(
+            _re208i.search(
+                r"SPP253-DIALOG phase=launch t_ms=[0-9]+",
+                _mso99))
+        _m253 = _re208i.search(
+            r"SPP253-SUMMARY phase=launch .*"
+            r"dialog_ms=(-?[0-9]+)", _mso99)
+        gates["spp253_dialog_ms"] = (
+            int(_m253.group(1)) if _m253 else -1)
+        gates["spp253_opusapp_ok"] = (
+            "SPP253-OPUSAPP phase=launch" in _mso99)
+        gates["spp253_exit_ok"] = bool(
+            _re208i.search(
+                r"SPP253-SUMMARY phase=close .*"
+                r"(exited=1|still_alive=1)", _mso99))
+        gates["spp253_text"] = " | ".join(
+            ln.strip() for ln in _mso99.splitlines()
+            if "SPP253" in ln)[:120000]
         gates["spp251_text"] = " | ".join(
             ln for ln in _mso99.splitlines()
             if "SPP251" in ln)[:20000]

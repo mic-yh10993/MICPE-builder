@@ -17736,6 +17736,570 @@ static void RunSpp249(FILE *f)
 }
 /*249-C-END*/
 
+/*253-C-BEGIN*/
+/* Parallel line B SPP253: 100 ms polling timeline for the
+ * clean first WINWORD launch. SPP248/249 only sampled at
+ * t10/t30/t60/t90, so the module-load order around the
+ * (6) dialog was invisible. SPP253 launches WINWORD /q
+ * itself and polls, every 100 ms for 30 s: Toolhelp
+ * module-table diff (add/remove with path+base+size),
+ * top-level window diff for the Word pid (first visible
+ * #32770 dialog / OpusApp timestamps + dialog child
+ * census), and process exit code if it exits. No debug
+ * API (no DebugActiveProcess / WaitForDebugEvent), no
+ * license-install surface. Word is left alive at the
+ * end of the launch phase so SPP249 + t60/t90 census
+ * still run on the same single launch; the `close`
+ * phase (input-probe, after t90, before taskkill
+ * fallback) posts WM_CLOSE to the dialog/main window
+ * and polls the same diffs for 15 s to capture the
+ * natural exit code. */
+typedef struct {
+    char name[64];
+    char path[MAX_PATH];
+    DWORD size;
+    unsigned long long base;
+} Mod253;
+static Mod253 g253PrevMod[512];
+static Mod253 g253CurMod[512];
+typedef struct {
+    HWND hwnd;
+    char cls[96];
+    wchar_t title[160];
+    int visible;
+    int textOk;
+    RECT rect;
+} Win253;
+static Win253 g253PrevWin[128];
+static Win253 g253CurWin[128];
+static DWORD g253Pid = 0;
+static int g253WinN = 0;
+static HWND g253DialogSeen[32];
+static int g253DialogSeenN = 0;
+static HWND g253ChildPending[8];
+static unsigned long long g253ChildDue[8];
+static int g253ChildPendingN = 0;
+static long long g253DialogMs = -1;
+static long long g253OpusMs = -1;
+typedef struct {
+    int polls;
+    int overruns;
+    unsigned long long maxGapMs;
+    int snapOk;
+    int snapFail;
+    int modsFinal;
+    int modAdd;
+    int modRemove;
+    int exited;
+    DWORD exitCode;
+    unsigned long long elapsedMs;
+} Poll253Result;
+
+static void Text253(HWND hwnd, wchar_t *buf, int cap,
+                    int *ok)
+{
+    DWORD_PTR res = 0;
+    LRESULT rc;
+    int i;
+    buf[0] = 0;
+    *ok = 0;
+    rc = SendMessageTimeoutW(hwnd, WM_GETTEXT,
+                             (WPARAM)cap, (LPARAM)buf,
+                             SMTO_ABORTIFHUNG, 30, &res);
+    if (rc != 0) {
+        *ok = 1;
+        buf[cap - 1] = 0;
+        for (i = 0; buf[i] != 0; i++) {
+            if (buf[i] == L'\r' || buf[i] == L'\n'
+                || buf[i] == L'\t')
+                buf[i] = L' ';
+        }
+    }
+}
+static BOOL CALLBACK WinCb253(HWND hwnd, LPARAM lp)
+{
+    DWORD pid = 0;
+    Win253 *w;
+    (void)lp;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != g253Pid || g253WinN >= 128) return TRUE;
+    w = &g253CurWin[g253WinN++];
+    memset(w, 0, sizeof(*w));
+    w->hwnd = hwnd;
+    GetClassNameA(hwnd, w->cls, sizeof(w->cls));
+    Text253(hwnd, w->title, 160, &w->textOk);
+    w->visible = IsWindowVisible(hwnd) ? 1 : 0;
+    GetWindowRect(hwnd, &w->rect);
+    return TRUE;
+}
+static int CollectWin253(DWORD pid)
+{
+    g253Pid = pid;
+    g253WinN = 0;
+    EnumWindows(WinCb253, 0);
+    return g253WinN;
+}
+static FILE *g253ChildFile = NULL;
+static const char *g253ChildPhase = "";
+static unsigned long long g253ChildTms = 0;
+static HWND g253ChildParent = NULL;
+static BOOL CALLBACK ChildCb253(HWND hwnd, LPARAM lp)
+{
+    char cls[96];
+    wchar_t text[256];
+    int ok = 0;
+    RECT r;
+    (void)lp;
+    cls[0] = 0;
+    GetClassNameA(hwnd, cls, sizeof(cls));
+    Text253(hwnd, text, 256, &ok);
+    memset(&r, 0, sizeof(r));
+    GetWindowRect(hwnd, &r);
+    EmitLang(g253ChildFile,
+             "COM-PROBE-TF-SPP253 SPP253-CHILD phase=%s t_ms=%llu parent=%p hwnd=%p id=%d class=%s visible=%d text_ok=%d rect=%ld,%ld,%ld,%ld text=%s",
+             g253ChildPhase, g253ChildTms,
+             (void *)g253ChildParent, (void *)hwnd,
+             GetDlgCtrlID(hwnd), cls,
+             IsWindowVisible(hwnd) ? 1 : 0, ok,
+             r.left, r.top, r.right, r.bottom,
+             Utf8W(text));
+    return TRUE;
+}
+static void ChildCensus253(FILE *f, const char *phase,
+                           unsigned long long tms,
+                           HWND parent)
+{
+    g253ChildFile = f;
+    g253ChildPhase = phase;
+    g253ChildTms = tms;
+    g253ChildParent = parent;
+    EnumChildWindows(parent, ChildCb253, 0);
+}
+static int SnapshotMod253(DWORD pid, int *outN,
+                          DWORD *outGle)
+{
+    HANDLE h;
+    MODULEENTRY32 me;
+    int n = 0;
+    *outN = 0;
+    *outGle = 0;
+    h = CreateToolhelp32Snapshot(
+        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (h == INVALID_HANDLE_VALUE) {
+        *outGle = GetLastError();
+        return 0;
+    }
+    me.dwSize = sizeof(me);
+    if (!Module32First(h, &me)) {
+        *outGle = GetLastError();
+        CloseHandle(h);
+        return 0;
+    }
+    do {
+        if (n < 512) {
+            Mod253 *m = &g253CurMod[n++];
+            memset(m, 0, sizeof(*m));
+            snprintf(m->name, sizeof(m->name), "%s",
+                     me.szModule);
+            snprintf(m->path, sizeof(m->path), "%s",
+                     me.szExePath);
+            m->size = me.modBaseSize;
+            m->base = (unsigned long long)
+                (uintptr_t)me.modBaseAddr;
+        }
+    } while (Module32Next(h, &me));
+    CloseHandle(h);
+    *outN = n;
+    return 1;
+}
+static void DiffMod253(FILE *f, const char *phase,
+                       unsigned long long tms,
+                       int prevN, int curN, int initial,
+                       Poll253Result *res)
+{
+    static int usedPrev[512];
+    static int matchedCur[512];
+    int i, j;
+    for (i = 0; i < prevN; i++) usedPrev[i] = 0;
+    for (i = 0; i < curN; i++) matchedCur[i] = 0;
+    for (i = 0; i < curN; i++) {
+        for (j = 0; j < prevN; j++) {
+            if (!usedPrev[j]
+                && g253PrevMod[j].base == g253CurMod[i].base
+                && _stricmp(g253PrevMod[j].path,
+                            g253CurMod[i].path) == 0) {
+                usedPrev[j] = 1;
+                matchedCur[i] = 1;
+                break;
+            }
+        }
+    }
+    for (i = 0; i < curN; i++) {
+        if (!matchedCur[i]) {
+            res->modAdd++;
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-MOD-ADD phase=%s t_ms=%llu initial=%d total=%d name=%s size=%lu base=0x%llX path=%s",
+                     phase, tms, initial, curN,
+                     g253CurMod[i].name,
+                     (unsigned long)g253CurMod[i].size,
+                     g253CurMod[i].base,
+                     g253CurMod[i].path);
+        }
+    }
+    for (j = 0; j < prevN; j++) {
+        if (!usedPrev[j]) {
+            res->modRemove++;
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-MOD-REMOVE phase=%s t_ms=%llu total=%d name=%s size=%lu base=0x%llX path=%s",
+                     phase, tms, curN,
+                     g253PrevMod[j].name,
+                     (unsigned long)g253PrevMod[j].size,
+                     g253PrevMod[j].base,
+                     g253PrevMod[j].path);
+        }
+    }
+}
+static Win253 *FindWin253(Win253 *arr, int n, HWND hwnd)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        if (arr[i].hwnd == hwnd) return &arr[i];
+    return NULL;
+}
+static void DiffWin253(FILE *f, const char *phase,
+                       unsigned long long tms,
+                       int prevN, int curN)
+{
+    int i, k;
+    for (i = 0; i < curN; i++) {
+        Win253 *w = &g253CurWin[i];
+        Win253 *p = FindWin253(g253PrevWin, prevN,
+                               w->hwnd);
+        if (p == NULL) {
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-WIN-ADD phase=%s t_ms=%llu hwnd=%p class=%s visible=%d text_ok=%d rect=%ld,%ld,%ld,%ld title=%s",
+                     phase, tms, (void *)w->hwnd, w->cls,
+                     w->visible, w->textOk,
+                     w->rect.left, w->rect.top,
+                     w->rect.right, w->rect.bottom,
+                     Utf8W(w->title));
+        } else if (strcmp(p->cls, w->cls) != 0
+                   || p->visible != w->visible
+                   || wcscmp(p->title, w->title) != 0) {
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-WIN-CHANGE phase=%s t_ms=%llu hwnd=%p class=%s visible=%d text_ok=%d title=%s",
+                     phase, tms, (void *)w->hwnd, w->cls,
+                     w->visible, w->textOk,
+                     Utf8W(w->title));
+        }
+        if (w->visible
+            && strcmp(w->cls, "#32770") == 0) {
+            int seen = 0;
+            for (k = 0; k < g253DialogSeenN; k++)
+                if (g253DialogSeen[k] == w->hwnd)
+                    seen = 1;
+            if (!seen) {
+                if (g253DialogSeenN < 32)
+                    g253DialogSeen[g253DialogSeenN++]
+                        = w->hwnd;
+                if (g253DialogMs < 0)
+                    g253DialogMs = (long long)tms;
+                EmitLang(f,
+                         "COM-PROBE-TF-SPP253 SPP253-DIALOG phase=%s t_ms=%llu hwnd=%p class=%s visible=1 rect=%ld,%ld,%ld,%ld title=%s",
+                         phase, tms, (void *)w->hwnd,
+                         w->cls, w->rect.left, w->rect.top,
+                         w->rect.right, w->rect.bottom,
+                         Utf8W(w->title));
+                ChildCensus253(f, phase, tms, w->hwnd);
+                if (g253ChildPendingN < 8) {
+                    g253ChildPending[g253ChildPendingN]
+                        = w->hwnd;
+                    g253ChildDue[g253ChildPendingN]
+                        = tms + 1000;
+                    g253ChildPendingN++;
+                }
+            }
+        }
+        if (w->visible && g253OpusMs < 0
+            && strcmp(w->cls, "OpusApp") == 0) {
+            g253OpusMs = (long long)tms;
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-OPUSAPP phase=%s t_ms=%llu hwnd=%p visible=1 title=%s",
+                     phase, tms, (void *)w->hwnd,
+                     Utf8W(w->title));
+        }
+    }
+    for (i = 0; i < prevN; i++) {
+        Win253 *p = &g253PrevWin[i];
+        if (FindWin253(g253CurWin, curN, p->hwnd)
+            == NULL) {
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-WIN-REMOVE phase=%s t_ms=%llu hwnd=%p class=%s visible=%d title=%s",
+                     phase, tms, (void *)p->hwnd, p->cls,
+                     p->visible, Utf8W(p->title));
+        }
+    }
+}
+static void Poll253(FILE *f, const char *phase,
+                    HANDLE hProcess, DWORD pid,
+                    unsigned long long durationMs,
+                    Poll253Result *res)
+{
+    unsigned long long start = GetTickCount64();
+    unsigned long long prevSample = 0;
+    int prevModN = -1;
+    int prevWinN = 0;
+    int iter;
+    DWORD lastSnapGle = 0xFFFFFFFFUL;
+    memset(res, 0, sizeof(*res));
+    res->exitCode = 259;
+    g253DialogMs = -1;
+    g253OpusMs = -1;
+    g253DialogSeenN = 0;
+    g253ChildPendingN = 0;
+    for (iter = 0;; iter++) {
+        unsigned long long sample = GetTickCount64();
+        unsigned long long tms = sample - start;
+        int curModN = 0, curWinN;
+        DWORD gle = 0, waitRc;
+        res->polls++;
+        res->elapsedMs = tms;
+        if (iter > 0) {
+            unsigned long long gap = sample - prevSample;
+            if (gap > res->maxGapMs)
+                res->maxGapMs = gap;
+        }
+        prevSample = sample;
+        if (SnapshotMod253(pid, &curModN, &gle)) {
+            res->snapOk++;
+            DiffMod253(f, phase, tms,
+                       prevModN < 0 ? 0 : prevModN,
+                       curModN, prevModN < 0 ? 1 : 0,
+                       res);
+            memcpy(g253PrevMod, g253CurMod,
+                   sizeof(Mod253) * (size_t)curModN);
+            prevModN = curModN;
+            res->modsFinal = curModN;
+        } else {
+            res->snapFail++;
+            if (gle != lastSnapGle) {
+                EmitLang(f,
+                         "COM-PROBE-TF-SPP253 SPP253-SNAPFAIL phase=%s t_ms=%llu gle=%lu",
+                         phase, tms,
+                         (unsigned long)gle);
+                lastSnapGle = gle;
+            }
+        }
+        curWinN = CollectWin253(pid);
+        DiffWin253(f, phase, tms, prevWinN, curWinN);
+        memcpy(g253PrevWin, g253CurWin,
+               sizeof(Win253) * (size_t)curWinN);
+        prevWinN = curWinN;
+        {
+            int i = 0;
+            while (i < g253ChildPendingN) {
+                if (tms >= g253ChildDue[i]) {
+                    ChildCensus253(f, phase, tms,
+                                   g253ChildPending[i]);
+                    g253ChildPendingN--;
+                    g253ChildPending[i]
+                        = g253ChildPending[g253ChildPendingN];
+                    g253ChildDue[i]
+                        = g253ChildDue[g253ChildPendingN];
+                } else {
+                    i++;
+                }
+            }
+        }
+        waitRc = WaitForSingleObject(hProcess, 0);
+        if (waitRc == WAIT_OBJECT_0) {
+            DWORD code = 259;
+            GetExitCodeProcess(hProcess, &code);
+            res->exited = 1;
+            res->exitCode = code;
+            res->elapsedMs = GetTickCount64() - start;
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-EXIT phase=%s t_ms=%llu code_dec=%lu code_hex=0x%08lX",
+                     phase, res->elapsedMs,
+                     (unsigned long)code,
+                     (unsigned long)code);
+            break;
+        }
+        if (waitRc == WAIT_FAILED) {
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-WAITFAIL phase=%s t_ms=%llu gle=%lu",
+                     phase, tms,
+                     (unsigned long)GetLastError());
+            break;
+        }
+        if (tms >= durationMs) break;
+        {
+            unsigned long long next
+                = start + (unsigned long long)(iter + 1)
+                      * 100ULL;
+            unsigned long long now = GetTickCount64();
+            if (next > now)
+                Sleep((DWORD)(next - now));
+            else
+                res->overruns++;
+        }
+    }
+    {
+        int i;
+        for (i = 0; i < g253ChildPendingN; i++)
+            ChildCensus253(f, phase, res->elapsedMs,
+                           g253ChildPending[i]);
+        g253ChildPendingN = 0;
+    }
+    if (!res->exited) {
+        DWORD code = 259;
+        if (GetExitCodeProcess(hProcess, &code))
+            res->exitCode = code;
+    }
+}
+static void Summary253(FILE *f, const char *phase,
+                       Poll253Result *res)
+{
+    EmitLang(f,
+             "COM-PROBE-TF-SPP253 SPP253-SUMMARY phase=%s polls=%d interval_ms=100 max_gap_ms=%llu overruns=%d elapsed_ms=%llu snap_ok=%d snap_fail=%d mods_final=%d mod_add=%d mod_remove=%d dialog_ms=%lld opus_ms=%lld exited=%d still_alive=%d exit_code_dec=%lu exit_code_hex=0x%08lX",
+             phase, res->polls, res->maxGapMs,
+             res->overruns, res->elapsedMs, res->snapOk,
+             res->snapFail, res->modsFinal, res->modAdd,
+             res->modRemove, g253DialogMs, g253OpusMs,
+             res->exited, res->exited ? 0 : 1,
+             (unsigned long)res->exitCode,
+             (unsigned long)res->exitCode);
+}
+static int RunSpp253(FILE *f, int closePhase)
+{
+    Poll253Result res;
+    if (!closePhase) {
+        char pf[MAX_PATH], off16[MAX_PATH];
+        char wordPath[MAX_PATH], cmd[MAX_PATH + 16];
+        STARTUPINFOA si;
+        PROCESS_INFORMATION pi;
+        BOOL ok;
+        DWORD gle;
+        GetEnvironmentVariableA("ProgramFiles", pf,
+                                sizeof(pf));
+        snprintf(off16, sizeof(off16),
+                 "%s\\Office2016\\Office16", pf);
+        snprintf(wordPath, sizeof(wordPath),
+                 "%s\\WINWORD.EXE", off16);
+        snprintf(cmd, sizeof(cmd), "\"%s\" /q", wordPath);
+        EmitLang(f,
+                 "COM-PROBE-TF-SPP253 SPP253-BEGIN phase=launch interval_ms=100 duration_ms=30000 debug_api=0 path=%s",
+                 wordPath);
+        memset(&si, 0, sizeof(si));
+        memset(&pi, 0, sizeof(pi));
+        si.cb = sizeof(si);
+        ok = CreateProcessA(wordPath, cmd, NULL, NULL,
+                            FALSE, 0, NULL, off16,
+                            &si, &pi);
+        gle = GetLastError();
+        EmitLang(f,
+                 "COM-PROBE-TF-SPP253 SPP253-LAUNCH ok=%d gle=%lu pid=%lu",
+                 ok ? 1 : 0, (unsigned long)gle,
+                 (unsigned long)pi.dwProcessId);
+        if (!ok) {
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-DONE phase=launch launch_failed=1");
+            return 2;
+        }
+        Poll253(f, "launch", pi.hProcess,
+                pi.dwProcessId, 30000, &res);
+        Summary253(f, "launch", &res);
+        EmitLang(f,
+                 "COM-PROBE-TF-SPP253 SPP253-DONE phase=launch exited=%d still_alive=%d",
+                 res.exited, res.exited ? 0 : 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return 0;
+    }
+    {
+        DWORD pid = Pid242("WINWORD.EXE");
+        HANDLE hProcess;
+        int i, n, targetIdx = -1;
+        EmitLang(f,
+                 "COM-PROBE-TF-SPP253 SPP253-BEGIN phase=close interval_ms=100 duration_ms=15000 debug_api=0 pid=%lu",
+                 (unsigned long)pid);
+        if (pid == 0) {
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-CLOSE no_word=1 exited=1 code=already-gone");
+            memset(&res, 0, sizeof(res));
+            res.exited = 1;
+            Summary253(f, "close", &res);
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-DONE phase=close exited=1 still_alive=0");
+            return 0;
+        }
+        hProcess = OpenProcess(
+            SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+            FALSE, pid);
+        if (hProcess == NULL) {
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-CLOSE open_failed=1 gle=%lu pid=%lu",
+                     (unsigned long)GetLastError(),
+                     (unsigned long)pid);
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-DONE phase=close exited=0 still_alive=1");
+            return 0;
+        }
+        n = CollectWin253(pid);
+        for (i = 0; i < n; i++) {
+            if (g253CurWin[i].visible
+                && strcmp(g253CurWin[i].cls,
+                          "#32770") == 0) {
+                targetIdx = i;
+                break;
+            }
+        }
+        if (targetIdx < 0) {
+            for (i = 0; i < n; i++) {
+                if (g253CurWin[i].visible
+                    && strcmp(g253CurWin[i].cls,
+                              "OpusApp") == 0) {
+                    targetIdx = i;
+                    break;
+                }
+            }
+        }
+        if (targetIdx < 0) {
+            for (i = 0; i < n; i++) {
+                if (g253CurWin[i].visible) {
+                    targetIdx = i;
+                    break;
+                }
+            }
+        }
+        if (targetIdx >= 0) {
+            Win253 *w = &g253CurWin[targetIdx];
+            BOOL posted = PostMessageW(w->hwnd,
+                                       WM_CLOSE, 0, 0);
+            DWORD gle = GetLastError();
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-CLOSE-TARGET hwnd=%p class=%s visible=%d post_ok=%d gle=%lu title=%s",
+                     (void *)w->hwnd, w->cls, w->visible,
+                     posted ? 1 : 0,
+                     (unsigned long)gle,
+                     Utf8W(w->title));
+        } else {
+            EmitLang(f,
+                     "COM-PROBE-TF-SPP253 SPP253-CLOSE-TARGET none=1 windows=%d",
+                     n);
+        }
+        Poll253(f, "close", hProcess, pid, 15000, &res);
+        Summary253(f, "close", &res);
+        EmitLang(f,
+                 "COM-PROBE-TF-SPP253 SPP253-DONE phase=close exited=%d still_alive=%d",
+                 res.exited, res.exited ? 0 : 1);
+        CloseHandle(hProcess);
+        return 0;
+    }
+}
+/*253-C-END*/
+
+
 int main(int argc, char **argv)
 {
     /* Repair-208ag: unbuffered stdout from the first byte.
@@ -17838,6 +18402,13 @@ int main(int argc, char **argv)
         strcmp(argv[1], "spp249") == 0) {
         RunSpp249(NULL);
         return 0;
+    }
+    if (argc > 1 && argv[1] != NULL &&
+        strcmp(argv[1], "spp253") == 0) {
+        return RunSpp253(NULL,
+                         argc > 2 && argv[2] != NULL
+                             && strcmp(argv[2],
+                                       "close") == 0);
     }
     if (argc > 1 && argv[1] != NULL &&
         strcmp(argv[1], "theme208bcast") == 0) {
