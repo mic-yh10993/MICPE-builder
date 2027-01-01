@@ -20,6 +20,7 @@ if "%~1"=="netinitjob" goto netinitjobsub
 if "%~1"=="netstartjob" goto netstartjobsub
 if "%~1"=="renewjob" goto renewjobsub
 if "%~1"=="ndisjob" goto ndisjobsub
+if "%~1"=="nsijob" goto nsijobsub
 echo BATCH5NET-BEGIN %DATE% %TIME% > "%LOG%"
 rem Runtime dirs + SID ACLs (build-time registry ACLs for the
 rem NetworkList key land in CI; the networklist folder ACL
@@ -272,6 +273,14 @@ rem of the e1000 device to force miniport re-bind, then
 rem census again; renew after, so a lease attempt follows
 rem any activation. Detached job + ~60s poll, never fatal.
 call :ndisactivate
+rem Tcpip/NSI runtime face (run 511: exact-instance device
+rem cycle proven real, Tcpip runtime still enumerates no
+rem adapter; Tcpip+NSI RUNNING, wevtutil events 1722 RPC
+rem unavailable). NSI/Tcpip runtime census + EventLog
+rem state/retry for Tcpip events + netcfg uninstall/
+rem reinstall ms_tcpip activation arm, census either side.
+rem Detached job + ~120s poll, never fatal, post-SHEL.
+call :nsirun
 call :renewbounded
 set WAITED=0
 :ipwait
@@ -621,4 +630,83 @@ for %%S in (NSI Tcpip Tcpip6 NetBT Afd) do (
   echo BATCH5NET-NETSTART-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
 )
 echo done > "%WinDir%\Temp\batch5-netstart-done.txt"
+exit /b 0
+:nsirun
+set "NSIDONE=%WinDir%\Temp\batch5-nsi-done.txt"
+if exist "%NSIDONE%" del /q "%NSIDONE%" >nul 2>&1
+echo BATCH5NET-NSIRUN-BEGIN %TIME% >> "%LOG%"
+start /b cmd /c "%~f0" nsijob
+set NSIWAIT=0
+:nsiwait
+if exist "%NSIDONE%" goto nsiok
+if !NSIWAIT! GEQ 60 goto nsitimeout
+ping -n 3 127.0.0.1 >nul
+set /a NSIWAIT+=1
+goto nsiwait
+:nsiok
+echo BATCH5NET-NSIRUN=done waited=!NSIWAIT! >> "%LOG%"
+goto :eof
+:nsitimeout
+echo BATCH5NET-NSIRUN=timeout waited=!NSIWAIT! >> "%LOG%"
+goto :eof
+:nsijobsub
+rem NSI/Tcpip runtime census BEFORE reinstall arm.
+for %%S in (NSI Tcpip Afd NetBT Dhcp EventLog) do (
+  sc queryex %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-NSIRUN-Q-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+)
+echo BATCH5NET-NSIRUN-BEFORE-BEGIN >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+netsh interface ipv4 show addresses >> "%LOG%" 2>&1
+netsh interface ipv4 show subinterfaces >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-BEFORE-NETSH-EXIT=%ERRORLEVEL% >> "%LOG%"
+ipconfig /all >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-BEFORE-END >> "%LOG%"
+rem EventLog face: run 511 wevtutil qe System = 1722 RPC
+rem unavailable. Census service + evtx files, bounded
+rem start attempt, then retry Tcpip provider query so
+rem driver-load errors (if any) land either way.
+dir "%WinDir%\System32\winevt\Logs\System.evtx" >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-EVTX-EXIT=%ERRORLEVEL% >> "%LOG%"
+sc start EventLog >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-EVENTLOG-START-EXIT=%ERRORLEVEL% >> "%LOG%"
+ping -n 6 127.0.0.1 >nul
+sc queryex EventLog >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil qe System "/q:*[System[(Provider[@Name='Tcpip'] or Provider[@Name='Dhcp'] or Provider[@Name='NSI'] or Provider[@Name='Microsoft-Windows-TCPIP'] or Provider[@Name='NetBT'] or Provider[@Name='NDIS'] or Provider[@Name='Microsoft-Windows-NDIS'])]]" /f:text /c:20 /rd:true >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-TCPIPEVENTS-EXIT=%ERRORLEVEL% >> "%LOG%"
+rem Activation arm: netcfg uninstall + reinstall ms_tcpip
+rem protocol component (binding install face), bounded by
+rem parent poll. Census component list either side.
+if exist "%WinDir%\System32\netcfg.exe" goto nsicfgrun
+echo BATCH5NET-NSIRUN-NETCFG=absent >> "%LOG%"
+goto nsijobdone
+:nsicfgrun
+"%WinDir%\System32\netcfg.exe" -s p >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-SP-BEFORE-EXIT=%ERRORLEVEL% >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -u ms_tcpip >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-UNINSTALL-EXIT=%ERRORLEVEL% >> "%LOG%"
+ping -n 6 127.0.0.1 >nul
+"%WinDir%\System32\netcfg.exe" -c p -i ms_tcpip >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-INSTALL-EXIT=%ERRORLEVEL% >> "%LOG%"
+ping -n 6 127.0.0.1 >nul
+"%WinDir%\System32\netcfg.exe" -s p >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-SP-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -b ms_tcpip >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-BIND-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NSIRUN-AFTER-BEGIN >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+netsh interface ipv4 show addresses >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-AFTER-NETSH-EXIT=%ERRORLEVEL% >> "%LOG%"
+ipconfig /all >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Linkage" /s >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-AFTER-LINKAGE-EXIT=%ERRORLEVEL% >> "%LOG%"
+for %%S in (NSI Tcpip Dhcp) do (
+  sc queryex %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-NSIRUN-AFTER-Q-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+)
+echo BATCH5NET-NSIRUN-AFTER-END >> "%LOG%"
+:nsijobdone
+echo done > "%WinDir%\Temp\batch5-nsi-done.txt"
 exit /b 0
