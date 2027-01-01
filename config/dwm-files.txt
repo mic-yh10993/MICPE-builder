@@ -35,7 +35,7 @@ dwm.exe
 dwmcore.dll
 dcomp.dll
 dwmghost.dll
-dwminit.dll
+#dwminit.dll
 dwmredir.dll
 uDWM.dll
 dwmscene.dll
@@ -48,11 +48,14 @@ themeservice.dll
 themeui.dll
 zh-CN/dwm.exe.mui
 zh-CN/dwmcore.dll.mui
-zh-CN/dwminit.dll.mui
+#zh-CN/dwminit.dll.mui
 zh-CN/dwmredir.dll.mui
 zh-CN/uDWM.dll.mui
 zh-CN/mscms.dll.mui
 zh-CN/themeservice.dll.mui
 zh-CN/themeui.dll.mui
 
-# DWM bisect retest post batch2-5: dwminit restored to System32
+# DWM bisect retest post batch2-5: run 500 Reg tier dwminit in
+# System32 -> desktop_candidate=False both firmwares (logon-init
+# failure reproduced in batch2-5 env). Manual tier: dwminit OUT
+# of System32 (probe copy only), prep-bg starts dwm.exe post-shell.

@@ -314,6 +314,7 @@ start /b sc start Themes >> "%WinDir%\Temp\MICPE-startnet.log" 2>&1
 for /L %%i in (1,1,15) do ( sc query Themes | find "RUNNING" >nul && goto themes190done & ping -n 2 127.0.0.1 >nul )
 :themes190done
 sc query Themes | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+if exist "%WinDir%\System32\dwminit.dll" (echo DWM190-DWMINIT-IN-SYSTEM32=1 >> "%WinDir%\Temp\prep-verdict.txt") else (echo DWM190-DWMINIT-IN-SYSTEM32=0 >> "%WinDir%\Temp\prep-verdict.txt")
 echo DWM190-MANUAL-START %TIME% >> "%WinDir%\Temp\prep-verdict.txt"
 start "" "%WinDir%\System32\dwm.exe"
 ping -n 16 127.0.0.1 >nul

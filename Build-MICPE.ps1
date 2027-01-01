@@ -886,8 +886,8 @@ if ($DwmTier -ne 'Off') {
     $dwminitDst = Join-Path $overlay 'Windows\System32\MICPE\dwminit-probe.dll'
     if (-not (Test-Path -LiteralPath $dwminitSrc)) { throw 'repair-196 dwminit.dll extraction missing for probe relocation' }
     New-Item -ItemType Directory -Path (Split-Path $dwminitDst) -Force | Out-Null
-    Copy-Item -LiteralPath $dwminitSrc -Destination $dwminitDst -Force
-    Log 'dwminit.dll relocated to System32\MICPE\dwminit-probe.dll (repair-196)'
+    Move-Item -LiteralPath $dwminitSrc -Destination $dwminitDst -Force
+    Log 'dwminit.dll relocated to System32\MICPE\dwminit-probe.dll, NOT in System32 (Manual tier: winlogon bypass)'
 }
 
 # repair-208bl: comdlg32 app-local staging. Tools that
@@ -2006,6 +2006,8 @@ if ($script:TipLocalServerPath) {
 $missing = @($required | Where-Object { $finalPaths -notcontains $_ })
 if ($missing.Count -gt 0) { throw "boot.wim assertion failed, missing: $($missing -join ', ')" }
 Log "boot.wim file assertions passed ($($required.Count) paths)"
+if ($DwmTier -eq 'Manual' -and ($finalPaths -contains '\Windows\System32\dwminit.dll')) { throw 'Manual tier assertion failed: dwminit.dll must NOT be in System32 (winlogon logon-init trigger, run 500 Reg retest desktop_candidate=False both)' }
+if ($DwmTier -eq 'Manual') { Log 'Manual tier assertion passed: dwminit.dll absent from System32, probe copy only' }
 
 # --- content-gates-repair-8 (worker-c): 32-bit SxS activation-chain
 # assertions. Run 122 proved the x86 SxS infrastructure itself broken
