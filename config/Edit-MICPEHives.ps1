@@ -1519,6 +1519,73 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
             Write-Host "BATCH5-PROTO $proto5 MISSING after copy (counted, not blind-filled)"
         }
     }
+    # parallel/nic-driver whole-chain batch (run 474
+    # follow-up): build-side comparison convicted the gap --
+    # Tcpip checked=50 diffs=52, install DataBasePath/Domain/
+    # ForwardBroadcasts/ICSDomain/IPEnableRouter/NameServer/
+    # SyncDomainWithMembership plus the Winsock subtree (43
+    # values) all missing in PE, only the repair-208
+    # Hostname stub present; Tcpip6/NSI/Afd Parameters landed
+    # whole by the same loop. The whole-Tcpip copy above
+    # therefore did NOT land Tcpip\Parameters values (stub
+    # pre-created at the top of this SYSTEM block is the
+    # suspected difference). Copy Tcpip\Parameters explicitly
+    # as its own install key now, then read back the two
+    # named witnesses (DataBasePath value + Winsock subtree)
+    # as BATCH5-TCPIPPARAM-ASSERT lines; warn-only per the
+    # early-debug rule, never a build stop before QEMU.
+    # Hostname=MIC-PE re-applies after, below.
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\Tcpip\Parameters' $m "$cs\Services\Tcpip\Parameters" -RewriteDriveX
+    try {
+        $assertRoot5 = Open-TargetKeyRead "$($m -replace '^HKLM\\', '')\$cs\Services\Tcpip\Parameters"
+        if (-not $assertRoot5) {
+            Write-Host 'BATCH5-TCPIPPARAM-ASSERT Tcpip\Parameters WARN key-missing after explicit copy'
+        } else {
+            try {
+                $dbPath5 = $assertRoot5.GetValue('DataBasePath', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                if ($dbPath5) { Write-Host "BATCH5-TCPIPPARAM-ASSERT DataBasePath OK value=[$dbPath5]" }
+                else { Write-Host 'BATCH5-TCPIPPARAM-ASSERT DataBasePath WARN missing-or-empty after explicit copy' }
+                $winsock5 = $assertRoot5.OpenSubKey('Winsock')
+                if (-not $winsock5) {
+                    Write-Host 'BATCH5-TCPIPPARAM-ASSERT Winsock WARN subtree-missing after explicit copy'
+                } else {
+                    try {
+                        $wsVals5 = @($winsock5.GetValueNames()).Count
+                        $wsSubs5 = @($winsock5.GetSubKeyNames()).Count
+                        if (($wsVals5 + $wsSubs5) -gt 0) { Write-Host "BATCH5-TCPIPPARAM-ASSERT Winsock OK values=$wsVals5 subkeys=$wsSubs5" }
+                        else { Write-Host 'BATCH5-TCPIPPARAM-ASSERT Winsock WARN subtree-empty after explicit copy' }
+                    } finally { $winsock5.Dispose() }
+                }
+            } finally { $assertRoot5.Dispose() }
+        }
+    } catch {
+        Write-Host "BATCH5-TCPIPPARAM-ASSERT WARNING readback failed: $($_.Exception.Message)"
+    }
+    # Same batch, Tcpip6 error-2 discrimination (run 474):
+    # Tcpip6 STOPPED, sc/net start both WIN32_EXIT_CODE=2,
+    # its ImagePath is the relative form
+    # System32\drivers\tcpip.sys (install verbatim; Tcpip
+    # carries the same relative form and loads as
+    # BOOT_START, Afd carries the \SystemRoot form). Normal
+    # Windows also ships the relative form, so this is a
+    # suspect, not a conviction: rewrite Tcpip6 ImagePath
+    # to the \SystemRoot form (same driver file tcpip.sys,
+    # Tcpip6 has no tcpip6.sys) and let the runtime probe's
+    # sc start Tcpip6 error code judge it. Before/after
+    # values log verbatim; warn-only.
+    try {
+        $tcpip6Path5 = "Registry::$m\$cs\Services\Tcpip6"
+        $tcpip6Before5 = (Get-ItemProperty -Path $tcpip6Path5 -Name 'ImagePath' -ErrorAction SilentlyContinue).ImagePath
+        New-ItemProperty -Path $tcpip6Path5 -Name 'ImagePath' -Value '\SystemRoot\System32\drivers\tcpip.sys' -PropertyType ExpandString -Force | Out-Null
+        $tcpip6After5 = (Get-ItemProperty -Path $tcpip6Path5 -Name 'ImagePath' -ErrorAction SilentlyContinue).ImagePath
+        if ($tcpip6After5 -eq '\SystemRoot\System32\drivers\tcpip.sys') {
+            Write-Host "BATCH5-TCPIP6-IMAGEPATH OK before=[$tcpip6Before5] after=[$tcpip6After5]"
+        } else {
+            Write-Host "BATCH5-TCPIP6-IMAGEPATH WARN before=[$tcpip6Before5] after=[$tcpip6After5] expected=[\SystemRoot\System32\drivers\tcpip.sys]"
+        }
+    } catch {
+        Write-Host "BATCH5-TCPIP6-IMAGEPATH WARNING rewrite failed: $($_.Exception.Message)"
+    }
     New-Item -Path $tcpipParams -Force | Out-Null
     New-ItemProperty -Path $tcpipParams -Name 'Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $tcpipParams -Name 'NV Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
