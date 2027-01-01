@@ -1596,7 +1596,7 @@ try {
     # symptom, so this fails the build instead of shipping an
     # image whose section 20 / section 22 can only prove nothing.
     # All three keys must exist with GlobalFlag exactly 2.
-    foreach ($ifeoExe in @('WINWORD.EXE', 'EXCEL.EXE', 'SNDVOL.EXE', 'EasyGhost.exe')) {
+    foreach ($ifeoExe in @('WINWORD.EXE', 'EXCEL.EXE', 'SNDVOL.EXE', 'EasyGhost.exe', 'KeyBoard.exe')) {
         $ifeoKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("MICPE_VERIFY_SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\$ifeoExe")
         if (-not $ifeoKey) { throw "Loader-snaps readback failed: SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\$ifeoExe missing" }
         $ifeoFlag = $ifeoKey.GetValue('GlobalFlag')

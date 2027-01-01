@@ -72,6 +72,24 @@
  * 0 by design (a missing dialog is data, not a probe failure);
  * the verdict lives in the DLGWATCH lines.
  *
+ * parallel/easyghost-tools (run 490 follow-up): optional argv
+ * modes for the per-tool smoke. No argument = the original
+ * census emission (first 32 top-level windows printed).
+ * "dlg-watch.exe <exe-substring>" records up to 256 windows
+ * but prints only the matching exe's windows (run 490: the
+ * 32-window cap truncated CPU-Z/WinosInfo out of the census --
+ * their FOREGROUND lines named windows the WINDOW list never
+ * reached) with a wider child cap, so a dialog's static text
+ * (KeyBoard AV) is on the record. "--ok <exe>" clicks the
+ * first Button child (BM_CLICK, bounded SendMessageTimeoutW)
+ * of the matching visible #32770 dialog (fallback PostMessage
+ * WM_COMMAND/IDOK), then censuses filtered -- Dism++ warning /
+ * KeyBoard AV dismiss discrimination. "--front <exe>" /
+ * "--show <exe>" foreground (and for --show, SW_RESTORE) the
+ * matching windows, then census -- WinosInfo strip-vs-hidden
+ * discrimination. These modes DO touch windows, unlike the
+ * census; only compat-smoke's bounded tool arms invoke them.
+ *
  * Repair-30: run 151 proved the §23 census alone cannot name
  * the dialog -- its verdict file says "no WINWORD.EXE process
  * was listed" (the probe's Word had already died) while the
@@ -181,9 +199,23 @@
  * holds a handful of top-level windows; 32 recorded + counted
  * overflow is far past any real case, and the caps keep a
  * pathological window storm from flooding the probe log. */
-#define kMaxWindows 32
+#define kMaxWindows 256
+#define kDefaultPrintWindows 32
 #define kMaxChildrenPerWindow 4
 #define kMaxChildLines 64
+#define kFilterChildrenPerWindow 24
+#define kFilterChildLines 256
+
+/* parallel/easyghost-tools argv modes (see header). g_filter is
+ * the exe substring to print (NULL = original census, first
+ * kDefaultPrintWindows windows printed exactly as before);
+ * g_childCapPerWindow/g_childCapTotal widen only in filter
+ * mode; g_emitChildren gates child lines for the window being
+ * scanned. */
+static const char *g_filter = NULL;
+static int g_childCapPerWindow = kMaxChildrenPerWindow;
+static int g_childCapTotal = kMaxChildLines;
+static int g_emitChildren = 1;
 
 static FILE *g_outFile = NULL;
 
@@ -310,6 +342,7 @@ static WinRec g_wins[kMaxWindows];
 static int g_winCount = 0;
 static int g_winTotal = 0;
 static int g_winTrunc = 0;
+static int g_winPrinted = 0;
 
 /* WINWORD.EXE pids from the Toolhelp process snapshot, taken
  * before the enumeration so every window can be marked
@@ -345,6 +378,32 @@ static const char *ExeNameForPid(DWORD pid)
     return "(unknown)";
 }
 
+static int ContainsCI(const char *hay, const char *needle)
+{
+    size_t hn, nn, i, j;
+    if (hay == NULL || needle == NULL || needle[0] == '\0') {
+        return 0;
+    }
+    hn = strlen(hay);
+    nn = strlen(needle);
+    if (nn > hn) {
+        return 0;
+    }
+    for (i = 0; i + nn <= hn; ++i) {
+        for (j = 0; j < nn; ++j) {
+            char a = hay[i + j];
+            char b = needle[j];
+            if (a >= 'A' && a <= 'Z') { a = (char)(a - 'A' + 'a'); }
+            if (b >= 'A' && b <= 'Z') { b = (char)(b - 'A' + 'a'); }
+            if (a != b) { break; }
+        }
+        if (j == nn) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int IsWordPid(DWORD pid)
 {
     int i;
@@ -374,13 +433,16 @@ static BOOL CALLBACK EnumChildProc(HWND hwnd, LPARAM lParam)
     RECT rc;
     int hasRect;
     (void)lParam;
-    if (g_childCount >= kMaxChildrenPerWindow) {
+    if (!g_emitChildren) {
+        return TRUE;
+    }
+    if (g_childCount >= g_childCapPerWindow) {
         /* Per-window cap reached: stop this window's scan (return
          * FALSE ends EnumChildWindows for this parent only). */
         g_childTrunc = 1;
         return FALSE;
     }
-    if (g_childLinesTotal >= kMaxChildLines) {
+    if (g_childLinesTotal >= g_childCapTotal) {
         g_childTrunc = 1;
         return FALSE;
     }
@@ -449,6 +511,15 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
     rec->style = (DWORD)GetWindowLongW(hwnd, GWL_STYLE);
     rec->exstyle = (DWORD)GetWindowLongW(hwnd, GWL_EXSTYLE);
     rec->wordOwned = IsWordPid(pid);
+    {
+        int emitThis = g_filter != NULL
+            ? ContainsCI(rec->exe, g_filter)
+            : (g_winCount < kDefaultPrintWindows);
+        if (emitThis) {
+            ++g_winPrinted;
+        }
+        g_emitChildren = emitThis;
+    }
     /* Children only for visible windows: a hidden window's
      * children cannot be the dialog on screen, and skipping
      * them keeps the census short. The child lines are emitted
@@ -461,7 +532,7 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
         g_childFirstButton[0] = '\0';
         /* The WINDOW line goes first so a reader (and the
          * parser) sees the parent before its children. */
-        if (rec->hasRect) {
+        if (g_emitChildren && rec->hasRect) {
             Emit("DLGWATCH-WINDOW hwnd=0x%p class=%s title=%s pid=%lu %s %s %s rect=%ld,%ld,%ld,%ld size=%ldx%ld owner=0x%p %s exstyle=0x%08X DLGMODALFRAME=%d exe=%s",
                  (void *)hwnd, rec->cls, rec->title,
                  (unsigned long)pid,
@@ -478,7 +549,7 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
                  (unsigned int)rec->exstyle,
                  (rec->exstyle & WS_EX_DLGMODALFRAME) != 0 ? 1 : 0,
                  rec->exe);
-        } else {
+        } else if (g_emitChildren) {
             Emit("DLGWATCH-WINDOW hwnd=0x%p class=%s title=%s pid=%lu %s %s %s rect=(?) owner=0x%p %s exstyle=0x%08X DLGMODALFRAME=%d exe=%s",
                  (void *)hwnd, rec->cls, rec->title,
                  (unsigned long)pid,
@@ -500,7 +571,7 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
         rec->firstButton[sizeof(rec->firstButton) - 1] = '\0';
     } else {
         /* Hidden window: one line, no child scan. */
-        if (rec->hasRect) {
+        if (g_emitChildren && rec->hasRect) {
             Emit("DLGWATCH-WINDOW hwnd=0x%p class=%s title=%s pid=%lu %s %s %s rect=%ld,%ld,%ld,%ld size=%ldx%ld owner=0x%p %s exstyle=0x%08X DLGMODALFRAME=%d exe=%s",
                  (void *)hwnd, rec->cls, rec->title,
                  (unsigned long)pid,
@@ -517,7 +588,7 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
                  (unsigned int)rec->exstyle,
                  (rec->exstyle & WS_EX_DLGMODALFRAME) != 0 ? 1 : 0,
                  rec->exe);
-        } else {
+        } else if (g_emitChildren) {
             Emit("DLGWATCH-WINDOW hwnd=0x%p class=%s title=%s pid=%lu %s %s %s rect=(?) owner=0x%p %s exstyle=0x%08X DLGMODALFRAME=%d exe=%s",
                  (void *)hwnd, rec->cls, rec->title,
                  (unsigned long)pid,
@@ -539,7 +610,121 @@ static BOOL CALLBACK EnumWndProc(HWND hwnd, LPARAM lParam)
     return TRUE;
 }
 
-int main(void)
+/* parallel/easyghost-tools action modes (--ok/--front/--show).
+ * g_action: 0 none, 1 ok, 2 front, 3 show. The search proc
+ * records the first visible #32770 dialog and the first visible
+ * window owned by a matching exe; --front/--show act during the
+ * scan (foreground / restore+foreground each matching window),
+ * --ok acts after it (BM_CLICK the dialog's first Button child,
+ * bounded; fallback PostMessage WM_COMMAND/IDOK). Every action
+ * emits one DLGWATCH-ACTION line naming hwnd/class/title/exe so
+ * the log proves WHAT was touched. */
+static int g_action = 0;
+static HWND g_actDialog = NULL;
+static HWND g_actVisible = NULL;
+static int g_actMatched = 0;
+static HWND g_actButton = NULL;
+static char g_actButtonText[128];
+
+static BOOL CALLBACK ActChildProc(HWND hwnd, LPARAM lParam)
+{
+    char cls[64];
+    (void)lParam;
+    WindowClass(hwnd, cls, sizeof(cls));
+    if (strcmp(cls, "Button") == 0 && g_actButton == NULL) {
+        g_actButton = hwnd;
+        WindowText(hwnd, g_actButtonText, sizeof(g_actButtonText));
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL CALLBACK ActWndProc(HWND hwnd, LPARAM lParam)
+{
+    DWORD pid = 0;
+    char cls[64];
+    char title[128];
+    const char *exe;
+    RECT rc;
+    int visible;
+    (void)lParam;
+    GetWindowThreadProcessId(hwnd, &pid);
+    exe = ExeNameForPid(pid);
+    if (!ContainsCI(exe, g_filter)) {
+        return TRUE;
+    }
+    ++g_actMatched;
+    WindowClass(hwnd, cls, sizeof(cls));
+    WindowText(hwnd, title, sizeof(title));
+    visible = IsWindowVisible(hwnd) ? 1 : 0;
+    if (visible && g_actVisible == NULL) {
+        g_actVisible = hwnd;
+    }
+    if (visible && strcmp(cls, "#32770") == 0 && g_actDialog == NULL) {
+        g_actDialog = hwnd;
+    }
+    if (g_action == 2 && visible) {
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+        Emit("DLGWATCH-ACTION front hwnd=0x%p class=%s title=%s exe=%s",
+             (void *)hwnd, cls, title, exe);
+    }
+    if (g_action == 3) {
+        if (!visible && GetWindowRect(hwnd, &rc) &&
+            rc.right > rc.left && rc.bottom > rc.top) {
+            ShowWindow(hwnd, SW_RESTORE);
+            Emit("DLGWATCH-ACTION show-restore hwnd=0x%p class=%s title=%s exe=%s rect=%ld,%ld,%ld,%ld",
+                 (void *)hwnd, cls, title, exe,
+                 (long)rc.left, (long)rc.top,
+                 (long)rc.right, (long)rc.bottom);
+        }
+        if (visible) {
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+            Emit("DLGWATCH-ACTION show-front hwnd=0x%p class=%s title=%s exe=%s",
+                 (void *)hwnd, cls, title, exe);
+        }
+    }
+    return TRUE;
+}
+
+static void RunAction(void)
+{
+    HWND target;
+    DWORD_PTR result = 0;
+    LRESULT rc;
+    EnumWindows(ActWndProc, 0);
+    Emit("DLGWATCH-ACTION matched=%d dialog=0x%p visible=0x%p filter=%s",
+         g_actMatched, (void *)g_actDialog, (void *)g_actVisible,
+         g_filter != NULL ? g_filter : "(none)");
+    if (g_action != 1) {
+        Sleep(600);
+        return;
+    }
+    target = g_actDialog != NULL ? g_actDialog : g_actVisible;
+    if (target == NULL) {
+        Emit("DLGWATCH-ACTION ok NONE -- no visible matching window to dismiss");
+        return;
+    }
+    g_actButton = NULL;
+    g_actButtonText[0] = '\0';
+    EnumChildWindows(target, ActChildProc, 0);
+    if (g_actButton != NULL) {
+        rc = SendMessageTimeoutW(g_actButton, BM_CLICK, 0, 0,
+                                 SMTO_ABORTIFHUNG, kTitleTimeoutMs,
+                                 &result);
+        Emit("DLGWATCH-ACTION ok BM_CLICK hwnd=0x%p button=0x%p button-text=%s rc=%ld err=%lu",
+             (void *)target, (void *)g_actButton, g_actButtonText,
+             (long)rc, (unsigned long)GetLastError());
+    } else {
+        PostMessageW(target, WM_COMMAND, (WPARAM)IDOK, 0);
+        Emit("DLGWATCH-ACTION ok WM_COMMAND-IDOK hwnd=0x%p (no Button child)",
+             (void *)target);
+    }
+    Sleep(600);
+}
+
+int main(int argc, char **argv)
 {
     char winDir[MAX_PATH];
     char outPath[MAX_PATH];
@@ -548,6 +733,22 @@ int main(void)
     int visibleWordOwned = 0;
     int candidateIdx = -1;
 
+    if (argc >= 3 && strcmp(argv[1], "--ok") == 0) {
+        g_action = 1;
+        g_filter = argv[2];
+    } else if (argc >= 3 && strcmp(argv[1], "--front") == 0) {
+        g_action = 2;
+        g_filter = argv[2];
+    } else if (argc >= 3 && strcmp(argv[1], "--show") == 0) {
+        g_action = 3;
+        g_filter = argv[2];
+    } else if (argc >= 2) {
+        g_filter = argv[1];
+    }
+    if (g_filter != NULL) {
+        g_childCapPerWindow = kFilterChildrenPerWindow;
+        g_childCapTotal = kFilterChildLines;
+    }
     memset(g_wins, 0, sizeof(g_wins));
     memset(g_wordPids, 0, sizeof(g_wordPids));
 
@@ -611,6 +812,10 @@ int main(void)
                 Emit("DLGWATCH-WINWORD NONE -- no WINWORD.EXE process listed (launch failed, or Word already died before this census)");
             }
         }
+    }
+
+    if (g_action != 0 && g_filter != NULL) {
+        RunAction();
     }
 
     /* Foreground window: the blank dialog is foreground while it
@@ -693,14 +898,14 @@ int main(void)
         }
     }
     Emit("DLGWATCH-COUNT top-level=%d printed=%d word-owned=%d visible-word-owned=%d",
-         g_winTotal, g_winCount, wordOwned, visibleWordOwned);
+         g_winTotal, g_winPrinted, wordOwned, visibleWordOwned);
     if (g_winTrunc) {
         Emit("DLGWATCH-TRUNCATED top-level windows beyond %d recorded, counted only -- the census is partial",
              kMaxWindows);
     }
     if (g_childTrunc) {
         Emit("DLGWATCH-TRUNCATED child scan hit its cap (%d per window / %d total) -- some children unlisted",
-             kMaxChildrenPerWindow, kMaxChildLines);
+             g_childCapPerWindow, g_childCapTotal);
     }
     if (g_exeMapTrunc) {
         Emit("DLGWATCH-TRUNCATED exe map beyond %d processes, counted only -- some window owners print as exe=(unknown)",

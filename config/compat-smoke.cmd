@@ -113,6 +113,100 @@ call :toolrun easyghost-nocomdlg "%ProgramFiles%\MICPE-Tools\GhostCGI\EasyGhost.
 ren "%ProgramFiles%\MICPE-Tools\GhostCGI\comdlg32.dll.off" comdlg32.dll >> "%LOG%" 2>&1
 echo COMPAT209-EASYGHOST-ARMS-DONE %TIME% >> "%LOG%"
 
+rem --- parallel/easyghost-tools run490 follow-up: three open ---
+rem items, single-variable discrimination arms (log-only).
+rem 1 KeyBoard AV 00463149 read 00000BC4 (TMainForm up, Delphi
+rem   exception dialog): staged census t3/t12 (AV timing + dialog
+rem   static text via dlg-watch filter mode), --ok dismiss then
+rem   census (main form usable after? second AV?), FreeVK.ini
+rem   renamed-away arm (config face), ldr-snaps loader trace
+rem   (shell32 chain census). ini restored after its arm.
+rem 2 Dism++ temp-space warning: --ok dismiss then census x2
+rem   (main window after warning?), TEMP/TMP pointed at the
+rem   persistent rescue volume arm (warning gone?).
+rem 3 WinosInfo ALIVE, frame shows only a top strip: staged
+rem   census (rect/visible of every window), --front, --show
+rem   (hidden form restore), census after each.
+echo COMPAT209-TOOL2-BEGIN %TIME% >> "%LOG%"
+echo COMPAT209-KB-CENSUS-BEGIN >> "%LOG%"
+dir "%ProgramFiles%\MICPE-Tools\KeyBoard" >> "%LOG%" 2>&1
+type "%ProgramFiles%\MICPE-Tools\KeyBoard\FreeVK.ini" >> "%LOG%" 2>&1
+dir "%WinDir%\SysWOW64\shell32.dll" >> "%LOG%" 2>&1
+dir "%WinDir%\SysWOW64\comctl32.dll" >> "%LOG%" 2>&1
+dir "%WinDir%\System32\shell32.dll" >> "%LOG%" 2>&1
+echo COMPAT209-KB-CENSUS-END >> "%LOG%"
+call :launchwait kb-base "%ProgramFiles%\MICPE-Tools\KeyBoard\KeyBoard.exe" KeyBoard.exe 4
+call :census kb-base-t3 KeyBoard.exe
+ping -n 10 127.0.0.1 >nul
+call :census kb-base-t12 KeyBoard.exe
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" --ok KeyBoard.exe >> "%LOG%" 2>&1
+echo COMPAT209-TOOL2 kb-base-after-ok %TIME% >> "%LOG%"
+ping -n 5 127.0.0.1 >nul
+call :census kb-base-after-ok KeyBoard.exe
+call :killtool kb-base KeyBoard.exe
+ren "%ProgramFiles%\MICPE-Tools\KeyBoard\FreeVK.ini" FreeVK.ini.off >> "%LOG%" 2>&1
+if exist "%ProgramFiles%\MICPE-Tools\KeyBoard\FreeVK.ini" (echo COMPAT209-TOOL2 kb-noini ini-STILL-PRESENT rename failed >> "%LOG%") else (echo COMPAT209-TOOL2 kb-noini ini-absent ok >> "%LOG%")
+call :launchwait kb-noini "%ProgramFiles%\MICPE-Tools\KeyBoard\KeyBoard.exe" KeyBoard.exe 4
+call :census kb-noini-t3 KeyBoard.exe
+ping -n 10 127.0.0.1 >nul
+call :census kb-noini-t12 KeyBoard.exe
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" --ok KeyBoard.exe >> "%LOG%" 2>&1
+ping -n 5 127.0.0.1 >nul
+call :census kb-noini-after-ok KeyBoard.exe
+call :killtool kb-noini KeyBoard.exe
+ren "%ProgramFiles%\MICPE-Tools\KeyBoard\FreeVK.ini.off" FreeVK.ini >> "%LOG%" 2>&1
+if exist "%ProgramFiles%\MICPE-Tools\KeyBoard\FreeVK.ini" (echo COMPAT209-TOOL2 kb-noini ini-restored ok >> "%LOG%") else (echo COMPAT209-TOOL2 kb-noini ini-RESTORE-FAILED >> "%LOG%")
+dir "%ProgramFiles%\MICPE-Tools\KeyBoard" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\ldr-snaps.exe" (
+  "%WinDir%\System32\ldr-snaps.exe" --timeout 15000 --kill-on-timeout "%ProgramFiles%\MICPE-Tools\KeyBoard\KeyBoard.exe" >> "%LOG%" 2>&1
+  echo COMPAT209-KB-SNAPS-RC=%errorlevel% >> "%LOG%"
+  if exist "%WinDir%\Temp\ldr-snaps-keyboard.txt" type "%WinDir%\Temp\ldr-snaps-keyboard.txt" >> "%LOG%"
+)
+echo COMPAT209-TOOL2 dism-env TEMP=%TEMP% TMP=%TMP% >> "%LOG%"
+dir "%TEMP%" >> "%LOG%" 2>&1
+dir C:\ >> "%LOG%" 2>&1
+call :launchwait dism-base "%ProgramFiles%\MICPE-Tools\Dism++\Dism++x64.exe" Dism++x64.exe 13
+call :census dism-base-t12 Dism++x64.exe
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" --ok Dism++x64.exe >> "%LOG%" 2>&1
+ping -n 9 127.0.0.1 >nul
+call :census dism-base-after-ok Dism++x64.exe
+ping -n 9 127.0.0.1 >nul
+call :census dism-base-after-ok2 Dism++x64.exe
+call :killtool dism-base Dism++x64.exe
+if exist "C:\MICPE-LOGS" (
+  if not exist "C:\MICPE-LOGS\dism-temp" mkdir "C:\MICPE-LOGS\dism-temp" >> "%LOG%" 2>&1
+  set "SAVEDTEMP=%TEMP%"
+  set "SAVEDTMP=%TMP%"
+  set "TEMP=C:\MICPE-LOGS\dism-temp"
+  set "TMP=C:\MICPE-LOGS\dism-temp"
+  echo COMPAT209-TOOL2 dism-temp-arm TEMP=!TEMP! >> "%LOG%"
+  call :launchwait dism-temp "%ProgramFiles%\MICPE-Tools\Dism++\Dism++x64.exe" Dism++x64.exe 13
+  call :census dism-temp-t12 Dism++x64.exe
+  if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" --ok Dism++x64.exe >> "%LOG%" 2>&1
+  ping -n 9 127.0.0.1 >nul
+  call :census dism-temp-after-ok Dism++x64.exe
+  call :killtool dism-temp Dism++x64.exe
+  set "TEMP=!SAVEDTEMP!"
+  set "TMP=!SAVEDTMP!"
+  echo COMPAT209-TOOL2 dism-temp-arm TEMP-restored=!TEMP! >> "%LOG%"
+) else (
+  echo COMPAT209-TOOL2 dism-temp-arm SKIP no C:\MICPE-LOGS persistent volume >> "%LOG%"
+)
+call :launchwait winos-base "%ProgramFiles%\MICPE-Tools\WinosInfo.exe" WinosInfo.exe 4
+call :census winos-t3 WinosInfo.exe
+ping -n 10 127.0.0.1 >nul
+call :census winos-t12 WinosInfo.exe
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" --front WinosInfo.exe >> "%LOG%" 2>&1
+echo COMPAT209-TOOL2 winos-after-front %TIME% >> "%LOG%"
+ping -n 4 127.0.0.1 >nul
+call :census winos-after-front WinosInfo.exe
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" --show WinosInfo.exe >> "%LOG%" 2>&1
+echo COMPAT209-TOOL2 winos-after-show %TIME% >> "%LOG%"
+ping -n 4 127.0.0.1 >nul
+call :census winos-after-show WinosInfo.exe
+call :killtool winos-base WinosInfo.exe
+echo COMPAT209-TOOL2-DONE %TIME% >> "%LOG%"
+
 echo COMPAT209-DISKGENIUS-BUNDLE-BEGIN >> "%LOG%"
 dir /s /b "%ProgramFiles%\MICPE-Tools\DiskGenius*.exe" >> "%LOG%" 2>&1
 echo COMPAT209-DISKGENIUS-BUNDLE-END (x64 build absent if only DiskGenius.exe listed) >> "%LOG%"
@@ -214,3 +308,30 @@ goto :eof
 %3
 echo COMPAT209-TOOL %~2 exit=%errorlevel% > "%WinDir%\Temp\compat209-tool-%~2-exit.txt"
 exit /b 0
+
+:census
+rem %1=label %2=exe filter. dlg-watch filter mode prints only
+rem the matching exe windows (run490 32-window truncation fix).
+echo COMPAT209-CENSUS %~1 begin %TIME% >> "%LOG%"
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" %~2 >> "%LOG%" 2>&1
+if not exist "%WinDir%\System32\dlg-watch.exe" echo COMPAT209-CENSUS %~1 dlg-watch ABSENT >> "%LOG%"
+echo COMPAT209-CENSUS %~1 end >> "%LOG%"
+goto :eof
+:launchwait
+rem %1=key %2=exe path %3=image name %4=ping count (~%4-1 s).
+set "LEXIT=%WinDir%\Temp\compat209-tool-%~1-exit.txt"
+if exist "%LEXIT%" del "%LEXIT%"
+start "compat209-%~1" /min cmd /c ""%WinDir%\System32\compat-smoke.cmd" tool-child %~1 %2"
+ping -n %~4 127.0.0.1 >nul
+tasklist | find /I "%~3" >nul
+if errorlevel 1 (echo COMPAT209-TOOL2 %~1 NOT-ALIVE after-wait >> "%LOG%") else (echo COMPAT209-TOOL2 %~1 ALIVE after-wait >> "%LOG%")
+if exist "%LEXIT%" type "%LEXIT%" >> "%LOG%"
+goto :eof
+:killtool
+rem %1=key %2=image name.
+taskkill /IM "%~2" /F >> "%LOG%" 2>&1
+ping -n 4 127.0.0.1 >nul
+tasklist | find /I "%~2" >nul
+if errorlevel 1 (echo COMPAT209-TOOL2 %~1 killed-ok >> "%LOG%") else (echo COMPAT209-TOOL2 %~1 STILL-ALIVE after taskkill >> "%LOG%")
+if exist "%WinDir%\Temp\compat209-tool-%~1-exit.txt" type "%WinDir%\Temp\compat209-tool-%~1-exit.txt" >> "%LOG%"
+goto :eof

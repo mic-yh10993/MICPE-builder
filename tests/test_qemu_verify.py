@@ -6427,7 +6427,8 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
     def test_dlg_watch_source_is_census_only(self):
         """The instrument launches nothing, kills nothing and
         touches no window (no CreateProcess / TerminateProcess /
-        SetForegroundWindow / PostMessage); it only enumerates.
+        SetForegroundWindow / PostMessage in its default census;
+        parallel/easyghost-tools action modes are argv-gated).
         The hard lessons are pinned: no A-suffix tlhelp
         identifiers (PROCESSENTRY32A / MODULEENTRY32A do not
         exist), no OUTPUT_DEBUG_STRING_DEBUG_EVENT (does not
@@ -6454,8 +6455,14 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
         self.assertNotIn("GetClassNameA", w)
         self.assertNotIn("CreateProcess(", w)
         self.assertNotIn("TerminateProcess(", w)
-        self.assertNotIn("SetForegroundWindow(", w)
-        self.assertNotIn("PostMessage(", w)
+        # parallel/easyghost-tools: window-touching action modes
+        # exist but are argv-gated (--ok/--front/--show); the
+        # no-argument census path never runs them.
+        self.assertIn('strcmp(argv[1], "--ok")', w)
+        self.assertIn('strcmp(argv[1], "--front")', w)
+        self.assertIn('strcmp(argv[1], "--show")', w)
+        self.assertIn("if (g_action != 0 && g_filter != NULL)", w)
+        self.assertIn("DLGWATCH-ACTION", w)
         self.assertIsNone(re.search(r"(?m)^\s*switch\s*\(", w))
 
     def test_dlg_watch_title_read_is_bounded(self):
@@ -13894,3 +13901,23 @@ class EasyGhostToolsSmokeTests(unittest.TestCase):
                           self.verify)
         self.assertIn("0xc0000142", self.verify)
         self.assertIn("compat209_tools_text", self.verify)
+
+    def test_tool2_discrimination_arms(self):
+        """run490 follow-up: KeyBoard AV (ini rename-away arm
+        restored, ldr-snaps IFEO), Dism++ --ok + TEMP-to-
+        persistent-volume arm, WinosInfo --front/--show; all
+        bounded and restored, trio ban untouched."""
+        for token in ("COMPAT209-TOOL2-BEGIN", "kb-base-t3",
+                      "kb-noini-t12", "FreeVK.ini.off",
+                      "ini-restored ok", "ldr-snaps-keyboard.txt",
+                      "dism-base-after-ok", "dism-temp-arm",
+                      "C:\\MICPE-LOGS\\dism-temp",
+                      "winos-after-front", "winos-after-show",
+                      "--ok KeyBoard.exe", "--ok Dism++x64.exe",
+                      "--front WinosInfo.exe",
+                      "--show WinosInfo.exe",
+                      "COMPAT209-TOOL2-DONE"):
+            self.assertIn(token, self.smoke)
+        self.assertIn("'KeyBoard.exe'", self.hives)
+        self.assertIn("'KeyBoard.exe'", self.build)
+        self.assertIn("gdiplus-32=absent-ok", self.smoke)
