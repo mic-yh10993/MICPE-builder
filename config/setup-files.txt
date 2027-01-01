@@ -1,0 +1,36 @@
+# MICPE-setup (2027-01-01, builder line B): DISM + BCDBoot closure
+# for the native setup GUI. Whitelist only; every path extracted
+# from the same-build install.wim (never the tools-bundle copies:
+# bcdboot/DISM must match the image build), base-present entries
+# filtered by Build-MICPE.ps1, absent entries logged one by one
+# (Skipped + SETUP-CENSUS), never fabricated. Census basis:
+# config/micpe-tools-manifest.txt has bcdboot.exe x3 in the tools
+# bundle but no dism.exe anywhere, and no config whitelist ever
+# asserted System32 dism.exe/bcdboot.exe presence in the image.
+#
+# --- DISM (apply / get-wiminfo path) ---
+/Windows/System32/dism.exe
+/Windows/System32/zh-CN/dism.exe.mui
+/Windows/System32/en-US/dism.exe.mui
+/Windows/System32/Dism/*
+/Windows/System32/dismapi.dll
+/Windows/System32/wimgapi.dll
+/Windows/System32/wimserv.exe
+/Windows/System32/CbsCore.dll
+/Windows/System32/CbsApi.dll
+# --- BCDBoot / BCDEdit (UEFI + BIOS boot repair) ---
+/Windows/System32/bcdboot.exe
+/Windows/System32/zh-CN/bcdboot.exe.mui
+/Windows/System32/en-US/bcdboot.exe.mui
+/Windows/System32/bcdedit.exe
+/Windows/System32/zh-CN/bcdedit.exe.mui
+/Windows/System32/en-US/bcdedit.exe.mui
+# bcdboot copies boot files from the source OS Boot directory;
+# without these the GUI's boot repair cannot work even when
+# bcdboot.exe itself runs.
+/Windows/Boot/PCAT/*
+/Windows/Boot/EFI/*
+/Windows/Boot/Fonts/*
+# bootsect.exe may not exist in install.wim (ADK/boot-media tool);
+# absent = logged, tools-bundle copies stay the fallback.
+/Windows/System32/bootsect.exe

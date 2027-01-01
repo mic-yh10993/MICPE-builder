@@ -209,6 +209,9 @@ rem DiskGenius bounded launch/exit code (compat209.txt,
 rem rescued). Runs early, before the interaction hard cap.
 if exist "%WinDir%\System32\compat-smoke.cmd" call "%WinDir%\System32\compat-smoke.cmd"
 if exist "%WinDir%\Temp\compat209.txt" type "%WinDir%\Temp\compat209.txt" >> "%VERDICTS%"
+rem MICPE-setup smoke: DISM/BCDBoot census + GUI placeholder.
+if exist "%WinDir%\System32\setup-smoke.cmd" call "%WinDir%\System32\setup-smoke.cmd"
+if exist "%WinDir%\Temp\setup209.txt" type "%WinDir%\Temp\setup209.txt" >> "%VERDICTS%"
 echo WinDir=%WinDir% >> "%LOG%"
 echo --- 0 tool presence (if exist; where.exe is absent in this PE, run 108) --- >> "%LOG%"
 echo [BEGIN tools] >> "%LOG%"

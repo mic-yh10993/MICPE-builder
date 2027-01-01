@@ -1,0 +1,9 @@
+# MICPE-setup GUI source interface (line B, 2027-01-01).
+# PLACEHOLDER until line A ships a MICPE-Setup Release asset:
+# fill tag / asset name / SHA256 / size below, then CI downloads,
+# verifies hash, stages to %ProgramFiles%\MICPE-Setup\.
+# Never fabricate a hash.
+tag=PLACEHOLDER
+asset=PLACEHOLDER
+sha256=PLACEHOLDER
+size=PLACEHOLDER

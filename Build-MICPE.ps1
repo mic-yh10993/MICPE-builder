@@ -340,6 +340,16 @@ $compatSmokePath = Join-Path $system32 'compat-smoke.cmd'
 $compatSmokeRaw = [IO.File]::ReadAllText($compatSmokePath) -replace "`r`n", "`n" -replace "`n", "`r`n"
 [IO.File]::WriteAllText($compatSmokePath, $compatSmokeRaw, [Text.Encoding]::ASCII)
 if (-not (Test-Path $compatSmokePath)) { throw 'repair-209 compat-smoke.cmd staging failed' }
+# MICPE-setup line B: DISM/BCDBoot census + GUI smoke probe.
+Copy-Item -LiteralPath (Join-Path $config 'setup-smoke.cmd') -Destination $system32
+$setupSmokePath = Join-Path $system32 'setup-smoke.cmd'
+$setupSmokeRaw = [IO.File]::ReadAllText($setupSmokePath) -replace "`r`n", "`n" -replace "`n", "`r`n"
+[IO.File]::WriteAllText($setupSmokePath, $setupSmokeRaw, [Text.Encoding]::ASCII)
+if (-not (Test-Path $setupSmokePath)) { throw 'MICPE-setup setup-smoke.cmd staging failed' }
+# GUI source interface: config/micpe-setup-manifest.txt placeholder
+# until line A ships a Release asset; never fabricate a hash.
+$setupManifest = Join-Path $config 'micpe-setup-manifest.txt'
+if ((Test-Path $setupManifest) -and ((Get-Content $setupManifest -Raw) -match 'PLACEHOLDER')) { Log 'SETUP-GUI-ABSENT-PLACEHOLDER manifest not filled by line A yet; GUI not staged' }
 # repair-209 batch5: ordered bounded service/network starter
 # (PECMD EXEC after SHEL; CRLF for cmd label handling).
 Copy-Item -LiteralPath (Join-Path $config 'net-services209.cmd') -Destination $system32
@@ -809,6 +819,13 @@ Get-Content -LiteralPath (Join-Path $config 'browser-files.txt') |
 # ProfSvc/Appinfo; same-build install.wim only, census
 # below logs every missing name).
 Get-Content -LiteralPath (Join-Path $config 'service-network-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { $want.Add($_) }
+# MICPE-setup line B: DISM + BCDBoot closure, same-build
+# install.wim only (never tools-bundle copies; version must
+# match image build). Base-present filtered, absent logged
+# Skipped + SETUP-CENSUS below.
+Get-Content -LiteralPath (Join-Path $config 'setup-files.txt') |
     Where-Object { $_ -and -not $_.StartsWith('#') } |
     ForEach-Object { $want.Add($_) }
 # content-gates-repair-10: the P0 shared catalog for the x86 SxS
@@ -2201,6 +2218,27 @@ foreach ($b5Entry in $batch5Entries) {
 }
 Log "BATCH5-CENSUS present=$($batch5Entries.Count - $batch5Missing.Count)/$($batch5Entries.Count) missing=[$($batch5Missing -join ', ')]"
 foreach ($b5Miss in $batch5Missing) { Log "BATCH5-CENSUS-MISSING $b5Miss" }
+# MICPE-setup SETUP-CENSUS (warn-only, early-debug rule):
+# final-image presence per setup-files.txt entry; this log
+# is the System32 dism/bcdboot in-base determination.
+$setupEntries = @(Get-Content -LiteralPath (Join-Path $config 'setup-files.txt') |
+    Where-Object { $_ -and -not $_.StartsWith('#') })
+$setupMissing = @()
+foreach ($suEntry in $setupEntries) {
+    $suWin = $suEntry.Replace('/', '\')
+    if ($suWin.Contains('*')) {
+        $suRx = '^' + [regex]::Escape($suWin).Replace('\*', '[^\\]*') + '(\\.*)?$'
+        $suHit = @($finalPaths | Where-Object { $_ -match $suRx }).Count -gt 0
+    } else {
+        $suHit = Test-InFinal $suWin
+    }
+    if (-not $suHit) { $setupMissing += $suEntry }
+}
+Log "SETUP-CENSUS present=$($setupEntries.Count - $setupMissing.Count)/$($setupEntries.Count) missing=[$($setupMissing -join ', ')]"
+foreach ($suMiss in $setupMissing) { Log "SETUP-CENSUS-MISSING $suMiss" }
+foreach ($suName in @('dism.exe','bcdboot.exe','bcdedit.exe','wimgapi.dll')) {
+    if (Test-InFinal "\Windows\System32\$suName") { Log "SETUP-CENSUS System32\$suName=present" } else { Log "SETUP-CENSUS System32\$suName=ABSENT" }
+}
 # (repair-14 worker-a, H1) The forwarder shim and the real bytes it
 # forwards to must both be in the final boot.wim, in the Office
 # application directory. The ban above still applies: no SysWOW64
