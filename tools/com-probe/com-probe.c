@@ -2654,6 +2654,507 @@ static void RunDwm207(FILE *f)
              g_dwm207Keys);
 }
 
+/* ---- DWM208: DWM account/session creation-face census ----
+ * Run 524 cleared the whole connection-ACL read-only face
+ * (ApiPort + MPCManager + all six TransientObjects SDs
+ * grant SYSTEM full, none gates on S-1-5-90-0). Remaining
+ * named suspect: the DWM account/session creation face.
+ * Run 515 proved DWM-0/DWM-1/Window Manager Group lookup
+ * fails gle=1332, no DWM logon session exists, and the
+ * SYSTEM token has no 90-group/logon SID -- while UMFD-1
+ * (S-1-5-96-0-1) resolves, so virtual-account synthesis
+ * is not wholly absent. Two creation models compete:
+ * (a) winlogon runtime creation: on a normal system
+ * winlogon creates the per-session DWM-<n> logon session
+ * only when it starts DWM at logon; this branch runs the
+ * Manual tier, where OneCoreNoBootDWM keeps the PE base
+ * original (absent), so winlogon never attempts it and
+ * the account absence is by configuration, not damage.
+ * (b) build-time baked face: SAM account/group, profile
+ * and LSA account entries missing from the image, so
+ * even a winlogon attempt would fail.
+ * This probe is READ-ONLY and discriminates the models
+ * in one frame, with UMFD/fontdrvhost as the positive
+ * control for a virtual account that DOES get created:
+ * lookup variants (DWM vs UMFD, name and SID), SAM
+ * Users/Groups/Aliases name enumeration, ProfileList +
+ * Users directory, LSA Policy Accounts subkeys, the
+ * winlogon/DWM/MiniNT/Session Manager registry config
+ * chain (incl. OneCoreNoBootDWM read-back), LSM/
+ * TermService/SessionEnv/UmRdpService/DcomLaunch service
+ * census, WTS session enumeration, key process tokens
+ * (winlogon/wininit/csrss/lsass/fontdrvhost/dwm: user,
+ * session, 90/96/logon group presence), and presence of
+ * the creation-chain binaries. It launches nothing,
+ * writes nothing, and changes no account or session. */
+static int g_dwm208DwmLookupOk;
+static int g_dwm208UmfdLookupOk;
+static int g_dwm208SamDwm;
+static int g_dwm208SamUmfd;
+static int g_dwm208ProfileDwm;
+static int g_dwm208WinlogonProc;
+static int g_dwm208FontdrvProc;
+
+static int Dwm208HasPrefixI(const WCHAR *s, const WCHAR *pfx)
+{
+    size_t n = wcslen(pfx);
+    return s != NULL && _wcsnicmp(s, pfx, n) == 0;
+}
+
+static void Dwm208LookupName(FILE *f, const WCHAR *name)
+{
+    DWORD cbSid = 0, cchDom = 0, gle;
+    SID_NAME_USE use = SidTypeUnknown;
+    PSID sid = NULL;
+    LPWSTR dom = NULL;
+    BOOL ok;
+    WCHAR sidText[256];
+    LookupAccountNameW(NULL, name, NULL, &cbSid, NULL,
+                       &cchDom, &use);
+    gle = GetLastError();
+    if (cbSid == 0) {
+        EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-LOOKUP name=%ls ok=0 gle=%lu",
+                 name, (unsigned long)gle);
+        return;
+    }
+    sid = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, cbSid);
+    dom = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
+                    (cchDom + 1) * sizeof(WCHAR));
+    if (sid == NULL || dom == NULL) {
+        if (sid != NULL) HeapFree(GetProcessHeap(), 0, sid);
+        if (dom != NULL) HeapFree(GetProcessHeap(), 0, dom);
+        return;
+    }
+    ok = LookupAccountNameW(NULL, name, sid, &cbSid, dom,
+                            &cchDom, &use);
+    gle = GetLastError();
+    Dwm205SidText(ok ? sid : NULL, sidText, 256);
+    EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-LOOKUP name=%ls ok=%d gle=%lu sid=%ls domain=%ls use=%d",
+             name, ok ? 1 : 0,
+             (unsigned long)(ok ? 0 : gle), sidText, dom,
+             (int)use);
+    if (ok && Dwm208HasPrefixI(name, L"DWM-"))
+        g_dwm208DwmLookupOk = 1;
+    if (ok && Dwm208HasPrefixI(name, L"UMFD-"))
+        g_dwm208UmfdLookupOk = 1;
+    HeapFree(GetProcessHeap(), 0, sid);
+    HeapFree(GetProcessHeap(), 0, dom);
+}
+
+static void Dwm208LookupSidStr(FILE *f, const WCHAR *sidStr)
+{
+    PSID sid = NULL;
+    WCHAR name[256], dom[256];
+    DWORD nl = 256, dl = 256, gle;
+    SID_NAME_USE use = SidTypeUnknown;
+    BOOL ok;
+    name[0] = 0; dom[0] = 0;
+    if (!ConvertStringSidToSidW(sidStr, &sid) || sid == NULL) {
+        EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-SIDNAME sid=%ls convert-failed gle=%lu",
+                 sidStr, (unsigned long)GetLastError());
+        return;
+    }
+    ok = LookupAccountSidW(NULL, sid, name, &nl, dom, &dl,
+                           &use);
+    gle = GetLastError();
+    EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-SIDNAME sid=%ls ok=%d gle=%lu name=%ls domain=%ls use=%d",
+             sidStr, ok ? 1 : 0,
+             (unsigned long)(ok ? 0 : gle), name, dom,
+             (int)use);
+    LocalFree(sid);
+}
+
+/* Registry key read-back: open rc, subkey names, and every
+ * value (name/type/size; strings and DWORDs verbatim).
+ * Caps keep a fat key from flooding the log; the cap hit
+ * is itself a line. Read-only. */
+static void Dwm208RegKey(FILE *f, HKEY hive, const WCHAR *path,
+                         const char *tag)
+{
+    HKEY hk = NULL;
+    LONG rc;
+    DWORD idx, subCount = 0, valCount = 0;
+    rc = RegOpenKeyExW(hive, path, 0, KEY_READ, &hk);
+    EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-REGKEY %s path=%ls open-rc=%ld",
+             tag, path, (long)rc);
+    if (rc != ERROR_SUCCESS || hk == NULL) return;
+    for (idx = 0; idx < 128; idx++) {
+        WCHAR sub[256];
+        DWORD subLen = 256;
+        rc = RegEnumKeyExW(hk, idx, sub, &subLen, NULL, NULL,
+                           NULL, NULL);
+        if (rc != ERROR_SUCCESS) break;
+        subCount++;
+        EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-REGSUB %s idx=%lu name=%ls",
+                 tag, (unsigned long)idx, sub);
+        if (Dwm208HasPrefixI(sub, L"DWM-") ||
+            _wcsicmp(sub, L"Window Manager Group") == 0)
+            g_dwm208SamDwm = 1;
+        if (Dwm208HasPrefixI(sub, L"UMFD-"))
+            g_dwm208SamUmfd = 1;
+    }
+    if (idx >= 128)
+        EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-REGSUB %s cap-reached", tag);
+    for (idx = 0; idx < 128; idx++) {
+        WCHAR vname[256];
+        DWORD vlen = 256, type = 0, size = 0;
+        rc = RegEnumValueW(hk, idx, vname, &vlen, NULL, &type,
+                           NULL, &size);
+        if (rc != ERROR_SUCCESS) break;
+        valCount++;
+        if ((type == REG_SZ || type == REG_EXPAND_SZ ||
+             type == REG_MULTI_SZ) && size > 0 &&
+            size <= 8192) {
+            WCHAR *buf = HeapAlloc(GetProcessHeap(),
+                                   HEAP_ZERO_MEMORY,
+                                   size + sizeof(WCHAR) * 2);
+            if (buf != NULL) {
+                DWORD sz2 = size;
+                LONG rc2 = RegQueryValueExW(hk, vname, NULL,
+                                            NULL, (LPBYTE)buf,
+                                            &sz2);
+                buf[200] = 0;
+                EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-REGVAL %s name=%ls type=%lu size=%lu rc=%ld str=%ls",
+                         tag, vname, (unsigned long)type,
+                         (unsigned long)size, (long)rc2, buf);
+                HeapFree(GetProcessHeap(), 0, buf);
+                continue;
+            }
+        }
+        if (type == REG_DWORD && size == 4) {
+            DWORD v = 0, sz2 = 4;
+            LONG rc2 = RegQueryValueExW(hk, vname, NULL, NULL,
+                                        (LPBYTE)&v, &sz2);
+            EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-REGVAL %s name=%ls type=%lu size=%lu rc=%ld dword=%lu",
+                     tag, vname, (unsigned long)type,
+                     (unsigned long)size, (long)rc2,
+                     (unsigned long)v);
+            continue;
+        }
+        EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-REGVAL %s name=%ls type=%lu size=%lu",
+                 tag, vname, (unsigned long)type,
+                 (unsigned long)size);
+    }
+    if (idx >= 128)
+        EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-REGVAL %s cap-reached", tag);
+    EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-REGKEY-SUM %s subkeys=%lu values=%lu",
+             tag, (unsigned long)subCount,
+             (unsigned long)valCount);
+    RegCloseKey(hk);
+}
+
+static void Dwm208ProfileList(FILE *f)
+{
+    HKEY hk = NULL;
+    LONG rc;
+    DWORD idx;
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList",
+        0, KEY_READ, &hk);
+    EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-PROFILELIST open-rc=%ld",
+             (long)rc);
+    if (rc != ERROR_SUCCESS || hk == NULL) return;
+    for (idx = 0; idx < 64; idx++) {
+        WCHAR sub[256], img[512];
+        DWORD subLen = 256, imgSize = sizeof(img), type = 0;
+        HKEY hs = NULL;
+        LONG rc2;
+        rc = RegEnumKeyExW(hk, idx, sub, &subLen, NULL, NULL,
+                           NULL, NULL);
+        if (rc != ERROR_SUCCESS) break;
+        img[0] = 0;
+        rc2 = RegOpenKeyExW(hk, sub, 0, KEY_READ, &hs);
+        if (rc2 == ERROR_SUCCESS && hs != NULL) {
+            RegQueryValueExW(hs, L"ProfileImagePath", NULL,
+                             &type, (LPBYTE)img, &imgSize);
+            img[511] = 0;
+            RegCloseKey(hs);
+        }
+        EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-PROFILE idx=%lu sid=%ls image=%ls",
+                 (unsigned long)idx, sub, img);
+        if (wcsstr(img, L"DWM-") != NULL ||
+            Dwm208HasPrefixI(sub, L"S-1-5-90-"))
+            g_dwm208ProfileDwm = 1;
+    }
+    RegCloseKey(hk);
+}
+
+static void Dwm208UsersDir(FILE *f)
+{
+    WCHAR winDir[MAX_PATH], pat[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    int n = 0;
+    if (GetWindowsDirectoryW(winDir, MAX_PATH) == 0) return;
+    wsprintfW(pat, L"%c:\\Users\\*", winDir[0]);
+    h = FindFirstFileW(pat, &fd);
+    EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-USERSDIR pat=%ls ok=%d gle=%lu",
+             pat, h != INVALID_HANDLE_VALUE ? 1 : 0,
+             (unsigned long)(h != INVALID_HANDLE_VALUE ? 0
+                                 : GetLastError()));
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.cFileName[0] == L'.') continue;
+        EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-USERDIR name=%ls dir=%d",
+                 fd.cFileName,
+                 (fd.dwFileAttributes &
+                  FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0);
+        if (Dwm208HasPrefixI(fd.cFileName, L"DWM-"))
+            g_dwm208ProfileDwm = 1;
+        n++;
+    } while (n < 64 && FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+static void Dwm208File(FILE *f, const WCHAR *name)
+{
+    WCHAR path[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    BOOL ok;
+    GetSystemDirectoryW(path, MAX_PATH);
+    lstrcatW(path, L"\\");
+    lstrcatW(path, name);
+    memset(&fad, 0, sizeof(fad));
+    ok = GetFileAttributesExW(path, GetFileExInfoStandard,
+                              &fad);
+    EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-FILE %ls present=%d size=%lu gle=%lu",
+             name, ok ? 1 : 0,
+             (unsigned long)(ok ? fad.nFileSizeLow : 0),
+             (unsigned long)(ok ? 0 : GetLastError()));
+}
+
+/* Key process tokens: who actually holds a created logon
+ * session. fontdrvhost (UMFD) is the positive control;
+ * winlogon/wininit/csrss/lsass show the session-creation
+ * chain state; dwm absence is a line, never silence. */
+static void Dwm208ProcTokens(FILE *f)
+{
+    static const WCHAR *want[] = {
+        L"winlogon.exe", L"wininit.exe", L"csrss.exe",
+        L"lsass.exe", L"smss.exe", L"fontdrvhost.exe",
+        L"dwm.exe", L"services.exe", NULL
+    };
+    HANDLE snap;
+    PROCESSENTRY32W pe;
+    int wi, found[8];
+    memset(found, 0, sizeof(found));
+    snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-PROC snap-ok=%d gle=%lu",
+             snap != INVALID_HANDLE_VALUE ? 1 : 0,
+             (unsigned long)(snap != INVALID_HANDLE_VALUE ? 0
+                                 : GetLastError()));
+    if (snap == INVALID_HANDLE_VALUE) return;
+    memset(&pe, 0, sizeof(pe));
+    pe.dwSize = sizeof(pe);
+    if (!Process32FirstW(snap, &pe)) {
+        CloseHandle(snap);
+        return;
+    }
+    do {
+        for (wi = 0; want[wi] != NULL; wi++) {
+            HANDLE hp, tok = NULL;
+            DWORD sess = 0xFFFFFFFF, openGle, tokGle = 0;
+            WCHAR userSid[256], userName[256], dom[256];
+            DWORD nl = 256, dl = 256;
+            SID_NAME_USE use = SidTypeUnknown;
+            int has90 = 0, has96 = 0, hasLogon = 0;
+            void *buf;
+            if (_wcsicmp(pe.szExeFile, want[wi]) != 0)
+                continue;
+            found[wi] = 1;
+            if (wi == 0) g_dwm208WinlogonProc = 1;
+            if (wi == 5) g_dwm208FontdrvProc = 1;
+            ProcessIdToSessionId(pe.th32ProcessID, &sess);
+            hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
+                             FALSE, pe.th32ProcessID);
+            openGle = hp != NULL ? 0 : GetLastError();
+            userSid[0] = 0; userName[0] = 0; dom[0] = 0;
+            if (hp != NULL) {
+                if (!OpenProcessToken(hp, TOKEN_QUERY, &tok))
+                    tokGle = GetLastError();
+            }
+            if (tok != NULL) {
+                buf = Dwm205TokInfo(f, tok, TokenUser,
+                                    "proc-user");
+                if (buf != NULL) {
+                    PSID sid = ((TOKEN_USER *)buf)->User.Sid;
+                    Dwm205SidText(sid, userSid, 256);
+                    LookupAccountSidW(NULL, sid, userName, &nl,
+                                      dom, &dl, &use);
+                    HeapFree(GetProcessHeap(), 0, buf);
+                }
+                buf = Dwm205TokInfo(f, tok, TokenGroups,
+                                    "proc-groups");
+                if (buf != NULL) {
+                    TOKEN_GROUPS *tg = (TOKEN_GROUPS *)buf;
+                    DWORD gi;
+                    for (gi = 0; gi < tg->GroupCount; gi++) {
+                        WCHAR gt[256];
+                        Dwm205SidText(tg->Groups[gi].Sid, gt,
+                                      256);
+                        if (Dwm208HasPrefixI(gt, L"S-1-5-90-"))
+                            has90 = 1;
+                        if (Dwm208HasPrefixI(gt, L"S-1-5-96-"))
+                            has96 = 1;
+                        if (Dwm208HasPrefixI(gt, L"S-1-5-5-"))
+                            hasLogon = 1;
+                    }
+                    HeapFree(GetProcessHeap(), 0, buf);
+                }
+                CloseHandle(tok);
+            }
+            EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-PROC %ls pid=%lu session=%lu open-gle=%lu tok-gle=%lu user-sid=%ls user=%ls domain=%ls has90=%d has96=%d hasLogonSid=%d",
+                     want[wi],
+                     (unsigned long)pe.th32ProcessID,
+                     (unsigned long)sess,
+                     (unsigned long)openGle,
+                     (unsigned long)tokGle, userSid, userName,
+                     dom, has90, has96, hasLogon);
+            if (hp != NULL) CloseHandle(hp);
+        }
+    } while (Process32NextW(snap, &pe));
+    CloseHandle(snap);
+    for (wi = 0; want[wi] != NULL; wi++)
+        if (!found[wi])
+            EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-PROC %ls absent=1",
+                     want[wi]);
+}
+
+typedef struct {
+    DWORD SessionId;
+    LPWSTR pWinStationName;
+    int State;
+} DWM208_WTSINFO;
+typedef BOOL (WINAPI *PFN_Dwm208WtsEnum)(HANDLE, DWORD, DWORD,
+                                         DWM208_WTSINFO **,
+                                         DWORD *);
+typedef BOOL (WINAPI *PFN_Dwm208WtsQuery)(HANDLE, DWORD, int,
+                                          LPWSTR *, DWORD *);
+typedef void (WINAPI *PFN_Dwm208WtsFree)(void *);
+
+static void Dwm208WtsSessions(FILE *f)
+{
+    HMODULE h = LoadLibraryW(L"wtsapi32.dll");
+    PFN_Dwm208WtsEnum pEnum = h != NULL
+        ? (PFN_Dwm208WtsEnum)(void *)GetProcAddress(
+              h, "WTSEnumerateSessionsW") : NULL;
+    PFN_Dwm208WtsQuery pQuery = h != NULL
+        ? (PFN_Dwm208WtsQuery)(void *)GetProcAddress(
+              h, "WTSQuerySessionInformationW") : NULL;
+    PFN_Dwm208WtsFree pFree = h != NULL
+        ? (PFN_Dwm208WtsFree)(void *)GetProcAddress(
+              h, "WTSFreeMemory") : NULL;
+    DWM208_WTSINFO *infos = NULL;
+    DWORD count = 0, i;
+    BOOL ok = FALSE;
+    if (pEnum != NULL)
+        ok = pEnum(NULL, 0, 1, &infos, &count);
+    EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-WTS dll=%d enum-ok=%d gle=%lu count=%lu",
+             h != NULL ? 1 : 0, ok ? 1 : 0,
+             (unsigned long)(ok ? 0 : GetLastError()),
+             (unsigned long)count);
+    if (ok && infos != NULL) {
+        for (i = 0; i < count && i < 32; i++) {
+            LPWSTR user = NULL;
+            DWORD bytes = 0;
+            BOOL uok = FALSE;
+            if (pQuery != NULL)
+                uok = pQuery(NULL, infos[i].SessionId,
+                             5 /* WTSUserName */, &user,
+                             &bytes);
+            EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-WTS-SESSION id=%lu station=%ls state=%d user-ok=%d user=%ls",
+                     (unsigned long)infos[i].SessionId,
+                     infos[i].pWinStationName != NULL
+                         ? infos[i].pWinStationName : L"(null)",
+                     infos[i].State, uok ? 1 : 0,
+                     user != NULL ? user : L"(null)");
+            if (user != NULL && pFree != NULL) pFree(user);
+        }
+        if (pFree != NULL) pFree(infos);
+    }
+    if (h != NULL) FreeLibrary(h);
+}
+
+static void RunDwm208(FILE *f)
+{
+    static const WCHAR *names[] = {
+        L"DWM-0", L"DWM-1", L"Window Manager Group",
+        L"UMFD-0", L"UMFD-1", L"Font Driver Host Group",
+        NULL
+    };
+    static const WCHAR *sids[] = {
+        L"S-1-5-90-0", L"S-1-5-90-0-0", L"S-1-5-90-0-1",
+        L"S-1-5-96-0", L"S-1-5-96-0-0", L"S-1-5-96-0-1",
+        NULL
+    };
+    static const WCHAR *files[] = {
+        L"winlogon.exe", L"wininit.exe", L"dwm.exe",
+        L"dwminit.dll", L"lsalso.dll", L"lsm.dll",
+        L"termsrv.dll", L"umpo.dll", L"fontdrvhost.exe",
+        L"csrss.exe", L"smss.exe", L"lsass.exe",
+        L"wtsapi32.dll", L"winsta.dll", NULL
+    };
+    int i;
+    g_dwm208DwmLookupOk = 0;
+    g_dwm208UmfdLookupOk = 0;
+    g_dwm208SamDwm = 0;
+    g_dwm208SamUmfd = 0;
+    g_dwm208ProfileDwm = 0;
+    g_dwm208WinlogonProc = 0;
+    g_dwm208FontdrvProc = 0;
+    EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-BEGIN comp=%d",
+             Dwm204Comp());
+    for (i = 0; names[i] != NULL; i++)
+        Dwm208LookupName(f, names[i]);
+    for (i = 0; sids[i] != NULL; i++)
+        Dwm208LookupSidStr(f, sids[i]);
+    Dwm208RegKey(f, HKEY_LOCAL_MACHINE,
+        L"SAM\\SAM\\Domains\\Account\\Users\\Names",
+        "sam-users");
+    Dwm208RegKey(f, HKEY_LOCAL_MACHINE,
+        L"SAM\\SAM\\Domains\\Account\\Groups\\Names",
+        "sam-groups");
+    Dwm208RegKey(f, HKEY_LOCAL_MACHINE,
+        L"SAM\\SAM\\Domains\\Builtin\\Aliases\\Names",
+        "sam-aliases");
+    Dwm208RegKey(f, HKEY_LOCAL_MACHINE,
+        L"SECURITY\\Policy\\Accounts", "lsa-accounts");
+    Dwm208ProfileList(f);
+    Dwm208UsersDir(f);
+    Dwm208RegKey(f, HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\Windows\\DWM", "dwm-key");
+    Dwm208RegKey(f, HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Policies\\Microsoft\\Windows\\DWM",
+        "dwm-policy");
+    Dwm208RegKey(f, HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+        "winlogon-key");
+    Dwm208RegKey(f, HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Notify",
+        "winlogon-notify");
+    Dwm208RegKey(f, HKEY_LOCAL_MACHINE,
+        L"SYSTEM\\CurrentControlSet\\Control\\MiniNT",
+        "minint");
+    Dwm208RegKey(f, HKEY_LOCAL_MACHINE,
+        L"SYSTEM\\CurrentControlSet\\Control\\Session Manager",
+        "session-manager");
+    Dwm204Svc(f, L"LSM");
+    Dwm204Svc(f, L"TermService");
+    Dwm204Svc(f, L"SessionEnv");
+    Dwm204Svc(f, L"UmRdpService");
+    Dwm204Svc(f, L"DcomLaunch");
+    Dwm208WtsSessions(f);
+    Dwm208ProcTokens(f);
+    for (i = 0; files[i] != NULL; i++)
+        Dwm208File(f, files[i]);
+    EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-VERDICT dwm-lookup-ok=%d umfd-lookup-ok=%d sam-dwm=%d sam-umfd=%d profile-dwm=%d winlogon-proc=%d fontdrv-proc=%d comp=%d",
+             g_dwm208DwmLookupOk, g_dwm208UmfdLookupOk,
+             g_dwm208SamDwm, g_dwm208SamUmfd,
+             g_dwm208ProfileDwm, g_dwm208WinlogonProc,
+             g_dwm208FontdrvProc, Dwm204Comp());
+    EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-DONE");
+}
+
 /* CLSID subtree read-back: subkey names + every value of the
  * CLSID key and of InProcServer32. String values print
  * verbatim (truncated); non-string values print type+size.
@@ -6273,6 +6774,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                 RunDwm205(f);
                                                 RunDwm206(f);
                                                 RunDwm207(f);
+                                                RunDwm208(f);
                                                 if (tok197 != NULL) CloseHandle(tok197);
                                                 if (hInit197 != NULL) FreeLibrary(hInit197);
                                             }
