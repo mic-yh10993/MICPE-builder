@@ -1,7 +1,18 @@
+# parallel/media-photoviewer-wmp (503 VMware: PhotoViewer.dll missing-module + wav no-registered-class): explicit file names instead of the bare directory entry (directory extraction is not asserted per-file), plus PhotoViewer.dll static-import closure (d3d9/gdiplus/WindowsCodecs/propsys/oleacc/wtsapi32/dwmapi) and delay-import PhotoBase.dll. Base-present filtered, absent logged Skipped.
 # Repair-208: classic Windows Photo Viewer closure (user decision
 # 2026-12-20; list derived from WimBuilder2 _winphotoviewer.bat
 # reference, self-written). Base-present files are skipped.
-/Program Files/Windows Photo Viewer
+/Program Files/Windows Photo Viewer/PhotoViewer.dll
+/Program Files/Windows Photo Viewer/PhotoBase.dll
+/Program Files/Windows Photo Viewer/ImagingDevices.exe
+/Program Files/Windows Photo Viewer/zh-CN/PhotoViewer.dll.mui
+/Windows/System32/d3d9.dll
+/Windows/System32/gdiplus.dll
+/Windows/System32/WindowsCodecs.dll
+/Windows/System32/propsys.dll
+/Windows/System32/oleacc.dll
+/Windows/System32/wtsapi32.dll
+/Windows/System32/dwmapi.dll
 /Windows/System32/spool/drivers/color
 /Windows/System32/coloradapterclient.dll
 /Windows/System32/efswrt.dll

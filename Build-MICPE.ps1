@@ -2263,6 +2263,13 @@ foreach ($suMiss in $setupMissing) { Log "SETUP-CENSUS-MISSING $suMiss" }
 foreach ($suName in @('dism.exe','bcdboot.exe','bcdedit.exe','wimgapi.dll')) {
     if (Test-InFinal "\Windows\System32\$suName") { Log "SETUP-CENSUS System32\$suName=present" } else { Log "SETUP-CENSUS System32\$suName=ABSENT" }
 }
+# parallel/media-photoviewer-wmp MEDIA503-CENSUS (warn-only):
+# 503 VMware PhotoViewer.dll missing-module + wav no-class.
+# Per-file final-image presence for the explicit PhotoViewer
+# closure + WMP player, so a missing dependency is named.
+foreach ($mdName in @('\Program Files\Windows Photo Viewer\PhotoViewer.dll','\Program Files\Windows Photo Viewer\PhotoBase.dll','\Program Files\Windows Media Player\wmplayer.exe','\Windows\System32\d3d9.dll','\Windows\System32\gdiplus.dll','\Windows\System32\WindowsCodecs.dll','\Windows\System32\efswrt.dll','\Windows\System32\photowiz.dll','\Windows\System32\shimgvw.dll','\Windows\SystemResources\wmploc.DLL.mun')) {
+    if (Test-InFinal $mdName) { Log "MEDIA503-CENSUS $mdName=present" } else { Log "MEDIA503-CENSUS $mdName=ABSENT" }
+}
 # (repair-14 worker-a, H1) The forwarder shim and the real bytes it
 # forwards to must both be in the final boot.wim, in the Office
 # application directory. The ban above still applies: no SysWOW64
