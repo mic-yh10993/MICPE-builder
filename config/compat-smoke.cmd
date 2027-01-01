@@ -179,6 +179,31 @@ echo COMPAT209-TOOL2 kb-front-after-ok %TIME% >> "%LOG%"
 ping -n 5 127.0.0.1 >nul
 call :census kb-front-after-ok KeyBoard.exe
 call :killtool kb-front KeyBoard.exe
+rem run501 follow-up single arm: kb-startnormal. run501 showed
+rem post-launch foreground activation is NOT sufficient (kb-front
+rem FOREGROUND=TMainForm, dialog=0 at t3/t9/after-ok), while the
+rem shell-frame start "" launch AVs 00463149 read 00000BC4
+rem within 9s. This arm changes ONLY the initial show state:
+rem compat-context start "" (SW_SHOWNORMAL, no /min child, no
+rem post-launch --front), census t3/t9 (AV dialog appears =
+rem startup initial-display path convicted; absent = shell-frame
+rem launch context itself differs), --ok dismiss, census, kill.
+rem Log-only, nothing to restore. ini state logged first (the
+rem kb-noini run may have rewritten FreeVK.ini geometry).
+type "%ProgramFiles%\MICPE-Tools\KeyBoard\FreeVK.ini" >> "%LOG%" 2>&1
+echo COMPAT209-TOOL2 kb-startnormal-launch %TIME% >> "%LOG%"
+start "" "%ProgramFiles%\MICPE-Tools\KeyBoard\KeyBoard.exe"
+ping -n 4 127.0.0.1 >nul
+tasklist | find /I "KeyBoard.exe" >nul
+if errorlevel 1 (echo COMPAT209-TOOL2 kb-startnormal NOT-ALIVE after-wait >> "%LOG%") else (echo COMPAT209-TOOL2 kb-startnormal ALIVE after-wait >> "%LOG%")
+call :census kb-startnormal-t3 KeyBoard.exe
+ping -n 7 127.0.0.1 >nul
+call :census kb-startnormal-t9 KeyBoard.exe
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" --ok KeyBoard.exe >> "%LOG%" 2>&1
+echo COMPAT209-TOOL2 kb-startnormal-after-ok %TIME% >> "%LOG%"
+ping -n 5 127.0.0.1 >nul
+call :census kb-startnormal-after-ok KeyBoard.exe
+call :killtool kb-startnormal KeyBoard.exe
 if exist "%WinDir%\System32\ldr-snaps.exe" (
   "%WinDir%\System32\ldr-snaps.exe" --timeout 15000 --kill-on-timeout "%ProgramFiles%\MICPE-Tools\KeyBoard\KeyBoard.exe" >> "%LOG%" 2>&1
   echo COMPAT209-KB-SNAPS-RC=%errorlevel% >> "%LOG%"

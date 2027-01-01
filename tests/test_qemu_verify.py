@@ -13917,6 +13917,9 @@ class EasyGhostToolsSmokeTests(unittest.TestCase):
                       "kb-front-pre", "kb-front-t9",
                       "--front KeyBoard.exe",
                       "kb-front-after-ok",
+                      "kb-startnormal-launch",
+                      "kb-startnormal-t9",
+                      "kb-startnormal-after-ok",
                       "--front WinosInfo.exe",
                       "--show WinosInfo.exe",
                       "COMPAT209-TOOL2-DONE"):
