@@ -100,3 +100,10 @@
 - census 双路一致：ApiPort 在 \Windows 与 \Sessions\1\Windows 均为 ALPC Port（探测 0xC0000024 TYPE_MISMATCH），SbApiPort 同在，DwmApiPort 不存在（0xC0000034）；\Sessions\1\Windows DACL Everyone CCDCRC + SYSTEM 全权 + S-1-5-90-0-1 全权（\Windows 为 90-0-0），目录 ACL 不设 90-only 门。MPCManager 无同名端口（RPC/BNO/session-BNO 均 0xC0000034），CoreMessagingRegistrar RUNNING；注册表 MPCManager SD 有效 220B，ACE=CO/IU/SY/BA/capability×2，无 90 组、SYSTEM 全权。TransientObjects 共 6 子键，WM_RegistrarServer 与 WM_WindowManagerRPC\Server 未解码。
 - 判读：ApiPort/MPCManager 连接 ACL 只读可达面清除；ApiPort 对象自身 SD 用户态无只读路径（句柄仅 CSRSS）。下一步：只读解码 WM_* 两条 TransientObjects SD，阴性即定罪 DWM 账户/session 创建面（winlogon 链）。
 - 证据：~/workspace/micpe-builder-bisect/content-gates-repair-45/run522-dwm/（verdict.md、bios/、uefi/；Range 提取，未下 ISO/WIM，home 余 49G）。
+
+## run524 DWM207 WM_* TransientObjects SD 解码（2027-01-02）
+- commit f024a18，run 524（id 53202297934），Manual、publish=false，未碰合并线；gate-proof/build success，QEMU 双路 failure（内容门未齐），publish skipped。本地 TestDwm204+205+206+207 9/9。
+- 先报三项：BIOS desktop=True 首帧 6000ms、Word False、中文全 False、音量 True；UEFI desktop=True 首帧 5234ms、Word False、中文全 False、音量 False。无回归，DWM205 对照 A/B 0x80070005、C 0xC0000022、comp=0 双路。
+- census 双路逐条一致：显式裸名开 WM_* 三键 rc=2（真键名带 %5C 编码前缀），递归 walk 解全部 6 子键；6/6 SD valid，verdict 全 has90=0 hasSystem=1。WM_RegistrarServer 264B/8ACE（CO/IU GR/AU GR/SY 全权/BA 全权/capability+AC GR）；WM_WindowManagerRPC\Server 132B/4ACE（D:P CO/SY/BA/service-SID 全权，无 IU）。
+- 判读：TransientObjects SD 面整体清除，连接 ACL 只读可达面全阴性；剩余 DWM 账户/session 创建面（winlogon 链，run515 已证从未创建）或 ApiPort 对象自身 SD（用户态无只读路径）。下一步：账户/session 创建面 census 先行。
+- 证据：~/workspace/micpe-builder-bisect/content-gates-repair-45/run524-dwm/（verdict.md、bios/、uefi/；Range 提取，未下 ISO/WIM，home 余 49G）。
