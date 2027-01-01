@@ -2435,6 +2435,7 @@ foreach ($browserFinal in @(
         '\Windows\System32\d2d1.dll',
         '\Windows\System32\dwrite.dll',
         '\Windows\System32\d3d10warp.dll',
+        '\Windows\System32\opengl32.dll',
         '\Windows\System32\WindowsCodecs.dll',
         '\Windows\System32\propsys.dll',
         '\Windows\System32\cfgmgr32.dll',

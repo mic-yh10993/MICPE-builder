@@ -12,6 +12,13 @@
 /Windows/System32/d2d1.dll
 /Windows/System32/dwrite.dll
 /Windows/System32/d3d10warp.dll
+# run479 census: only missing graphics DLL was opengl32.dll
+# (no DWM/Themes, SWGL framebuffer mapping fails). Single-
+# variable arm: add opengl32 only; its imports (gdi32/
+# advapi32/kernel32) are already in the image. glu32 is
+# censused in micpe-browser.cmd, not added.
+# publish=false NOT for download.
+/Windows/System32/opengl32.dll
 /Windows/System32/WindowsCodecs.dll
 /Windows/System32/propsys.dll
 /Windows/System32/cfgmgr32.dll

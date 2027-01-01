@@ -112,7 +112,7 @@ echo micpe-browser ready loose-in-wim >> "%BLOG%"
 echo BROWSER208-CENSUS-BEGIN >> "%BLOG%"
 dir "%SKYDIR%" >> "%BLOG%" 2>&1
 for %%F in (skykakapo.exe firefox.exe xul.dll mozglue.dll nss3.dll tmemutil.dll msvcp140.dll libEGL.dll libGLESv2.dll) do dir "%SKYDIR%\%%F" >> "%BLOG%" 2>&1
-for %%F in (D3DCompiler_47.dll d3d11.dll dxgi.dll d2d1.dll dwrite.dll d3d10warp.dll opengl32.dll dcomp.dll dwmapi.dll uxtheme.dll win32u.dll dxcore.dll d3d12.dll ddraw.dll) do dir "%WinDir%\System32\%%F" >> "%BLOG%" 2>&1
+for %%F in (D3DCompiler_47.dll d3d11.dll dxgi.dll d2d1.dll dwrite.dll d3d10warp.dll opengl32.dll glu32.dll dcomp.dll dwmapi.dll uxtheme.dll win32u.dll dxcore.dll d3d12.dll ddraw.dll) do dir "%WinDir%\System32\%%F" >> "%BLOG%" 2>&1
 rem SWGL framebuffer + desktop-session layer census:
 rem RenderCompositorSWGL failed mapping default
 rem framebuffer (run470/476) with no DWM in PE; record
