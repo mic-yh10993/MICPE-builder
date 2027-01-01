@@ -572,8 +572,14 @@ rem (must show disabled/not-started if the cycle is real),
 rem then enable and census again. ID contains & so every
 rem echo of it stays quoted.
 set "E1000ID="
-for /f "tokens=1,2*" %%A in ('reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v PnPInstanceId 2^>nul ^| findstr /i "PnPInstanceId"') do (
-  echo "%%C" | findstr /i "VEN_8086" >nul && set "E1000ID=%%C"
+rem run 498: /s /v parse came back empty both legs; read
+rem class instances 0000/0001 directly and log raw lines.
+for %%I in (0000 0001) do (
+  reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}\%%I" /v PnPInstanceId >> "%LOG%" 2>&1
+  echo BATCH5NET-NDISACT-EXACTRAW-%%I-EXIT=!ERRORLEVEL! >> "%LOG%"
+  for /f "tokens=1,2*" %%A in ('reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}\%%I" /v PnPInstanceId 2^>nul ^| findstr /i "PnPInstanceId"') do (
+    echo "%%C" | findstr /i "VEN_8086" >nul && set "E1000ID=%%C"
+  )
 )
 echo "BATCH5NET-NDISACT-EXACTID=[!E1000ID!]" >> "%LOG%"
 if not defined E1000ID echo BATCH5NET-NDISACT-EXACTID-MISSING >> "%LOG%"
