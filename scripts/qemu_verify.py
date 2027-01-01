@@ -2739,6 +2739,16 @@ def gate_shell(frames_dir):
         gates["spp250_text"] = " | ".join(
             ln for ln in _mso99.splitlines()
             if "SPP250" in ln)[:20000]
+        # Parallel line B SPP251: delay-import DLL
+        # completion arm (8 SPP249 absent delay DLLs via
+        # wow64-files.txt whitelist); present/loaded
+        # verdict rides spp249 import lines + opusapp.
+        gates["spp251_done_ok"] = (
+            "SPP251-ENTRY" in _mso99
+            and "SPP251-DONE" in _mso99)
+        gates["spp251_text"] = " | ".join(
+            ln for ln in _mso99.splitlines()
+            if "SPP251" in ln)[:20000]
         _dir208 = ""
         _dp208 = (frames_dir / "rescued-logs"
                   / "directory-assoc208.txt")

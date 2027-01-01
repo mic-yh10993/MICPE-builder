@@ -603,3 +603,20 @@
 # back to 231. Mechanism still unjudged (KnownDlls32 /
 # base-registry suspect); WB2 difference remains open
 # for batch5 service/network review.
+
+# SPP251 (parallel-word, run 475 SPP249 census + run 478
+# SPP250 arm negative): delay-import completion arm, single
+# variable. The 8 unique delay-load DLLs absent in SPP249
+# import closure (WINWORD/WWLIB/MSO/MSO99), same-build
+# install.wim SysWOW64 whitelist; absent-in-install entries
+# are Skipped with log line (census), never fabricated.
+# SPP250 registry+file completion stays baked (baseline).
+# No license-install surface touched.
+/Windows/SysWOW64/prntvpt.dll
+/Windows/SysWOW64/t2embed.dll
+/Windows/SysWOW64/davclnt.dll
+/Windows/SysWOW64/hlink.dll
+/Windows/SysWOW64/Csi.dll
+/Windows/SysWOW64/msipc.dll
+/Windows/SysWOW64/SLWGA.dll
+/Windows/SysWOW64/WSCAPI.dll

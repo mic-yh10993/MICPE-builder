@@ -132,8 +132,8 @@ rem No license-install surface touched.
 set "MSO99LOG=%WinDir%\Temp\mso99-probe.txt"
 set "OFF16=%ProgramFiles%\Office2016\Office16"
 echo SPP248-BEGIN %DATE% %TIME% > "%MSO99LOG%"
-echo SPP250-ENTRY %DATE% %TIME% >> "%MSO99LOG%"
-echo SPP250-ENTRY >> "%VERDICTS%"
+echo SPP251-ENTRY %DATE% %TIME% >> "%MSO99LOG%"
+echo SPP251-ENTRY >> "%VERDICTS%"
 echo SPP248-ENTRY >> "%VERDICTS%"
 tasklist | find /I "WINWORD.EXE" >nul 2>&1
 set SPP248PRE=%errorlevel%
@@ -184,11 +184,12 @@ call :spp249_file "%ProgramFiles(x86)%\Common Files\Microsoft Shared\Office16\MS
 call :spp249_file "%ProgramFiles(x86)%\Common Files\Microsoft Shared\Office16\OART.DLL"
 if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:40 /f:text /rd:true > "%WinDir%\Temp\spp249-events.txt" 2>&1
 if exist "%WinDir%\Temp\spp249-events.txt" findstr /I /C:"WINWORD" /C:"Office" /C:"SideBySide" "%WinDir%\Temp\spp249-events.txt" >> "%MSO99LOG%" 2>&1
+for %%F in (prntvpt.dll t2embed.dll davclnt.dll hlink.dll Csi.dll msipc.dll SLWGA.dll WSCAPI.dll) do call :spp249_file "%WinDir%\SysWOW64\%%F"
 echo SPP249-CMD-DONE %TIME% >> "%MSO99LOG%"
-echo SPP250-DONE %TIME% >> "%MSO99LOG%"
+echo SPP251-DONE %TIME% >> "%MSO99LOG%"
 echo SPP248-DONE %TIME% >> "%MSO99LOG%"
 findstr /C:"SPP248-" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
-findstr /C:"SPP250-" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
+findstr /C:"SPP251-" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 findstr /C:"SPP249-MODS" /C:"SPP249-IMPORTS" /C:"SPP249-REG" /C:"SPP249-FILE" /C:"SPP249-DIRS" /C:"SPP249-CMD-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 rem Repair-208bi SPP241 (moved to probe head, before
 rem com-probe section 18; run 421 verdicts never rescued
