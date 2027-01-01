@@ -71,3 +71,10 @@
 ## repair-209 95文件蓝屏二分定罪（2026-12-27，runs 428-440）
 - 触发：SysWOW64/wldap32.dll 单文件 0xc000021a（run439单文件蓝屏，BIOS frame-008亲看stop code；链：428 A47未蓝屏/429 B48蓝/430 B1未/431 B2蓝/432 C1未/433 C2蓝/434 D1未/435 D2蓝/436 E1未/437 ulib+webio+wldap32蓝/438 ulib+webio未/439 wldap32蓝）。机理未判，疑KnownDlls32/底包注册表差异，与gdiplus/comdlg32同入硬禁，批次4禁区复审一并查。
 - 保留94文件（6a6d7a4）run440全程：build/gate-proof success、publish skipped、QEMU双路内容门failure、desktop双路True未蓝屏；compat209 census 92/94 missing clb/run64（不在install.wim），DiskGenius双路exit -1073741819 (0xC0000005) EXITED-EARLY alive=False；Word双路False、中文CI双路False、音量BIOS True/UEFI False（同425基线）；首帧约305-309s仍在。
+
+## DWM204 单变量判别 — run 506（2027-01-01，parallel/dwm-bisect fb8f1de，Manual，publish=false）
+- 先报三项：run502 Word 双路 False、中文双路全 False、音量 sndvol 双路 False；run506 BIOS Word False、中文全 False、音量 sndvol_window=True；UEFI 桌面未呈现（QEMU exited during boot code 0，末帧黑屏+光标亲看），三项未测到不记失败。
+- 探针（probe-only，映像行为不变）：com-probe 新增 DWM204——当前 station/desktop、WinSta0/Default/Winlogon/Disconnect 安全描述符（owner/group/DACL ACE+SDDL）、Themes/UxSms 服务面（SCM+注册表，只读不启停）、dwm.exe 三档 lpDesktop 对照（inherit/WinSta0\Default/WinSta0\Winlogon，仅此一变量，启动臂每开机一次、x64 only）。本地 TestDwm204StationDesktop 2/2；CI build/gate-proof success、publish skipped、QEMU 双路 failure（内容门未齐+UEFI 早退）。
+- BIOS 证据（Range 提取 summary+rescued 日志，未下 ISO/WIM）：station=WinSta0、desktop=Default；WinSta0 DACL 12 ACE（含 S-1-5-96-0-1、S-1-5-90-0-1、RC/BA/SY），Default 7 ACE（96/90/RC/SY 0xF01FF），Winlogon 仅 BA+SY、Disconnect 仅 SY，三桌面 open-read/open-create-switch 均 gle=0。Themes RUNNING（state=4、start=2、LocalSystem、svchost netsvcs、themeservice.dll、netsvcs member=1、AllowStart rc=0）；UxSms OpenService gle=1060、注册表不存在（22631 已移除，预期）。
+- 对照结果：三档 dwm.exe 均 CreateProcess 成功后 exit=0x80070005（281/938/610ms）、composition=0。结论：station/desktop ACL 与桌面指派不是门，Themes 服务面健康；拒绝发生在 dwm 内部。下一单变量：token/account 面（DWM-0/Window Manager 组，以 DWM 账户 token 拉 dwm）或 ApiPort/MPCManager 连接 ACL。UEFI 早退无 rescued 日志、BIOS 同探针桌面存活，归属未判。
+- 证据：~/workspace/micpe-builder-bisect/content-gates-repair-45/run506-dwm/（verdict.md、bios/、uefi/、range_extract.py）。
