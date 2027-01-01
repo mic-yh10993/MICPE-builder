@@ -8974,6 +8974,28 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 shell_actions["ran"] = True
                 qmp.key_combo(["esc"])
                 time.sleep(2)
+                # parallel/shell-watch-relaunch: kill the shell
+                # once; shell-launch must relaunch it directly
+                # (no holding console). Frame after a bounded
+                # wait; gate_shell judges from rescued log.
+                try:
+                    _guest_alive_or_bail(qmp, "shell-relaunch",
+                                         attempt_dir, sweep=True)
+                    qmp.key_combo(["meta_l", "r"])
+                    time.sleep(2)
+                    type_text(qmp, "taskkill /f /im MICPE-Shell.exe")
+                    qmp.key_combo(["ret"])
+                    time.sleep(45)
+                    _rl = qmp.screendump(
+                        attempt_dir / "shell-relaunch-after.png")
+                    if _rl:
+                        _save_frame(_rl, "shell-relaunch-after.png",
+                                    name, summary)
+                        shell_actions["relaunch_shot"] = True
+                except _ShellStageBail:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    log(f"shell-actions relaunch frame failed: {exc!r}")
                 # Repair-208ak: G0 stage removed (run 397
                 # convicted: both states panic/abort in PE).
                 # The ~70s it ate returns to media219/txt and
@@ -11104,28 +11126,6 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                     raise
                 except Exception as exc:  # noqa: BLE001
                     log(f"shell-actions watchdog frame failed: {exc!r}")
-                # parallel/shell-watch-relaunch: kill the shell
-                # once; shell-launch must relaunch it directly
-                # (no holding console). Frame after a bounded
-                # wait; gate_shell judges from rescued log.
-                try:
-                    _guest_alive_or_bail(qmp, "shell-relaunch",
-                                         attempt_dir, sweep=True)
-                    qmp.key_combo(["meta_l", "r"])
-                    time.sleep(2)
-                    type_text(qmp, "taskkill /f /im MICPE-Shell.exe")
-                    qmp.key_combo(["ret"])
-                    time.sleep(45)
-                    _rl = qmp.screendump(
-                        attempt_dir / "shell-relaunch-after.png")
-                    if _rl:
-                        _save_frame(_rl, "shell-relaunch-after.png",
-                                    name, summary)
-                        shell_actions["relaunch_shot"] = True
-                except _ShellStageBail:
-                    raise
-                except Exception as exc:  # noqa: BLE001
-                    log(f"shell-actions relaunch frame failed: {exc!r}")
             except _ShellStageBail:
                 log("shell-actions stage bailed at its soft deadline; "
                     "frames shot so far kept as evidence")
