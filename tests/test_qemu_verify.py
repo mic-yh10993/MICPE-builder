@@ -13716,6 +13716,14 @@ class TestRepair208blRound425(unittest.TestCase):
                         self.pecmd.index("SHEL %SystemRoot%"))
         self.assertIn("SAS208-FIRED", self.pecmd)
         self.assertIn("sas_fired_ok", self.verify)
+        # parallel/sas-fired: independent cmd-echo log +
+        # rescue copy + gate reads it + Y completes MESS.
+        self.assertIn("sas-fired.log", self.pecmd)
+        rescue = (REPO / "config"
+                  / "evtx-rescue.cmd").read_text()
+        self.assertIn("sas-fired.log", rescue)
+        self.assertIn("sas_choice_ok", self.verify)
+        self.assertIn("shell-sas-choice.png", self.verify)
         self.assertIn("startup_slowest_segment",
                       self.verify)
         self.assertIn("0.7.15", self.build)

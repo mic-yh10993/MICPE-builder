@@ -75,6 +75,7 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     wevtutil qe Microsoft-Windows-Security-SPP/Operational /c:50 /f:text /rd:true >> %%D:\MICPE-LOGS\spp-channel218.txt 2>&1
     copy /y "%WinDir%\Temp\shell-watch.log" %%D:\MICPE-LOGS\shell-watch.log >nul 2>&1
     copy /y "%WinDir%\Temp\pecmd208.log" %%D:\MICPE-LOGS\pecmd208.log >nul 2>&1
+    copy /y "%WinDir%\Temp\sas-fired.log" %%D:\MICPE-LOGS\sas-fired.log >nul 2>&1
     rem repair-208h: new-folder dir listing text (gate reads
     rem rescued text instead of garbled console OCR).
     copy /y "%WinDir%\Temp\newfolder-dir.txt" %%D:\MICPE-LOGS\newfolder-dir.txt >nul 2>&1
