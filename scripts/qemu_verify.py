@@ -2730,6 +2730,15 @@ def gate_shell(frames_dir):
         gates["spp249_text"] = " | ".join(
             ln for ln in _mso99.splitlines()
             if "SPP249" in ln)[:120000]
+        # Parallel line B SPP250: non-license registry+file
+        # completion arm inside the SPP248 clean launch;
+        # opusapp/(6) verdict rides spp248 gates + text.
+        gates["spp250_done_ok"] = (
+            "SPP250-ENTRY" in _mso99
+            and "SPP250-DONE" in _mso99)
+        gates["spp250_text"] = " | ".join(
+            ln for ln in _mso99.splitlines()
+            if "SPP250" in ln)[:20000]
         _dir208 = ""
         _dp208 = (frames_dir / "rescued-logs"
                   / "directory-assoc208.txt")

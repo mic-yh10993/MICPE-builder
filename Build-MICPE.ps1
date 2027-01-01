@@ -1321,6 +1321,59 @@ foreach ($xllexCopy in @($xllexSrc, $xllex1033Dst, $xllexRootDst,
     if ($LASTEXITCODE -ne 0) { throw "repair-208 XLLEX version alignment failed: $xllexCopy" }
 }
 Log "Excel lexicon version aligned to EXCEL.EXE $excelVer (repair-208)"
+# --- SPP250 (parallel-word, run 475 SPP249 census): single-
+# variable non-license file completion arm. SPP249 proved
+# absent in both legs: Normal.dotm, Office16\2052\
+# WINWORDINTL.DLL, Common Files MSOXMLMF/MSOINTL/OART
+# (OART actually loads from Office16), ProgramData\
+# Microsoft\Office. Whitelist copy only from sources the
+# slim package itself carries (searched across the whole
+# extracted Office2016 tree, census logged either way);
+# nothing fabricated, no delay-load DLLs added, no
+# license-install surface touched.
+$spp250OfficeTree = Join-Path $programFiles 'Office2016'
+$spp250Targets = @(
+    @{ Name = 'WINWORDINTL.DLL'; Dst = (Join-Path $programFiles 'Office2016\Office16\2052\WINWORDINTL.DLL') },
+    @{ Name = 'MSOXMLMF.DLL';    Dst = (Join-Path $officeSharedDst 'MSOXMLMF.DLL') },
+    @{ Name = 'MSOINTL.DLL';     Dst = (Join-Path $officeSharedDst 'MSOINTL.DLL') },
+    @{ Name = 'OART.DLL';        Dst = (Join-Path $officeSharedDst 'OART.DLL') }
+)
+foreach ($spp250Target in $spp250Targets) {
+    if (Test-Path -LiteralPath $spp250Target.Dst) {
+        Log "SPP250-CENSUS $($spp250Target.Name) already-present dst=$($spp250Target.Dst)"
+        continue
+    }
+    $spp250Src = Get-ChildItem -LiteralPath $spp250OfficeTree -Recurse -File -Filter $spp250Target.Name -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -ne $spp250Target.Dst } | Select-Object -First 1
+    if ($spp250Src) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $spp250Target.Dst) | Out-Null
+        Copy-Item -LiteralPath $spp250Src.FullName -Destination $spp250Target.Dst -Force
+        if (-not (Test-Path -LiteralPath $spp250Target.Dst)) { throw "SPP250 staging failed: $($spp250Target.Name) not at $($spp250Target.Dst) after copy" }
+        Log "SPP250-CENSUS $($spp250Target.Name) copied src=$($spp250Src.FullName) dst=$($spp250Target.Dst)"
+    } else {
+        Log "SPP250-CENSUS $($spp250Target.Name) no-source-in-package dst-absent=$($spp250Target.Dst)"
+    }
+}
+# Normal.dotm: copy a package-carried template source if
+# one exists; never fabricate the binary. Templates dir
+# already pre-created above (repair-44).
+$spp250DotmDst = Join-Path $overlay 'Users\Default\AppData\Roaming\Microsoft\Templates\Normal.dotm'
+$spp250DotmSrc = Get-ChildItem -LiteralPath $spp250OfficeTree -Recurse -File -Filter '*.dotm' -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($spp250DotmSrc) {
+    Copy-Item -LiteralPath $spp250DotmSrc.FullName -Destination $spp250DotmDst -Force
+    if (-not (Test-Path -LiteralPath $spp250DotmDst)) { throw "SPP250 staging failed: Normal.dotm not at $spp250DotmDst after copy" }
+    Log "SPP250-CENSUS Normal.dotm copied src=$($spp250DotmSrc.FullName) dst=$spp250DotmDst"
+} else {
+    Log 'SPP250-CENSUS Normal.dotm no-source-in-package (no *.dotm in Office2016 tree); Templates dir only, binary not fabricated'
+}
+# ProgramData\Microsoft\Office (SPP249: absent). Placeholder
+# file so the final image provably carries the directory
+# (same convention as repair-44 USERDIR placeholders).
+$spp250ProgDataOffice = Join-Path $overlay 'ProgramData\Microsoft\Office'
+New-Item -ItemType Directory -Force -Path $spp250ProgDataOffice | Out-Null
+Set-Content -LiteralPath (Join-Path $spp250ProgDataOffice 'MICPE-SPP250.txt') -Value 'MICPE SPP250: ProgramData Microsoft Office directory pre-created at build time (SPP249 census: absent both legs).' -Encoding ASCII
+if (-not (Test-Path -LiteralPath (Join-Path $spp250ProgDataOffice 'MICPE-SPP250.txt'))) { throw 'SPP250 staging failed: ProgramData\Microsoft\Office placeholder missing' }
+Log 'SPP250 ProgramData\Microsoft\Office pre-created with placeholder'
 
 
 # --- content-gates-repair-41 (supersedes repair-37): the four

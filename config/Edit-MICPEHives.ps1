@@ -1812,6 +1812,67 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         if ($seedKind -ne $wantKind) { throw "repair-44 Office HKLM-seed assertion failed: $($seed.Key)\$($seed.Name) kind is $seedKind, expected $wantKind (Mso requires REG_SZ for FilesPaths)" }
     }
     Write-Host 'Office HKLM installation seeds (FilesPaths/SKULanguage/InstallRoot) written + read back (repair-44)'
+    # SPP250 (parallel-word, run 475 SPP249 census): single-
+    # variable non-license registry completion arm. SPP249
+    # proved these named keys absent in both legs while Word
+    # blocks on the (6) dialog: Word\InstallRoot (both
+    # views), Common\General (HKLM WOW), Common\Proofing
+    # Tools, HKCR Word.Document.12, App Paths\WINWORD.EXE
+    # (both views). Values are the real MSI layout only
+    # where evidenced; Common\General and Proofing Tools
+    # get key existence only (no evidenced values -- do
+    # not fabricate InstalledPackages/proofing values).
+    # No license-install surface touched (no inslic, no
+    # Directory/ModuleId, no licensing keys), no delay-load
+    # DLLs added. .NET write/read + hard read-back, same
+    # provider-avoidance as repair-44 (run 170).
+    $spp250Winword = 'X:\Program Files\Office2016\Office16\WINWORD.EXE'
+    $spp250Office16 = 'X:\Program Files\Office2016\Office16\'
+    $spp250Seeds = @(
+        @{ Key = 'WOW6432Node\Microsoft\Office\16.0\Word\InstallRoot'; Name = 'Path'; Value = $spp250Office16 },
+        @{ Key = 'Microsoft\Office\16.0\Word\InstallRoot'; Name = 'Path'; Value = $spp250Office16 },
+        @{ Key = 'Microsoft\Windows\CurrentVersion\App Paths\WINWORD.EXE'; Name = ''; Value = $spp250Winword },
+        @{ Key = 'Microsoft\Windows\CurrentVersion\App Paths\WINWORD.EXE'; Name = 'Path'; Value = $spp250Office16 },
+        @{ Key = 'WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\WINWORD.EXE'; Name = ''; Value = $spp250Winword },
+        @{ Key = 'WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\WINWORD.EXE'; Name = 'Path'; Value = $spp250Office16 }
+    )
+    foreach ($spp250Classes in @('Classes\Word.Document.12', 'WOW6432Node\Classes\Word.Document.12')) {
+        $spp250Seeds += @{ Key = $spp250Classes; Name = ''; Value = 'Microsoft Word 文档' }
+        $spp250Seeds += @{ Key = "$spp250Classes\DefaultIcon"; Name = ''; Value = "$spp250Winword,13" }
+        $spp250Seeds += @{ Key = "$spp250Classes\shell\Open\command"; Name = ''; Value = "`"$spp250Winword`" /n `"%1`"" }
+    }
+    foreach ($seed in $spp250Seeds) {
+        $rel = "$($m -replace '^HKLM\\', '')\$($seed.Key)"
+        $key = Open-TargetKey $rel
+        try { $key.SetValue($seed.Name, [string]$seed.Value, [Microsoft.Win32.RegistryValueKind]::String) } finally { $key.Dispose() }
+    }
+    foreach ($seed in $spp250Seeds) {
+        $rel = "$($m -replace '^HKLM\\', '')\$($seed.Key)"
+        $key = Open-TargetKeyRead $rel
+        if (-not $key) { throw "SPP250 seed assertion failed: $($seed.Key) missing on read-back" }
+        try {
+            $seedCheck = $key.GetValue($seed.Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $seedKind = $key.GetValueKind($seed.Name)
+        } finally { $key.Dispose() }
+        if ($seedCheck -ne $seed.Value) { throw "SPP250 seed assertion failed: $($seed.Key)\$($seed.Name) read back as '$seedCheck', expected '$($seed.Value)'" }
+        if ($seedKind -ne [Microsoft.Win32.RegistryValueKind]::String) { throw "SPP250 seed assertion failed: $($seed.Key)\$($seed.Name) kind is $seedKind, expected String" }
+    }
+    # Key-existence only (no evidenced values to seed):
+    # Common\General (WOW), Common\Proofing Tools + its
+    # 2052 subkey (WOW). Read back existence, assert no
+    # fabricated values were written by this block.
+    foreach ($spp250KeyOnly in @(
+        'WOW6432Node\Microsoft\Office\16.0\Common\General',
+        'WOW6432Node\Microsoft\Office\16.0\Common\Proofing Tools',
+        'WOW6432Node\Microsoft\Office\16.0\Common\Proofing Tools\2052')) {
+        $rel = "$($m -replace '^HKLM\\', '')\$spp250KeyOnly"
+        $key = Open-TargetKey $rel
+        $key.Dispose()
+        $key = Open-TargetKeyRead $rel
+        if (-not $key) { throw "SPP250 key-only assertion failed: $spp250KeyOnly missing on read-back" }
+        $key.Dispose()
+    }
+    Write-Host 'SPP250 non-license registry completion (Word InstallRoot both views, Common General/Proofing Tools key-only, Word.Document.12 both Classes views, App Paths both views) written + read back'
     # Repair-57: Office SPP registry. Run 186: osppsvc exits
     # with WIN32_EXIT_CODE 2 and the token-store dir stays
     # empty. Offline strings on OSPPSVC.EXE: it reads
@@ -2743,6 +2804,16 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
         if ($seedKind -ne [Microsoft.Win32.RegistryValueKind]::DWord) { throw "repair-44 Office user-seed assertion failed: $($seed.Key)\$($seed.Name) kind is $seedKind, expected DWord" }
     }
     Write-Host 'Office HKCU language (2052) + first-run seeds written + read back (repair-44)'
+    # SPP250: HKCU Word\Data key existence only (SPP249
+    # census: absent both legs; no evidenced values --
+    # Word populates Data itself on a real first run).
+    $spp250DataRel = "$($m -replace '^HKLM\\', '')\Software\Microsoft\Office\16.0\Word\Data"
+    $spp250DataKey = Open-TargetKey $spp250DataRel
+    $spp250DataKey.Dispose()
+    $spp250DataRead = Open-TargetKeyRead $spp250DataRel
+    if (-not $spp250DataRead) { throw 'SPP250 HKCU Word\Data key missing on read-back' }
+    $spp250DataRead.Dispose()
+    Write-Host 'SPP250 HKCU Word\Data key created + read back (key-only)'
     # zh-CN keyboard + Microsoft Pinyin as the default input method.
     $preload = "Registry::$m\Keyboard Layout\Preload"
     New-Item -Path $preload -Force | Out-Null

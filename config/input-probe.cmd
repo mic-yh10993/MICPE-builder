@@ -132,6 +132,8 @@ rem No license-install surface touched.
 set "MSO99LOG=%WinDir%\Temp\mso99-probe.txt"
 set "OFF16=%ProgramFiles%\Office2016\Office16"
 echo SPP248-BEGIN %DATE% %TIME% > "%MSO99LOG%"
+echo SPP250-ENTRY %DATE% %TIME% >> "%MSO99LOG%"
+echo SPP250-ENTRY >> "%VERDICTS%"
 echo SPP248-ENTRY >> "%VERDICTS%"
 tasklist | find /I "WINWORD.EXE" >nul 2>&1
 set SPP248PRE=%errorlevel%
@@ -174,6 +176,7 @@ rem SPP249 post: named registry surface (read-only,
 rem non-license keys only) + file trees again + events.
 call :spp249_dirs post
 for %%K in ("HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Word\InstallRoot" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\InstallRoot" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\General" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\FilesPaths" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\LanguageResources" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\Proofing Tools" "HKCU\Software\Microsoft\Office\16.0\Word\Options" "HKCU\Software\Microsoft\Office\16.0\Word\Data" "HKCU\Software\Microsoft\Office\16.0\Common\General" "HKCU\Software\Microsoft\Office\16.0\Common\LanguageResources" "HKCR\.docx" "HKCR\Word.Document.12" "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\WINWORD.EXE" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\WINWORD.EXE") do call :spp249_reg %%K
+for %%K in ("HKLM\SOFTWARE\Microsoft\Office\16.0\Word\InstallRoot" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\Proofing Tools\2052" "HKLM\SOFTWARE\Classes\Word.Document.12\shell\Open\command" "HKLM\SOFTWARE\WOW6432Node\Classes\Word.Document.12\shell\Open\command") do call :spp249_reg %%K
 call :spp249_file "%APPDATA%\Microsoft\Templates\Normal.dotm"
 call :spp249_file "%ProgramFiles%\Office2016\Office16\2052\WINWORDINTL.DLL"
 call :spp249_file "%ProgramFiles(x86)%\Common Files\Microsoft Shared\Office16\MSOXMLMF.DLL"
@@ -182,8 +185,10 @@ call :spp249_file "%ProgramFiles(x86)%\Common Files\Microsoft Shared\Office16\OA
 if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:40 /f:text /rd:true > "%WinDir%\Temp\spp249-events.txt" 2>&1
 if exist "%WinDir%\Temp\spp249-events.txt" findstr /I /C:"WINWORD" /C:"Office" /C:"SideBySide" "%WinDir%\Temp\spp249-events.txt" >> "%MSO99LOG%" 2>&1
 echo SPP249-CMD-DONE %TIME% >> "%MSO99LOG%"
+echo SPP250-DONE %TIME% >> "%MSO99LOG%"
 echo SPP248-DONE %TIME% >> "%MSO99LOG%"
 findstr /C:"SPP248-" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
+findstr /C:"SPP250-" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 findstr /C:"SPP249-MODS" /C:"SPP249-IMPORTS" /C:"SPP249-REG" /C:"SPP249-FILE" /C:"SPP249-DIRS" /C:"SPP249-CMD-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 rem Repair-208bi SPP241 (moved to probe head, before
 rem com-probe section 18; run 421 verdicts never rescued
