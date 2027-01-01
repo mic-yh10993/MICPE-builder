@@ -18,6 +18,7 @@ rem dispatch before the BEGIN line truncates the log.
 if "%~1"=="pnpjob" goto pnpjobsub
 if "%~1"=="netinitjob" goto netinitjobsub
 if "%~1"=="netstartjob" goto netstartjobsub
+if "%~1"=="renewjob" goto renewjobsub
 echo BATCH5NET-BEGIN %DATE% %TIME% > "%LOG%"
 rem Runtime dirs + SID ACLs (build-time registry ACLs for the
 rem NetworkList key land in CI; the networklist folder ACL
@@ -256,10 +257,14 @@ call :startsvc Wlansvc
 call :startsvc ProfSvc
 call :startsvc Appinfo
 call :startsvc msiserver
-rem Address renewal after Dhcp is up: detached (ipconfig
-rem /renew can wait on a dead adapter), then poll for an
-rem IPv4 address for at most ~30s and record the outcome.
-start /b ipconfig /renew >> "%LOG%" 2>&1
+rem Runtime interface census (run 481: Parameters tree now
+rem lands, ipv4 still none -- breakpoint past Parameters).
+rem Before/after-renew census reconciles adapter
+rem NetCfgInstanceId vs Tcpip Interfaces GUIDs vs netsh/
+rem ipconfig runtime enumeration; renew itself is bounded
+rem with its exit code captured (was detached, exit lost).
+call :ifacecensus AFTER-DHCP
+call :renewbounded
 set WAITED=0
 :ipwait
 ipconfig | find "IPv4" >nul 2>&1
@@ -274,6 +279,7 @@ goto ipdone
 :ipnone
 echo BATCH5NET-IPV4=none waited=!WAITED! >> "%LOG%"
 :ipdone
+call :ifacecensus AFTER-RENEW
 ipconfig /all >> "%LOG%" 2>&1
 echo BATCH5NET-ROUTE-AFTER-DHCP >> "%LOG%"
 route print >> "%LOG%" 2>&1
@@ -450,6 +456,73 @@ echo BATCH5NET-NETCFG-BIND-AFTER-END >> "%LOG%"
 echo done > "%WinDir%\Temp\batch5-netinit-done.txt"
 exit /b 0
 
+:ifacecensus
+rem %1 = AFTER-DHCP/AFTER-RENEW. Read-only runtime
+rem interface census: netsh/ipconfig enumeration vs
+rem registry GUID faces (adapter class NetCfgInstanceId,
+rem Tcpip Interfaces/Adapters, Dhcp Parameters/Options),
+rem route/arp, Dhcp service state, Dhcp-Client channel
+rem events newest 20. Every exit logged, never fatal.
+echo BATCH5NET-IFACE-%~1-BEGIN %TIME% >> "%LOG%"
+ipconfig /all >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-IPCONFIG-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-NETSH4IF-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface ipv4 show addresses >> "%LOG%" 2>&1
+netsh interface ipv4 show config >> "%LOG%" 2>&1
+netsh interface ipv6 show interfaces >> "%LOG%" 2>&1
+route print >> "%LOG%" 2>&1
+arp -a >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-ARP-EXIT=%ERRORLEVEL% >> "%LOG%"
+if exist "%WinDir%\System32\getmac.exe" "%WinDir%\System32\getmac.exe" /v >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-GETMAC-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-IFACE-%~1-CLASSNET-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v NetCfgInstanceId >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v DriverDesc >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-CLASSNET-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-IFACE-%~1-INTERFACES-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" /s >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-INTERFACES-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Adapters" /s >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-ADAPTERS-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Linkage" /s >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-LINKAGE-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-IFACE-%~1-DHCPREG-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters" /s >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-DHCPREG-EXIT=%ERRORLEVEL% >> "%LOG%"
+sc queryex Dhcp >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-DHCPSVC-EXIT=%ERRORLEVEL% >> "%LOG%"
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil qe "Microsoft-Windows-Dhcp-Client/Operational" /f:text /c:20 /rd:true >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-DHCPEVT-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-IFACE-%~1-END %TIME% >> "%LOG%"
+goto :eof
+:renewbounded
+rem Bounded ipconfig /renew (detached job + ~40s poll):
+rem lease attempt text + exit code into the log either way.
+set "RNDONE=%WinDir%\Temp\batch5-renew-done.txt"
+if exist "%RNDONE%" del /q "%RNDONE%" >nul 2>&1
+echo BATCH5NET-RENEW-BEGIN %TIME% >> "%LOG%"
+start /b cmd /c "%~f0" renewjob
+set RNWAIT=0
+:renewwait
+if exist "%RNDONE%" goto renewok
+if !RNWAIT! GEQ 20 goto renewtimeout
+ping -n 3 127.0.0.1 >nul
+set /a RNWAIT+=1
+goto renewwait
+:renewok
+echo BATCH5NET-RENEW=done waited=!RNWAIT! >> "%LOG%"
+goto :eof
+:renewtimeout
+echo BATCH5NET-RENEW=timeout waited=!RNWAIT! >> "%LOG%"
+goto :eof
+:renewjobsub
+ipconfig /renew >> "%LOG%" 2>&1
+echo BATCH5NET-RENEW-EXIT=%ERRORLEVEL% >> "%LOG%"
+ipconfig /all >> "%LOG%" 2>&1
+echo done > "%WinDir%\Temp\batch5-renew-done.txt"
+exit /b 0
 :netstartjobsub
 rem Detached net start job: sequential attempts, each
 rem exit logged, done marker last (parent polls ~20s).
