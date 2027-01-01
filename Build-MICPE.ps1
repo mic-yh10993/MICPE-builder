@@ -886,7 +886,7 @@ if ($DwmTier -ne 'Off') {
     $dwminitDst = Join-Path $overlay 'Windows\System32\MICPE\dwminit-probe.dll'
     if (-not (Test-Path -LiteralPath $dwminitSrc)) { throw 'repair-196 dwminit.dll extraction missing for probe relocation' }
     New-Item -ItemType Directory -Path (Split-Path $dwminitDst) -Force | Out-Null
-    Move-Item -LiteralPath $dwminitSrc -Destination $dwminitDst -Force
+    Copy-Item -LiteralPath $dwminitSrc -Destination $dwminitDst -Force
     Log 'dwminit.dll relocated to System32\MICPE\dwminit-probe.dll (repair-196)'
 }
 
