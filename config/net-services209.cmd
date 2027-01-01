@@ -12,6 +12,14 @@ rem imports registry. Log: %WinDir%\Temp\batch5-net.log
 rem (evtx-rescue copies it to MICPE-LOGS).
 setlocal EnableDelayedExpansion
 set "LOG=%WinDir%\Temp\batch5-net.log"
+rem parallel/nic-driver: detached pnputil job re-enters
+rem this script with arg pnpjob (see :pnpjobsub below);
+rem dispatch before the BEGIN line truncates the log.
+if "%~1"=="pnpjob" goto pnpjobsub
+if "%~1"=="netinitjob" goto netinitjobsub
+if "%~1"=="netstartjob" goto netstartjobsub
+if "%~1"=="renewjob" goto renewjobsub
+if "%~1"=="ndisjob" goto ndisjobsub
 echo BATCH5NET-BEGIN %DATE% %TIME% > "%LOG%"
 rem Runtime dirs + SID ACLs (build-time registry ACLs for the
 rem NetworkList key land in CI; the networklist folder ACL
@@ -34,6 +42,210 @@ if exist "%WinDir%\System32\regsvr32.exe" if exist "%WinDir%\System32\msi.dll" "
 echo BATCH5NET-REGSVR32-MSI64-EXIT=%ERRORLEVEL% >> "%LOG%"
 if exist "%WinDir%\SysWOW64\regsvr32.exe" if exist "%WinDir%\SysWOW64\msi.dll" "%WinDir%\SysWOW64\regsvr32.exe" /S "%WinDir%\SysWOW64\msi.dll" >> "%LOG%" 2>&1
 echo BATCH5NET-REGSVR32-MSI32-EXIT=%ERRORLEVEL% >> "%LOG%"
+rem parallel/nic-driver: bind the Intel e1 NIC driver
+rem BEFORE Dhcp. Run 450: service chain started but
+rem ipconfig had no adapter at all -- the guessed
+rem net1e64 INF/DriverStore names matched nothing in
+rem install.wim, so no e1 package ever landed. The
+rem whitelist now carries e1-family wildcards
+rem (net1*/nete1* INF + DriverStore, e1*.sys); here
+rem pnputil stages+installs whatever real INF landed
+rem and rescans devices so PnP binds the e1000
+rem (QEMU/VMware) before Dhcp asks for an address.
+rem Bounded like everything else in this script: one
+rem detached job, polled at most ~30s for its done
+rem marker, every exit code into batch5-net.log; on
+rem timeout the chain proceeds anyway (detached job
+rem keeps running, desktop already up -- this script
+rem is PECMD-launched after SHEL and never gates it).
+rem /enum-devices /class Net at the end of the job is
+rem the adapter-enumeration evidence either way.
+if exist "%WinDir%\System32\pnputil.exe" goto pnpbind
+echo BATCH5NET-PNPUTIL=absent >> "%LOG%"
+goto pnpdone
+:pnpbind
+set "PNPDONE=%WinDir%\Temp\batch5-pnp-done.txt"
+if exist "%PNPDONE%" del /q "%PNPDONE%" >nul 2>&1
+echo BATCH5NET-PNPUTIL-BEGIN %TIME% >> "%LOG%"
+dir /b "%WinDir%\INF\net1*.inf" "%WinDir%\INF\nete1*.inf" >> "%LOG%" 2>&1
+start /b cmd /c "%~f0" pnpjob
+set PWAIT=0
+:pnpwait
+if exist "%PNPDONE%" goto pnpok
+if !PWAIT! GEQ 15 goto pnptimeout
+ping -n 3 127.0.0.1 >nul
+set /a PWAIT+=1
+goto pnpwait
+:pnpok
+echo BATCH5NET-PNPUTIL=done waited=!PWAIT! >> "%LOG%"
+goto pnpdone
+:pnptimeout
+echo BATCH5NET-PNPUTIL=timeout waited=!PWAIT! >> "%LOG%"
+:pnpdone
+rem parallel/nic-driver protocol census (run 458: e1000
+rem bound+started, ipconfig no adapter, Dhcp exit 5,
+rem netprofm exit 21). After pnputil, before Dhcp: query
+rem every protocol driver Dhcp/netprofm depend on
+rem (NSI/Afd/TcpIp) plus Tcpip6/NetBT/NDIS, dump the
+rem Tcpip Parameters + Interfaces registry census and
+rem the NDIS class key, and record Dhcp's service SID /
+rem account / required privileges (exit-5 surface).
+rem Then bounded-start the protocol drivers in dependency
+rem order (NSI -> Tcpip -> Tcpip6 -> NetBT -> Afd) with
+rem the same detached+poll discipline; a driver already
+rem RUNNING (Start=1 at boot) polls out immediately.
+echo BATCH5NET-PROTO-CENSUS-BEGIN %TIME% >> "%LOG%"
+for %%S in (Tcpip Tcpip6 NetBT Afd NSI NDIS tcpipreg Dnscache iphlpsvc Dhcp) do (
+  echo BATCH5NET-PROTO-Q %%S >> "%LOG%"
+  sc query %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-PROTO-Q-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+)
+sc qc Dhcp >> "%LOG%" 2>&1
+sc showsid Dhcp >> "%LOG%" 2>&1
+echo BATCH5NET-DHCP-SHOWSID-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Dhcp" >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters" /s >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters" >> "%LOG%" 2>&1
+echo BATCH5NET-INTERFACES-CENSUS >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" /s >> "%LOG%" 2>&1
+echo BATCH5NET-INTERFACES-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces" /s >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}" /s >> "%LOG%" 2>&1
+echo BATCH5NET-NDISCLASS-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+echo BATCH5NET-PROTO-CENSUS-END %TIME% >> "%LOG%"
+rem parallel/nic-driver ACL batch (run 461 follow-up):
+rem reconcile adapter NetCfgInstanceId values under the
+rem NDIS class key against Tcpip/Tcpip6 Interfaces GUID
+rem children, census route table + netsh interface
+rem state, and dump the runtime DACL of the parameter
+rem roots (build-time grant: Dhcp service SID +
+rem LocalService FullControl inheritable; powershell is
+rem absent in this PE, so WMI StdRegProv via cscript
+rem VBScript, every failure marker logged, never fatal).
+echo BATCH5NET-NETCFG-RECONCILE-BEGIN %TIME% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v NetCfgInstanceId >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces" >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+echo BATCH5NET-NETSH-IPV4-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+echo BATCH5NET-ROUTE-CENSUS-BEGIN >> "%LOG%"
+route print >> "%LOG%" 2>&1
+echo BATCH5NET-ROUTE-EXIT=%ERRORLEVEL% >> "%LOG%"
+set "ACLVBS=%WinDir%\Temp\batch5-acl-census.vbs"
+echo On Error Resume Next > "%ACLVBS%"
+echo Const HKLM = ^&H80000002 >> "%ACLVBS%"
+echo Set r = GetObject("winmgmts:\\.\root\default:StdRegProv") >> "%ACLVBS%"
+echo paths = Array("SYSTEM\CurrentControlSet\Services\Tcpip\Parameters","SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces","SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces","SYSTEM\CurrentControlSet\Services\Dhcp\Parameters") >> "%ACLVBS%"
+echo For Each p In paths >> "%ACLVBS%"
+echo   rc = r.GetSecurityDescriptor(HKLM, p, desc) >> "%ACLVBS%"
+echo   WScript.Echo "BATCH5NET-ACL " ^& p ^& " rc=" ^& rc >> "%ACLVBS%"
+echo   If rc = 0 Then >> "%ACLVBS%"
+echo     For Each ace In desc.DACL >> "%ACLVBS%"
+echo       WScript.Echo "BATCH5NET-ACL-ACE " ^& ace.Trustee.SIDString ^& " mask=" ^& ace.AccessMask ^& " flags=" ^& ace.AceFlags ^& " type=" ^& ace.AceType >> "%ACLVBS%"
+echo     Next >> "%ACLVBS%"
+echo   End If >> "%ACLVBS%"
+echo Next >> "%ACLVBS%"
+if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%ACLVBS%" >> "%LOG%" 2>&1
+echo BATCH5NET-ACL-CENSUS-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NETCFG-RECONCILE-END %TIME% >> "%LOG%"
+rem parallel/nic-driver NetCfg batch (run 465: Dhcp healed
+rem by ACL, NetCfgInstanceId 0 matches, adapter unbound,
+rem ipv4=none). Census the adapter class instance keys
+rem (Control\Class\{4d36e972...}\00xx) and the NetCfg
+rem component surface, then bounded-run the WinPE network
+rem initialization our chain never ran: wpeutil
+rem InitializeNetwork (WB2 startup call), else netcfg
+rem /v /winpe (installs TCP/IP+NetBIOS+MS Client for
+rem WinPE, Microsoft netcfg doc). Detached + poll cap
+rem ~90s, exits logged, desktop never gated (post-SHEL).
+rem Before/after NetCfgInstanceId + Interfaces census
+rem discriminates component-absent vs init-never-run.
+echo BATCH5NET-NETCFG-CENSUS-BEGIN %TIME% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s >> "%LOG%" 2>&1
+echo BATCH5NET-CLASS-EXIT=%ERRORLEVEL% >> "%LOG%"
+pnputil /enum-devices /class Net /drivers >> "%LOG%" 2>&1
+echo BATCH5NET-ENUMDRIVERS-EXIT=%ERRORLEVEL% >> "%LOG%"
+for %%F in (netcfg.exe netcfgx.dll netshell.dll netman.dll ncobjapi.dll wpeutil.exe) do (
+  if exist "%WinDir%\System32\%%F" (echo BATCH5NET-COMP %%F=present >> "%LOG%") else (echo BATCH5NET-COMP %%F=ABSENT >> "%LOG%")
+)
+reg query "HKLM\SOFTWARE\Classes\CLSID\{C9F6D5E1-2647-11D1-AA34-00805FC1270E}" /s >> "%LOG%" 2>&1
+echo BATCH5NET-CNETCFG-CLSID-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NETCFG-CENSUS-END %TIME% >> "%LOG%"
+rem parallel/nic-driver binding census (run 468: registry
+rem binding complete, Tcpip runtime enumerates no adapter
+rem interface, netcfg slash form rejected). Before init:
+rem Tcpip/Tcpip6 Linkage Bind/Export/Route full census,
+rem adapter Linkage, Control\Network Connection subkeys,
+rem NDIS adapter connection status full text.
+echo BATCH5NET-LINKAGE-CENSUS-BEGIN %TIME% >> "%LOG%"
+for %%K in (Tcpip Tcpip6 NetBT Dhcp) do (
+  echo BATCH5NET-LINKAGE %%K >> "%LOG%"
+  reg query "HKLM\SYSTEM\CurrentControlSet\Services\%%K\Linkage" /s >> "%LOG%" 2>&1
+  echo BATCH5NET-LINKAGE-EXIT %%K=!ERRORLEVEL! >> "%LOG%"
+)
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /f Linkage >> "%LOG%" 2>&1
+echo BATCH5NET-CLASS-LINKAGE-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}" /s >> "%LOG%" 2>&1
+echo BATCH5NET-CONTROLNETWORK-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NDIS-STATUS-BEGIN >> "%LOG%"
+pnputil /enum-devices /class Net >> "%LOG%" 2>&1
+echo BATCH5NET-ENUMNET-EXIT=%ERRORLEVEL% >> "%LOG%"
+pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
+echo BATCH5NET-ENUMNET-CONNECTED-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+echo BATCH5NET-NETSH-IFACE-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+netsh interface ipv6 show interfaces >> "%LOG%" 2>&1
+echo BATCH5NET-LINKAGE-CENSUS-END %TIME% >> "%LOG%"
+call :tcpipprobe PREINIT
+set "NETINITDONE=%WinDir%\Temp\batch5-netinit-done.txt"
+if exist "%NETINITDONE%" del /q "%NETINITDONE%" >nul 2>&1
+echo BATCH5NET-NETINIT-BEGIN %TIME% >> "%LOG%"
+start /b cmd /c "%~f0" netinitjob
+set NWAIT=0
+:netinitwait
+if exist "%NETINITDONE%" goto netinitok
+if !NWAIT! GEQ 45 goto netinittimeout
+ping -n 3 127.0.0.1 >nul
+set /a NWAIT+=1
+goto netinitwait
+:netinitok
+echo BATCH5NET-NETINIT=done waited=!NWAIT! >> "%LOG%"
+goto netinitdone
+:netinittimeout
+echo BATCH5NET-NETINIT=timeout waited=!NWAIT! >> "%LOG%"
+:netinitdone
+echo BATCH5NET-NETCFG-AFTER-BEGIN %TIME% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v NetCfgInstanceId >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v NetCfgInstanceId >> "%LOG%" 2>&1
+echo BATCH5NET-CLASS-NETCFG-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+ipconfig /all >> "%LOG%" 2>&1
+echo BATCH5NET-LINKAGE-AFTER-BEGIN >> "%LOG%"
+for %%K in (Tcpip Tcpip6) do (
+  reg query "HKLM\SYSTEM\CurrentControlSet\Services\%%K\Linkage" /s >> "%LOG%" 2>&1
+  echo BATCH5NET-LINKAGE-AFTER-EXIT %%K=!ERRORLEVEL! >> "%LOG%"
+)
+pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
+echo BATCH5NET-ENUMNET-CONNECTED-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+echo BATCH5NET-LINKAGE-AFTER-END >> "%LOG%"
+echo BATCH5NET-NETCFG-AFTER-END %TIME% >> "%LOG%"
+call :tcpipprobe POSTINIT
+call :netstartbounded
+call :startsvc NSI
+call :startsvc Tcpip
+call :startsvc Tcpip6
+call :startsvc NetBT
+call :startsvc Afd
+echo BATCH5NET-INTERFACES-AFTER-PROTO >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" /s >> "%LOG%" 2>&1
+ipconfig /all >> "%LOG%" 2>&1
 rem Ordered chain: Dhcp (address) -> netprofm (network list)
 rem -> NlaSvc (location awareness, depends on netprofm) ->
 rem WcmSvc -> Wlansvc (both need netprofm present) ->
@@ -46,10 +258,21 @@ call :startsvc Wlansvc
 call :startsvc ProfSvc
 call :startsvc Appinfo
 call :startsvc msiserver
-rem Address renewal after Dhcp is up: detached (ipconfig
-rem /renew can wait on a dead adapter), then poll for an
-rem IPv4 address for at most ~30s and record the outcome.
-start /b ipconfig /renew >> "%LOG%" 2>&1
+rem Runtime interface census (run 481: Parameters tree now
+rem lands, ipv4 still none -- breakpoint past Parameters).
+rem Before/after-renew census reconciles adapter
+rem NetCfgInstanceId vs Tcpip Interfaces GUIDs vs netsh/
+rem ipconfig runtime enumeration; renew itself is bounded
+rem with its exit code captured (was detached, exit lost).
+call :ifacecensus AFTER-DHCP
+rem NDIS binding activation face (run 487: registry/binding/
+rem Dhcp complete, Tcpip runtime enumerates no adapter).
+rem BindPaths + miniport census, then bounded disable/enable
+rem of the e1000 device to force miniport re-bind, then
+rem census again; renew after, so a lease attempt follows
+rem any activation. Detached job + ~60s poll, never fatal.
+call :ndisactivate
+call :renewbounded
 set WAITED=0
 :ipwait
 ipconfig | find "IPv4" >nul 2>&1
@@ -64,12 +287,105 @@ goto ipdone
 :ipnone
 echo BATCH5NET-IPV4=none waited=!WAITED! >> "%LOG%"
 :ipdone
+call :ifacecensus AFTER-RENEW
 ipconfig /all >> "%LOG%" 2>&1
+echo BATCH5NET-ROUTE-AFTER-DHCP >> "%LOG%"
+route print >> "%LOG%" 2>&1
+netsh interface ipv4 show config >> "%LOG%" 2>&1
+echo BATCH5NET-NETSH-CONFIG-EXIT=%ERRORLEVEL% >> "%LOG%"
 ping -n 1 -w 2000 10.0.2.2 | find "TTL=" >> "%LOG%" 2>&1
 if errorlevel 1 (echo BATCH5NET-PING-GATEWAY=no-reply >> "%LOG%") else (echo BATCH5NET-PING-GATEWAY=reply >> "%LOG%")
+echo BATCH5NET-NDIS-FINAL-BEGIN >> "%LOG%"
+pnputil /enum-devices /class Net >> "%LOG%" 2>&1
+pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
+netsh interface show interface >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Linkage" /s >> "%LOG%" 2>&1
+echo BATCH5NET-NDIS-FINAL-END >> "%LOG%"
+call :tcpipprobe FINAL
+call :tcpipevents
 echo BATCH5NET-DONE %TIME% >> "%LOG%"
 endlocal
 exit /b 0
+:tcpipprobe
+rem %1 = PREINIT/POSTINIT/FINAL. Tcpip driver load-timing
+rem probe (run 471: registry/NetCfg/NDIS binding complete,
+rem Tcpip runtime creates no adapter interface). State +
+rem Start/ImagePath/Depend per protocol driver, driver
+rem file census, full Tcpip/Tcpip6/Afd/NSI Parameters
+rem export, winsock catalog summary. Read-only, bounded
+rem by construction (queries only), never fatal.
+echo BATCH5NET-TCPIPPROBE-%~1-BEGIN %TIME% >> "%LOG%"
+for %%S in (Tcpip Tcpip6 NSI Afd NetBT Dhcp) do (
+  echo BATCH5NET-TCPIPPROBE-%~1-Q %%S >> "%LOG%"
+  sc query %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-TCPIPPROBE-%~1-Q-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+  sc qc %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-TCPIPPROBE-%~1-QC-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+)
+for %%S in (Tcpip NSI Afd Dhcp) do (
+  echo BATCH5NET-TCPIPPROBE-%~1-ENUMDEPEND %%S >> "%LOG%"
+  sc enumdepend %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-TCPIPPROBE-%~1-ENUMDEPEND-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+)
+for %%F in (drivers\tcpip.sys drivers\tcpip6.sys drivers\afd.sys drivers\netbt.sys drivers\nsiproxy.sys drivers\ndis.sys drivers\kdnic.sys nsi.dll dhcpcore.dll tcpipcfg.dll) do (
+  if exist "%WinDir%\System32\%%F" (for %%G in ("%WinDir%\System32\%%F") do echo BATCH5NET-TCPIPPROBE-%~1-FILE %%F=present size=%%~zG >> "%LOG%") else (echo BATCH5NET-TCPIPPROBE-%~1-FILE %%F=ABSENT >> "%LOG%")
+)
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-TCPIP-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters" /s >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-TCPIP-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-TCPIP6-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters" /s >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-TCPIP6-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-AFD-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Afd\Parameters" /s >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-AFD-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-NSI-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\NSI\Parameters" /s >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPPROBE-%~1-PARAMS-NSI-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-TCPIPPROBE-%~1-WINSOCK-BEGIN >> "%LOG%"
+netsh winsock show catalog | find /c /v "" >> "%LOG%" 2>&1
+netsh winsock show catalog | findstr /i /c:"MSAFD" /c:"Tcpip" /c:"Afd" >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPPROBE-%~1-WINSOCK-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-TCPIPPROBE-%~1-END %TIME% >> "%LOG%"
+goto :eof
+:netstartbounded
+rem Bounded net start attempts (detached job + ~20s poll,
+rem same discipline as pnp/netinit jobs): records the
+rem exact net start error text/code per protocol driver
+rem (already-running vs dependency vs load failure).
+set "NSDONE=%WinDir%\Temp\batch5-netstart-done.txt"
+if exist "%NSDONE%" del /q "%NSDONE%" >nul 2>&1
+echo BATCH5NET-NETSTART-BEGIN %TIME% >> "%LOG%"
+start /b cmd /c "%~f0" netstartjob
+set NSWAIT=0
+:netstartwait
+if exist "%NSDONE%" goto netstartok
+if !NSWAIT! GEQ 10 goto netstarttimeout
+ping -n 3 127.0.0.1 >nul
+set /a NSWAIT+=1
+goto netstartwait
+:netstartok
+echo BATCH5NET-NETSTART=done waited=!NSWAIT! >> "%LOG%"
+goto :eof
+:netstarttimeout
+echo BATCH5NET-NETSTART=timeout waited=!NSWAIT! >> "%LOG%"
+goto :eof
+:tcpipevents
+rem System event log Tcpip/Dhcp/NSI errors, newest 20,
+rem full text (bounded). Provider names cover kernel
+rem Tcpip/Dhcp sources and the modern channel providers.
+echo BATCH5NET-TCPIPEVENTS-BEGIN %TIME% >> "%LOG%"
+if exist "%WinDir%\System32\wevtutil.exe" goto tcpipeventsrun
+echo BATCH5NET-WEVTUTIL=absent >> "%LOG%"
+goto :eof
+:tcpipeventsrun
+wevtutil qe System "/q:*[System[(Provider[@Name='Tcpip'] or Provider[@Name='Dhcp'] or Provider[@Name='NSI'] or Provider[@Name='Microsoft-Windows-Dhcp-Client'] or Provider[@Name='Microsoft-Windows-TCPIP'] or Provider[@Name='NetBT'] or Provider[@Name='Microsoft-Windows-DNS-Client'])]]" /f:text /c:20 /rd:true >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPEVENTS-EXIT=%ERRORLEVEL% >> "%LOG%"
+wevtutil qe System /f:text /c:5 /rd:true >> "%LOG%" 2>&1
+echo BATCH5NET-TCPIPEVENTS-ANY-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-TCPIPEVENTS-END %TIME% >> "%LOG%"
+goto :eof
 :startsvc
 rem %1 = service name. Detached start + bounded RUNNING poll
 rem (~20s cap), STATE + exit evidence either way.
@@ -95,3 +411,189 @@ goto :eof
 echo BATCH5NET-SVC %~1=not-running waited=!SWAIT! >> "%LOG%"
 sc queryex %~1 >> "%LOG%" 2>&1
 goto :eof
+:pnpjobsub
+rem Detached pnputil job (own cmd, inherited LOG). Each
+rem step on its own line so %ERRORLEVEL% is that step's
+rem exit; done marker last, parent polls it ~30s max.
+pnputil /add-driver "%WinDir%\INF\net1*.inf" /install >> "%LOG%" 2>&1
+echo BATCH5NET-PNPUTIL-ADD-NET1-EXIT=%ERRORLEVEL% >> "%LOG%"
+pnputil /add-driver "%WinDir%\INF\nete1*.inf" /install >> "%LOG%" 2>&1
+echo BATCH5NET-PNPUTIL-ADD-NETE1-EXIT=%ERRORLEVEL% >> "%LOG%"
+pnputil /scan-devices >> "%LOG%" 2>&1
+echo BATCH5NET-PNPUTIL-SCAN-EXIT=%ERRORLEVEL% >> "%LOG%"
+pnputil /enum-devices /class Net >> "%LOG%" 2>&1
+echo BATCH5NET-PNPUTIL-ENUM-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo done > "%WinDir%\Temp\batch5-pnp-done.txt"
+exit /b 0
+:netinitjobsub
+rem Detached WinPE network init job (own cmd, inherited
+rem LOG). wpeutil InitializeNetwork first (WB2 form);
+rem netcfg -v -winpe second either way so its verbose
+rem binding output lands in the log as discrimination
+rem evidence. Each exit logged; done marker last.
+if exist "%WinDir%\System32\wpeutil.exe" goto netinitwpe
+echo BATCH5NET-WPEUTIL=absent >> "%LOG%"
+goto netinitcfg
+:netinitwpe
+"%WinDir%\System32\wpeutil.exe" InitializeNetwork >> "%LOG%" 2>&1
+echo BATCH5NET-WPEUTIL-INIT-EXIT=%ERRORLEVEL% >> "%LOG%"
+:netinitcfg
+if exist "%WinDir%\System32\netcfg.exe" goto netinitrun
+echo BATCH5NET-NETCFGEXE=absent >> "%LOG%"
+goto netinitjobdone
+:netinitrun
+echo BATCH5NET-NETCFG-BIND-BEFORE-BEGIN >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -s n >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-SN-BEFORE-EXIT=%ERRORLEVEL% >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -b ms_tcpip >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-BTCPIP-BEFORE-EXIT=%ERRORLEVEL% >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -s p >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-SP-BEFORE-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NETCFG-BIND-BEFORE-END >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -v -winpe >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-WINPE-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NETCFG-BIND-AFTER-BEGIN >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -s n >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-SN-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -b ms_tcpip >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-BTCPIP-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+"%WinDir%\System32\netcfg.exe" -s p >> "%LOG%" 2>&1
+echo BATCH5NET-NETCFG-SP-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-NETCFG-BIND-AFTER-END >> "%LOG%"
+:netinitjobdone
+echo done > "%WinDir%\Temp\batch5-netinit-done.txt"
+exit /b 0
+
+:ifacecensus
+rem %1 = AFTER-DHCP/AFTER-RENEW. Read-only runtime
+rem interface census: netsh/ipconfig enumeration vs
+rem registry GUID faces (adapter class NetCfgInstanceId,
+rem Tcpip Interfaces/Adapters, Dhcp Parameters/Options),
+rem route/arp, Dhcp service state, Dhcp-Client channel
+rem events newest 20. Every exit logged, never fatal.
+echo BATCH5NET-IFACE-%~1-BEGIN %TIME% >> "%LOG%"
+ipconfig /all >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-IPCONFIG-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-NETSH4IF-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface ipv4 show addresses >> "%LOG%" 2>&1
+netsh interface ipv4 show config >> "%LOG%" 2>&1
+netsh interface ipv6 show interfaces >> "%LOG%" 2>&1
+route print >> "%LOG%" 2>&1
+arp -a >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-ARP-EXIT=%ERRORLEVEL% >> "%LOG%"
+if exist "%WinDir%\System32\getmac.exe" "%WinDir%\System32\getmac.exe" /v >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-GETMAC-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-IFACE-%~1-CLASSNET-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v NetCfgInstanceId >> "%LOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v DriverDesc >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-CLASSNET-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-IFACE-%~1-INTERFACES-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" /s >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-INTERFACES-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Adapters" /s >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-ADAPTERS-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Linkage" /s >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-LINKAGE-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-IFACE-%~1-DHCPREG-BEGIN >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\Dhcp\Parameters" /s >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-DHCPREG-EXIT=%ERRORLEVEL% >> "%LOG%"
+sc queryex Dhcp >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-DHCPSVC-EXIT=%ERRORLEVEL% >> "%LOG%"
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil qe "Microsoft-Windows-Dhcp-Client/Operational" /f:text /c:20 /rd:true >> "%LOG%" 2>&1
+echo BATCH5NET-IFACE-%~1-DHCPEVT-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-IFACE-%~1-END %TIME% >> "%LOG%"
+goto :eof
+:renewbounded
+rem Bounded ipconfig /renew (detached job + ~40s poll):
+rem lease attempt text + exit code into the log either way.
+set "RNDONE=%WinDir%\Temp\batch5-renew-done.txt"
+if exist "%RNDONE%" del /q "%RNDONE%" >nul 2>&1
+echo BATCH5NET-RENEW-BEGIN %TIME% >> "%LOG%"
+start /b cmd /c "%~f0" renewjob
+set RNWAIT=0
+:renewwait
+if exist "%RNDONE%" goto renewok
+if !RNWAIT! GEQ 20 goto renewtimeout
+ping -n 3 127.0.0.1 >nul
+set /a RNWAIT+=1
+goto renewwait
+:renewok
+echo BATCH5NET-RENEW=done waited=!RNWAIT! >> "%LOG%"
+goto :eof
+:renewtimeout
+echo BATCH5NET-RENEW=timeout waited=!RNWAIT! >> "%LOG%"
+goto :eof
+:ndisactivate
+set "NDDONE=%WinDir%\Temp\batch5-ndis-done.txt"
+if exist "%NDDONE%" del /q "%NDDONE%" >nul 2>&1
+echo BATCH5NET-NDISACT-BEGIN %TIME% >> "%LOG%"
+start /b cmd /c "%~f0" ndisjob
+set NDWAIT=0
+:ndiswait
+if exist "%NDDONE%" goto ndisok
+if !NDWAIT! GEQ 30 goto ndistimeout
+ping -n 3 127.0.0.1 >nul
+set /a NDWAIT+=1
+goto ndiswait
+:ndisok
+echo BATCH5NET-NDISACT=done waited=!NDWAIT! >> "%LOG%"
+goto :eof
+:ndistimeout
+echo BATCH5NET-NDISACT=timeout waited=!NDWAIT! >> "%LOG%"
+goto :eof
+:ndisjobsub
+rem BindPaths reconciliation: protocol Linkage Bind/Export
+rem vs adapter UpperBind vs Control\Network Connection names.
+for %%K in (Tcpip Tcpip6 NetBT) do (
+  echo BATCH5NET-NDISACT-LINKAGE %%K >> "%LOG%"
+  reg query "HKLM\SYSTEM\CurrentControlSet\Services\%%K\Linkage" /s >> "%LOG%" 2>&1
+  echo BATCH5NET-NDISACT-LINKAGE-EXIT %%K=!ERRORLEVEL! >> "%LOG%"
+)
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v UpperBind >> "%LOG%" 2>&1
+echo BATCH5NET-NDISACT-UPPERBIND-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v Name >> "%LOG%" 2>&1
+echo BATCH5NET-NDISACT-CONNNAME-EXIT=%ERRORLEVEL% >> "%LOG%"
+rem Miniport driver service state (kdnic + Intel e1000 E1G60).
+for %%S in (kdnic E1G60 NDIS) do (
+  sc queryex %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-NDISACT-MINIPORT-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+)
+pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
+echo BATCH5NET-NDISACT-PNP-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+rem Activation attempt: disable then enable the e1000 PCI
+rem device (instance suffix varies, wildcard form), forcing
+rem miniport stop/start + protocol re-bind. Exits logged;
+rem if the wildcard form is rejected that itself is data.
+pnputil /disable-device "PCI\VEN_8086&DEV_100E*" >> "%LOG%" 2>&1
+echo BATCH5NET-NDISACT-DISABLE-EXIT=%ERRORLEVEL% >> "%LOG%"
+ping -n 4 127.0.0.1 >nul
+pnputil /enable-device "PCI\VEN_8086&DEV_100E*" >> "%LOG%" 2>&1
+echo BATCH5NET-NDISACT-ENABLE-EXIT=%ERRORLEVEL% >> "%LOG%"
+ping -n 6 127.0.0.1 >nul
+pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
+netsh interface show interface >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+ipconfig /all >> "%LOG%" 2>&1
+echo BATCH5NET-NDISACT-IPCONFIG-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo done > "%WinDir%\Temp\batch5-ndis-done.txt"
+exit /b 0
+:renewjobsub
+ipconfig /renew >> "%LOG%" 2>&1
+echo BATCH5NET-RENEW-EXIT=%ERRORLEVEL% >> "%LOG%"
+ipconfig /all >> "%LOG%" 2>&1
+echo done > "%WinDir%\Temp\batch5-renew-done.txt"
+exit /b 0
+:netstartjobsub
+rem Detached net start job: sequential attempts, each
+rem exit logged, done marker last (parent polls ~20s).
+for %%S in (NSI Tcpip Tcpip6 NetBT Afd) do (
+  echo BATCH5NET-NETSTART-TRY %%S %TIME% >> "%LOG%"
+  net start %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-NETSTART-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+)
+echo done > "%WinDir%\Temp\batch5-netstart-done.txt"
+exit /b 0

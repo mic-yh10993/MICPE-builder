@@ -935,7 +935,14 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      # Repair-208bk browser discriminator.
                      "micpe-browser-console.log",
                      "micpe-browser-errorlevel.txt",
-                     "micpe-browser-moz.log"):
+                     "micpe-browser-moz.log",
+                     # parallel/nic-driver: batch5 service/
+                     # network starter log (pnputil bind +
+                     # Dhcp/netprofm states + ipconfig);
+                     # evtx-rescue already copies it, the
+                     # extraction list was the missing half
+                     # (run 450 generated it, never rescued).
+                     "batch5-net.log"):
             r = subprocess.run([mcopy, "-i", src, f"::MICPE-LOGS/{name}",
                                 str(dest / name)],
                                capture_output=True, text=True, timeout=60)

@@ -1067,7 +1067,7 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
         New-ItemProperty -Path "Registry::$m\$cnKey" -Name 'ComputerName' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
     }
     $tcpipParams = "Registry::$m\$cs\Services\Tcpip\Parameters"
-    New-Item -Path $tcpipParams -Force | Out-Null
+    if (-not (Test-Path -Path $tcpipParams)) { New-Item -Path $tcpipParams -Force | Out-Null }
     New-ItemProperty -Path $tcpipParams -Name 'Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $tcpipParams -Name 'NV Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
     $cnRead = (Get-ItemProperty -Path "Registry::$m\$cs\Control\ComputerName\ComputerName" -Name 'ComputerName').ComputerName
@@ -1485,6 +1485,241 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
             Write-Host "BATCH5-DRV $drv5 Start=$($drv5Props.Start) ImagePath=$($drv5Props.ImagePath)"
         } else {
             Write-Host "BATCH5-DRV $drv5 MISSING after copy (counted, not blind-filled)"
+        }
+    }
+    # parallel/nic-driver protocol layer (run 458 follow-up):
+    # PnP bound the e1000 (device started, nete1g3e.inf) yet
+    # ipconfig showed NO adapter and Dhcp died exit 5,
+    # netprofm exit 21. The batch5 chain copied the user-mode
+    # services but never the protocol driver keys they depend
+    # on: Dhcp DependOnService=[NSI,Afd], netprofm=[NSI,RpcSs,
+    # TcpIp]. The only Tcpip write before this was the repair-
+    # 208 Hostname stub (Tcpip\Parameters created empty), so
+    # the ADK boot base may carry no Tcpip/Afd/NSI/NetBT driver
+    # registration at all -- NDIS then has no protocol to bind
+    # the started miniport to, no interface is created, and
+    # Dhcp (LocalService) fails opening the stack (exit 5).
+    # WB2 never copies these because its winre base already
+    # carries the stack (only tcpipreg is copied there).
+    # Copy each protocol driver key WHOLE from same-build
+    # install (Start/ImagePath/Parameters verbatim, C:->X:),
+    # AllowStart each, log one BATCH5-PROTO line per key with
+    # Start/ImagePath/Depend read back. Hostname=MIC-PE is
+    # re-applied after the Tcpip copy (install value would
+    # otherwise overwrite the repair-208 stub). Control\Network
+    # (NDIS class/binding registry) copies whole too.
+    foreach ($proto5 in @('Tcpip', 'Tcpip6', 'NetBT', 'Afd', 'NSI', 'tcpipreg', 'Dnscache', 'iphlpsvc')) {
+        Copy-InstallKey 'SYSTEM' "ControlSet001\Services\$proto5" $m "$cs\Services\$proto5" -RewriteDriveX
+        New-Item -Path "Registry::$m\Setup\AllowStart\$proto5" -Force | Out-Null
+        $proto5Path = "Registry::$m\$cs\Services\$proto5"
+        if (Test-Path -Path $proto5Path) {
+            $proto5Props = Get-ItemProperty -Path $proto5Path -ErrorAction SilentlyContinue
+            Write-Host "BATCH5-PROTO $proto5 Start=$($proto5Props.Start) Type=$($proto5Props.Type) ImagePath=$($proto5Props.ImagePath) DependOnService=[$($proto5Props.DependOnService -join ',')] ObjectName=$($proto5Props.ObjectName)"
+        } else {
+            Write-Host "BATCH5-PROTO $proto5 MISSING after copy (counted, not blind-filled)"
+        }
+    }
+    # parallel/nic-driver whole-chain batch (run 474
+    # follow-up): build-side comparison convicted the gap --
+    # Tcpip checked=50 diffs=52, install DataBasePath/Domain/
+    # ForwardBroadcasts/ICSDomain/IPEnableRouter/NameServer/
+    # SyncDomainWithMembership plus the Winsock subtree (43
+    # values) all missing in PE, only the repair-208
+    # Hostname stub present; Tcpip6/NSI/Afd Parameters landed
+    # whole by the same loop. The whole-Tcpip copy above
+    # therefore did NOT land Tcpip\Parameters values (stub
+    # pre-created at the top of this SYSTEM block is the
+    # suspected difference). Copy Tcpip\Parameters explicitly
+    # as its own install key now, then read back the two
+    # named witnesses (DataBasePath value + Winsock subtree)
+    # as BATCH5-TCPIPPARAM-ASSERT lines; warn-only per the
+    # early-debug rule, never a build stop before QEMU.
+    # Hostname=MIC-PE re-applies after, below.
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Services\Tcpip\Parameters' $m "$cs\Services\Tcpip\Parameters" -RewriteDriveX
+    try {
+        $assertRoot5 = Open-TargetKeyRead "$($m -replace '^HKLM\\', '')\$cs\Services\Tcpip\Parameters"
+        if (-not $assertRoot5) {
+            Write-Host 'BATCH5-TCPIPPARAM-ASSERT Tcpip\Parameters WARN key-missing after explicit copy'
+        } else {
+            try {
+                $dbPath5 = $assertRoot5.GetValue('DataBasePath', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                if ($dbPath5) { Write-Host "BATCH5-TCPIPPARAM-ASSERT DataBasePath OK value=[$dbPath5]" }
+                else { Write-Host 'BATCH5-TCPIPPARAM-ASSERT DataBasePath WARN missing-or-empty after explicit copy' }
+                $winsock5 = $assertRoot5.OpenSubKey('Winsock')
+                if (-not $winsock5) {
+                    Write-Host 'BATCH5-TCPIPPARAM-ASSERT Winsock WARN subtree-missing after explicit copy'
+                } else {
+                    try {
+                        $wsVals5 = @($winsock5.GetValueNames()).Count
+                        $wsSubs5 = @($winsock5.GetSubKeyNames()).Count
+                        if (($wsVals5 + $wsSubs5) -gt 0) { Write-Host "BATCH5-TCPIPPARAM-ASSERT Winsock OK values=$wsVals5 subkeys=$wsSubs5" }
+                        else { Write-Host 'BATCH5-TCPIPPARAM-ASSERT Winsock WARN subtree-empty after explicit copy' }
+                    } finally { $winsock5.Dispose() }
+                }
+            } finally { $assertRoot5.Dispose() }
+        }
+    } catch {
+        Write-Host "BATCH5-TCPIPPARAM-ASSERT WARNING readback failed: $($_.Exception.Message)"
+    }
+    # Same batch, Tcpip6 error-2 discrimination (run 474):
+    # Tcpip6 STOPPED, sc/net start both WIN32_EXIT_CODE=2,
+    # its ImagePath is the relative form
+    # System32\drivers\tcpip.sys (install verbatim; Tcpip
+    # carries the same relative form and loads as
+    # BOOT_START, Afd carries the \SystemRoot form). Normal
+    # Windows also ships the relative form, so this is a
+    # suspect, not a conviction: rewrite Tcpip6 ImagePath
+    # to the \SystemRoot form (same driver file tcpip.sys,
+    # Tcpip6 has no tcpip6.sys) and let the runtime probe's
+    # sc start Tcpip6 error code judge it. Before/after
+    # values log verbatim; warn-only.
+    try {
+        $tcpip6Path5 = "Registry::$m\$cs\Services\Tcpip6"
+        $tcpip6Before5 = (Get-ItemProperty -Path $tcpip6Path5 -Name 'ImagePath' -ErrorAction SilentlyContinue).ImagePath
+        New-ItemProperty -Path $tcpip6Path5 -Name 'ImagePath' -Value '\SystemRoot\System32\drivers\tcpip.sys' -PropertyType ExpandString -Force | Out-Null
+        $tcpip6After5 = (Get-ItemProperty -Path $tcpip6Path5 -Name 'ImagePath' -ErrorAction SilentlyContinue).ImagePath
+        if ($tcpip6After5 -eq '\SystemRoot\System32\drivers\tcpip.sys') {
+            Write-Host "BATCH5-TCPIP6-IMAGEPATH OK before=[$tcpip6Before5] after=[$tcpip6After5]"
+        } else {
+            Write-Host "BATCH5-TCPIP6-IMAGEPATH WARN before=[$tcpip6Before5] after=[$tcpip6After5] expected=[\SystemRoot\System32\drivers\tcpip.sys]"
+        }
+    } catch {
+        Write-Host "BATCH5-TCPIP6-IMAGEPATH WARNING rewrite failed: $($_.Exception.Message)"
+    }
+    if (-not (Test-Path -Path $tcpipParams)) { New-Item -Path $tcpipParams -Force | Out-Null }
+    New-ItemProperty -Path $tcpipParams -Name 'Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $tcpipParams -Name 'NV Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
+    # run 477 conviction: New-Item -Force on an existing registry key
+    # recreates it empty, wiping the just-copied Parameters values;
+    # Test-Path guard above keeps the copied tree, only Hostname values
+    # are (re)written here.
+    Write-Host 'BATCH5-PROTO Hostname=MIC-PE re-applied after Tcpip whole-key copy (Test-Path guard, no key wipe)'
+
+    # parallel/nic-driver Tcpip runtime probe batch (run 471
+    # follow-up): registry/NetCfg/NDIS binding complete yet
+    # Tcpip creates no adapter interface at runtime. Build-
+    # side full-value comparison of the shipped Parameters
+    # trees against same-build install (CI hive mount only,
+    # read-only, warn-only per early-debug rule; NO registry
+    # change in this batch -- evidence first). Every missing
+    # /extra/differing value is one BATCH5-TCPIPPARAM-DIFF
+    # line; identical trees print the checked count only.
+    # Hostname/NV Hostname differ by design (MIC-PE).
+    try {
+        $cmpFile5 = if ($InstallHiveFolder) { Join-Path $InstallHiveFolder 'SYSTEM' } else { $null }
+        if ($cmpFile5 -and (Test-Path -LiteralPath $cmpFile5)) {
+            Invoke-Reg @('load', 'HKLM\MICPE_INSTALL_SYSTEM', $cmpFile5)
+            try {
+                foreach ($cmpSvc5 in @('Tcpip', 'Tcpip6', 'Afd', 'NSI')) {
+                    $script:CmpChecked5 = 0; $script:CmpDiffs5 = 0
+                    $cmpWalk5 = {
+                        param($SrcK, $DstK, $Rel)
+                        $srcNames = if ($SrcK) { @($SrcK.GetValueNames()) } else { @() }
+                        $dstNames = if ($DstK) { @($DstK.GetValueNames()) } else { @() }
+                        foreach ($vn in $srcNames) {
+                            $script:CmpChecked5++
+                            if ($dstNames -notcontains $vn) {
+                                $script:CmpDiffs5++
+                                Write-Host "BATCH5-TCPIPPARAM-DIFF $Rel [$vn] missing-in-pe install=[$($SrcK.GetValue($vn))]"
+                            } else {
+                                $sv = $SrcK.GetValue($vn); $dv = $DstK.GetValue($vn)
+                                $ss = if ($sv -is [byte[]]) { [BitConverter]::ToString($sv) } elseif ($sv -is [array]) { $sv -join '|' } else { "$sv" }
+                                $ds = if ($dv -is [byte[]]) { [BitConverter]::ToString($dv) } elseif ($dv -is [array]) { $dv -join '|' } else { "$dv" }
+                                if ($ss -ne $ds -or $SrcK.GetValueKind($vn) -ne $DstK.GetValueKind($vn)) {
+                                    $script:CmpDiffs5++
+                                    Write-Host "BATCH5-TCPIPPARAM-DIFF $Rel [$vn] install=[$ss] pe=[$ds]"
+                                }
+                            }
+                        }
+                        foreach ($vn in $dstNames) {
+                            if ($srcNames -notcontains $vn) {
+                                $script:CmpDiffs5++
+                                Write-Host "BATCH5-TCPIPPARAM-DIFF $Rel [$vn] extra-in-pe pe=[$($DstK.GetValue($vn))]"
+                            }
+                        }
+                        $srcSubs = if ($SrcK) { @($SrcK.GetSubKeyNames()) } else { @() }
+                        $dstSubs = if ($DstK) { @($DstK.GetSubKeyNames()) } else { @() }
+                        foreach ($sn in ($srcSubs + $dstSubs | Select-Object -Unique)) {
+                            $sChild = if ($srcSubs -contains $sn) { $SrcK.OpenSubKey($sn) } else { $null }
+                            $dChild = if ($dstSubs -contains $sn) { $DstK.OpenSubKey($sn) } else { $null }
+                            try { & $cmpWalk5 $sChild $dChild "$Rel\$sn" }
+                            finally {
+                                if ($sChild) { $sChild.Dispose() }
+                                if ($dChild) { $dChild.Dispose() }
+                            }
+                        }
+                    }
+                    $srcRoot5 = Open-SourceKey "MICPE_INSTALL_SYSTEM\ControlSet001\Services\$cmpSvc5\Parameters"
+                    $dstRoot5 = Open-TargetKeyRead "$($m -replace '^HKLM\\', '')\$cs\Services\$cmpSvc5\Parameters"
+                    try {
+                        if (-not $srcRoot5) { Write-Host "BATCH5-TCPIPPARAM $cmpSvc5 install Parameters absent" }
+                        elseif (-not $dstRoot5) { Write-Host "BATCH5-TCPIPPARAM $cmpSvc5 WARNING pe Parameters absent after copy" }
+                        else {
+                            & $cmpWalk5 $srcRoot5 $dstRoot5 "$cmpSvc5\Parameters"
+                            Write-Host "BATCH5-TCPIPPARAM $cmpSvc5 checked=$script:CmpChecked5 diffs=$script:CmpDiffs5"
+                        }
+                    } finally {
+                        if ($srcRoot5) { $srcRoot5.Dispose() }
+                        if ($dstRoot5) { $dstRoot5.Dispose() }
+                    }
+                }
+            } finally {
+                [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+                foreach ($attempt in 1..5) {
+                    & reg.exe unload 'HKLM\MICPE_INSTALL_SYSTEM' | Out-Null
+                    if ($LASTEXITCODE -eq 0) { break }
+                    Start-Sleep -Seconds 2
+                    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+                }
+            }
+        } else {
+            Write-Host 'BATCH5-TCPIPPARAM WARNING no install hive; comparison skipped'
+        }
+    } catch {
+        Write-Host "BATCH5-TCPIPPARAM WARNING comparison failed: $($_.Exception.Message)"
+    }
+    Copy-InstallKey 'SYSTEM' 'ControlSet001\Control\Network' $m "$cs\Control\Network" -RewriteDriveX
+    Write-Host 'BATCH5-PROTO Control\Network copied (NDIS class/binding registry)'
+    # parallel/nic-driver ACL batch (run 461 follow-up):
+    # protocol keys copied and Interfaces GUIDs generated
+    # (EnableDHCP=1) yet Dhcp still died exit 5 and
+    # ipconfig enumerated no adapter. Dhcp runs as
+    # LocalService (S-1-5-19) with service SID
+    # S-1-5-80-2940520708-3855866260-481812779-327648279-
+    # 1710889582 (sc showsid, run 461 log); the copied
+    # Tcpip/Dhcp parameter keys keep install-hive DACLs
+    # that may not grant either identity write access to
+    # the runtime-created Interfaces\<GUID> children.
+    # Grant BOTH identities FullControl with container+
+    # object inheritance on the parameter roots at build
+    # time (CI hive edit, no in-PE registry import), so
+    # GUID children created by PnP/NDIS at runtime inherit
+    # the grant. Read back every rule as BATCH5-ACL-TCPIP
+    # census lines; warn-only per early-debug rule.
+    $dhcpSid5 = 'S-1-5-80-2940520708-3855866260-481812779-327648279-1710889582'
+    $aclRoots5 = @(
+        "$cs\Services\Tcpip\Parameters",
+        "$cs\Services\Tcpip\Parameters\Interfaces",
+        "$cs\Services\Tcpip6\Parameters",
+        "$cs\Services\Tcpip6\Parameters\Interfaces",
+        "$cs\Services\Dhcp\Parameters",
+        "$cs\Services\NetBT\Parameters\Interfaces"
+    )
+    foreach ($aclRoot5 in $aclRoots5) {
+        $aclPath5 = "Registry::$m\$aclRoot5"
+        try {
+            if (-not (Test-Path -Path $aclPath5)) { New-Item -Path $aclPath5 -Force | Out-Null }
+            $aclObj5 = Get-Acl -Path $aclPath5
+            foreach ($grant5 in @(@{ Sid = $dhcpSid5; Label = 'DhcpSvc' }, @{ Sid = 'S-1-5-19'; Label = 'LocalService' })) {
+                $sidObj5 = New-Object System.Security.Principal.SecurityIdentifier($grant5.Sid)
+                $ruleObj5 = New-Object System.Security.AccessControl.RegistryAccessRule($sidObj5, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+                $aclObj5.AddAccessRule($ruleObj5)
+            }
+            Set-Acl -Path $aclPath5 -AclObject $aclObj5
+            $back5 = (Get-Acl -Path $aclPath5).Access | ForEach-Object { "$($_.IdentityReference):$($_.RegistryRights):$($_.InheritanceFlags):$($_.AccessControlType)" }
+            Write-Host "BATCH5-ACL-TCPIP $aclRoot5 rules=[$($back5 -join '; ')]"
+        } catch {
+            Write-Host "BATCH5-ACL-TCPIP $aclRoot5 WARNING grant failed: $($_.Exception.Message)"
         }
     }
     # Network class/setup registry (WB2 _networklist +

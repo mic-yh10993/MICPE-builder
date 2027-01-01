@@ -11,10 +11,26 @@
 # (config/net-services209.cmd, PECMD-launched after SHEL).
 #
 # --- NIC / WLAN drivers (driver layer) ---
-# e1000 (QEMU/VMware) DriverStore package already lands via
-# audio-files.txt; the INF itself was missing, so PnP had no
-# INF to bind from the INF directory.
-/Windows/INF/net1e64.inf
+# parallel/nic-driver (run 450 follow-up): the guessed
+# e1000 names net1e64.inf (here) and the audio-files.txt
+# DriverStore net1e64.inf_amd64_* wildcard both matched
+# NOTHING in the same-build install.wim, so no Intel e1
+# driver ever landed and ipconfig showed no adapter.
+# Intel e1-family wildcards instead (QEMU e1000 and the
+# VMware e1000 family): whatever real INF / DriverStore
+# package / .sys names install.wim actually carries are
+# what enter the image. Build-MICPE.ps1 logs the full
+# NIC-CENSUS (every net*.inf + net*.inf_amd64_* dir in
+# install.wim) and the NIC-EXTRACT hit list, so an
+# over-wide match is visible in the build log, and the
+# BATCH5-CENSUS below still checks every entry against
+# the final image. Patterns stay e1-scoped on purpose:
+# no bare net*.inf sweep of unrelated driver packages.
+/Windows/INF/net1*.inf
+/Windows/INF/nete1*.inf
+/Windows/System32/drivers/e1*.sys
+/Windows/System32/DriverStore/FileRepository/net1*.inf_amd64_*
+/Windows/System32/DriverStore/FileRepository/nete1*.inf_amd64_*
 /Windows/INF/netnwifi.inf
 /Windows/INF/ndiscap.inf
 /Windows/INF/netvwifibus.inf
@@ -115,3 +131,42 @@
 /Windows/System32/appinfoext.dll
 /Windows/System32/zh-CN/profsvc.dll.mui
 /Windows/System32/zh-CN/appinfo.dll.mui
+
+# --- parallel/nic-driver protocol layer (run 458: NIC bound
+# and started, ipconfig still no adapter, Dhcp exit 5) ---
+# Protocol driver binaries + INF for the keys copied whole
+# in Edit-MICPEHives.ps1 (Tcpip/Tcpip6/NetBT/Afd/NSI/
+# tcpipreg/Dnscache/iphlpsvc). Same-build install.wim only,
+# absent names logged by BATCH5-CENSUS, never fabricated.
+/Windows/System32/drivers/tcpip.sys
+/Windows/System32/drivers/netbt.sys
+/Windows/System32/drivers/afd.sys
+/Windows/System32/drivers/nsiproxy.sys
+/Windows/System32/drivers/ndis.sys
+/Windows/System32/drivers/ksecdd.sys
+/Windows/System32/drivers/tcpipreg.sys
+/Windows/System32/drivers/tdx.sys
+/Windows/INF/nettcpip.inf
+/Windows/INF/netbt.inf
+/Windows/System32/dnsrslvr.dll
+/Windows/System32/iphlpsvc.dll
+/Windows/System32/wship6.dll
+/Windows/System32/nsisvc.dll
+
+# --- parallel/nic-driver NetCfg batch (run 465: Dhcp healed
+# by ACL, NetCfgInstanceId 0 matches, adapter unbound) ---
+# NetCfg generation surface: netcfg.exe /winpe installs
+# TCP/IP+NetBIOS+MS Client for WinPE (Microsoft netcfg
+# doc); wpeutil InitializeNetwork is the WB2 startup call.
+# Neither was ever run by our chain, and none of these
+# binaries were whitelisted. Same-build install.wim only;
+# absent names logged by BATCH5-CENSUS, never fabricated.
+/Windows/System32/netcfg.exe
+/Windows/System32/netcfgx.dll
+/Windows/System32/netshell.dll
+/Windows/System32/netman.dll
+/Windows/System32/ncobjapi.dll
+/Windows/System32/wpeutil.exe
+/Windows/System32/zh-CN/netcfg.exe.mui
+/Windows/System32/zh-CN/netcfgx.dll.mui
+/Windows/System32/zh-CN/netshell.dll.mui

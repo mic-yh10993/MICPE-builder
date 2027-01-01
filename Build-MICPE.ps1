@@ -826,6 +826,30 @@ $sourcePaths = @($want | Select-Object -Unique | Where-Object { -not (Test-InBas
 # wimlib extract fails hard on a missing path; keep only paths present in install.wim.
 $installPaths = & $wimlib dir $InstallWim "$installIndex"
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the install WIM directory.' }
+# parallel/nic-driver NIC-CENSUS (run 450 follow-up): the
+# guessed e1000 names (net1e64.inf + DriverStore
+# net1e64.inf_amd64_* in audio-files.txt) matched nothing
+# in install.wim and networking died at the driver layer
+# (ipv4=none, ipconfig with no adapter) while the whole
+# service chain above it started. Log the REAL names the
+# same-build install.wim carries -- every DriverStore
+# FileRepository net*.inf_amd64_* package directory and
+# every Windows\INF\net*.inf -- so the log itself is the
+# evidence for which Intel e1 package the service-network
+# wildcards (net1*/nete1*/e1*.sys) can and cannot hit.
+# Census only: warn-free, never a throw, extraction is
+# still whitelist-driven below.
+$nicStoreDirs = @($installPaths | ForEach-Object {
+    if ($_ -match '\\DriverStore\\FileRepository\\(net[^\\]*\.inf_amd64_[^\\]*)\\') { $Matches[1] }
+} | Select-Object -Unique | Sort-Object)
+Log "NIC-CENSUS DriverStore net*.inf_amd64_* dirs in install.wim ($($nicStoreDirs.Count)):"
+foreach ($nicDir in $nicStoreDirs) { Log "NIC-CENSUS-STORE $nicDir" }
+$nicInfPaths = @($installPaths | Where-Object { $_ -match '\\Windows\\INF\\net[^\\]*\.inf$' } | Sort-Object)
+Log "NIC-CENSUS Windows\INF\net*.inf in install.wim ($($nicInfPaths.Count)):"
+foreach ($nicInf in $nicInfPaths) { Log "NIC-CENSUS-INF $nicInf" }
+$nicSysPaths = @($installPaths | Where-Object { $_ -match '\\Windows\\System32\\drivers\\e1[^\\]*\.sys$' } | Sort-Object)
+Log "NIC-CENSUS drivers\e1*.sys in install.wim ($($nicSysPaths.Count)):"
+foreach ($nicSys in $nicSysPaths) { Log "NIC-CENSUS-SYS $nicSys" }
 # Step 0 (diag-word-sxs.md §4.0): log EVERY install.wim path matching
 # *common-controls* before any extraction, so the log itself answers
 # whether the x86 manifest and the x86 policy assembly exist in
@@ -862,6 +886,14 @@ foreach ($p in $sourcePaths) {
 }
 $sourcePaths = @($expanded | Select-Object -Unique)
 Log "Extracting $($sourcePaths.Count) files from install.wim"
+# parallel/nic-driver: the actual e1 wildcard hits entering
+# the image (real names, post-expansion), so an over-wide
+# net1*/nete1* match is auditable in the build log next to
+# the NIC-CENSUS above. Base-present entries were filtered
+# earlier and show up in the final-image BATCH5-CENSUS.
+$nicExtract = @($sourcePaths | Where-Object { $_ -match '(INF/net1|INF/nete1|FileRepository/net1|FileRepository/nete1|drivers/e1)' } | Sort-Object)
+Log "NIC-EXTRACT e1-family paths entering image ($($nicExtract.Count)):"
+foreach ($nicHit in $nicExtract) { Log "NIC-EXTRACT $nicHit" }
 # WinSxS extraction evidence (diag-word-sxs.md §4.2 step 2): every
 # WinSxS entry in the extraction list, so any future build log shows at
 # a glance whether the x86 common-controls manifest made it in.
