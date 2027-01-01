@@ -2867,12 +2867,12 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # does for the gate. Build-MICPE.ps1 reads both values back; a
     # flag that never landed is a build failure, never a silent
     # zero-debug-strings run.
-    foreach ($ifeoExe in @('WINWORD.EXE', 'EXCEL.EXE', 'SNDVOL.EXE')) {
+    foreach ($ifeoExe in @('WINWORD.EXE', 'EXCEL.EXE', 'SNDVOL.EXE', 'EasyGhost.exe', 'KeyBoard.exe')) {
         $ifeo = "Registry::$m\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$ifeoExe"
         New-Item -Path $ifeo -Force | Out-Null
         New-ItemProperty -Path $ifeo -Name 'GlobalFlag' -Value 2 -PropertyType DWord -Force | Out-Null
     }
-    Write-Host 'Loader snaps: IFEO GlobalFlag=2 (FLG_SHOW_LDR_SNAPS) for WINWORD.EXE + EXCEL.EXE + SNDVOL.EXE'
+    Write-Host 'Loader snaps: IFEO GlobalFlag=2 (FLG_SHOW_LDR_SNAPS) for WINWORD.EXE + EXCEL.EXE + SNDVOL.EXE + EasyGhost.exe + KeyBoard.exe (parallel/easyghost-tools EasyGhost 0xc0000142 + KeyBoard AV discrimination; discarded silently without a debugger)'
     # repair-209 batch5 SOFTWARE side of the service/network
     # chain (whole-key copies from install, C:\ -> X:\
     # rewritten, special items after): NetworkList (+ SID

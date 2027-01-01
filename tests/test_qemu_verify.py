@@ -6427,7 +6427,8 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
     def test_dlg_watch_source_is_census_only(self):
         """The instrument launches nothing, kills nothing and
         touches no window (no CreateProcess / TerminateProcess /
-        SetForegroundWindow / PostMessage); it only enumerates.
+        SetForegroundWindow / PostMessage in its default census;
+        parallel/easyghost-tools action modes are argv-gated).
         The hard lessons are pinned: no A-suffix tlhelp
         identifiers (PROCESSENTRY32A / MODULEENTRY32A do not
         exist), no OUTPUT_DEBUG_STRING_DEBUG_EVENT (does not
@@ -6454,8 +6455,14 @@ class TestRepair23AWordDlgWatch(unittest.TestCase):
         self.assertNotIn("GetClassNameA", w)
         self.assertNotIn("CreateProcess(", w)
         self.assertNotIn("TerminateProcess(", w)
-        self.assertNotIn("SetForegroundWindow(", w)
-        self.assertNotIn("PostMessage(", w)
+        # parallel/easyghost-tools: window-touching action modes
+        # exist but are argv-gated (--ok/--front/--show); the
+        # no-argument census path never runs them.
+        self.assertIn('strcmp(argv[1], "--ok")', w)
+        self.assertIn('strcmp(argv[1], "--front")', w)
+        self.assertIn('strcmp(argv[1], "--show")', w)
+        self.assertIn("if (g_action != 0 && g_filter != NULL)", w)
+        self.assertIn("DLGWATCH-ACTION", w)
         self.assertIsNone(re.search(r"(?m)^\s*switch\s*\(", w))
 
     def test_dlg_watch_title_read_is_bounded(self):
@@ -13845,3 +13852,72 @@ class TestRepair209Batch5(unittest.TestCase):
                       self.verify)
         self.assertIn("compat209_msi_ok", self.verify)
         self.assertIn("msiserver-running=yes", self.smoke)
+
+
+class EasyGhostToolsSmokeTests(unittest.TestCase):
+    """parallel/easyghost-tools: per-tool bounded launch smoke
+    in compat-smoke.cmd + EasyGhost 0xc0000142 arms (ldr-snaps
+    IFEO, oledlg/gdiplus app-local, comdlg32 rename-away, all
+    restored); SysWOW64 trio ban untouched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.smoke = (REPO / "config"
+                     / "compat-smoke.cmd").read_text()
+        cls.hives = (REPO / "config"
+                     / "Edit-MICPEHives.ps1").read_text()
+        cls.build = (REPO / "Build-MICPE.ps1").read_text()
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+
+    def test_all_tools_bounded_launch(self):
+        for key in ("7zfm", "bootice", "dism", "easyghost",
+                    "gohash", "memtest", "wimtool",
+                    "winntsetup", "winosinfo", "cpuz",
+                    "keyboard"):
+            self.assertIn(f"call :toolrun {key} ", self.smoke)
+        self.assertIn("COMPAT209-TOOL", self.smoke)
+        self.assertIn("dlg-watch.exe", self.smoke)
+
+    def test_easyghost_arms_and_ifeo(self):
+        for arm in ("easyghost-oledlgapp",
+                    "easyghost-gdiplusapp",
+                    "easyghost-nocomdlg"):
+            self.assertIn(arm, self.smoke)
+        self.assertIn("ldr-snaps-easyghost.txt", self.smoke)
+        self.assertIn("'EasyGhost.exe'", self.hives)
+        self.assertIn("'EasyGhost.exe'", self.build)
+        # arms restore: oledlg/gdiplus copies deleted,
+        # comdlg32 renamed back
+        self.assertIn("del \"%ProgramFiles%\\MICPE-Tools"
+                      "\\GhostCGI\\oledlg.dll\"", self.smoke)
+        self.assertIn("comdlg32.dll.off\" comdlg32.dll",
+                      self.smoke)
+
+    def test_frame_gates_expanded(self):
+        for name in ("bootice", "gohash", "winosinfo",
+                     "cpuz"):
+            self.assertIn(f"shell-tool-{name}.png",
+                          self.verify)
+        self.assertIn("0xc0000142", self.verify)
+        self.assertIn("compat209_tools_text", self.verify)
+
+    def test_tool2_discrimination_arms(self):
+        """run490 follow-up: KeyBoard AV (ini rename-away arm
+        restored, ldr-snaps IFEO), Dism++ --ok + TEMP-to-
+        persistent-volume arm, WinosInfo --front/--show; all
+        bounded and restored, trio ban untouched."""
+        for token in ("COMPAT209-TOOL2-BEGIN", "kb-base-t3",
+                      "kb-noini-t12", "FreeVK.ini.off",
+                      "ini-restored ok", "ldr-snaps-keyboard.txt",
+                      "dism-base-after-ok", "dism-temp-arm",
+                      "C:\\MICPE-LOGS\\dism-temp",
+                      "winos-after-front", "winos-after-show",
+                      "--ok KeyBoard.exe", "--ok Dism++x64.exe",
+                      "--front WinosInfo.exe",
+                      "--show WinosInfo.exe",
+                      "COMPAT209-TOOL2-DONE"):
+            self.assertIn(token, self.smoke)
+        self.assertIn("'KeyBoard.exe'", self.hives)
+        self.assertIn("'KeyBoard.exe'", self.build)
+        self.assertIn("gdiplus-32=absent-ok", self.smoke)
