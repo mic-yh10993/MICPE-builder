@@ -85,3 +85,11 @@
 - census 双路一致：SYSTEM token groups=5、无 90-0/90-0-session 组、无 logon SID；DWM-0/DWM-1/Window Manager Group 与 S-1-5-90-0/-1 全 gle=1332，S-1-5-96-0-1=UMFD-1 可解析；LSA 6 sessions 无 DWM 账户 session。
 - 三臂：A exit=0x80070005 comp=0 复现；B/C token 构造全成功但 CreateProcessWithTokenW 双路 gle=1060，dwm 未拉起——token 内容未判（疑 seclogon 服务缺失，待 census），account 面缺失事实成立。下一步：同 token 改 CreateProcessAsUserW + census seclogon。
 - 证据：~/workspace/micpe-builder-bisect/content-gates-repair-45/run515-dwm/（verdict.md、bios/、uefi/；Range 提取，未下 ISO/WIM）。
+
+## DWM205 CreateProcessAsUserW 单变量判别 — run 519（2027-01-01，parallel/dwm-bisect 4323733，Manual，publish=false）
+- 先报三项：BIOS Word False、中文全 False、音量 sndvol_window=True、desktop=True 首帧 4547ms；UEFI Word False、中文全 False、音量 sndvol_window=False、desktop=True 首帧 4968ms（tray_single 双路 True）。QEMU 内容门层，VMware 未验，中间变体不可下载实测。与 run515 基线一致无回归。
+- 探针（probe-only）：同 run515 B/C token 仅启动 API 换 CreateProcessAsUserW（lpDesktop inherit 不变）+ SeIncreaseQuotaPrivilege 启用/恢复记录 + 只读 seclogon census。本地 TestDwm204+TestDwm205 5/5、stub clang 语法过；CI build/gate-proof success、publish skipped、QEMU 双路 failure。
+- seclogon census 双路一致：present=0 open-gle=1060、注册表 Services\seclogon open-rc=2、seclogon.dll 不存在（dll-gle=2）——run515 WithToken gle=1060 归属坐实为 Secondary Logon 服务未注册+dll 缺失，与 token 内容无关。
+- AsUser 两臂：特权启用/恢复双路 ok=1 gle=0（含 SeIncreaseQuota，初始 assign/quota 均 0）；A exit=0x80070005 comp=0 复现；B dup+session pin 双路 created 后 exit=0x80070005（1093/234ms）comp=0；C restricted S-1-5-90-0 双路 created 后 exit=0xC0000022（156/141ms）comp=0。
+- 判读：启动机制面与本轮可构造的 token 内容变体清除；C 只是 restricting SID 不等于真实 DWM-<n> token，账户/session 创建面仍未被直接测到。下一步单变量：ApiPort/MPCManager 对象目录+SD/DACL 只读 census，看 ACL 是否只认 S-1-5-90-0-1。
+- 证据：~/workspace/micpe-builder-bisect/content-gates-repair-45/run519-dwm/（verdict.md、bios/、uefi/、range_extract.py；Range 提取，未下 ISO/WIM）。
