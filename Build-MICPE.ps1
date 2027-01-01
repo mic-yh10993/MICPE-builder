@@ -346,10 +346,34 @@ $setupSmokePath = Join-Path $system32 'setup-smoke.cmd'
 $setupSmokeRaw = [IO.File]::ReadAllText($setupSmokePath) -replace "`r`n", "`n" -replace "`n", "`r`n"
 [IO.File]::WriteAllText($setupSmokePath, $setupSmokeRaw, [Text.Encoding]::ASCII)
 if (-not (Test-Path $setupSmokePath)) { throw 'MICPE-setup setup-smoke.cmd staging failed' }
-# GUI source interface: config/micpe-setup-manifest.txt placeholder
-# until line A ships a Release asset; never fabricate a hash.
+# MICPE-setup GUI (v0.1.0, integration publish 2027-01-01):
+# manifest-pinned Release asset from mic-yh10993/MICPE-Setup;
+# CI downloads, verifies SHA256 + size (hard fail on mismatch),
+# stages to Program Files\MICPE-Setup\MICPE-setup.exe.
 $setupManifest = Join-Path $config 'micpe-setup-manifest.txt'
-if ((Test-Path $setupManifest) -and ((Get-Content $setupManifest -Raw) -match 'PLACEHOLDER')) { Log 'SETUP-GUI-ABSENT-PLACEHOLDER manifest not filled by line A yet; GUI not staged' }
+$setupKv = @{}
+foreach ($line in (Get-Content -LiteralPath $setupManifest)) {
+    if ($line -match '^([a-z0-9]+)=(.+)$') { $setupKv[$Matches[1]] = $Matches[2].Trim() }
+}
+foreach ($k in @('tag','asset','sha256','size')) {
+    if (-not $setupKv[$k] -or $setupKv[$k] -eq 'PLACEHOLDER') { throw "micpe-setup manifest missing/placeholder: $k" }
+}
+$setupHeaders = @{ 'User-Agent' = 'MICPE-builder' }
+if ($env:GITHUB_TOKEN) { $setupHeaders['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+$setupRel = Invoke-RestMethod -Uri "https://api.github.com/repos/mic-yh10993/MICPE-Setup/releases/tags/$($setupKv['tag'])" -Headers $setupHeaders
+$setupAsset = $setupRel.assets | Where-Object { $_.name -eq $setupKv['asset'] } | Select-Object -First 1
+if (-not $setupAsset) { throw "MICPE-Setup release $($setupKv['tag']) has no asset $($setupKv['asset'])" }
+$setupExeDl = Join-Path $work $setupKv['asset']
+Invoke-WebRequest -Uri $setupAsset.browser_download_url -Headers $setupHeaders -OutFile $setupExeDl
+$setupHash = Get-Sha256 $setupExeDl
+$setupSize = (Get-Item -LiteralPath $setupExeDl).Length
+if ($setupHash -ne $setupKv['sha256'].ToLowerInvariant()) { throw "MICPE-setup.exe SHA256 mismatch: $setupHash vs $($setupKv['sha256'])" }
+if ($setupSize -ne [int64]$setupKv['size']) { throw "MICPE-setup.exe size mismatch: $setupSize vs $($setupKv['size'])" }
+$setupDstDir = Join-Path $overlay 'Program Files\MICPE-Setup'
+New-Item -ItemType Directory -Force -Path $setupDstDir | Out-Null
+Copy-Item -LiteralPath $setupExeDl -Destination (Join-Path $setupDstDir 'MICPE-setup.exe') -Force
+if (-not (Test-Path -LiteralPath (Join-Path $setupDstDir 'MICPE-setup.exe'))) { throw 'MICPE-setup.exe staging failed' }
+Log "SETUP-GUI-STAGED tag=$($setupKv['tag']) sha256=$setupHash size=$setupSize -> Program Files\MICPE-Setup\MICPE-setup.exe"
 # repair-209 batch5: ordered bounded service/network starter
 # (PECMD EXEC after SHEL; CRLF for cmd label handling).
 Copy-Item -LiteralPath (Join-Path $config 'net-services209.cmd') -Destination $system32
