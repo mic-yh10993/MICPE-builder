@@ -13845,3 +13845,42 @@ class TestRepair209Batch5(unittest.TestCase):
                       self.verify)
         self.assertIn("compat209_msi_ok", self.verify)
         self.assertIn("msiserver-running=yes", self.smoke)
+
+
+class TestDwm204StationDesktop(unittest.TestCase):
+    """DWM204: WinSta0/Default ACL + Themes/UxSms face +
+    dwm.exe lpDesktop single-variable launch (run 502
+    Manual tier dwm exit 0x80070005, composition=0).
+    Probe-only: no image behaviour change."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.c = (REPO / "tools" / "com-probe"
+                 / "com-probe.c").read_text()
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.prepbg = (REPO / "config"
+                      / "prep-bg.cmd").read_text()
+
+    def test_acl_and_service_census(self):
+        for needle in ("RunDwm204(f)", "DWM204-SDDL",
+                       "DWM204-ACE", "GetProcessWindowStation",
+                       "GetThreadDesktop", "OpenWindowStationW",
+                       "OpenDesktopW", "L\"Winlogon\"",
+                       "Dwm204Svc(f, L\"Themes\")",
+                       "Dwm204Svc(f, L\"UxSms\")",
+                       "DWM204-NETSVCS", "AllowStart\\\\Themes",
+                       "QueryServiceObjectSecurity"):
+            self.assertIn(needle, self.c)
+
+    def test_launch_single_variable(self):
+        for needle in ('{ "inherit", NULL }',
+                       'L"WinSta0\\\\Default"',
+                       'L"WinSta0\\\\Winlogon"',
+                       "si.lpDesktop = (LPWSTR)variants[vi].desk",
+                       "dwm204-launch-done.flag",
+                       "DWM204-LAUNCH-SKIP x86"):
+            self.assertIn(needle, self.c)
+        # census/launch wiring into rescued evidence
+        self.assertIn("DWM204 DWM203", self.verify)
+        self.assertIn('"DWM190 DWM204"', self.prepbg)

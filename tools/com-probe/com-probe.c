@@ -184,6 +184,8 @@
 #include <evntrace.h> /* repair-208ay SPP231 ETW */
 #include <evntcons.h>
 #include <wintrust.h> /* repair-208am: UTF-8 %ls emit */
+#include <aclapi.h> /* DWM204: GetSecurityInfo */
+#include <sddl.h> /* DWM204: SD -> SDDL */
 
 #pragma comment(lib, "ole32.lib")
 /* Repair-145: VARIANT/BSTR helpers for the InstallLicense
@@ -808,6 +810,502 @@ static const char *Utf8W(const wchar_t *w)
         if (n <= 0) dst[0] = 0;
     }
     return dst;
+}
+
+
+/* ---- DWM204: WinSta0/Default ACL + Themes/UxSms face +
+ * dwm.exe station/desktop single-variable launch ----
+ * Run 502 (Manual tier): dwminit probe-only, desktop up,
+ * manual dwm.exe exits 0x80070005, composition=0. DWM201
+ * proved D3D + NtUserDwmKernelStartup healthy; DWM203
+ * found the session ApiPort. Remaining named suspects:
+ * the window-station/desktop ACL dwm must attach to, and
+ * the Themes/UxSms service face (UxSms does not exist in
+ * 22631 install.wim; Themes must sit in the netsvcs
+ * svchost group). This probe is evidence only: it reads
+ * security descriptors (owner/group/DACL ACEs + SDDL),
+ * censuses both services (SCM + registry, no start/stop),
+ * then launches dwm.exe three times with ONLY
+ * STARTUPINFO.lpDesktop varying (inherit / WinSta0\Default
+ * / WinSta0\Winlogon): same exe, same SYSTEM token, same
+ * cwd/env, no flags. CreateProcess gle vs dwm exit code
+ * separates "cannot attach to that desktop" (gle=5 at
+ * create) from "attached, still denied inside dwm"
+ * (exit 0x80070005). An alive dwm is composition-checked
+ * then terminated so the next variant starts clean.
+ * Launch arm runs once per boot (flag file) and x64 only;
+ * the ACL/service census runs on every invocation. */
+static void Dwm204Sddl(FILE *f, const char *tag, PSECURITY_DESCRIPTOR sd)
+{
+    LPWSTR sddl = NULL;
+    ULONG len = 0;
+    if (sd == NULL) return;
+    if (!ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd, SDDL_REVISION_1,
+            OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
+            DACL_SECURITY_INFORMATION, &sddl, &len) || sddl == NULL) {
+        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SDDL %s failed gle=%lu",
+                 tag, (unsigned long)GetLastError());
+        return;
+    }
+    {
+        ULONG off = 0;
+        int part = 0;
+        while (off < len && sddl[off] != 0) {
+            char chunk[301];
+            int i;
+            for (i = 0; i < 300 && off + (ULONG)i < len &&
+                 sddl[off + i] != 0; i++) {
+                WCHAR c = sddl[off + i];
+                chunk[i] = (c >= 32 && c < 127) ? (char)c : '?';
+            }
+            chunk[i] = 0;
+            EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SDDL %s part=%d %s",
+                     tag, part, chunk);
+            if (i == 0) break;
+            off += (ULONG)i;
+            part++;
+        }
+    }
+    LocalFree(sddl);
+}
+
+static void Dwm204Sd(FILE *f, const char *tag, HANDLE h)
+{
+    PSID owner = NULL, group = NULL;
+    PACL dacl = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    DWORD rc;
+    LPWSTR sidText = NULL;
+    rc = GetSecurityInfo(h, SE_WINDOW_OBJECT,
+                         OWNER_SECURITY_INFORMATION |
+                         GROUP_SECURITY_INFORMATION |
+                         DACL_SECURITY_INFORMATION,
+                         &owner, &group, &dacl, NULL, &sd);
+    EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SD %s rc=%lu gle=%lu dacl=%p",
+             tag, (unsigned long)rc, (unsigned long)GetLastError(),
+             (void *)dacl);
+    if (rc != ERROR_SUCCESS) return;
+    if (owner != NULL && ConvertSidToStringSidW(owner, &sidText)) {
+        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SD %s owner=%ls",
+                 tag, sidText);
+        LocalFree(sidText); sidText = NULL;
+    }
+    if (group != NULL && ConvertSidToStringSidW(group, &sidText)) {
+        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SD %s group=%ls",
+                 tag, sidText);
+        LocalFree(sidText); sidText = NULL;
+    }
+    if (dacl != NULL) {
+        WORD i;
+        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SD %s dacl-rev=%u size=%u aces=%u",
+                 tag, (unsigned)dacl->AclRevision,
+                 (unsigned)dacl->AclSize, (unsigned)dacl->AceCount);
+        for (i = 0; i < dacl->AceCount && i < 32; i++) {
+            void *ace = NULL;
+            if (!GetAce(dacl, i, &ace) || ace == NULL) continue;
+            {
+                ACE_HEADER *hdr = (ACE_HEADER *)ace;
+                DWORD mask = 0;
+                PSID sid = NULL;
+                if (hdr->AceType == ACCESS_ALLOWED_ACE_TYPE ||
+                    hdr->AceType == ACCESS_DENIED_ACE_TYPE) {
+                    mask = ((ACCESS_ALLOWED_ACE *)ace)->Mask;
+                    sid = &((ACCESS_ALLOWED_ACE *)ace)->SidStart;
+                }
+                sidText = NULL;
+                if (sid != NULL) ConvertSidToStringSidW(sid, &sidText);
+                EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-ACE %s idx=%u type=%u flags=0x%02X mask=0x%08X sid=%ls",
+                         tag, (unsigned)i, (unsigned)hdr->AceType,
+                         (unsigned)hdr->AceFlags, (unsigned)mask,
+                         sidText != NULL ? sidText : L"?");
+                if (sidText != NULL) LocalFree(sidText);
+            }
+        }
+    }
+    Dwm204Sddl(f, tag, sd);
+    if (sd != NULL) LocalFree(sd);
+}
+
+static void Dwm204Obj(FILE *f, const char *tag, HANDLE h)
+{
+    WCHAR name[256];
+    DWORD need = 0;
+    USEROBJECTFLAGS uof;
+    BOOL okName, okFlags;
+    name[0] = 0;
+    okName = GetUserObjectInformationW(h, UOI_NAME, name,
+                                       sizeof(name), &need);
+    if (!okName) {
+        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-OBJ %s h=%p name-failed gle=%lu",
+                 tag, h, (unsigned long)GetLastError());
+        return;
+    }
+    memset(&uof, 0, sizeof(uof));
+    okFlags = GetUserObjectInformationW(h, UOI_FLAGS, &uof,
+                                        sizeof(uof), &need);
+    EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-OBJ %s h=%p name=%ls flags-ok=%d inherit=%d flags=0x%08X gle=%lu",
+             tag, h, name, okFlags ? 1 : 0, uof.fInherit ? 1 : 0,
+             (unsigned)uof.dwFlags,
+             (unsigned long)GetLastError());
+}
+
+static BOOL CALLBACK Dwm204EnumCb(LPWSTR name, LPARAM lp)
+{
+    FILE *f = (FILE *)(void *)lp;
+    EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-ENUM %ls",
+             name != NULL ? name : L"?");
+    return TRUE;
+}
+
+static void Dwm204Svc(FILE *f, const WCHAR *svc)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    SC_HANDLE h = NULL;
+    DWORD gleScm = GetLastError();
+    EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVC %ls scm=%p gle=%lu",
+             svc, (void *)scm, (unsigned long)gleScm);
+    if (scm == NULL) return;
+    h = OpenServiceW(scm, svc, SERVICE_QUERY_STATUS |
+                     SERVICE_QUERY_CONFIG | READ_CONTROL);
+    EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVC %ls open=%p gle=%lu",
+             svc, (void *)h, (unsigned long)GetLastError());
+    if (h != NULL) {
+        SERVICE_STATUS_PROCESS ssp;
+        DWORD need = 0;
+        memset(&ssp, 0, sizeof(ssp));
+        if (QueryServiceStatusEx(h, SC_STATUS_PROCESS_INFO,
+                                 (LPBYTE)&ssp, sizeof(ssp), &need)) {
+            EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVC %ls state=%lu pid=%lu type=0x%08X exit=%lu svc-exit=%lu",
+                     svc, (unsigned long)ssp.dwCurrentState,
+                     (unsigned long)ssp.dwProcessId,
+                     (unsigned)ssp.dwServiceType,
+                     (unsigned long)ssp.dwWin32ExitCode,
+                     (unsigned long)ssp.dwServiceSpecificExitCode);
+        } else {
+            EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVC %ls status-failed gle=%lu",
+                     svc, (unsigned long)GetLastError());
+        }
+        need = 0;
+        QueryServiceConfigW(h, NULL, 0, &need);
+        if (need > 0 && need < 65536) {
+            QUERY_SERVICE_CONFIGW *cfg =
+                (QUERY_SERVICE_CONFIGW *)malloc(need);
+            if (cfg != NULL &&
+                QueryServiceConfigW(h, cfg, need, &need)) {
+                EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVCCFG %ls type=0x%08X start=%lu errctl=%lu account=%ls group=%ls binary=%ls",
+                         svc, (unsigned)cfg->dwServiceType,
+                         (unsigned long)cfg->dwStartType,
+                         (unsigned long)cfg->dwErrorControl,
+                         cfg->lpServiceStartName != NULL ?
+                             cfg->lpServiceStartName : L"(null)",
+                         cfg->lpLoadOrderGroup != NULL ?
+                             cfg->lpLoadOrderGroup : L"(null)",
+                         cfg->lpBinaryPathName != NULL ?
+                             cfg->lpBinaryPathName : L"(null)");
+                if (cfg->lpDependencies != NULL &&
+                    cfg->lpDependencies[0] != 0) {
+                    const WCHAR *d = cfg->lpDependencies;
+                    int n = 0;
+                    while (*d != 0 && n < 16) {
+                        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVCDEP %ls dep=%ls",
+                                 svc, d);
+                        d += lstrlenW(d) + 1;
+                        n++;
+                    }
+                } else {
+                    EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVCDEP %ls dep=(none)",
+                             svc);
+                }
+            }
+            if (cfg != NULL) free(cfg);
+        }
+        need = 0;
+        QueryServiceObjectSecurity(h, OWNER_SECURITY_INFORMATION |
+                                   GROUP_SECURITY_INFORMATION |
+                                   DACL_SECURITY_INFORMATION,
+                                   NULL, 0, &need);
+        if (need > 0 && need < 65536) {
+            PSECURITY_DESCRIPTOR sd = malloc(need);
+            if (sd != NULL && QueryServiceObjectSecurity(
+                    h, OWNER_SECURITY_INFORMATION |
+                    GROUP_SECURITY_INFORMATION |
+                    DACL_SECURITY_INFORMATION, sd, need, &need)) {
+                char tag[64];
+                snprintf(tag, sizeof(tag), "svc-%ls", svc);
+                Dwm204Sddl(f, tag, sd);
+            } else {
+                EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVC %ls sd-failed gle=%lu",
+                         svc, (unsigned long)GetLastError());
+            }
+            if (sd != NULL) free(sd);
+        }
+        CloseServiceHandle(h);
+    }
+    CloseServiceHandle(scm);
+    {
+        WCHAR keyPath[160];
+        HKEY hk = NULL;
+        LONG rc;
+        static const WCHAR *vals[] = {
+            L"Start", L"Type", L"ObjectName", L"ImagePath",
+            L"Group", L"DependOnService", NULL
+        };
+        int vi;
+        wsprintfW(keyPath,
+                  L"SYSTEM\\CurrentControlSet\\Services\\%s", svc);
+        rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyPath, 0,
+                           KEY_READ, &hk);
+        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVCREG %ls open-rc=%ld",
+                 svc, (long)rc);
+        if (rc == ERROR_SUCCESS && hk != NULL) {
+            for (vi = 0; vals[vi] != NULL; vi++) {
+                DWORD type = 0, size = 0;
+                WCHAR buf[512];
+                LONG qrc;
+                buf[0] = 0;
+                size = sizeof(buf) - sizeof(WCHAR);
+                qrc = RegQueryValueExW(hk, vals[vi], NULL, &type,
+                                       (LPBYTE)buf, &size);
+                if (qrc == ERROR_SUCCESS && type == REG_DWORD) {
+                    EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVCREG %ls %ls dword=%lu",
+                             svc, vals[vi],
+                             (unsigned long)*(DWORD *)buf);
+                } else if (qrc == ERROR_SUCCESS) {
+                    buf[511] = 0;
+                    EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVCREG %ls %ls type=%lu %ls",
+                             svc, vals[vi], (unsigned long)type, buf);
+                } else {
+                    EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVCREG %ls %ls missing rc=%ld",
+                             svc, vals[vi], (long)qrc);
+                }
+            }
+            {
+                HKEY hp = NULL;
+                WCHAR dll[512];
+                DWORD type = 0, size = sizeof(dll) - sizeof(WCHAR);
+                LONG prc = RegOpenKeyExW(hk, L"Parameters", 0,
+                                         KEY_READ, &hp);
+                dll[0] = 0;
+                if (prc == ERROR_SUCCESS && hp != NULL) {
+                    prc = RegQueryValueExW(hp, L"ServiceDll", NULL,
+                                           &type, (LPBYTE)dll, &size);
+                    dll[511] = 0;
+                    RegCloseKey(hp);
+                }
+                EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-SVCREG %ls ServiceDll rc=%ld %ls",
+                         svc, (long)prc, dll);
+            }
+            RegCloseKey(hk);
+        }
+    }
+}
+
+static int Dwm204Comp(void)
+{
+    typedef long (WINAPI *PFN_Comp204)(int *);
+    HMODULE h = LoadLibraryW(L"dwmapi.dll");
+    PFN_Comp204 fn = h != NULL ?
+        (PFN_Comp204)GetProcAddress(h, "DwmIsCompositionEnabled") : NULL;
+    int en = -1;
+    long hr = fn != NULL ? fn(&en) : -1;
+    if (h != NULL) FreeLibrary(h);
+    return hr == 0 ? en : -2;
+}
+
+static void RunDwm204(FILE *f)
+{
+    HWINSTA sta;
+    HDESK desk;
+    EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-BEGIN ptrsize=%u pid=%lu session-comp=%d",
+             (unsigned)sizeof(void *),
+             (unsigned long)GetCurrentProcessId(), Dwm204Comp());
+    sta = GetProcessWindowStation();
+    Dwm204Obj(f, "proc-station", (HANDLE)sta);
+    if (sta != NULL) Dwm204Sd(f, "proc-station", (HANDLE)sta);
+    desk = GetThreadDesktop(GetCurrentThreadId());
+    Dwm204Obj(f, "thread-desktop", (HANDLE)desk);
+    if (desk != NULL) Dwm204Sd(f, "thread-desktop", (HANDLE)desk);
+    {
+        HDESK input = OpenInputDesktop(0, FALSE,
+                                       READ_CONTROL |
+                                       DESKTOP_READOBJECTS);
+        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-INPUTDESK h=%p gle=%lu",
+                 (void *)input, (unsigned long)GetLastError());
+        if (input != NULL) {
+            Dwm204Obj(f, "input-desktop", (HANDLE)input);
+            Dwm204Sd(f, "input-desktop", (HANDLE)input);
+            CloseDesktop(input);
+        }
+    }
+    EnumWindowStationsW(Dwm204EnumCb, (LPARAM)(void *)f);
+    {
+        HWINSTA winsta0 = OpenWindowStationW(
+            L"WinSta0", FALSE,
+            READ_CONTROL | WINSTA_ENUMDESKTOPS |
+            WINSTA_READATTRIBUTES);
+        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-WINSTA0 h=%p gle=%lu",
+                 (void *)winsta0, (unsigned long)GetLastError());
+        if (winsta0 != NULL) {
+            Dwm204Obj(f, "WinSta0", (HANDLE)winsta0);
+            Dwm204Sd(f, "WinSta0", (HANDLE)winsta0);
+            EnumDesktopsW(winsta0, Dwm204EnumCb, (LPARAM)(void *)f);
+            CloseWindowStation(winsta0);
+        }
+    }
+    {
+        static const WCHAR *desks[] = {
+            L"Default", L"Winlogon", L"Disconnect", NULL
+        };
+        int di;
+        for (di = 0; desks[di] != NULL; di++) {
+            char tag[64];
+            HDESK d = OpenDesktopW(desks[di], 0, FALSE,
+                                   READ_CONTROL |
+                                   DESKTOP_READOBJECTS |
+                                   DESKTOP_ENUMERATE);
+            snprintf(tag, sizeof(tag), "desktop-%ls", desks[di]);
+            EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-DESK %ls open-read h=%p gle=%lu",
+                     desks[di], (void *)d,
+                     (unsigned long)GetLastError());
+            if (d != NULL) {
+                Dwm204Obj(f, tag, (HANDLE)d);
+                Dwm204Sd(f, tag, (HANDLE)d);
+                CloseDesktop(d);
+            }
+            d = OpenDesktopW(desks[di], 0, FALSE,
+                             DESKTOP_CREATEWINDOW |
+                             DESKTOP_SWITCHDESKTOP |
+                             DESKTOP_READOBJECTS);
+            EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-DESK %ls open-create-switch h=%p gle=%lu",
+                     desks[di], (void *)d,
+                     (unsigned long)GetLastError());
+            if (d != NULL) CloseDesktop(d);
+        }
+    }
+    Dwm204Svc(f, L"Themes");
+    Dwm204Svc(f, L"UxSms");
+    {
+        HKEY hk = NULL;
+        LONG rc = RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Svchost",
+            0, KEY_READ, &hk);
+        int found = 0;
+        if (rc == ERROR_SUCCESS && hk != NULL) {
+            WCHAR buf[4096];
+            DWORD type = 0, size = sizeof(buf) - 2 * sizeof(WCHAR);
+            buf[0] = 0; buf[1] = 0;
+            if (RegQueryValueExW(hk, L"netsvcs", NULL, &type,
+                                 (LPBYTE)buf, &size) == ERROR_SUCCESS) {
+                const WCHAR *p = buf;
+                buf[4094] = 0; buf[4095] = 0;
+                while (*p != 0) {
+                    if (lstrcmpiW(p, L"Themes") == 0) found = 1;
+                    p += lstrlenW(p) + 1;
+                }
+            }
+            RegCloseKey(hk);
+        }
+        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-NETSVCS open-rc=%ld themes-member=%d",
+                 (long)rc, found);
+        hk = NULL;
+        rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                           L"SYSTEM\\Setup\\AllowStart\\Themes",
+                           0, KEY_READ, &hk);
+        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-ALLOWSTART Themes rc=%ld",
+                 (long)rc);
+        if (hk != NULL) RegCloseKey(hk);
+    }
+    if (sizeof(void *) == 4) {
+        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-LAUNCH-SKIP x86");
+        EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-DONE");
+        return;
+    }
+    {
+        WCHAR flagPath[MAX_PATH];
+        WCHAR dwmPath[MAX_PATH];
+        DWORD pidPresent = 0;
+        static const struct { const char *tag; const WCHAR *desk; }
+            variants[] = {
+                { "inherit", NULL },
+                { "WinSta0-Default", L"WinSta0\\Default" },
+                { "WinSta0-Winlogon", L"WinSta0\\Winlogon" },
+                { NULL, NULL }
+            };
+        int vi;
+        GetWindowsDirectoryW(flagPath, MAX_PATH);
+        lstrcatW(flagPath, L"\\Temp\\dwm204-launch-done.flag");
+        if (GetFileAttributesW(flagPath) != INVALID_FILE_ATTRIBUTES) {
+            EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-LAUNCH-SKIP flag-present");
+            EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-DONE");
+            return;
+        }
+        GetSystemDirectoryW(dwmPath, MAX_PATH);
+        lstrcatW(dwmPath, L"\\dwm.exe");
+        for (vi = 0; variants[vi].tag != NULL; vi++) {
+            STARTUPINFOW si;
+            PROCESS_INFORMATION pi;
+            DWORD t0, waitRc, exitCode = 0;
+            pidPresent = 0;
+            if (ProcessPresent("dwm.exe", &pidPresent) && pidPresent != 0) {
+                EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-LAUNCH %s skip dwm-already-running pid=%lu",
+                         variants[vi].tag, (unsigned long)pidPresent);
+                continue;
+            }
+            memset(&si, 0, sizeof(si));
+            si.cb = sizeof(si);
+            si.lpDesktop = (LPWSTR)variants[vi].desk;
+            memset(&pi, 0, sizeof(pi));
+            t0 = GetTickCount();
+            if (!CreateProcessW(dwmPath, NULL, NULL, NULL, FALSE, 0,
+                                NULL, NULL, &si, &pi)) {
+                EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-LAUNCH %s create-failed gle=%lu elapsed=%lu",
+                         variants[vi].tag,
+                         (unsigned long)GetLastError(),
+                         (unsigned long)(GetTickCount() - t0));
+                continue;
+            }
+            waitRc = WaitForSingleObject(pi.hProcess, 6000);
+            if (waitRc == WAIT_OBJECT_0) {
+                GetExitCodeProcess(pi.hProcess, &exitCode);
+                EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-LAUNCH %s exited=1 exit=0x%08X pid=%lu elapsed=%lu comp=%d",
+                         variants[vi].tag, (unsigned)exitCode,
+                         (unsigned long)pi.dwProcessId,
+                         (unsigned long)(GetTickCount() - t0),
+                         Dwm204Comp());
+            } else {
+                EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-LAUNCH %s alive=1 pid=%lu elapsed=%lu comp=%d waitrc=%lu",
+                         variants[vi].tag,
+                         (unsigned long)pi.dwProcessId,
+                         (unsigned long)(GetTickCount() - t0),
+                         Dwm204Comp(), (unsigned long)waitRc);
+                TerminateProcess(pi.hProcess, 0x204);
+                WaitForSingleObject(pi.hProcess, 3000);
+                GetExitCodeProcess(pi.hProcess, &exitCode);
+                EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-LAUNCH %s terminated exit=0x%08X comp-after=%d",
+                         variants[vi].tag, (unsigned)exitCode,
+                         Dwm204Comp());
+            }
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            Sleep(1000);
+        }
+        {
+            HANDLE hf = CreateFileW(flagPath, GENERIC_WRITE, 0, NULL,
+                                    CREATE_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, NULL);
+            if (hf != INVALID_HANDLE_VALUE) {
+                DWORD written = 0;
+                WriteFile(hf, "dwm204\r\n", 8, &written, NULL);
+                CloseHandle(hf);
+            }
+            EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-LAUNCH-DONE flag=%d gle=%lu",
+                     hf != INVALID_HANDLE_VALUE ? 1 : 0,
+                     (unsigned long)GetLastError());
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-DONE");
 }
 
 /* CLSID subtree read-back: subkey names + every value of the
@@ -4425,6 +4923,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                     }
                                                     if (hNt203 != NULL) FreeLibrary(hNt203);
                                                 }
+                                                RunDwm204(f);
                                                 if (tok197 != NULL) CloseHandle(tok197);
                                                 if (hInit197 != NULL) FreeLibrary(hInit197);
                                             }
