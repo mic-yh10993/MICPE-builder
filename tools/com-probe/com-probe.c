@@ -186,6 +186,8 @@
 #include <wintrust.h> /* repair-208am: UTF-8 %ls emit */
 #include <aclapi.h> /* DWM204: GetSecurityInfo */
 #include <sddl.h> /* DWM204: SD -> SDDL */
+#include <stdlib.h> /* DWM205 */
+#include <ntsecapi.h> /* DWM205: Lsa logon sessions */
 
 #pragma comment(lib, "ole32.lib")
 /* Repair-145: VARIANT/BSTR helpers for the InstallLicense
@@ -193,6 +195,7 @@
 #pragma comment(lib, "oleaut32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "advapi32.lib") /* repair-43 C: Reg* read-back */
+#pragma comment(lib, "secur32.lib") /* DWM205: Lsa* */
 #pragma comment(lib, "crypt32.lib") /* repair-89: DPAPI machine-scope probe */
 #pragma comment(lib, "ncrypt.lib") /* repair-92: CNG machine-key probe */
 
@@ -1306,6 +1309,660 @@ static void RunDwm204(FILE *f)
         }
     }
     EmitLang(f, "COM-PROBE-TF-DWM204 DWM204-DONE");
+}
+
+/* ---- DWM205: token/account face single-variable ----
+ * Run 506 (DWM204) cleared the WinSta0/Default/Winlogon
+ * ACL + desktop assignment + Themes service face: dwm.exe
+ * CreateProcess succeeds on every desktop, then exits
+ * 0x80070005 inside dwm, composition=0. Remaining named
+ * suspect this round: the token/account face. On a normal
+ * system winlogon launches dwm.exe as the per-session
+ * DWM-<n> account (Window Manager group S-1-5-90-0,
+ * per-session S-1-5-90-0-<n>); here dwm is launched with
+ * the plain SYSTEM token, which may lack those groups and
+ * be denied by an internal ApiPort/MPCManager ACL.
+ * Census (every invocation): current token user/session/
+ * integrity/groups/privileges/logon SID + statistics,
+ * LookupAccountName for DWM-0/DWM-1/Window Manager Group
+ * (+ reverse LookupAccountSid for S-1-5-90-0,
+ * S-1-5-90-0-1, S-1-5-96-0-1), and the LSA logon-session
+ * list. A DWM logon session, if present, is recorded only:
+ * there is no supported API to take another session's
+ * token, so none is attempted.
+ * Launch arms (once per boot, x64 only, lpDesktop inherit
+ * and env pinned identical; ONLY the token varies):
+ *   A baseline: plain CreateProcessW (SYSTEM token,
+ *     reproduces the 0x80070005 control);
+ *   B DuplicateTokenEx to a primary token +
+ *     SetTokenInformation(TokenSessionId = current
+ *     session), CreateProcessWithTokenW;
+ *   C CreateRestrictedToken adding restricting SID
+ *     S-1-5-90-0, CreateProcessWithTokenW.
+ * API failures record gle and are never forced. Privileges
+ * SeImpersonate/SeAssignPrimaryToken/SeTcb are enabled on
+ * our own token only after arm A (so A stays the untouched
+ * control) and disabled again after arm C. Probe-only:
+ * image behaviour unchanged. */
+static void Dwm205SidText(PSID sid, WCHAR *buf, DWORD cch)
+{
+    LPWSTR s = NULL;
+    buf[0] = 0;
+    if (sid != NULL && ConvertSidToStringSidW(sid, &s) &&
+        s != NULL) {
+        lstrcpynW(buf, s, (int)cch);
+        LocalFree(s);
+    } else {
+        lstrcpynW(buf, L"?", (int)cch);
+    }
+}
+
+static void *Dwm205TokInfo(FILE *f, HANDLE tok,
+                           TOKEN_INFORMATION_CLASS cls,
+                           const char *tag)
+{
+    DWORD need = 0;
+    void *buf;
+    GetTokenInformation(tok, cls, NULL, 0, &need);
+    if (need == 0) {
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-TOKINFO %s size-failed gle=%lu",
+                 tag, (unsigned long)GetLastError());
+        return NULL;
+    }
+    buf = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, need);
+    if (buf == NULL) return NULL;
+    if (!GetTokenInformation(tok, cls, buf, need, &need)) {
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-TOKINFO %s failed gle=%lu",
+                 tag, (unsigned long)GetLastError());
+        HeapFree(GetProcessHeap(), 0, buf);
+        return NULL;
+    }
+    return buf;
+}
+
+static void Dwm205SidName(FILE *f, const char *tag, PSID sid)
+{
+    WCHAR sidText[256], name[256], dom[256];
+    DWORD nl = 256, dl = 256, gle;
+    SID_NAME_USE use = SidTypeUnknown;
+    BOOL ok;
+    name[0] = 0; dom[0] = 0;
+    Dwm205SidText(sid, sidText, 256);
+    ok = sid != NULL && LookupAccountSidW(NULL, sid, name,
+                                          &nl, dom, &dl, &use);
+    gle = GetLastError();
+    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-SIDNAME %s sid=%ls ok=%d gle=%lu name=%ls domain=%ls use=%d",
+             tag, sidText, ok ? 1 : 0,
+             (unsigned long)(ok ? 0 : gle), name, dom,
+             (int)use);
+}
+
+static void Dwm205Census(FILE *f, HANDLE tok)
+{
+    void *buf;
+    DWORD session = 0xFFFFFFFF, procSession = 0xFFFFFFFF;
+    buf = Dwm205TokInfo(f, tok, TokenUser, "user");
+    if (buf != NULL) {
+        Dwm205SidName(f, "token-user",
+                      ((TOKEN_USER *)buf)->User.Sid);
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-USER attr=0x%08X",
+                 (unsigned)((TOKEN_USER *)buf)->User.Attributes);
+        HeapFree(GetProcessHeap(), 0, buf);
+    }
+    {
+        DWORD need = 0;
+        if (!GetTokenInformation(tok, TokenSessionId, &session,
+                                 sizeof(session), &need))
+            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-SESSION failed gle=%lu",
+                     (unsigned long)GetLastError());
+    }
+    ProcessIdToSessionId(GetCurrentProcessId(), &procSession);
+    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-SESSION token=%lu process=%lu",
+             (unsigned long)session, (unsigned long)procSession);
+    buf = Dwm205TokInfo(f, tok, TokenIntegrityLevel,
+                        "integrity");
+    if (buf != NULL) {
+        PSID sid = ((TOKEN_MANDATORY_LABEL *)buf)->Label.Sid;
+        WCHAR sidText[256];
+        DWORD rid = 0;
+        unsigned char *cnt = sid != NULL ?
+            GetSidSubAuthorityCount(sid) : NULL;
+        if (cnt != NULL && *cnt > 0)
+            rid = *GetSidSubAuthority(sid, *cnt - 1);
+        Dwm205SidText(sid, sidText, 256);
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-INTEGRITY sid=%ls rid=0x%lX attr=0x%08X",
+                 sidText, (unsigned long)rid,
+                 (unsigned)((TOKEN_MANDATORY_LABEL *)buf)
+                     ->Label.Attributes);
+        HeapFree(GetProcessHeap(), 0, buf);
+    }
+    {
+        TOKEN_TYPE type = TokenPrimary;
+        TOKEN_ELEVATION elev;
+        DWORD need = 0, hasRestr = 0;
+        memset(&elev, 0, sizeof(elev));
+        GetTokenInformation(tok, TokenType, &type,
+                            sizeof(type), &need);
+        need = 0;
+        GetTokenInformation(tok, TokenElevation, &elev,
+                            sizeof(elev), &need);
+        need = 0;
+        GetTokenInformation(tok, TokenHasRestrictions,
+                            &hasRestr, sizeof(hasRestr), &need);
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-TYPE type=%d elevated=%lu has-restrictions=%lu",
+                 (int)type, (unsigned long)elev.TokenIsElevated,
+                 (unsigned long)hasRestr);
+    }
+    buf = Dwm205TokInfo(f, tok, TokenStatistics, "statistics");
+    if (buf != NULL) {
+        TOKEN_STATISTICS *st = (TOKEN_STATISTICS *)buf;
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-STATS auth-luid=%ld:%lu token-luid=%ld:%lu type=%d imp-level=%d groups=%lu privs=%lu",
+                 (long)st->AuthenticationId.HighPart,
+                 (unsigned long)st->AuthenticationId.LowPart,
+                 (long)st->TokenId.HighPart,
+                 (unsigned long)st->TokenId.LowPart,
+                 (int)st->TokenType,
+                 (int)st->ImpersonationLevel,
+                 (unsigned long)st->GroupCount,
+                 (unsigned long)st->PrivilegeCount);
+        HeapFree(GetProcessHeap(), 0, buf);
+    }
+    buf = Dwm205TokInfo(f, tok, TokenGroups, "groups");
+    if (buf != NULL) {
+        TOKEN_GROUPS *tg = (TOKEN_GROUPS *)buf;
+        DWORD i;
+        int has90 = 0, has90s = 0, has96s = 0;
+        WCHAR logonSid[256];
+        logonSid[0] = 0;
+        for (i = 0; i < tg->GroupCount && i < 64; i++) {
+            WCHAR sidText[256], name[256], dom[256];
+            DWORD nl = 256, dl = 256, gle;
+            SID_NAME_USE use = SidTypeUnknown;
+            BOOL ok;
+            name[0] = 0; dom[0] = 0;
+            Dwm205SidText(tg->Groups[i].Sid, sidText, 256);
+            ok = LookupAccountSidW(NULL, tg->Groups[i].Sid,
+                                   name, &nl, dom, &dl, &use);
+            gle = GetLastError();
+            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-GROUP idx=%lu sid=%ls attr=0x%08X ok=%d gle=%lu name=%ls domain=%ls use=%d",
+                     (unsigned long)i, sidText,
+                     (unsigned)tg->Groups[i].Attributes,
+                     ok ? 1 : 0,
+                     (unsigned long)(ok ? 0 : gle),
+                     name, dom, (int)use);
+            if (lstrcmpW(sidText, L"S-1-5-90-0") == 0)
+                has90 = 1;
+            if (_wcsnicmp(sidText, L"S-1-5-90-0-", 11) == 0)
+                has90s = 1;
+            if (_wcsnicmp(sidText, L"S-1-5-96-0-", 11) == 0)
+                has96s = 1;
+            if ((tg->Groups[i].Attributes &
+                 SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID)
+                lstrcpynW(logonSid, sidText, 256);
+        }
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-GROUPSUM count=%lu has-90-0=%d has-90-0-session=%d has-96-0-session=%d logon-sid=%ls",
+                 (unsigned long)tg->GroupCount, has90, has90s,
+                 has96s, logonSid[0] != 0 ? logonSid : L"(none)");
+        HeapFree(GetProcessHeap(), 0, buf);
+    }
+    buf = Dwm205TokInfo(f, tok, TokenPrivileges, "privileges");
+    if (buf != NULL) {
+        TOKEN_PRIVILEGES *tp = (TOKEN_PRIVILEGES *)buf;
+        DWORD i, enabled = 0;
+        int imp = -1, assign = -1, tcb = -1;
+        for (i = 0; i < tp->PrivilegeCount && i < 64; i++) {
+            WCHAR name[128];
+            DWORD nl = 128, gle;
+            BOOL ok;
+            name[0] = 0;
+            ok = LookupPrivilegeNameW(NULL,
+                    &tp->Privileges[i].Luid, name, &nl);
+            gle = GetLastError();
+            if (tp->Privileges[i].Attributes &
+                SE_PRIVILEGE_ENABLED)
+                enabled++;
+            if (lstrcmpW(name, L"SeImpersonatePrivilege") == 0)
+                imp = (tp->Privileges[i].Attributes &
+                       SE_PRIVILEGE_ENABLED) ? 1 : 0;
+            if (lstrcmpW(name,
+                    L"SeAssignPrimaryTokenPrivilege") == 0)
+                assign = (tp->Privileges[i].Attributes &
+                          SE_PRIVILEGE_ENABLED) ? 1 : 0;
+            if (lstrcmpW(name, L"SeTcbPrivilege") == 0)
+                tcb = (tp->Privileges[i].Attributes &
+                       SE_PRIVILEGE_ENABLED) ? 1 : 0;
+            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-PRIV idx=%lu name=%ls attr=0x%08X ok=%d gle=%lu",
+                     (unsigned long)i, name,
+                     (unsigned)tp->Privileges[i].Attributes,
+                     ok ? 1 : 0,
+                     (unsigned long)(ok ? 0 : gle));
+        }
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-PRIVSUM count=%lu enabled=%lu impersonate=%d assign-primary=%d tcb=%d",
+                 (unsigned long)tp->PrivilegeCount,
+                 (unsigned long)enabled, imp, assign, tcb);
+        HeapFree(GetProcessHeap(), 0, buf);
+    }
+    buf = Dwm205TokInfo(f, tok, TokenRestrictedSids,
+                        "restricted-sids");
+    if (buf != NULL) {
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-RESTRICTED count=%lu",
+                 (unsigned long)((TOKEN_GROUPS *)buf)
+                     ->GroupCount);
+        HeapFree(GetProcessHeap(), 0, buf);
+    }
+}
+
+static void Dwm205LookupName(FILE *f, const WCHAR *name)
+{
+    DWORD cbSid = 0, cchDom = 0, gle;
+    SID_NAME_USE use = SidTypeUnknown;
+    PSID sid = NULL;
+    LPWSTR dom = NULL;
+    BOOL ok;
+    WCHAR sidText[256];
+    LookupAccountNameW(NULL, name, NULL, &cbSid, NULL,
+                       &cchDom, &use);
+    gle = GetLastError();
+    if (cbSid == 0) {
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LOOKUP name=%ls ok=0 gle=%lu",
+                 name, (unsigned long)gle);
+        return;
+    }
+    sid = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, cbSid);
+    dom = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
+                    (cchDom + 1) * sizeof(WCHAR));
+    if (sid == NULL || dom == NULL) {
+        if (sid != NULL) HeapFree(GetProcessHeap(), 0, sid);
+        if (dom != NULL) HeapFree(GetProcessHeap(), 0, dom);
+        return;
+    }
+    ok = LookupAccountNameW(NULL, name, sid, &cbSid, dom,
+                            &cchDom, &use);
+    gle = GetLastError();
+    Dwm205SidText(ok ? sid : NULL, sidText, 256);
+    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LOOKUP name=%ls ok=%d gle=%lu sid=%ls domain=%ls use=%d",
+             name, ok ? 1 : 0,
+             (unsigned long)(ok ? 0 : gle), sidText, dom,
+             (int)use);
+    HeapFree(GetProcessHeap(), 0, sid);
+    HeapFree(GetProcessHeap(), 0, dom);
+}
+
+static void Dwm205LookupSidStr(FILE *f, const char *tag,
+                               const WCHAR *sidStr)
+{
+    PSID sid = NULL;
+    if (!ConvertStringSidToSidW(sidStr, &sid) || sid == NULL) {
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-SIDNAME %s convert-failed gle=%lu",
+                 tag, (unsigned long)GetLastError());
+        return;
+    }
+    Dwm205SidName(f, tag, sid);
+    LocalFree(sid);
+}
+
+static void Dwm205LsaStr(const LSA_UNICODE_STRING *s,
+                         WCHAR *buf, DWORD cch)
+{
+    DWORD n = 0, i;
+    buf[0] = 0;
+    if (s == NULL || s->Buffer == NULL) return;
+    n = s->Length / sizeof(WCHAR);
+    if (n >= cch) n = cch - 1;
+    for (i = 0; i < n; i++) buf[i] = s->Buffer[i];
+    buf[n] = 0;
+}
+
+static void Dwm205LogonSessions(FILE *f)
+{
+    ULONG count = 0, i;
+    PLUID luids = NULL;
+    NTSTATUS st = LsaEnumerateLogonSessions(&count, &luids);
+    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LSA enum status=0x%08X winerr=%lu count=%lu",
+             (unsigned)st,
+             (unsigned long)LsaNtStatusToWinError(st),
+             (unsigned long)count);
+    if (st != 0 || luids == NULL) return;
+    for (i = 0; i < count && i < 64; i++) {
+        PSECURITY_LOGON_SESSION_DATA d = NULL;
+        WCHAR user[128], dom[128], pkg[128], sidText[256];
+        int dwmMatch;
+        st = LsaGetLogonSessionData(&luids[i], &d);
+        if (st != 0 || d == NULL) {
+            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LOGON idx=%lu luid=%ld:%lu get-failed status=0x%08X winerr=%lu",
+                     (unsigned long)i,
+                     (long)luids[i].HighPart,
+                     (unsigned long)luids[i].LowPart,
+                     (unsigned)st,
+                     (unsigned long)LsaNtStatusToWinError(st));
+            continue;
+        }
+        Dwm205LsaStr(&d->UserName, user, 128);
+        Dwm205LsaStr(&d->LogonDomain, dom, 128);
+        Dwm205LsaStr(&d->AuthenticationPackage, pkg, 128);
+        Dwm205SidText(d->Sid, sidText, 256);
+        dwmMatch = _wcsnicmp(user, L"DWM-", 4) == 0 ? 1 : 0;
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LOGON idx=%lu luid=%ld:%lu user=%ls domain=%ls pkg=%ls type=%lu session=%lu sid=%ls dwm-match=%d",
+                 (unsigned long)i, (long)d->LogonId.HighPart,
+                 (unsigned long)d->LogonId.LowPart, user, dom,
+                 pkg, (unsigned long)d->LogonType,
+                 (unsigned long)d->Session, sidText, dwmMatch);
+        if (dwmMatch)
+            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LOGON-DWM user=%ls session=%lu note=no-supported-api-to-take-session-token-not-attempted",
+                     user, (unsigned long)d->Session);
+        LsaFreeReturnBuffer(d);
+    }
+    LsaFreeReturnBuffer(luids);
+}
+
+static void Dwm205SetPriv(FILE *f, HANDLE tok,
+                          const WCHAR *name, int enable)
+{
+    TOKEN_PRIVILEGES tp;
+    BOOL ok;
+    DWORD gle;
+    memset(&tp, 0, sizeof(tp));
+    tp.PrivilegeCount = 1;
+    tp.Privileges[0].Attributes =
+        enable ? SE_PRIVILEGE_ENABLED : 0;
+    if (!LookupPrivilegeValueW(NULL, name,
+                               &tp.Privileges[0].Luid)) {
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-PRIVSET %ls enable=%d lookup-failed gle=%lu",
+                 name, enable,
+                 (unsigned long)GetLastError());
+        return;
+    }
+    ok = AdjustTokenPrivileges(tok, FALSE, &tp, 0, NULL, NULL);
+    gle = GetLastError();
+    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-PRIVSET %ls enable=%d ok=%d gle=%lu",
+             name, enable, ok ? 1 : 0, (unsigned long)gle);
+}
+
+static void Dwm205LaunchWait(FILE *f, const char *tag,
+                             HANDLE hProc, DWORD pid, DWORD t0)
+{
+    DWORD waitRc = WaitForSingleObject(hProc, 6000);
+    DWORD exitCode = 0;
+    if (waitRc == WAIT_OBJECT_0) {
+        GetExitCodeProcess(hProc, &exitCode);
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH %s exited=1 exit=0x%08X pid=%lu elapsed=%lu comp=%d",
+                 tag, (unsigned)exitCode, (unsigned long)pid,
+                 (unsigned long)(GetTickCount() - t0),
+                 Dwm204Comp());
+    } else {
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH %s alive=1 pid=%lu elapsed=%lu comp=%d waitrc=%lu",
+                 tag, (unsigned long)pid,
+                 (unsigned long)(GetTickCount() - t0),
+                 Dwm204Comp(), (unsigned long)waitRc);
+        TerminateProcess(hProc, 0x205);
+        WaitForSingleObject(hProc, 3000);
+        GetExitCodeProcess(hProc, &exitCode);
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH %s terminated exit=0x%08X comp-after=%d",
+                 tag, (unsigned)exitCode, Dwm204Comp());
+    }
+}
+
+static void RunDwm205(FILE *f)
+{
+    HANDLE tok = NULL;
+    DWORD gle;
+    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-BEGIN ptrsize=%u pid=%lu session-comp=%d",
+             (unsigned)sizeof(void *),
+             (unsigned long)GetCurrentProcessId(), Dwm204Comp());
+    if (!OpenProcessToken(GetCurrentProcess(),
+            TOKEN_QUERY | TOKEN_DUPLICATE |
+            TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_PRIVILEGES |
+            TOKEN_ADJUST_SESSIONID, &tok)) {
+        gle = GetLastError();
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-TOKEN open-full failed gle=%lu fallback=query-duplicate",
+                 (unsigned long)gle);
+        tok = NULL;
+        if (!OpenProcessToken(GetCurrentProcess(),
+                TOKEN_QUERY | TOKEN_DUPLICATE, &tok)) {
+            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-TOKEN open failed gle=%lu",
+                     (unsigned long)GetLastError());
+            tok = NULL;
+        }
+    }
+    if (tok != NULL) Dwm205Census(f, tok);
+    Dwm205LookupName(f, L"DWM-0");
+    Dwm205LookupName(f, L"Window Manager\\DWM-0");
+    Dwm205LookupName(f, L"DWM-1");
+    Dwm205LookupName(f, L"Window Manager\\DWM-1");
+    Dwm205LookupName(f, L"Window Manager Group");
+    Dwm205LookupName(f, L"NT AUTHORITY\\Window Manager Group");
+    Dwm205LookupSidStr(f, "sid-90-0", L"S-1-5-90-0");
+    Dwm205LookupSidStr(f, "sid-90-0-1", L"S-1-5-90-0-1");
+    Dwm205LookupSidStr(f, "sid-96-0-1", L"S-1-5-96-0-1");
+    Dwm205LogonSessions(f);
+    if (sizeof(void *) == 4) {
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH-SKIP x86");
+        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-DONE");
+        if (tok != NULL) CloseHandle(tok);
+        return;
+    }
+    {
+        WCHAR flagPath[MAX_PATH];
+        WCHAR dwmPath[MAX_PATH];
+        LPWCH env = GetEnvironmentStringsW();
+        DWORD curSession = 0xFFFFFFFF;
+        GetWindowsDirectoryW(flagPath, MAX_PATH);
+        lstrcatW(flagPath, L"\\Temp\\dwm205-launch-done.flag");
+        if (GetFileAttributesW(flagPath) !=
+            INVALID_FILE_ATTRIBUTES) {
+            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH-SKIP flag-present");
+            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-DONE");
+            if (env != NULL) FreeEnvironmentStringsW(env);
+            if (tok != NULL) CloseHandle(tok);
+            return;
+        }
+        GetSystemDirectoryW(dwmPath, MAX_PATH);
+        lstrcatW(dwmPath, L"\\dwm.exe");
+        ProcessIdToSessionId(GetCurrentProcessId(), &curSession);
+        /* Arm A: baseline, plain CreateProcessW. */
+        {
+            DWORD pidPresent = 0;
+            if (ProcessPresent("dwm.exe", &pidPresent) &&
+                pidPresent != 0) {
+                EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH A-baseline skip dwm-already-running pid=%lu",
+                         (unsigned long)pidPresent);
+            } else {
+                STARTUPINFOW si;
+                PROCESS_INFORMATION pi;
+                DWORD t0;
+                memset(&si, 0, sizeof(si));
+                si.cb = sizeof(si);
+                si.lpDesktop = NULL;
+                memset(&pi, 0, sizeof(pi));
+                t0 = GetTickCount();
+                if (!CreateProcessW(dwmPath, NULL, NULL, NULL,
+                                    FALSE, 0, NULL, NULL,
+                                    &si, &pi)) {
+                    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH A-baseline create-failed gle=%lu elapsed=%lu comp=%d",
+                             (unsigned long)GetLastError(),
+                             (unsigned long)(GetTickCount() - t0),
+                             Dwm204Comp());
+                } else {
+                    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH A-baseline created pid=%lu comp-before=%d",
+                             (unsigned long)pi.dwProcessId,
+                             Dwm204Comp());
+                    Dwm205LaunchWait(f, "A-baseline", pi.hProcess,
+                                     pi.dwProcessId, t0);
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                }
+            }
+            Sleep(1000);
+        }
+        if (tok == NULL) {
+            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH B-dup-session skip no-token");
+            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH C-restricted-90 skip no-token");
+        } else {
+            Dwm205SetPriv(f, tok, L"SeImpersonatePrivilege", 1);
+            Dwm205SetPriv(f, tok,
+                          L"SeAssignPrimaryTokenPrivilege", 1);
+            Dwm205SetPriv(f, tok, L"SeTcbPrivilege", 1);
+            /* Arm B: duplicated primary token, session pinned. */
+            {
+                HANDLE dup = NULL;
+                DWORD pidPresent = 0;
+                if (ProcessPresent("dwm.exe", &pidPresent) &&
+                    pidPresent != 0) {
+                    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH B-dup-session skip dwm-already-running pid=%lu",
+                             (unsigned long)pidPresent);
+                } else if (!DuplicateTokenEx(tok,
+                        TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE |
+                        TOKEN_QUERY | TOKEN_ADJUST_SESSIONID |
+                        TOKEN_ADJUST_DEFAULT, NULL,
+                        SecurityImpersonation, TokenPrimary,
+                        &dup)) {
+                    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH B-dup-session duplicate-failed gle=%lu comp=%d",
+                             (unsigned long)GetLastError(),
+                             Dwm204Comp());
+                } else {
+                    DWORD dupSession = 0xFFFFFFFF, need = 0;
+                    DWORD dupBefore = 0xFFFFFFFF;
+                    BOOL setOk;
+                    DWORD setGle;
+                    STARTUPINFOW si;
+                    PROCESS_INFORMATION pi;
+                    DWORD t0;
+                    GetTokenInformation(dup, TokenSessionId,
+                        &dupBefore, sizeof(dupBefore), &need);
+                    setOk = SetTokenInformation(dup,
+                        TokenSessionId, &curSession,
+                        sizeof(curSession));
+                    setGle = GetLastError();
+                    need = 0;
+                    dupSession = 0xFFFFFFFF;
+                    GetTokenInformation(dup, TokenSessionId,
+                        &dupSession, sizeof(dupSession), &need);
+                    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH B-dup-session dup-session-before=%lu dup-session-after=%lu cur-session=%lu set-ok=%d set-gle=%lu",
+                             (unsigned long)dupBefore,
+                             (unsigned long)dupSession,
+                             (unsigned long)curSession,
+                             setOk ? 1 : 0,
+                             (unsigned long)(setOk ? 0 : setGle));
+                    memset(&si, 0, sizeof(si));
+                    si.cb = sizeof(si);
+                    si.lpDesktop = NULL;
+                    memset(&pi, 0, sizeof(pi));
+                    t0 = GetTickCount();
+                    if (!CreateProcessWithTokenW(dup, 0, dwmPath,
+                            NULL, CREATE_UNICODE_ENVIRONMENT,
+                            env, NULL, &si, &pi)) {
+                        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH B-dup-session create-failed gle=%lu elapsed=%lu comp=%d",
+                                 (unsigned long)GetLastError(),
+                                 (unsigned long)(GetTickCount() - t0),
+                                 Dwm204Comp());
+                    } else {
+                        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH B-dup-session created pid=%lu comp-before=%d",
+                                 (unsigned long)pi.dwProcessId,
+                                 Dwm204Comp());
+                        Dwm205LaunchWait(f, "B-dup-session",
+                                         pi.hProcess,
+                                         pi.dwProcessId, t0);
+                        CloseHandle(pi.hThread);
+                        CloseHandle(pi.hProcess);
+                    }
+                    CloseHandle(dup);
+                }
+                Sleep(1000);
+            }
+            /* Arm C: restricted token + restricting SID
+             * S-1-5-90-0 (Window Manager Group). */
+            {
+                PSID restrSid = NULL;
+                HANDLE restr = NULL;
+                DWORD pidPresent = 0;
+                if (ProcessPresent("dwm.exe", &pidPresent) &&
+                    pidPresent != 0) {
+                    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH C-restricted-90 skip dwm-already-running pid=%lu",
+                             (unsigned long)pidPresent);
+                } else if (!ConvertStringSidToSidW(L"S-1-5-90-0",
+                                                   &restrSid) ||
+                           restrSid == NULL) {
+                    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH C-restricted-90 sid-convert-failed gle=%lu",
+                             (unsigned long)GetLastError());
+                } else {
+                    SID_AND_ATTRIBUTES saa;
+                    saa.Sid = restrSid;
+                    saa.Attributes = 0;
+                    if (!CreateRestrictedToken(tok, 0, 0, NULL,
+                            0, NULL, 1, &saa, &restr)) {
+                        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH C-restricted-90 create-restricted-failed gle=%lu comp=%d",
+                                 (unsigned long)GetLastError(),
+                                 Dwm204Comp());
+                    } else {
+                        DWORD rSession = 0xFFFFFFFF, need = 0;
+                        void *rbuf;
+                        STARTUPINFOW si;
+                        PROCESS_INFORMATION pi;
+                        DWORD t0;
+                        GetTokenInformation(restr, TokenSessionId,
+                            &rSession, sizeof(rSession), &need);
+                        rbuf = Dwm205TokInfo(f, restr,
+                            TokenRestrictedSids,
+                            "arm-c-restricted");
+                        EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH C-restricted-90 token-session=%lu cur-session=%lu restricted-count=%lu",
+                                 (unsigned long)rSession,
+                                 (unsigned long)curSession,
+                                 (unsigned long)(rbuf != NULL ?
+                                     ((TOKEN_GROUPS *)rbuf)
+                                         ->GroupCount : 0));
+                        if (rbuf != NULL)
+                            HeapFree(GetProcessHeap(), 0, rbuf);
+                        memset(&si, 0, sizeof(si));
+                        si.cb = sizeof(si);
+                        si.lpDesktop = NULL;
+                        memset(&pi, 0, sizeof(pi));
+                        t0 = GetTickCount();
+                        if (!CreateProcessWithTokenW(restr, 0,
+                                dwmPath, NULL,
+                                CREATE_UNICODE_ENVIRONMENT,
+                                env, NULL, &si, &pi)) {
+                            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH C-restricted-90 create-failed gle=%lu elapsed=%lu comp=%d",
+                                     (unsigned long)GetLastError(),
+                                     (unsigned long)(GetTickCount() - t0),
+                                     Dwm204Comp());
+                        } else {
+                            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH C-restricted-90 created pid=%lu comp-before=%d",
+                                     (unsigned long)pi.dwProcessId,
+                                     Dwm204Comp());
+                            Dwm205LaunchWait(f, "C-restricted-90",
+                                             pi.hProcess,
+                                             pi.dwProcessId, t0);
+                            CloseHandle(pi.hThread);
+                            CloseHandle(pi.hProcess);
+                        }
+                        CloseHandle(restr);
+                    }
+                    LocalFree(restrSid);
+                }
+                Sleep(1000);
+            }
+            Dwm205SetPriv(f, tok, L"SeTcbPrivilege", 0);
+            Dwm205SetPriv(f, tok,
+                          L"SeAssignPrimaryTokenPrivilege", 0);
+            Dwm205SetPriv(f, tok, L"SeImpersonatePrivilege", 0);
+        }
+        {
+            HANDLE hf = CreateFileW(flagPath, GENERIC_WRITE, 0,
+                                    NULL, CREATE_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, NULL);
+            if (hf != INVALID_HANDLE_VALUE) {
+                DWORD written = 0;
+                WriteFile(hf, "dwm205\r\n", 8, &written, NULL);
+                CloseHandle(hf);
+            }
+            EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LAUNCH-DONE flag=%d gle=%lu",
+                     hf != INVALID_HANDLE_VALUE ? 1 : 0,
+                     (unsigned long)GetLastError());
+        }
+        if (env != NULL) FreeEnvironmentStringsW(env);
+    }
+    EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-DONE");
+    if (tok != NULL) CloseHandle(tok);
 }
 
 /* CLSID subtree read-back: subkey names + every value of the
@@ -4924,6 +5581,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                     if (hNt203 != NULL) FreeLibrary(hNt203);
                                                 }
                                                 RunDwm204(f);
+                                                RunDwm205(f);
                                                 if (tok197 != NULL) CloseHandle(tok197);
                                                 if (hInit197 != NULL) FreeLibrary(hInit197);
                                             }

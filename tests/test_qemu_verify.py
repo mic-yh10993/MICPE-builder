@@ -13882,5 +13882,58 @@ class TestDwm204StationDesktop(unittest.TestCase):
                        "DWM204-LAUNCH-SKIP x86"):
             self.assertIn(needle, self.c)
         # census/launch wiring into rescued evidence
-        self.assertIn("DWM204 DWM203", self.verify)
-        self.assertIn('"DWM190 DWM204"', self.prepbg)
+        self.assertIn("DWM205 DWM204 DWM203", self.verify)
+        self.assertIn('"DWM190 DWM204 DWM205"', self.prepbg)
+
+
+class TestDwm205TokenAccount(unittest.TestCase):
+    """DWM205: token/account face single-variable (run 506
+    DWM204 cleared station/desktop ACL + Themes; dwm still
+    exits 0x80070005 inside dwm). Census current token +
+    DWM-0/DWM-1/Window Manager Group lookups + LSA logon
+    sessions; launch arms vary ONLY the token (A baseline
+    CreateProcess, B DuplicateTokenEx+TokenSessionId pin,
+    C CreateRestrictedToken restricting SID S-1-5-90-0),
+    lpDesktop inherit pinned. Probe-only."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.c = (REPO / "tools" / "com-probe"
+                 / "com-probe.c").read_text()
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.prepbg = (REPO / "config"
+                      / "prep-bg.cmd").read_text()
+
+    def test_census(self):
+        for needle in ("RunDwm205(f)", "DWM205-GROUPSUM",
+                       "DWM205-PRIVSUM", "TokenGroups",
+                       "TokenPrivileges", "TokenStatistics",
+                       "SE_GROUP_LOGON_ID",
+                       'L"DWM-0"', 'L"DWM-1"',
+                       'L"Window Manager Group"',
+                       'L"S-1-5-90-0"', 'L"S-1-5-90-0-1"',
+                       'L"S-1-5-96-0-1"',
+                       "LookupAccountNameW",
+                       "LsaEnumerateLogonSessions",
+                       "LsaGetLogonSessionData",
+                       "DWM205-LOGON-DWM",
+                       "no-supported-api-to-take-session-token"):
+            self.assertIn(needle, self.c)
+
+    def test_launch_single_variable(self):
+        for needle in ('"A-baseline"', '"B-dup-session"',
+                       '"C-restricted-90"',
+                       "DuplicateTokenEx(tok,",
+                       "SetTokenInformation(dup,",
+                       "TokenSessionId, &curSession",
+                       "CreateRestrictedToken(tok, 0, 0, NULL,",
+                       "CreateProcessWithTokenW(dup, 0, dwmPath,",
+                       "CreateProcessWithTokenW(restr, 0,",
+                       "dwm205-launch-done.flag",
+                       "DWM205-LAUNCH-SKIP x86",
+                       "si.lpDesktop = NULL"):
+            self.assertIn(needle, self.c)
+        # census/launch wiring into rescued evidence
+        self.assertIn("DWM205 DWM204 DWM203", self.verify)
+        self.assertIn('"DWM190 DWM204 DWM205"', self.prepbg)
