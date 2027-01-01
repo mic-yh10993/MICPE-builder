@@ -2790,10 +2790,15 @@ def gate_shell(frames_dir):
             or (_sasfired.exists() and "SAS208-FIRED" in
                 _sasfired.read_text(encoding="utf-8",
                                     errors="replace")))
+        # run494: CHOICE landed in rescued pecmd208.log but
+        # sas-fired.log rescue cycle had not copied yet.
         gates["sas_choice_ok"] = bool(
-            _sasfired.exists() and "SAS208-CHOICE" in
-            _sasfired.read_text(encoding="utf-8",
-                                errors="replace"))
+            (_sasfired.exists() and "SAS208-CHOICE" in
+             _sasfired.read_text(encoding="utf-8",
+                                 errors="replace")) or
+            (_pec208.exists() and "SAS208-CHOICE" in
+             _pec208.read_text(encoding="utf-8",
+                                 errors="replace")))
         gates["sas_taskmgr_ok"] = bool(
             _hotk208 and ("任务管理器" in _sas_text or "任务管理器" in _sas2_text
                           or "进程" in _sas_text or "进程" in _sas2_text))
