@@ -13712,9 +13712,10 @@ class TestRepair208blRound425(unittest.TestCase):
         for ln in self.pecmd.splitlines():
             if "LINK " in ln and not ln.strip().startswith("//"):
                 self.assertTrue(ln.rstrip().endswith(",0"), ln)
-        self.assertLess(self.pecmd.index("HOTK Ctrl+Alt+Del"),
+        self.assertLess(self.pecmd.index("HOTK Ctrl+Alt+#0x2E"),
                         self.pecmd.index("SHEL %SystemRoot%"))
-        self.assertIn("SAS208-FIRED", self.pecmd)
+        sas_cmd = (REPO / "config" / "sas208.cmd").read_text()
+        self.assertIn("SAS208-FIRED", sas_cmd)
         self.assertIn("sas_fired_ok", self.verify)
         # parallel/sas-fired: independent cmd-echo log +
         # rescue copy + gate reads it + Y completes MESS.
@@ -13724,6 +13725,12 @@ class TestRepair208blRound425(unittest.TestCase):
         self.assertIn("sas-fired.log", rescue)
         self.assertIn("sas_choice_ok", self.verify)
         self.assertIn("shell-sas-choice.png", self.verify)
+        self.assertIn("sas208.cmd", self.pecmd)
+        self.assertNotIn("CALL SAS208\nSHEL", self.pecmd)
+        menu = (REPO / "config"
+                / "sas208-menu.ini").read_text()
+        self.assertIn("_SUB SAS208", menu)
+        self.assertIn("SAS208-CHOICE", menu)
         self.assertIn("startup_slowest_segment",
                       self.verify)
         self.assertIn("0.7.15", self.build)

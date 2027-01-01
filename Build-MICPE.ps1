@@ -410,7 +410,11 @@ if ($pecmdHash -ne '79d8da20850b7c1d3e7c1dbae3e90d4470685a7d6d375d09007f3e25eff3
 Copy-Item -LiteralPath $pecmdSrc -Destination (Join-Path $system32 'PECMD.exe') -Force
 $pecmdIniText = Get-Content -LiteralPath (Join-Path $config 'PECMD.ini') -Raw -Encoding UTF8
 [IO.File]::WriteAllText((Join-Path $system32 'PECMD.ini'), $pecmdIniText, [Text.Encoding]::GetEncoding(936))
+Copy-Item -LiteralPath (Join-Path $config 'sas208.cmd') -Destination (Join-Path $system32 'sas208.cmd') -Force
+$sasMenuText = Get-Content -LiteralPath (Join-Path $config 'sas208-menu.ini') -Raw -Encoding UTF8
+[IO.File]::WriteAllText((Join-Path $system32 'sas208-menu.ini'), $sasMenuText, [Text.Encoding]::GetEncoding(936))
 Log 'PECMD staged: System32\PECMD.exe (4.0 x64, hash pinned) + PECMD.ini GBK (repair-208)'
+Log 'SAS staged: System32\sas208.cmd + sas208-menu.ini GBK (parallel/sas-fired HOTK #VK form)'
 # --- Repair-208bh/208bi: SkyKakapo browser (tete009
 # successor). User 2026-12-25 17:02 approved loose-file
 # direct-in-WIM: run 421 proved archive extraction to the
@@ -661,7 +665,7 @@ if ($winpeshlText -match 'startnet\.cmd') { throw 'winpeshl.ini assertion failed
 if ($winpeshlText -notmatch 'wpeinit\.exe' -or $winpeshlText -notmatch 'PECMD\.exe MAIN') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + PECMD MAIN LaunchApps entries (repair-208)' }
 if ($winpeshlText -match 'prep\.cmd') { throw 'winpeshl.ini assertion failed: prep.cmd must not gate the shell (repair-67: shell-launch spawns it hidden post-shell)' }
 $pecmdIniStaged = Get-Content -LiteralPath (Join-Path $system32 'PECMD.ini') -Raw -Encoding Default
-if ($pecmdIniStaged -notmatch 'HOTK Ctrl\+Alt\+Del' -or $pecmdIniStaged -notmatch 'shell-launch\.exe' -or $pecmdIniStaged -notmatch 'PECMD208 SHORTCUTS' -or $pecmdIniStaged -notmatch 'SUBPROG') { throw 'PECMD.ini assertion failed: HOTK SAS / shell-launch / shortcuts sections missing (repair-208; shortcuts inlined in main flow since repair-208n)' }
+if ($pecmdIniStaged -notmatch 'HOTK Ctrl\+Alt\+#0x2E' -or $pecmdIniStaged -notmatch 'shell-launch\.exe' -or $pecmdIniStaged -notmatch 'PECMD208 SHORTCUTS' -or $pecmdIniStaged -notmatch 'SUBPROG') { throw 'PECMD.ini assertion failed: HOTK SAS / shell-launch / shortcuts sections missing (repair-208; shortcuts inlined in main flow since repair-208n)' }
 # repair-208bl: every PECMD LINK carries an explicit
 # IconLocation (target,0) -- WinNTSetup desktop icon was
 # generic in run 422 VMware while the exe opens fine.
@@ -2648,7 +2652,7 @@ if ($winpeshlFinal -match 'startnet\.cmd') { throw 'winpeshl.ini assertion faile
 if ($winpeshlFinal -notmatch 'wpeinit\.exe' -or $winpeshlFinal -match 'prep\.cmd' -or $winpeshlFinal -notmatch 'PECMD\.exe MAIN') { throw 'winpeshl.ini assertion failed: expected wpeinit.exe + PECMD.exe MAIN LaunchApps entries and no prep.cmd (repair-208)' }
 if ($winpeshlFinal.IndexOf('PECMD.exe') -lt $winpeshlFinal.IndexOf('wpeinit.exe')) { throw 'winpeshl.ini assertion failed: PECMD.exe must be the last LaunchApps item, after wpeinit.exe' }
 $pecmdFinal = Get-Content -LiteralPath (Join-Path $system32 'PECMD.ini') -Raw -Encoding Default
-foreach ($needle in @('HOTK Ctrl+Alt+Del', 'shell-launch.exe', 'PECMD208 SHORTCUTS', 'SUBPROG')) {
+foreach ($needle in @('HOTK Ctrl+Alt+#0x2E', 'shell-launch.exe', 'PECMD208 SHORTCUTS', 'SUBPROG')) {
     if ($pecmdFinal -notmatch [regex]::Escape($needle)) { throw "PECMD.ini final assertion failed: missing $needle" }
 }
 Log 'winpeshl.ini assertion passed (wpeinit + PECMD MAIN last, repair-208)'
