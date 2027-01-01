@@ -448,6 +448,9 @@ Copy-Item -LiteralPath (Join-Path $config 'sas208.cmd') -Destination (Join-Path 
 $sasMenuText = Get-Content -LiteralPath (Join-Path $config 'sas208-menu.ini') -Raw -Encoding UTF8
 [IO.File]::WriteAllText((Join-Path $system32 'sas208-menu.ini'), $sasMenuText, [Text.Encoding]::GetEncoding(936))
 Log 'PECMD staged: System32\PECMD.exe (4.0 x64, hash pinned) + PECMD.ini GBK (repair-208)'
+$initScreenText = Get-Content -LiteralPath (Join-Path $config 'initscreen.ini') -Raw -Encoding UTF8
+[IO.File]::WriteAllText((Join-Path $system32 'initscreen.ini'), $initScreenText, [Text.Encoding]::GetEncoding(936))
+Log 'Init screen staged: System32\initscreen.ini GBK (PECMD window fullscreen cover)'
 Log 'SAS staged: System32\sas208.cmd + sas208-menu.ini GBK (parallel/sas-fired HOTK #VK form)'
 # --- Repair-208bh/208bi: SkyKakapo browser (tete009
 # successor). User 2026-12-25 17:02 approved loose-file
@@ -708,8 +711,8 @@ $linkNoIcon208bl = @($linkLines208bl | Where-Object { $_ -notmatch ',0\s*$' })
 if ($linkLines208bl.Count -lt 10 -or $linkNoIcon208bl.Count -gt 0) { throw "repair-208bl PECMD LINK IconLocation assertion failed: $($linkLines208bl.Count) links, $($linkNoIcon208bl.Count) without explicit icon" }
 # Init screen (2027-01-01): fullscreen LOGO + text from
 # INIT until shortcuts rebuilt, then bare LOGO fades out.
-if ($pecmdIniStaged -notmatch 'INITSCREEN-ON' -or $pecmdIniStaged -notmatch 'INITSCREEN-OFF' -or $pecmdIniStaged -notmatch 'LOGO #0x0B2A5B') { throw 'PECMD.ini assertion failed: init screen LOGO/TEXT/INITSCREEN markers missing' }
-Log 'Init screen staged: PECMD fullscreen solid LOGO + MICPE initializing text until shortcuts done'
+if ($pecmdIniStaged -notmatch 'INITSCREEN-ON' -or $pecmdIniStaged -notmatch 'INITSCREEN-OFF' -or $pecmdIniStaged -notmatch 'initscreen\.ini') { throw 'PECMD.ini assertion failed: init screen LOGO/TEXT/INITSCREEN markers missing' }
+Log 'Init screen staged: PECMD fullscreen PECMD window + MICPE initializing text until shortcuts done'
 Log "repair-208bl PECMD LINK explicit IconLocation on all $($linkLines208bl.Count) shortcuts"
 Log 'Startup chain staged: winpeshl.ini (wpeinit + PECMD MAIN; PECMD launches shell-launch, prep post-shell hidden, repair-208)'
 
