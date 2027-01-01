@@ -266,7 +266,8 @@ def poll_shot(qmp, path, cap_s, predicate, poll_s=2.0, min_s=0.0,
             break
         time.sleep(min(poll_s, remain))
         shot = qmp.screendump(path)
-        if shot and time.time() - t0 >= min_s:
+        if (shot and time.time() - t0 >= min_s
+                and time.time() < deadline):
             value = predicate(shot)
             if value:
                 break
@@ -6803,11 +6804,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # explorer_score criterion, cap 8s unchanged.
             cand, _score = poll_shot(
                 qmp, attempt_dir / fname, 8,
-                lambda shot: (lambda t: t if t[2] else None)(
-                    explorer_score(desktop_png, start_png, shot,
-                                   require_title=True)),
-                poll_s=2, label=f"explorer-{label}")
-            d_desktop, d_start, ok = _score or explorer_score(
+                lambda shot: explorer_score(desktop_png, start_png, shot)[2] or None,
+                poll_s=2, min_s=4, label=f"explorer-{label}")
+            d_desktop, d_start, ok = explorer_score(
                 desktop_png, start_png, cand, require_title=True)
             log(f"explorer after {label} diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             eshot, ediff = cand, d_desktop
@@ -6831,11 +6830,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             qmp.mouse_click(0.27, 0.39)
             cand, _score = poll_shot(
                 qmp, attempt_dir / "explorer-start-click.png", 8,
-                lambda shot: (lambda t: t if t[2] else None)(
-                    explorer_score(desktop_png, start_png, shot,
-                                   require_title=True)),
-                poll_s=2, label="explorer-start-click")
-            d_desktop, d_start, ok = _score or explorer_score(
+                lambda shot: explorer_score(desktop_png, start_png, shot)[2] or None,
+                poll_s=2, min_s=4, label="explorer-start-click")
+            d_desktop, d_start, ok = explorer_score(
                 desktop_png, start_png, cand, require_title=True)
             log(f"explorer after Start click diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             eshot, ediff, accepted = cand, d_desktop, ok
@@ -6846,11 +6843,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             qmp.mouse_click(*locate_thispc(desktop_png), double=True)
             cand, _score = poll_shot(
                 qmp, attempt_dir / "explorer-thispc-dblclick.png", 8,
-                lambda shot: (lambda t: t if t[2] else None)(
-                    explorer_score(desktop_png, start_png, shot,
-                                   require_title=True)),
-                poll_s=2, label="explorer-thispc-dblclick")
-            d_desktop, d_start, ok = _score or explorer_score(
+                lambda shot: explorer_score(desktop_png, start_png, shot)[2] or None,
+                poll_s=2, min_s=4, label="explorer-thispc-dblclick")
+            d_desktop, d_start, ok = explorer_score(
                 desktop_png, start_png, cand, require_title=True)
             log(f"explorer after This PC double-click diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             # Repair-14 E: this accept is a diff against the desktop
@@ -7180,11 +7175,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # early-exited: surviving the full 30s is its point.
             dbl, _score = poll_shot(
                 qmp, attempt_dir / "thispc-dblclick-forced.png", 8,
-                lambda shot: (lambda t: t if t[2] else None)(
-                    explorer_score(desktop_png, start_png, shot,
-                                   require_title=True)),
-                poll_s=2, label="thispc-dblclick-forced")
-            dd, ds, dok = _score or explorer_score(
+                lambda shot: explorer_score(desktop_png, start_png, shot)[2] or None,
+                poll_s=2, min_s=4, label="thispc-dblclick-forced")
+            dd, ds, dok = explorer_score(
                 desktop_png, start_png, dbl, require_title=True)
             log(f"this-pc double-click diff_desktop={dd} diff_start={ds} accepted={dok}")
             initial_accepted = bool(dok)
@@ -7221,11 +7214,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 qmp.mouse_click(*locate_thispc(desktop_png), double=True, press_s=0.10, gap_s=0.10)
                 dbl, _score = poll_shot(
                     qmp, attempt_dir / "thispc-dblclick-forced-retry.png", 8,
-                    lambda shot: (lambda t: t if t[2] else None)(
-                        explorer_score(desktop_png, start_png, shot,
-                                       require_title=True)),
-                    poll_s=2, label="thispc-dblclick-forced-retry")
-                dd, ds, dok = _score or explorer_score(
+                    lambda shot: explorer_score(desktop_png, start_png, shot)[2] or None,
+                    poll_s=2, min_s=4, label="thispc-dblclick-forced-retry")
+                dd, ds, dok = explorer_score(
                     desktop_png, start_png, dbl, require_title=True)
                 log(f"this-pc double-click retry diff_desktop={dd} diff_start={ds} accepted={dok}")
                 initial_accepted = bool(dok)
@@ -7534,30 +7525,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 qmp.key_combo([ch])
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
-            # qemu-speedup: 25s + 15s fixed -> poll the gate's own
-            # OCR criterion (Word ribbon trio, or the startup-
-            # error dialog text gate_office rejects on), caps
-            # unchanged. A Word still loading shows neither and
-            # the timeout path frames at the cap as before; a
-            # Word that died at ~7s with its (6) dialog up is
-            # framed as soon as the dialog OCRs.
-            def _office_pred(shot):
-                _t = ocr_text(shot, "eng+chi_sim") or ""
-                if all(w in _t for w in ("文件", "开始", "插入")):
-                    return _t
-                if any(w in _t for w in ("不能启动", "出现错误",
-                                         "无法在你的电脑上运行")):
-                    return _t
-                return None
-
+            # qemu-speedup: 25s + 15s fixed -> stability poll,
+            # caps unchanged. (Run 484 tried the gate's OCR
+            # criterion first: it never hit -- the (6) dialog
+            # text OCR-misses, the same miss gate_office
+            # documents -- and OCR cost overshot both caps.
+            # A died-Word dialog and a drawn Word window are
+            # both pixel-still; a loading Word is not. Mins
+            # keep the pair >=25s total vs the old 40s.)
             office_shot, _ = poll_shot(
-                qmp, attempt_dir / "office.png", 25, _office_pred,
-                poll_s=5, min_s=10, label="office")
+                qmp, attempt_dir / "office.png", 25,
+                _stable_frame_predicate(), poll_s=5, min_s=15,
+                label="office")
             if office_shot:
                 _save_frame(office_shot, "office.png", name, summary, result, "office_frame")
             office_settled, _ = poll_shot(
                 qmp, attempt_dir / "office-settled.png", 15,
-                _office_pred, poll_s=5, min_s=5,
+                _stable_frame_predicate(), poll_s=5, min_s=10,
                 label="office-settled")
             if office_settled:
                 # Repair-10: single-write -- the settled frame is the
@@ -10975,7 +10959,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
 
                         set_shot, _ = poll_shot(
                             qmp, attempt_dir / "shell-settings.png",
-                            15, _settings_pred, poll_s=3, min_s=6,
+                            15, _settings_pred, poll_s=5, min_s=6,
                             label="shell-settings")
                         # Repair-73: run 207 still produced no
                         # Settings window frame. If the shot does
@@ -10992,7 +10976,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                                 qmp.mouse_click(set_xy2[0], set_xy2[1])
                                 set_shot, _ = poll_shot(
                                     qmp, attempt_dir / "shell-settings.png",
-                                    15, _settings_pred, poll_s=3,
+                                    15, _settings_pred, poll_s=5,
                                     min_s=6, label="shell-settings-retry")
                         if set_shot:
                             _save_frame(set_shot, "shell-settings.png", name, summary)
