@@ -96,23 +96,34 @@ class Qmp:
         return resp is not None and "error" not in resp
 
     def screendump(self, png_path):
-        png_path.parent.mkdir(parents=True, exist_ok=True)
-        resp = self.execute("screendump", {"filename": str(png_path), "format": "png"})
-        time.sleep(0.8)
-        if png_path.exists() and png_path.stat().st_size > 100:
-            return png_path
-        if resp and "error" in resp:
-            print(f"png screendump error: {resp['error']}", flush=True)
-        ppm_path = png_path.with_suffix(".ppm")
-        resp = self.execute("screendump", {"filename": str(ppm_path)})
-        time.sleep(0.8)
-        if ppm_path.exists():
-            width, height, pixels = image_tools.read_ppm(str(ppm_path))
-            image_tools.write_png(str(png_path), width, height, pixels)
-            return png_path
-        if resp and "error" in resp:
-            print(f"ppm screendump error: {resp['error']}", flush=True)
-        return None
+        # qemu-speedup: poll for the finished file (PNG IEND +
+        # fresh mtime) instead of a fixed 0.8s sleep; the 0.8s cap
+        # and the fallback order are unchanged, so a slow dump
+        # behaves exactly as before and a fast one returns early.
+        _t0 = time.time()
+        try:
+            png_path.parent.mkdir(parents=True, exist_ok=True)
+            _before = png_path.stat().st_mtime_ns if png_path.exists() else None
+            resp = self.execute("screendump", {"filename": str(png_path), "format": "png"})
+            _wait_dump_ready(png_path, _before, cap_s=0.8, png=True)
+            if png_path.exists() and png_path.stat().st_size > 100:
+                return png_path
+            if resp and "error" in resp:
+                print(f"png screendump error: {resp['error']}", flush=True)
+            ppm_path = png_path.with_suffix(".ppm")
+            _before = ppm_path.stat().st_mtime_ns if ppm_path.exists() else None
+            resp = self.execute("screendump", {"filename": str(ppm_path)})
+            _wait_dump_ready(ppm_path, _before, cap_s=0.8, png=False)
+            if ppm_path.exists():
+                width, height, pixels = image_tools.read_ppm(str(ppm_path))
+                image_tools.write_png(str(png_path), width, height, pixels)
+                return png_path
+            if resp and "error" in resp:
+                print(f"ppm screendump error: {resp['error']}", flush=True)
+            return None
+        finally:
+            _TIMING["screendump_n"] += 1
+            _TIMING["screendump_s"] += time.time() - _t0
 
     def key_combo(self, codes):
         events = [{"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": c}}} for c in codes]
@@ -174,6 +185,128 @@ def log(msg):
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
+# --- qemu-speedup (parallel/qemu-speedup): timing instrumentation
+# + poll-early-exit helpers. Rules for every change in this line:
+# the total wait cap is unchanged, early exit requires the SAME
+# criterion the fixed sleep was waiting for, the timeout path
+# takes its final frame at the cap exactly as before, and no
+# gate/probe/frame is removed. _TIMING lands in summary.json
+# (result["timing"]) so each run reports where its wall went.
+_TIMING = {"screendump_n": 0, "screendump_s": 0.0,
+           "type_chars": 0, "type_s": 0.0,
+           "ocr_n": 0, "ocr_s": 0.0, "poll_shot": []}
+# type_text A/B arm: default per-char delay (was a fixed 0.15s).
+# MICPE_TYPE_DELAY_S overrides without a code change for a rerun;
+# the IME stage pins 0.15 via _TYPE_DELAY_OVERRIDE (see
+# run_attempt) so IME typing timing is untouched.
+_TYPE_DELAY_S = float(os.environ.get("MICPE_TYPE_DELAY_S", "0.07"))
+_TYPE_DELAY_OVERRIDE = None
+_STAGE_T0 = None
+_STAGE_MARKS = {}
+
+
+def _timing_snapshot():
+    return {"screendump_n": _TIMING["screendump_n"],
+            "screendump_s": round(_TIMING["screendump_s"], 1),
+            "type_chars": _TIMING["type_chars"],
+            "type_s": round(_TIMING["type_s"], 1),
+            "type_delay_s": _TYPE_DELAY_S,
+            "ocr_n": _TIMING["ocr_n"],
+            "ocr_s": round(_TIMING["ocr_s"], 1),
+            "poll_shot": list(_TIMING["poll_shot"])}
+
+
+def _wait_dump_ready(path, before_mtime_ns, cap_s=0.8, png=True):
+    """Wait until a screendump file is freshly written and whole.
+
+    PNG: fresh mtime + IEND trailer. PPM: fresh mtime + size
+    stable across two 50ms checks. Returns at cap_s regardless --
+    the caller then applies the same existence/size checks the
+    old fixed sleep fed into."""
+    deadline = time.time() + cap_s
+    last_size = -1
+    while True:
+        try:
+            st = path.stat()
+            fresh = before_mtime_ns is None or st.st_mtime_ns != before_mtime_ns
+            if fresh and st.st_size > 100:
+                if png:
+                    with open(path, "rb") as fh:
+                        fh.seek(max(0, st.st_size - 16))
+                        if b"IEND" in fh.read():
+                            return True
+                elif st.st_size == last_size:
+                    return True
+                last_size = st.st_size
+        except OSError:
+            pass
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+def poll_shot(qmp, path, cap_s, predicate, poll_s=2.0, min_s=0.0,
+              label=""):
+    """Screendump-poll until predicate(shot) is truthy or cap_s.
+
+    Replaces `time.sleep(cap_s); shot = screendump(path)` where
+    the sleep was waiting for a checkable frame state. Polls
+    overwrite `path`, so the evidence frame name/set is identical
+    to before; on timeout the last poll lands at the cap (the
+    old fixed-sleep timing). predicate may return a value the
+    caller reuses (e.g. an explorer_score tuple) to avoid
+    re-judging the same frame. Returns (shot, value)."""
+    t0 = time.time()
+    deadline = t0 + cap_s
+    shot = None
+    value = None
+    while True:
+        remain = deadline - time.time()
+        if remain <= 0:
+            break
+        time.sleep(min(poll_s, remain))
+        shot = qmp.screendump(path)
+        if shot and time.time() - t0 >= min_s:
+            value = predicate(shot)
+            if value:
+                break
+        if time.time() >= deadline:
+            break
+    waited = round(time.time() - t0, 1)
+    _TIMING["poll_shot"].append(
+        {"label": label or path.name, "cap_s": cap_s,
+         "waited_s": waited, "hit": bool(value)})
+    log(f"poll_shot {label or path.name}: waited {waited}s "
+        f"(cap {cap_s}s, criterion {'met' if value else 'not met'})")
+    return shot, value
+
+
+def _stable_frame_predicate():
+    """Predicate: frame pixel-still vs the previous poll frame
+    (diff_pct < 0.5, the established stillness bar). The previous
+    poll is kept beside the evidence frame as *-pollprev.png."""
+    state = {}
+
+    def _pred(shot):
+        prev = state.get("prev")
+        still = False
+        if prev is not None and prev.exists():
+            try:
+                still = image_tools.compare(
+                    str(prev), str(shot))["diff_pct"] < 0.5
+            except Exception as exc:  # noqa: BLE001
+                log(f"poll_shot stillness compare failed: {exc!r}")
+        prev_copy = shot.with_name(shot.stem + "-pollprev.png")
+        try:
+            shutil.copyfile(shot, prev_copy)
+            state["prev"] = prev_copy
+        except OSError:
+            state["prev"] = None
+        return still
+
+    return _pred
+
+
 # QMP qcodes are lowercase; the old inline typer silently dropped uppercase
 # letters (run 25 typed "udionpointuilder" for AudioEndpointBuilder). All
 # command text passed here must be lowercase (cmd/service names are
@@ -233,7 +366,18 @@ _TYPE_MAP = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot",
              "^": "shift-6"}
 
 
-def type_text(qmp, text):
+def type_text(qmp, text, delay=None):
+    # qemu-speedup A/B: per-char delay 0.15s -> _TYPE_DELAY_S
+    # (default 0.07s, env-overridable). The IME stage pins 0.15s
+    # via _TYPE_DELAY_OVERRIDE; the nihao composition loops have
+    # their own sleeps and are not type_text at all. A dropped
+    # character garbles the typed console command and shows up
+    # verbatim in that stage's verdict frame, so this run is the
+    # B arm judged against the 0.15s baseline runs.
+    if delay is None:
+        delay = (_TYPE_DELAY_OVERRIDE if _TYPE_DELAY_OVERRIDE is not None
+                 else _TYPE_DELAY_S)
+    _t0 = time.time()
     for ch in text:
         code = _TYPE_MAP.get(ch, ch)
         if ch.isupper():
@@ -242,7 +386,9 @@ def type_text(qmp, text):
             qmp.key_combo(["shift", code.split("-", 1)[1]])
         else:
             qmp.key_combo([code])
-        time.sleep(0.15)
+        time.sleep(delay)
+    _TIMING["type_chars"] += len(text)
+    _TIMING["type_s"] += time.time() - _t0
 
 
 # Desktop test, calibrated on real QEMU frames (run 48 artifact +
@@ -509,7 +655,10 @@ def ocr_text(path, langs, crop=None):
         path, langs, tuple(crop) if crop else None)
     if key is not None and key in _OCR_CACHE208BK:
         return _OCR_CACHE208BK[key]
+    _t0 = time.time()
     out = _ocr_text_uncached(path, langs, crop=crop)
+    _TIMING["ocr_n"] += 1
+    _TIMING["ocr_s"] += time.time() - _t0
     if key is not None and out is not None:
         _OCR_CACHE208BK[key] = out
     return out
@@ -5375,6 +5524,16 @@ def _check_attempt_cap(attempt_deadline, stage, reserve_s=300):
     ~6 min of reg queries + tasklists, IME/Office ~5 min) need a big
     reserve; the final content-gates verdict runs with reserve 0
     (it is the last step, and teardown after it is seconds)."""
+    # qemu-speedup instrumentation: stage-entry elapsed mark.
+    # _STAGE_T0 is set at attempt start; marks land in
+    # result["stage_elapsed_s"] via run_attempt's finally fold.
+    if _STAGE_T0 is not None:
+        _STAGE_MARKS[stage] = round(time.time() - _STAGE_T0, 1)
+        log(f"stage {stage}: elapsed {_STAGE_MARKS[stage]}s "
+            f"(timing screendump={_TIMING['screendump_n']}x"
+            f"{_TIMING['screendump_s']:.0f}s "
+            f"type={_TIMING['type_chars']}ch/{_TIMING['type_s']:.0f}s "
+            f"ocr={_TIMING['ocr_n']}x/{_TIMING['ocr_s']:.0f}s)")
     remaining = attempt_deadline - time.time()
     if remaining < reserve_s:
         log(f"WARNING: attempt hard cap reached before {stage} "
@@ -5549,7 +5708,12 @@ def capture_snaps_verdict(qmp, attempt_dir, txt_name, png_name):
     first type line, queued in the console input
     buffer while the tool ran, executes harmlessly
     in between). Returns the final screendump path."""
-    for wait_s in (0, 15):
+    # qemu-speedup: callers now sleep 10s (was 20s) before the
+    # first type-back; the (0, 10, 15) retry ladder keeps the
+    # same 35s worst-case total (10+10+15) while a target that
+    # exited at ~7s is read back ~10s sooner. LDRSNAPS OCR is
+    # still the only early-exit criterion.
+    for wait_s in (0, 10, 15):
         if wait_s:
             time.sleep(wait_s)
         type_text(qmp, f"type %WinDir%\\Temp\\{txt_name}")
@@ -5938,6 +6102,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
     # deadline and start+40min (see ATTEMPT_BUDGET_SECONDS): it can
     # only tighten the run deadline, never extend it.
     attempt_start = time.time()
+    # qemu-speedup: per-attempt timing reset (one attempt per
+    # process in CI matrix mode; reset keeps "all" mode honest).
+    global _STAGE_T0, _TYPE_DELAY_OVERRIDE
+    _STAGE_T0 = attempt_start
+    _STAGE_MARKS.clear()
+    _TYPE_DELAY_OVERRIDE = None
+    for _k in ("screendump_n", "type_chars", "ocr_n"):
+        _TIMING[_k] = 0
+    for _k in ("screendump_s", "type_s", "ocr_s"):
+        _TIMING[_k] = 0.0
+    _TIMING["poll_shot"] = []
+    log(f"qemu-speedup timing armed: type_delay={_TYPE_DELAY_S}s/char "
+        f"(IME stage pinned 0.15s)")
     attempt_deadline = min(deadline, attempt_start + ATTEMPT_BUDGET_SECONDS)
     proc = subprocess.Popen(args, stdout=stdout, stderr=stderr)
     qmp = None
@@ -6114,8 +6291,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
             # Fast poll once the pager is seen (~2.3s cadence, same as
             # the probe loop: under the 3s dwell, so no page is
-            # skipped); 15s while the screen is still boot text.
-            time.sleep(1 if probe_seen else 15)
+            # skipped); 6s while the screen is still boot text
+            # (qemu-speedup: was 15s -- the desktop candidate needs
+            # two consecutive frames, so the 15s cadence added up
+            # to ~30s of pure detection delay after the desktop
+            # painted, and boot probe pages paged past unseen).
+            time.sleep(1 if probe_seen else 6)
         if not result["desktop_candidate"]:
             if not result["error"]:
                 result["error"] = "desktop candidate not reached before attempt timeout"
@@ -6219,8 +6400,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # candidate 06:22:54, step timeout 06:37:02). 60s reserve: the
         # 15s sleep plus one screendump.
         _check_attempt_cap(attempt_deadline, "settling", reserve_s=60)
-        time.sleep(15)
-        settled = qmp.screendump(attempt_dir / "desktop-settled.png")
+        # qemu-speedup: 15s settle -> poll (cap unchanged) until
+        # the frame is a desktop candidate AND pixel-still vs the
+        # previous poll (icons finished painting); min 6s so the
+        # settle still spans real paint time.
+        _stable_settle = _stable_frame_predicate()
+        settled, _ = poll_shot(
+            qmp, attempt_dir / "desktop-settled.png", 15,
+            lambda shot: _stable_settle(shot) and desktop_candidate(
+                image_tools.metrics(str(shot))),
+            poll_s=3, min_s=6, label="desktop-settled")
         if settled:
             # Repair-10: single-write -- the settled frame is the
             # reference from here on; it already lives in the
@@ -6460,8 +6649,12 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 else:
                     log("probe pages: no PROBE-PAGE text OCRed from probe frames")
                 if probe_end_seen:
-                    log("probe PROBE-END seen; waiting 15s for the display console to close")
-                    time.sleep(15)
+                    # qemu-speedup: was sleep(15) then the close
+                    # wait. The wait's own criterion (2 clean+still
+                    # frames across a >dwell gap) is unchanged and
+                    # cannot pass early on a still-open console;
+                    # the fixed pre-sleep only delayed its start.
+                    log("probe PROBE-END seen; waiting for the display console to close")
                     closed = _wait_probe_console_closed(qmp, attempt_dir, deadline=attempt_deadline)
                     log(f"probe console close wait after PROBE-END returned {closed}/2")
                     probe_close_verified = (closed == 2)
@@ -6606,9 +6799,16 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             if accepted:
                 break
             qmp.key_combo(["meta_l", "e"])
-            time.sleep(8)
-            cand = qmp.screendump(attempt_dir / fname)
-            d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand, require_title=True)
+            # qemu-speedup: 8s fixed -> poll the same
+            # explorer_score criterion, cap 8s unchanged.
+            cand, _score = poll_shot(
+                qmp, attempt_dir / fname, 8,
+                lambda shot: (lambda t: t if t[2] else None)(
+                    explorer_score(desktop_png, start_png, shot,
+                                   require_title=True)),
+                poll_s=2, label=f"explorer-{label}")
+            d_desktop, d_start, ok = _score or explorer_score(
+                desktop_png, start_png, cand, require_title=True)
             log(f"explorer after {label} diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             eshot, ediff = cand, d_desktop
             accepted = ok
@@ -6629,9 +6829,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 qmp.key_combo(["ctrl", "esc"])
                 time.sleep(4)
             qmp.mouse_click(0.27, 0.39)
-            time.sleep(8)
-            cand = qmp.screendump(attempt_dir / "explorer-start-click.png")
-            d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand, require_title=True)
+            cand, _score = poll_shot(
+                qmp, attempt_dir / "explorer-start-click.png", 8,
+                lambda shot: (lambda t: t if t[2] else None)(
+                    explorer_score(desktop_png, start_png, shot,
+                                   require_title=True)),
+                poll_s=2, label="explorer-start-click")
+            d_desktop, d_start, ok = _score or explorer_score(
+                desktop_png, start_png, cand, require_title=True)
             log(f"explorer after Start click diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             eshot, ediff, accepted = cand, d_desktop, ok
         if not accepted:
@@ -6639,9 +6844,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             qmp.key_combo(["esc"])
             time.sleep(2)
             qmp.mouse_click(*locate_thispc(desktop_png), double=True)
-            time.sleep(8)
-            cand = qmp.screendump(attempt_dir / "explorer-thispc-dblclick.png")
-            d_desktop, d_start, ok = explorer_score(desktop_png, start_png, cand, require_title=True)
+            cand, _score = poll_shot(
+                qmp, attempt_dir / "explorer-thispc-dblclick.png", 8,
+                lambda shot: (lambda t: t if t[2] else None)(
+                    explorer_score(desktop_png, start_png, shot,
+                                   require_title=True)),
+                poll_s=2, label="explorer-thispc-dblclick")
+            d_desktop, d_start, ok = _score or explorer_score(
+                desktop_png, start_png, cand, require_title=True)
             log(f"explorer after This PC double-click diff_desktop={d_desktop} diff_start={d_start} accepted={ok}")
             # Repair-14 E: this accept is a diff against the desktop
             # reference, so the same contaminated-reference hole as
@@ -6671,10 +6881,23 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 log("explorer accepted but <60s remain before the attempt hard cap; "
                     "skipping the 45s confirm re-shoot and keeping the original accepted frame")
             else:
-                time.sleep(45)
-                confirm = qmp.screendump(attempt_dir / "explorer-confirm.png")
+                # qemu-speedup: 45s fixed -> poll (cap unchanged)
+                # until the confirm frame scores as a file window
+                # AND is pixel-still vs the previous poll (window
+                # finished drawing); min 10s.
+                _stable_confirm = _stable_frame_predicate()
+
+                def _confirm_pred(shot):
+                    t = explorer_score(desktop_png, start_png, shot,
+                                       require_title=True)
+                    return t if (t[2] and _stable_confirm(shot)) else None
+
+                confirm, _cscore = poll_shot(
+                    qmp, attempt_dir / "explorer-confirm.png", 45,
+                    _confirm_pred, poll_s=5, min_s=10,
+                    label="explorer-confirm")
                 if confirm:
-                    cd, cs, cok = explorer_score(desktop_png, start_png, confirm, require_title=True)
+                    cd, cs, cok = _cscore or explorer_score(desktop_png, start_png, confirm, require_title=True)
                     log(f"explorer confirm re-shoot diff_desktop={cd} diff_start={cs} accepted={cok}")
                     if cok:
                         eshot, ediff, accepted = confirm, cd, True
@@ -6952,9 +7175,17 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 result["desktop_reference_trusted"] = desktop_reference_trusted
             dblclick_times["initial"] = time.strftime("%H:%M:%S", time.localtime())
             qmp.mouse_click(*locate_thispc(desktop_png), double=True)
-            time.sleep(8)
-            dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced.png")
-            dd, ds, dok = explorer_score(desktop_png, start_png, dbl, require_title=True)
+            # qemu-speedup: 8s fixed -> poll explorer_score, cap
+            # 8s. The unconditional 30s re-shoot below is NOT
+            # early-exited: surviving the full 30s is its point.
+            dbl, _score = poll_shot(
+                qmp, attempt_dir / "thispc-dblclick-forced.png", 8,
+                lambda shot: (lambda t: t if t[2] else None)(
+                    explorer_score(desktop_png, start_png, shot,
+                                   require_title=True)),
+                poll_s=2, label="thispc-dblclick-forced")
+            dd, ds, dok = _score or explorer_score(
+                desktop_png, start_png, dbl, require_title=True)
             log(f"this-pc double-click diff_desktop={dd} diff_start={ds} accepted={dok}")
             initial_accepted = bool(dok)
             if not dok:
@@ -6988,9 +7219,14 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 dblclick_retry_variant = "tight-gap-200ms"
                 dblclick_times["retry"] = time.strftime("%H:%M:%S", time.localtime())
                 qmp.mouse_click(*locate_thispc(desktop_png), double=True, press_s=0.10, gap_s=0.10)
-                time.sleep(8)
-                dbl = qmp.screendump(attempt_dir / "thispc-dblclick-forced-retry.png")
-                dd, ds, dok = explorer_score(desktop_png, start_png, dbl, require_title=True)
+                dbl, _score = poll_shot(
+                    qmp, attempt_dir / "thispc-dblclick-forced-retry.png", 8,
+                    lambda shot: (lambda t: t if t[2] else None)(
+                        explorer_score(desktop_png, start_png, shot,
+                                       require_title=True)),
+                    poll_s=2, label="thispc-dblclick-forced-retry")
+                dd, ds, dok = _score or explorer_score(
+                    desktop_png, start_png, dbl, require_title=True)
                 log(f"this-pc double-click retry diff_desktop={dd} diff_start={ds} accepted={dok}")
                 initial_accepted = bool(dok)
             # Repair-4: the 30s re-shoot is UNCONDITIONAL and decisive.
@@ -7288,7 +7524,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # cap still gets its full wait via the retry).
             type_text(qmp, "ldr-snaps.exe --timeout 30000 winword")
             qmp.key_combo(["ret"])
-            time.sleep(20)
+            time.sleep(10)  # qemu-speedup: was 20, see capture_snaps_verdict ladder
             snaps_shot = capture_snaps_verdict(qmp, attempt_dir, "ldr-snaps-winword.txt", "ldr-snaps-winword.png")
             if snaps_shot:
                 _save_frame(snaps_shot, "ldr-snaps-winword.png", name, summary, result, "ldr_snaps_winword_frame")
@@ -7298,12 +7534,31 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 qmp.key_combo([ch])
                 time.sleep(0.4)
             qmp.key_combo(["ret"])
-            time.sleep(25)
-            office_shot = qmp.screendump(attempt_dir / "office.png")
+            # qemu-speedup: 25s + 15s fixed -> poll the gate's own
+            # OCR criterion (Word ribbon trio, or the startup-
+            # error dialog text gate_office rejects on), caps
+            # unchanged. A Word still loading shows neither and
+            # the timeout path frames at the cap as before; a
+            # Word that died at ~7s with its (6) dialog up is
+            # framed as soon as the dialog OCRs.
+            def _office_pred(shot):
+                _t = ocr_text(shot, "eng+chi_sim") or ""
+                if all(w in _t for w in ("文件", "开始", "插入")):
+                    return _t
+                if any(w in _t for w in ("不能启动", "出现错误",
+                                         "无法在你的电脑上运行")):
+                    return _t
+                return None
+
+            office_shot, _ = poll_shot(
+                qmp, attempt_dir / "office.png", 25, _office_pred,
+                poll_s=5, min_s=10, label="office")
             if office_shot:
                 _save_frame(office_shot, "office.png", name, summary, result, "office_frame")
-            time.sleep(15)
-            office_settled = qmp.screendump(attempt_dir / "office-settled.png")
+            office_settled, _ = poll_shot(
+                qmp, attempt_dir / "office-settled.png", 15,
+                _office_pred, poll_s=5, min_s=5,
+                label="office-settled")
             if office_settled:
                 # Repair-10: single-write -- the settled frame is the
                 # gate frame (content_gates prefers office-settled.png
@@ -7453,7 +7708,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             # excel launch below is untouched, same additive rule).
             type_text(qmp, "ldr-snaps.exe --timeout 30000 excel")
             qmp.key_combo(["ret"])
-            time.sleep(20)
+            time.sleep(10)  # qemu-speedup: was 20, see capture_snaps_verdict ladder
             snaps_excel = capture_snaps_verdict(qmp, attempt_dir, "ldr-snaps-excel.txt", "ldr-snaps-excel.png")
             if snaps_excel:
                 _save_frame(snaps_excel, "ldr-snaps-excel.png", name, summary, result, "ldr_snaps_excel_frame")
@@ -7560,6 +7815,9 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # of the audio stages gives office's 300s check ~9 min
         # more headroom, so the rejection no longer binds.
         _check_attempt_cap(attempt_deadline, "ime-notepad", reserve_s=90)
+        # qemu-speedup: IME stage typing timing pinned at the
+        # original 0.15s/char (cleared at the sndvol stage).
+        _TYPE_DELAY_OVERRIDE = 0.15
         try:
             # Content-gates-repair-5 FIX-IME-5D: run ctfmon directly from
             # a cmd instead of Win+R, so a loader popup (missing DLL)
@@ -8197,6 +8455,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
         # Repair-9 stage check (180s reserve: sndvol + beep four-beat
         # + COM enumerator probe with its 12s wait).
         _check_attempt_cap(attempt_deadline, "sndvol", reserve_s=180)
+        _TYPE_DELAY_OVERRIDE = None  # qemu-speedup: IME pin ends
         try:
             qmp.key_combo(["meta_l", "r"])
             time.sleep(3)
@@ -10298,8 +10557,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 qmp.key_combo(["ret"])
                 # Repair-189: com-probe takes ~15-25s under TCG;
                 # run 335's frame caught it still running.
-                time.sleep(30)
-                ev_shot = qmp.screendump(attempt_dir / "spp-events.png")
+                # qemu-speedup: 30s fixed -> stability poll (cap 30s, min 15s; console output still scrolling = not still).                ev_shot, _ = poll_shot(qmp, attempt_dir / "spp-events.png", 30,                    _stable_frame_predicate(), poll_s=5, min_s=15,                    label="spp-events")
                 if ev_shot:
                     _save_frame(ev_shot, "spp-events.png", name, summary)
                 type_text(qmp, 'cls & findstr /I "TIPINPROC154 MTF154 hwid162 ALPC167" "%WinDir%\\Temp\\com-probe.txt" & findstr /I "SPP-FILES155 MachineGuid EditionID" "%TEMP%\\input-probe.log"')
@@ -10343,8 +10601,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 # it exits.
                 type_text(qmp, 'cls & echo DWM190-STATUS & tasklist | findstr /I dwm & sc query Themes & sc query StateRepository & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt C:\\MICPE-LOGS\\com-probe-dwm190.txt & copy /y %WinDir%\\Temp\\com-probe-dwm190.txt D:\\MICPE-LOGS\\com-probe-dwm190.txt & findstr /I "DWM203 DWM201 DWM198 DWM197 DWM196 DWM190" %WinDir%\\Temp\\com-probe-dwm190.txt & cmd /v:on /c "%WinDir%\\System32\\com-probe-x86.exe > %WinDir%\\Temp\\com-probe-x86.txt & echo X86PROBE-EXIT=!ERRORLEVEL! >> %WinDir%\\Temp\\com-probe-x86.txt" & copy /y %WinDir%\\Temp\\com-probe-x86.txt C:\\MICPE-LOGS\\com-probe-x86.txt & copy /y %WinDir%\\Temp\\com-probe-x86.txt D:\\MICPE-LOGS\\com-probe-x86.txt & findstr /I "MEDIA213 MEDIA217 MEDIA218 MEDIA219 SPP213 SPP215 SPP216 SPP217 SPP218 SPP219 X86EARLY" %WinDir%\\Temp\\com-probe-x86.txt')
                 qmp.key_combo(["ret"])
-                time.sleep(30)
-                dwm_shot = qmp.screendump(attempt_dir / "dwm-status.png")
+                # qemu-speedup: 30s fixed -> stability poll (cap 30s, min 15s; console output still scrolling = not still).                dwm_shot, _ = poll_shot(qmp, attempt_dir / "dwm-status.png", 30,                    _stable_frame_predicate(), poll_s=5, min_s=15,                    label="dwm-status")
                 if dwm_shot:
                     _save_frame(dwm_shot, "dwm-status.png", name, summary)
                 _guest_alive_or_bail(qmp, "dwm-manual-start")
@@ -10353,8 +10610,7 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                 time.sleep(12)
                 type_text(qmp, 'cls & echo DWM190-MANUAL & tasklist | findstr /I dwm & %WinDir%\\System32\\com-probe.exe > %WinDir%\\Temp\\com-probe-dwm190b.txt & findstr /I "DWM190" %WinDir%\\Temp\\com-probe-dwm190b.txt')
                 qmp.key_combo(["ret"])
-                time.sleep(30)
-                dwm_m_shot = qmp.screendump(attempt_dir / "dwm-manual.png")
+                # qemu-speedup: 30s fixed -> stability poll (cap 30s, min 15s; console output still scrolling = not still).                dwm_m_shot, _ = poll_shot(qmp, attempt_dir / "dwm-manual.png", 30,                    _stable_frame_predicate(), poll_s=5, min_s=15,                    label="dwm-manual")
                 if dwm_m_shot:
                     _save_frame(dwm_m_shot, "dwm-manual.png", name, summary)
                 type_text(qmp, 'cls & echo DWM190-SYSEVENTS & wevtutil qe System /c:120 /rd:true /f:text > %WinDir%\\Temp\\sys190.txt & findstr /I /C:"winlogon" /C:"dwm" /C:"themes" /C:"7000" /C:"7009" /C:"7023" /C:"7024" /C:"7036" %WinDir%\\Temp\\sys190.txt & echo DWM190-APPEVENTS & wevtutil qe Application /c:60 /rd:true /f:text > %WinDir%\\Temp\\app190.txt & findstr /I /C:"dwm" /C:"1000" /C:"1001" %WinDir%\\Temp\\app190.txt & findstr /I "DWM190" "%WinDir%\\Temp\\prep-verdict.txt" & echo RESCUE195-VOLUMES & mountvol')
@@ -10708,8 +10964,19 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         # Settings window (10s not enough under
                         # TCG); wait 15s and, if the frame still
                         # shows the menu, click once more.
-                        time.sleep(15)
-                        set_shot = qmp.screendump(attempt_dir / "shell-settings.png")
+                        # qemu-speedup: poll the same Settings OCR
+                        # criterion used below, cap 15s unchanged.
+                        def _settings_pred(shot):
+                            _t = ocr_text(shot, "chi_sim+eng") or ""
+                            return _t if any(
+                                w in _t for w in ("个性化", "显示",
+                                                  "语言", "系统",
+                                                  "声音")) else None
+
+                        set_shot, _ = poll_shot(
+                            qmp, attempt_dir / "shell-settings.png",
+                            15, _settings_pred, poll_s=3, min_s=6,
+                            label="shell-settings")
                         # Repair-73: run 207 still produced no
                         # Settings window frame. If the shot does
                         # not OCR as a Settings window, reopen the
@@ -10723,8 +10990,10 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                             if set_xy2:
                                 qmp.mouse_move(set_xy2[0], set_xy2[1])
                                 qmp.mouse_click(set_xy2[0], set_xy2[1])
-                                time.sleep(15)
-                                set_shot = qmp.screendump(attempt_dir / "shell-settings.png")
+                                set_shot, _ = poll_shot(
+                                    qmp, attempt_dir / "shell-settings.png",
+                                    15, _settings_pred, poll_s=3,
+                                    min_s=6, label="shell-settings-retry")
                         if set_shot:
                             _save_frame(set_shot, "shell-settings.png", name, summary)
                             shell_actions["settings_shot"] = True
@@ -10836,8 +11105,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
             time.sleep(5)
             type_text(qmp, "ipconfig & ping -n 1 10.0.2.2")
             qmp.key_combo(["ret"])
-            time.sleep(12)
-            net_shot = qmp.screendump(attempt_dir / "netaudio.png")
+            # qemu-speedup: 12s fixed -> stability poll, cap 12s.
+            net_shot, _ = poll_shot(
+                qmp, attempt_dir / "netaudio.png", 12,
+                _stable_frame_predicate(), poll_s=3, min_s=6,
+                label="netaudio")
             if net_shot:
                 _save_frame(net_shot, "netaudio.png", name, summary, result, "netaudio_frame")
             type_text(qmp, "cls")
@@ -11176,6 +11448,11 @@ def main():
             break
         result = run_attempt(name, firmware, iso, outdir, deadline, summary,
                              capture_probe_pages=capture_probe)
+        result["timing"] = _timing_snapshot()
+        result["stage_elapsed_s"] = dict(_STAGE_MARKS)
+        log(f"attempt {name} timing: {json.dumps(result['timing'])}")
+        log(f"attempt {name} stage_elapsed_s: "
+            f"{json.dumps(result['stage_elapsed_s'])}")
         summary["attempts"].append(result)
         (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
         if result["desktop_candidate"] and result["start_changed"] and result["explorer_changed"]:

@@ -2090,7 +2090,7 @@ class TestRepair10VerifierHygiene(unittest.TestCase):
         retired the sxstrace stoptrace block that used to
         anchor the close's upper bound)."""
         src = self.src
-        settled = src.index('screendump(attempt_dir / "office-settled.png")')
+        settled = src.index('attempt_dir / "office-settled.png"')  # qemu-speedup: poll_shot frame
         close = src.index('qmp.key_combo(["ret"])', settled)
         closed = src.index("office-closed.png", settled)
         dlg = src.index(r'"type %WinDir%\\Temp\\dlg-watch.txt"', settled)
@@ -4819,7 +4819,7 @@ class TestRepair14ProbeCapture(unittest.TestCase):
         is seen (under the 3s dwell, so no later page is skipped)."""
         self.assertIn("record_probe_page(probe_pages, seen_probe_pages,", self.src)
         self.assertIn("probe pager first seen in boot frame", self.src)
-        self.assertIn("time.sleep(1 if probe_seen else 15)", self.src)
+        self.assertIn("time.sleep(1 if probe_seen else 6)", self.src)  # qemu-speedup: 15->6 boot cadence
 
     def test_probe_loop_dedupes_instead_of_appending(self):
         """The post-settle probe loop continues the boot loop's
@@ -9384,10 +9384,10 @@ class TestRepair43EvidenceChannelAndBudget(unittest.TestCase):
     def test_snaps_fast_path(self):
         helper = self.src[self.src.index("def capture_snaps_verdict("):]
         helper = helper[:helper.index("def validate_clean_reference(")]
-        self.assertIn("for wait_s in (0, 15):", helper)
+        self.assertIn("for wait_s in (0, 10, 15):", helper)  # qemu-speedup ladder, same 35s cap
         self.assertIn('"LDRSNAPS" in text.upper()', helper)
         office = self._office_slice()
-        self.assertEqual(office.count("time.sleep(20)"), 2)
+        self.assertEqual(office.count("time.sleep(10)  # qemu-speedup"), 2)  # was sleep(20) x2
         self.assertNotIn("time.sleep(35)", office)
 
     def test_budget_retirements_keep_gates_and_order(self):
