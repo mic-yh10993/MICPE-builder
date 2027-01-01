@@ -93,6 +93,22 @@ set MOZ_CRASHREPORTER_DISABLE=1
 set MOZ_ENABLE_WAYLAND=0
 echo BROWSER208-SWRENDER env-set crashreporter-off gpu-sandbox-off >> "%BLOG%"
 )
+rem parallel-c nowr (2027-01-01): single-variable vs
+rem run493 swrender baseline. Same env/user.js coverage
+rem as swrender, only the compositing path changes:
+rem WebRender fully off (force-disabled=true,
+rem software=false, layers accel stays disabled) so
+rem rendering avoids the SWGL framebuffer path.
+rem micpe.cfg lockPref(gfx.webrender.software,true)
+rem would veto user.js, so :nowrcfg rewrites the cfg
+rem on X: before any launch (backup + readback logged).
+if /i "%MICPEBROWSERVARIANT%"=="nowr" (
+set MOZ_DISABLE_GPU_SANDBOX=1
+set MOZ_CRASHREPORTER_DISABLE=1
+set MOZ_ENABLE_WAYLAND=0
+echo BROWSER208-NOWR env-set crashreporter-off gpu-sandbox-off >> "%BLOG%"
+)
+if /i "%MICPEBROWSERVARIANT%"=="nowr" call :nowrcfg
 echo BROWSER208-ENV userprofile=%USERPROFILE% appdata=%APPDATA% temp=%TEMP% session=%SESSIONNAME% username=%USERNAME% computer=%COMPUTERNAME% >> "%BLOG%"
 rem parallel-c run476 follow-up: engine self-proof.
 rem Census alone could not tell official firefox162 from
@@ -159,7 +175,9 @@ rem and the timeout-marker proves the watchdog fired).
 echo BROWSER208-HEADLESS arm0 %DATE% %TIME% >> "%BLOG%"
 mkdir "%TEMP%\micpe-ff-headless" 2>nul
 if /i "%MICPEBROWSERVARIANT%"=="swrender" call :swrenderjs "%TEMP%\micpe-ff-headless"
+if /i "%MICPEBROWSERVARIANT%"=="nowr" call :nowrjs "%TEMP%\micpe-ff-headless"
 if /i "%MICPEBROWSERVARIANT%"=="swrender" call :pipecensus before-headless
+if /i "%MICPEBROWSERVARIANT%"=="nowr" call :pipecensus before-headless
 del "%TEMP%\micpe-headless-done.txt" 2>nul
 del "%TEMP%\micpe-headless-timeout.txt" 2>nul
 rem watchdog paths unquoted on purpose: %TEMP% has no
@@ -175,7 +193,9 @@ echo BROWSER208-HEADLESS-CONSOLE-TAIL >> "%BLOG%"
 type "%BCON%" >> "%BLOG%" 2>&1
 echo BROWSER208-HEADLESS-CONSOLE-END >> "%BLOG%"
 if /i "%MICPEBROWSERVARIANT%"=="swrender" call :pipecensus after-headless
+if /i "%MICPEBROWSERVARIANT%"=="nowr" call :pipecensus after-headless
 if /i "%MICPEBROWSERVARIANT%"=="swrender" call :swrenderjs "%TEMP%\micpe-ff-profile"
+if /i "%MICPEBROWSERVARIANT%"=="nowr" call :nowrjs "%TEMP%\micpe-ff-profile"
 echo BROWSER208-DIRECT arm1 %DATE% %TIME% >> "%BLOG%"
 "%SKYEXE%" %SKYARGS% %SKYPROFILE% %* >> "%BCON%" 2>&1
 echo BROWSER208-DIRECT arm1 errorlevel=%errorlevel% > "%BERR%"
@@ -247,6 +267,56 @@ mkdir "%~1" 2>nul
 >> "%~1\user.js" echo user_pref("gfx.webrender.compositor", false);
 >> "%~1\user.js" echo user_pref("widget.windows.compositor", false);
 echo BROWSER208-SWRENDER userjs-written %~1 >> "%BLOG%"
+type "%~1\user.js" >> "%BLOG%" 2>&1
+exit /b 0
+:nowrcfg
+rem Rewrite %SKYDIR%\micpe.cfg on writable X: before
+rem any launch: drop the webrender.software lockPref
+rem (true would veto user.js) and re-lock software
+rem false + force-disabled true. layers.acceleration
+rem .disabled lockPref stays untouched (true). Backup
+rem + before/after findstr readback to BLOG prove the
+rem rewrite actually landed; copyback errorlevel is
+rem logged so a read-only cfg cannot read as success.
+echo BROWSER208-NOWR cfg-rewrite-begin cfg=%SKYDIR%\micpe.cfg >> "%BLOG%"
+findstr /I "webrender layers.acceleration" "%SKYDIR%\micpe.cfg" >> "%BLOG%" 2>&1
+echo BROWSER208-NOWR cfg-before-end errorlevel=%errorlevel% >> "%BLOG%"
+copy /y "%SKYDIR%\micpe.cfg" "%WinDir%\Temp\micpe-cfg-before-nowr.txt" >> "%BLOG%" 2>&1
+echo BROWSER208-NOWR cfg-backup errorlevel=%errorlevel% >> "%BLOG%"
+findstr /V /C:"gfx.webrender.software" /C:"gfx.webrender.force-disabled" "%SKYDIR%\micpe.cfg" > "%TEMP%\micpe-nowr.cfg"
+echo BROWSER208-NOWR cfg-filter errorlevel=%errorlevel% >> "%BLOG%"
+>> "%TEMP%\micpe-nowr.cfg" echo lockPref("gfx.webrender.software", false);
+>> "%TEMP%\micpe-nowr.cfg" echo lockPref("gfx.webrender.force-disabled", true);
+copy /y "%TEMP%\micpe-nowr.cfg" "%SKYDIR%\micpe.cfg" >> "%BLOG%" 2>&1
+echo BROWSER208-NOWR cfg-copyback errorlevel=%errorlevel% >> "%BLOG%"
+echo BROWSER208-NOWR cfg-readback-begin >> "%BLOG%"
+findstr /I "webrender layers.acceleration" "%SKYDIR%\micpe.cfg" >> "%BLOG%" 2>&1
+echo BROWSER208-NOWR cfg-readback-end errorlevel=%errorlevel% >> "%BLOG%"
+exit /b 0
+:nowrjs
+rem %~1 = profile dir; swrender prefs with only the
+rem WebRender pair flipped (software false,
+rem force-disabled true). Same coverage as swrender:
+rem headless + ff-profile profiles only.
+mkdir "%~1" 2>nul
+> "%~1\user.js" echo user_pref("layers.acceleration.disabled", true);
+>> "%~1\user.js" echo user_pref("layers.acceleration.force-enabled", false);
+>> "%~1\user.js" echo user_pref("gfx.webrender.software", false);
+>> "%~1\user.js" echo user_pref("gfx.webrender.all", false);
+>> "%~1\user.js" echo user_pref("gfx.webrender.force-disabled", true);
+>> "%~1\user.js" echo user_pref("gfx.direct2d.disabled", true);
+>> "%~1\user.js" echo user_pref("gfx.direct2d.force-enabled", false);
+>> "%~1\user.js" echo user_pref("gfx.canvas.accelerated", false);
+>> "%~1\user.js" echo user_pref("gfx.canvas.accelerated.force-enabled", false);
+>> "%~1\user.js" echo user_pref("webgl.disabled", true);
+>> "%~1\user.js" echo user_pref("webgl.force-enabled", false);
+>> "%~1\user.js" echo user_pref("media.hardware-video-decoding.enabled", false);
+>> "%~1\user.js" echo user_pref("media.ffmpeg.vaapi.enabled", false);
+>> "%~1\user.js" echo user_pref("layers.gpu-process.enabled", false);
+>> "%~1\user.js" echo user_pref("layers.gpu-process.force-enabled", false);
+>> "%~1\user.js" echo user_pref("gfx.webrender.compositor", false);
+>> "%~1\user.js" echo user_pref("widget.windows.compositor", false);
+echo BROWSER208-NOWR userjs-written %~1 >> "%BLOG%"
 type "%~1\user.js" >> "%BLOG%" 2>&1
 exit /b 0
 :pipecensus

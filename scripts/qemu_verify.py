@@ -9013,7 +9013,8 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         if _bvar not in ("baseline", "deelevate",
                                          "sandbox-off",
                                          "env-temp", "safe-mode",
-                                         "headless", "swrender"):
+                                         "headless", "swrender",
+                                         "nowr"):
                             _bvar = "baseline"
                         # parallel-c run460: screenshot was
                         # occluded by cmd + on-screen keyboard

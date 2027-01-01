@@ -32,9 +32,9 @@ on:
         options: ['2', '4']
         default: '2'
       browser_variant:
-        description: SkyKakapo discriminator variant (parallel-c; baseline/deelevate/sandbox-off/env-temp/safe-mode/headless/swrender)
+        description: SkyKakapo discriminator variant (parallel-c; baseline/deelevate/sandbox-off/env-temp/safe-mode/headless/swrender/nowr)
         type: choice
-        options: [baseline, deelevate, sandbox-off, env-temp, safe-mode, headless, swrender]
+        options: [baseline, deelevate, sandbox-off, env-temp, safe-mode, headless, swrender, nowr]
         default: baseline
       browser_engine:
         description: Browser engine (parallel-c; skykakapo baseline, firefox162 stable zh-CN, firefox-esr153 zh-CN)
