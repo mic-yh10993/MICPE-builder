@@ -19,6 +19,7 @@ if "%~1"=="pnpjob" goto pnpjobsub
 if "%~1"=="netinitjob" goto netinitjobsub
 if "%~1"=="netstartjob" goto netstartjobsub
 if "%~1"=="renewjob" goto renewjobsub
+if "%~1"=="ndisjob" goto ndisjobsub
 echo BATCH5NET-BEGIN %DATE% %TIME% > "%LOG%"
 rem Runtime dirs + SID ACLs (build-time registry ACLs for the
 rem NetworkList key land in CI; the networklist folder ACL
@@ -264,6 +265,13 @@ rem NetCfgInstanceId vs Tcpip Interfaces GUIDs vs netsh/
 rem ipconfig runtime enumeration; renew itself is bounded
 rem with its exit code captured (was detached, exit lost).
 call :ifacecensus AFTER-DHCP
+rem NDIS binding activation face (run 487: registry/binding/
+rem Dhcp complete, Tcpip runtime enumerates no adapter).
+rem BindPaths + miniport census, then bounded disable/enable
+rem of the e1000 device to force miniport re-bind, then
+rem census again; renew after, so a lease attempt follows
+rem any activation. Detached job + ~60s poll, never fatal.
+call :ndisactivate
 call :renewbounded
 set WAITED=0
 :ipwait
@@ -517,6 +525,62 @@ goto :eof
 :renewtimeout
 echo BATCH5NET-RENEW=timeout waited=!RNWAIT! >> "%LOG%"
 goto :eof
+:ndisactivate
+set "NDDONE=%WinDir%\Temp\batch5-ndis-done.txt"
+if exist "%NDDONE%" del /q "%NDDONE%" >nul 2>&1
+echo BATCH5NET-NDISACT-BEGIN %TIME% >> "%LOG%"
+start /b cmd /c "%~f0" ndisjob
+set NDWAIT=0
+:ndiswait
+if exist "%NDDONE%" goto ndisok
+if !NDWAIT! GEQ 30 goto ndistimeout
+ping -n 3 127.0.0.1 >nul
+set /a NDWAIT+=1
+goto ndiswait
+:ndisok
+echo BATCH5NET-NDISACT=done waited=!NDWAIT! >> "%LOG%"
+goto :eof
+:ndistimeout
+echo BATCH5NET-NDISACT=timeout waited=!NDWAIT! >> "%LOG%"
+goto :eof
+:ndisjobsub
+rem BindPaths reconciliation: protocol Linkage Bind/Export
+rem vs adapter UpperBind vs Control\Network Connection names.
+for %%K in (Tcpip Tcpip6 NetBT) do (
+  echo BATCH5NET-NDISACT-LINKAGE %%K >> "%LOG%"
+  reg query "HKLM\SYSTEM\CurrentControlSet\Services\%%K\Linkage" /s >> "%LOG%" 2>&1
+  echo BATCH5NET-NDISACT-LINKAGE-EXIT %%K=!ERRORLEVEL! >> "%LOG%"
+)
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v UpperBind >> "%LOG%" 2>&1
+echo BATCH5NET-NDISACT-UPPERBIND-EXIT=%ERRORLEVEL% >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v Name >> "%LOG%" 2>&1
+echo BATCH5NET-NDISACT-CONNNAME-EXIT=%ERRORLEVEL% >> "%LOG%"
+rem Miniport driver service state (kdnic + Intel e1000 E1G60).
+for %%S in (kdnic E1G60 NDIS) do (
+  sc queryex %%S >> "%LOG%" 2>&1
+  echo BATCH5NET-NDISACT-MINIPORT-EXIT %%S=!ERRORLEVEL! >> "%LOG%"
+)
+pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
+echo BATCH5NET-NDISACT-PNP-EXIT=%ERRORLEVEL% >> "%LOG%"
+netsh interface show interface >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+rem Activation attempt: disable then enable the e1000 PCI
+rem device (instance suffix varies, wildcard form), forcing
+rem miniport stop/start + protocol re-bind. Exits logged;
+rem if the wildcard form is rejected that itself is data.
+pnputil /disable-device "PCI\VEN_8086&DEV_100E*" >> "%LOG%" 2>&1
+echo BATCH5NET-NDISACT-DISABLE-EXIT=%ERRORLEVEL% >> "%LOG%"
+ping -n 4 127.0.0.1 >nul
+pnputil /enable-device "PCI\VEN_8086&DEV_100E*" >> "%LOG%" 2>&1
+echo BATCH5NET-NDISACT-ENABLE-EXIT=%ERRORLEVEL% >> "%LOG%"
+ping -n 6 127.0.0.1 >nul
+pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
+netsh interface show interface >> "%LOG%" 2>&1
+netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
+ipconfig /all >> "%LOG%" 2>&1
+echo BATCH5NET-NDISACT-IPCONFIG-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo done > "%WinDir%\Temp\batch5-ndis-done.txt"
+exit /b 0
 :renewjobsub
 ipconfig /renew >> "%LOG%" 2>&1
 echo BATCH5NET-RENEW-EXIT=%ERRORLEVEL% >> "%LOG%"
