@@ -13719,7 +13719,7 @@ class TestRepair208blRound425(unittest.TestCase):
         self.assertIn("sas_fired_ok", self.verify)
         # parallel/sas-fired: independent cmd-echo log +
         # rescue copy + gate reads it + Y completes MESS.
-        self.assertIn("sas-fired.log", self.pecmd)
+        self.assertIn("sas-fired.log", sas_cmd)
         rescue = (REPO / "config"
                   / "evtx-rescue.cmd").read_text()
         self.assertIn("sas-fired.log", rescue)
