@@ -1067,7 +1067,7 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
         New-ItemProperty -Path "Registry::$m\$cnKey" -Name 'ComputerName' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
     }
     $tcpipParams = "Registry::$m\$cs\Services\Tcpip\Parameters"
-    New-Item -Path $tcpipParams -Force | Out-Null
+    if (-not (Test-Path -Path $tcpipParams)) { New-Item -Path $tcpipParams -Force | Out-Null }
     New-ItemProperty -Path $tcpipParams -Name 'Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $tcpipParams -Name 'NV Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
     $cnRead = (Get-ItemProperty -Path "Registry::$m\$cs\Control\ComputerName\ComputerName" -Name 'ComputerName').ComputerName
@@ -1586,10 +1586,14 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     } catch {
         Write-Host "BATCH5-TCPIP6-IMAGEPATH WARNING rewrite failed: $($_.Exception.Message)"
     }
-    New-Item -Path $tcpipParams -Force | Out-Null
+    if (-not (Test-Path -Path $tcpipParams)) { New-Item -Path $tcpipParams -Force | Out-Null }
     New-ItemProperty -Path $tcpipParams -Name 'Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path $tcpipParams -Name 'NV Hostname' -Value 'MIC-PE' -PropertyType String -Force | Out-Null
-    Write-Host 'BATCH5-PROTO Hostname=MIC-PE re-applied after Tcpip whole-key copy'
+    # run 477 conviction: New-Item -Force on an existing registry key
+    # recreates it empty, wiping the just-copied Parameters values;
+    # Test-Path guard above keeps the copied tree, only Hostname values
+    # are (re)written here.
+    Write-Host 'BATCH5-PROTO Hostname=MIC-PE re-applied after Tcpip whole-key copy (Test-Path guard, no key wipe)'
 
     # parallel/nic-driver Tcpip runtime probe batch (run 471
     # follow-up): registry/NetCfg/NDIS binding complete yet
