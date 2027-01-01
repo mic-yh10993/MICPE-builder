@@ -564,16 +564,37 @@ pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
 echo BATCH5NET-NDISACT-PNP-EXIT=%ERRORLEVEL% >> "%LOG%"
 netsh interface show interface >> "%LOG%" 2>&1
 netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
-rem Activation attempt: disable then enable the e1000 PCI
-rem device (instance suffix varies, wildcard form), forcing
-rem miniport stop/start + protocol re-bind. Exits logged;
-rem if the wildcard form is rejected that itself is data.
-pnputil /disable-device "PCI\VEN_8086&DEV_100E*" >> "%LOG%" 2>&1
-echo BATCH5NET-NDISACT-DISABLE-EXIT=%ERRORLEVEL% >> "%LOG%"
-ping -n 4 127.0.0.1 >nul
-pnputil /enable-device "PCI\VEN_8086&DEV_100E*" >> "%LOG%" 2>&1
-echo BATCH5NET-NDISACT-ENABLE-EXIT=%ERRORLEVEL% >> "%LOG%"
-ping -n 6 127.0.0.1 >nul
+rem Activation attempt, exact instance form (run 492
+rem wildcard exited 0 with header only, acted-on unproven):
+rem read e1000 PnPInstanceId from the Net class instances,
+rem disable that exact ID, census device state in between
+rem (must show disabled/not-started if the cycle is real),
+rem then enable and census again. ID contains & so every
+rem echo of it stays quoted.
+set "E1000ID="
+for /f "tokens=1,2*" %%A in ('reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" /s /v PnPInstanceId 2^>nul ^| findstr /i "PnPInstanceId"') do (
+  echo "%%C" | findstr /i "VEN_8086" >nul && set "E1000ID=%%C"
+)
+echo "BATCH5NET-NDISACT-EXACTID=[!E1000ID!]" >> "%LOG%"
+if not defined E1000ID echo BATCH5NET-NDISACT-EXACTID-MISSING >> "%LOG%"
+if defined E1000ID (
+  pnputil /enum-devices /instanceid "!E1000ID!" >> "%LOG%" 2>&1
+  echo BATCH5NET-NDISACT-BEFORE-EXIT=!ERRORLEVEL! >> "%LOG%"
+  pnputil /disable-device "!E1000ID!" >> "%LOG%" 2>&1
+  echo BATCH5NET-NDISACT-DISABLE-EXIT=!ERRORLEVEL! >> "%LOG%"
+  ping -n 4 127.0.0.1 >nul
+  echo BATCH5NET-NDISACT-MIDSTATE-BEGIN >> "%LOG%"
+  pnputil /enum-devices /instanceid "!E1000ID!" >> "%LOG%" 2>&1
+  echo BATCH5NET-NDISACT-MIDSTATE-EXIT=!ERRORLEVEL! >> "%LOG%"
+  pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
+  echo BATCH5NET-NDISACT-MIDCONNECTED-EXIT=!ERRORLEVEL! >> "%LOG%"
+  netsh interface show interface >> "%LOG%" 2>&1
+  pnputil /enable-device "!E1000ID!" >> "%LOG%" 2>&1
+  echo BATCH5NET-NDISACT-ENABLE-EXIT=!ERRORLEVEL! >> "%LOG%"
+  ping -n 6 127.0.0.1 >nul
+  pnputil /enum-devices /instanceid "!E1000ID!" >> "%LOG%" 2>&1
+  echo BATCH5NET-NDISACT-AFTER-EXIT=!ERRORLEVEL! >> "%LOG%"
+)
 pnputil /enum-devices /class Net /connected >> "%LOG%" 2>&1
 netsh interface show interface >> "%LOG%" 2>&1
 netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
