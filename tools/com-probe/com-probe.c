@@ -2426,6 +2426,234 @@ static void RunDwm206(FILE *f)
     if (hNt != NULL) FreeLibrary(hNt);
 }
 
+/* ---- DWM207: WM_* TransientObjects SD decode ----
+ * Run 522 cleared the read-only ApiPort/MPCManager
+ * connection-ACL face (ports exist, directory DACLs and
+ * the MPCManager registry SD all grant SYSTEM full, no
+ * S-1-5-90-0-only gate), but listed two TransientObjects
+ * subkeys without decoding them: WM_RegistrarServer and
+ * WM_WindowManagerRPC\Server. This probe is READ-ONLY:
+ * it opens those two keys explicitly, then recursively
+ * walks the whole TransientObjects tree (depth <= 3),
+ * enumerates every value (name/type/size), and decodes
+ * every SecurityDescriptor value (owner/group/DACL ACEs
+ * + SDDL + a has-90/has-SYSTEM/has-Everyone verdict line).
+ * It launches nothing and writes nothing. If a WM_* SD
+ * names only S-1-5-90-0(-1) without SYSTEM, the refusal
+ * is pinned to the missing DWM account/session creation
+ * face (winlogon chain); if SYSTEM is granted there too,
+ * the whole TransientObjects SD face is cleared and the
+ * next single variable is that creation face itself. */
+static void Dwm207SdDump(FILE *f, const WCHAR *tag,
+                         PSECURITY_DESCRIPTOR sd)
+{
+    PSID owner = NULL, group = NULL;
+    PACL dacl = NULL;
+    BOOL present = FALSE, def = FALSE;
+    WCHAR sidText[256];
+    LPWSTR sddl = NULL;
+    ULONG sddlLen = 0;
+    int has90 = 0, hasSystem = 0, hasEveryone = 0;
+    int hasInteractive = 0, hasAdmins = 0;
+    unsigned aceTotal = 0;
+    if (sd == NULL) return;
+    if (GetSecurityDescriptorOwner(sd, &owner, &def) &&
+        owner != NULL) {
+        Dwm205SidText(owner, sidText, 256);
+        EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-SD %ls owner=%ls",
+                 tag, sidText);
+    }
+    if (GetSecurityDescriptorGroup(sd, &group, &def) &&
+        group != NULL) {
+        Dwm205SidText(group, sidText, 256);
+        EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-SD %ls group=%ls",
+                 tag, sidText);
+    }
+    if (GetSecurityDescriptorDacl(sd, &present, &dacl, &def)) {
+        EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-SD %ls dacl-present=%d dacl=%p aces=%u",
+                 tag, present ? 1 : 0, (void *)dacl,
+                 dacl != NULL ? (unsigned)dacl->AceCount : 0);
+        if (present && dacl != NULL) {
+            unsigned ai;
+            aceTotal = (unsigned)dacl->AceCount;
+            for (ai = 0; ai < dacl->AceCount && ai < 64; ai++) {
+                void *ace = NULL;
+                if (GetAce(dacl, ai, &ace) && ace != NULL) {
+                    ACE_HEADER *hdr = (ACE_HEADER *)ace;
+                    DWORD mask = *(DWORD *)((BYTE *)ace + 4);
+                    PSID sid = (PSID)((BYTE *)ace + 8);
+                    Dwm205SidText(sid, sidText, 256);
+                    if (wcsncmp(sidText, L"S-1-5-90-0", 10) == 0)
+                        has90 = 1;
+                    if (wcscmp(sidText, L"S-1-5-18") == 0)
+                        hasSystem = 1;
+                    if (wcscmp(sidText, L"S-1-1-0") == 0)
+                        hasEveryone = 1;
+                    if (wcscmp(sidText, L"S-1-5-4") == 0)
+                        hasInteractive = 1;
+                    if (wcscmp(sidText,
+                               L"S-1-5-32-544") == 0)
+                        hasAdmins = 1;
+                    EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-ACE %ls idx=%u type=%u flags=0x%02X mask=0x%08X sid=%ls",
+                             tag, ai, (unsigned)hdr->AceType,
+                             (unsigned)hdr->AceFlags, mask,
+                             sidText);
+                }
+            }
+        }
+    } else {
+        EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-SD %ls dacl-failed gle=%lu",
+                 tag, (unsigned long)GetLastError());
+    }
+    EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-VERDICT %ls aces=%u has90=%d hasSystem=%d hasEveryone=%d hasInteractive=%d hasAdmins=%d",
+             tag, aceTotal, has90, hasSystem, hasEveryone,
+             hasInteractive, hasAdmins);
+    if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd, SDDL_REVISION_1,
+            OWNER_SECURITY_INFORMATION |
+            GROUP_SECURITY_INFORMATION |
+            DACL_SECURITY_INFORMATION, &sddl, &sddlLen) &&
+        sddl != NULL) {
+        ULONG off = 0;
+        int part = 0;
+        while (off < sddlLen && sddl[off] != 0 && part < 16) {
+            char chunk[301];
+            int i;
+            for (i = 0; i < 300 && off + (ULONG)i < sddlLen &&
+                 sddl[off + i] != 0; i++) {
+                WCHAR c = sddl[off + i];
+                chunk[i] = (c >= 32 && c < 127) ? (char)c : '?';
+            }
+            chunk[i] = 0;
+            EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-SDDL %ls part=%d %s",
+                     tag, part, chunk);
+            if (i == 0) break;
+            off += (ULONG)i;
+            part++;
+        }
+        LocalFree(sddl);
+    } else {
+        EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-SDDL %ls failed gle=%lu",
+                 tag, (unsigned long)GetLastError());
+    }
+}
+
+static void Dwm207DumpValues(FILE *f, HKEY hk, const WCHAR *tag)
+{
+    DWORD idx = 0;
+    for (;;) {
+        WCHAR name[512];
+        DWORD nl = 512, type = 0, size = 0;
+        LONG erc = RegEnumValueW(hk, idx, name, &nl, NULL,
+                                 &type, NULL, &size);
+        if (erc != ERROR_SUCCESS) {
+            if (idx == 0)
+                EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-VALUE %ls none rc=%ld",
+                         tag, (long)erc);
+            break;
+        }
+        EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-VALUE %ls idx=%lu name=%ls type=%lu size=%lu",
+                 tag, (unsigned long)idx,
+                 name[0] != 0 ? name : L"(default)",
+                 (unsigned long)type, (unsigned long)size);
+        if (size > 0 && size < 65536 &&
+            (lstrcmpiW(name, L"SecurityDescriptor") == 0 ||
+             type == REG_BINARY)) {
+            BYTE *buf = (BYTE *)HeapAlloc(GetProcessHeap(), 0,
+                                          size);
+            if (buf != NULL) {
+                DWORD sz2 = size, ty2 = 0;
+                LONG qrc = RegQueryValueExW(hk, name, NULL,
+                                            &ty2, buf, &sz2);
+                int valid = qrc == ERROR_SUCCESS &&
+                    IsValidSecurityDescriptor(buf) ? 1 : 0;
+                EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-VALUE-SD %ls name=%ls read-rc=%ld valid=%d",
+                         tag, name, (long)qrc, valid);
+                if (valid)
+                    Dwm207SdDump(f, tag,
+                                 (PSECURITY_DESCRIPTOR)buf);
+                HeapFree(GetProcessHeap(), 0, buf);
+            }
+        }
+        if (++idx >= 64) break;
+    }
+}
+
+static int g_dwm207Keys;
+
+static void Dwm207Walk(FILE *f, HKEY hk, const WCHAR *tag,
+                       int depth)
+{
+    DWORD idx = 0;
+    Dwm207DumpValues(f, hk, tag);
+    if (depth >= 3) return;
+    for (;;) {
+        WCHAR name[512];
+        DWORD nl = 512;
+        HKEY sub = NULL;
+        LONG erc, orc;
+        WCHAR child[1024];
+        erc = RegEnumKeyExW(hk, idx, name, &nl, NULL, NULL,
+                            NULL, NULL);
+        if (erc != ERROR_SUCCESS) break;
+        if (++g_dwm207Keys > 64) {
+            EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-WALK cap-reached at %ls\\%ls",
+                     tag, name);
+            break;
+        }
+        wsprintfW(child, L"%s\\%s", tag, name);
+        orc = RegOpenKeyExW(hk, name, 0, KEY_READ, &sub);
+        EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-KEY %ls open-rc=%ld depth=%d",
+                 child, (long)orc, depth + 1);
+        if (orc == ERROR_SUCCESS && sub != NULL) {
+            Dwm207Walk(f, sub, child, depth + 1);
+            RegCloseKey(sub);
+        }
+        if (++idx >= 64) break;
+    }
+}
+
+static void Dwm207Explicit(FILE *f, const WCHAR *rel)
+{
+    WCHAR full[1024];
+    HKEY hk = NULL;
+    LONG rc;
+    wsprintfW(full,
+        L"SOFTWARE\\Microsoft\\SecurityManager\\TransientObjects\\%s",
+        rel);
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, full, 0,
+                       KEY_READ, &hk);
+    EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-EXPLICIT %ls open-rc=%ld",
+             rel, (long)rc);
+    if (rc == ERROR_SUCCESS && hk != NULL) {
+        Dwm207DumpValues(f, hk, rel);
+        RegCloseKey(hk);
+    }
+}
+
+static void RunDwm207(FILE *f)
+{
+    HKEY hk = NULL;
+    LONG rc;
+    EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-BEGIN comp=%d",
+             Dwm204Comp());
+    Dwm207Explicit(f, L"WM_RegistrarServer");
+    Dwm207Explicit(f, L"WM_WindowManagerRPC");
+    Dwm207Explicit(f, L"WM_WindowManagerRPC\\Server");
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\SecurityManager\\TransientObjects",
+        0, KEY_READ, &hk);
+    EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-WALK transient-open-rc=%ld",
+             (long)rc);
+    if (rc == ERROR_SUCCESS && hk != NULL) {
+        g_dwm207Keys = 0;
+        Dwm207Walk(f, hk, L"TransientObjects", 0);
+        RegCloseKey(hk);
+    }
+    EmitLang(f, "COM-PROBE-TF-DWM207 DWM207-DONE keys=%d",
+             g_dwm207Keys);
+}
+
 /* CLSID subtree read-back: subkey names + every value of the
  * CLSID key and of InProcServer32. String values print
  * verbatim (truncated); non-string values print type+size.
@@ -6044,6 +6272,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                 RunDwm204(f);
                                                 RunDwm205(f);
                                                 RunDwm206(f);
+                                                RunDwm207(f);
                                                 if (tok197 != NULL) CloseHandle(tok197);
                                                 if (hInit197 != NULL) FreeLibrary(hInit197);
                                             }

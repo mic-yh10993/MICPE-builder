@@ -13882,8 +13882,8 @@ class TestDwm204StationDesktop(unittest.TestCase):
                        "DWM204-LAUNCH-SKIP x86"):
             self.assertIn(needle, self.c)
         # census/launch wiring into rescued evidence
-        self.assertIn("DWM206 DWM205 DWM204 DWM203", self.verify)
-        self.assertIn('"DWM190 DWM204 DWM205 DWM206"', self.prepbg)
+        self.assertIn("DWM207 DWM206 DWM205 DWM204 DWM203", self.verify)
+        self.assertIn('"DWM190 DWM204 DWM205 DWM206 DWM207"', self.prepbg)
 
 
 class TestDwm205TokenAccount(unittest.TestCase):
@@ -13941,8 +13941,8 @@ class TestDwm205TokenAccount(unittest.TestCase):
                        "si.lpDesktop = NULL"):
             self.assertIn(needle, self.c)
         # census/launch wiring into rescued evidence
-        self.assertIn("DWM206 DWM205 DWM204 DWM203", self.verify)
-        self.assertIn('"DWM190 DWM204 DWM205 DWM206"', self.prepbg)
+        self.assertIn("DWM207 DWM206 DWM205 DWM204 DWM203", self.verify)
+        self.assertIn('"DWM190 DWM204 DWM205 DWM206 DWM207"', self.prepbg)
 
     def test_seclogon_census_and_quota_privilege(self):
         for needle in ("Dwm205SeclogonCensus(f)",
@@ -13993,9 +13993,9 @@ class TestDwm206ApiPortMpcCensus(unittest.TestCase):
                        'Dwm204Svc(f, L"CoreMessagingRegistrar")',
                        "no ALPC"):
             self.assertIn(needle, self.c)
-        self.assertIn("DWM206 DWM205 DWM204 DWM203",
+        self.assertIn("DWM207 DWM206 DWM205 DWM204 DWM203",
                       self.verify)
-        self.assertIn('"DWM190 DWM204 DWM205 DWM206"',
+        self.assertIn('"DWM190 DWM204 DWM205 DWM206 DWM207"',
                       self.prepbg)
 
     def test_read_only(self):
@@ -14006,4 +14006,47 @@ class TestDwm206ApiPortMpcCensus(unittest.TestCase):
         for banned in ("NtAlpcConnectPort", "CreateProcess",
                        "RegSetValue", "SetSecurityInfo",
                        "CreateFileW"):
+            self.assertNotIn(banned, section)
+
+
+class TestDwm207WmTransientSd(unittest.TestCase):
+    """DWM207: WM_* TransientObjects SD decode (run 522
+    cleared ApiPort/MPCManager read-only face, WM_Registrar
+    Server + WM_WindowManagerRPC\\Server listed undecoded).
+    Explicit opens + recursive walk, every value enumerated,
+    every SecurityDescriptor decoded with has90/hasSystem
+    verdict. Probe-only, launches/writes nothing."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.c = (REPO / "tools" / "com-probe"
+                 / "com-probe.c").read_text()
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.prepbg = (REPO / "config"
+                      / "prep-bg.cmd").read_text()
+
+    def test_decode(self):
+        for needle in ("RunDwm207(f)", "DWM207-BEGIN",
+                       "DWM207-EXPLICIT", "DWM207-KEY",
+                       "DWM207-VALUE", "DWM207-ACE",
+                       "DWM207-SDDL", "DWM207-VERDICT",
+                       "has90=", "hasSystem=",
+                       "WM_RegistrarServer",
+                       "WM_WindowManagerRPC",
+                       "Dwm207Walk", "RegEnumValueW"):
+            self.assertIn(needle, self.c)
+        self.assertIn("DWM207 DWM206 DWM205 DWM204 DWM203",
+                      self.verify)
+        self.assertIn(
+            '"DWM190 DWM204 DWM205 DWM206 DWM207"',
+            self.prepbg)
+
+    def test_read_only(self):
+        start = self.c.index("DWM207: WM_*")
+        end = self.c.index("CLSID subtree read-back")
+        section = self.c[start:end]
+        for banned in ("NtAlpcConnectPort", "CreateProcess",
+                       "RegSetValue", "SetSecurityInfo",
+                       "CreateFileW", "RegCreateKey"):
             self.assertNotIn(banned, section)
