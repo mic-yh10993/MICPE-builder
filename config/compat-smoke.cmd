@@ -92,7 +92,10 @@ rem  gdiplusapp = Office16 32-bit gdiplus.dll copied app-local
 rem  nocomdlg = app-local comdlg32 renamed away (proves whether
 rem    the app-local copy is the one being loaded/init-failing)
 echo COMPAT209-EASYGHOST-CENSUS-BEGIN >> "%LOG%"
-dir "%ProgramFiles%\MICPE-Tools\GhostCGI\EasyGhost.exe" "%ProgramFiles%\MICPE-Tools\GhostCGI\comdlg32.dll" "%WinDir%\SysWOW64\oledlg.dll" "%WinDir%\SysWOW64\comdlg32.dll" >> "%LOG%" 2>&1
+dir "%ProgramFiles%\MICPE-Tools\GhostCGI\EasyGhost.exe" >> "%LOG%" 2>&1
+dir "%ProgramFiles%\MICPE-Tools\GhostCGI\comdlg32.dll" >> "%LOG%" 2>&1
+dir "%WinDir%\SysWOW64\oledlg.dll" >> "%LOG%" 2>&1
+dir "%WinDir%\SysWOW64\comdlg32.dll" >> "%LOG%" 2>&1
 echo COMPAT209-EASYGHOST-CENSUS-END >> "%LOG%"
 if exist "%WinDir%\System32\ldr-snaps.exe" (
   "%WinDir%\System32\ldr-snaps.exe" --timeout 20000 --kill-on-timeout "%ProgramFiles%\MICPE-Tools\GhostCGI\EasyGhost.exe" >> "%LOG%" 2>&1
@@ -179,7 +182,7 @@ if not exist %2 (
 )
 set "TEXIT=%WinDir%\Temp\compat209-tool-%~1-exit.txt"
 if exist "%TEXIT%" del "%TEXIT%"
-start "compat209-%~1" /min cmd /c "%WinDir%\System32\compat-smoke.cmd" tool-child %~1 %2
+start "compat209-%~1" /min cmd /c ""%WinDir%\System32\compat-smoke.cmd" tool-child %~1 %2"
 set TWAIT=0
 :toolwait
 if exist "%TEXIT%" goto toolexited

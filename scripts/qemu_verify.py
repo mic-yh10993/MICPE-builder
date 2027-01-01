@@ -192,6 +192,10 @@ _TYPE_MAP = {" ": "spc", "&": "shift-7", "-": "minus", ".": "dot",
              '"': "shift-apostrophe", "/": "slash", "=": "equal",
              ":": "shift-semicolon", "%": "shift-5", "|": "shift-backslash",
              "*": "shift-8", "(": "shift-9", ")": "shift-0",
+             # parallel/easyghost-tools run483: "+" had no
+             # entry, raw "+" is an invalid QMP qcode and was
+             # dropped -- Dism++ path typed as Dism\Dismx64.
+             "+": "shift-equal",
              "@": "shift-2", "'": "apostrophe",
              "[": "bracket_left", "]": "bracket_right",
              # Comma (QMP qcode "comma"): run 121 proved the missing
@@ -9019,11 +9023,11 @@ def run_attempt(name, firmware, iso, outdir, deadline, summary,
                         ("shell-tool-wimtool.png", '%ProgramFiles%\\MICPE-Tools\\WimTools\\WimTool.EXE'),
                         ("shell-tool-memtest.png", '%ProgramFiles%\\MICPE-Tools\\MEMTEST.EXE'),
                         ("shell-tool-7zfm.png", '%ProgramFiles%\\MICPE-Tools\\7-Zip\\7zFM.exe'),
-                        ("shell-tool-keyboard.png", '%ProgramFiles%\\MICPE-Tools\\KeyBoard\\KeyBoard.exe'),
                         ("shell-tool-bootice.png", '%ProgramFiles%\\MICPE-Tools\\BOOTICE.exe'),
                         ("shell-tool-gohash.png", '%ProgramFiles%\\MICPE-Tools\\GoHash.EXE'),
                         ("shell-tool-winosinfo.png", '%ProgramFiles%\\MICPE-Tools\\WinosInfo.exe'),
                         ("shell-tool-cpuz.png", '%ProgramFiles%\\MICPE-Tools\\cpuz.exe'),
+                        ("shell-tool-keyboard.png", '%ProgramFiles%\\MICPE-Tools\\KeyBoard\\KeyBoard.exe'),
                     ]
                     for _tframe, _tpath in _tools208:
                         _guest_alive_or_bail(qmp, "208-tools")
