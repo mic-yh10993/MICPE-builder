@@ -142,6 +142,9 @@ echo SPP248-RESILIENCY-PRE-BEGIN >> "%MSO99LOG%"
 reg query "HKCU\Software\Microsoft\Office\16.0\Word\Resiliency" /s >> "%MSO99LOG%" 2>&1
 echo SPP248-RESILIENCY-PRE-END exit=%errorlevel% >> "%MSO99LOG%"
 reg query "HKCU\Software\Microsoft\Office\16.0\Word\Options" /v FirstRun >> "%MSO99LOG%" 2>&1
+rem SPP249 pre-launch file surface (same clean launch):
+rem AppData/Templates/Local/ProgramData Office trees.
+call :spp249_dirs pre
 if not exist "%OFF16%\WINWORD.EXE" echo SPP248-LAUNCH winword-present=0 >> "%MSO99LOG%"
 if exist "%OFF16%\WINWORD.EXE" echo SPP248-LAUNCH %TIME% winword-present=1 >> "%MSO99LOG%"
 if exist "%OFF16%\WINWORD.EXE" start "" "%OFF16%\WINWORD.EXE" /q
@@ -149,6 +152,11 @@ ping -n 11 127.0.0.1 >nul 2>&1
 call :spp248_census t10
 ping -n 21 127.0.0.1 >nul 2>&1
 call :spp248_census t30
+rem SPP249: full module list + import closure while the
+rem (6) dialog is up (com-probe spp249, read-only).
+echo SPP249-ENTRY %TIME% >> "%MSO99LOG%"
+if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" spp249 >> "%MSO99LOG%" 2>&1
+echo SPP249-EXIT exit=%errorlevel% >> "%MSO99LOG%"
 ping -n 31 127.0.0.1 >nul 2>&1
 call :spp248_census t60
 ping -n 31 127.0.0.1 >nul 2>&1
@@ -162,8 +170,21 @@ if %SPP248POST% EQU 0 echo SPP248-POST winword-absent=0 >> "%MSO99LOG%"
 echo SPP248-RESILIENCY-POST-BEGIN >> "%MSO99LOG%"
 reg query "HKCU\Software\Microsoft\Office\16.0\Word\Resiliency" /s >> "%MSO99LOG%" 2>&1
 echo SPP248-RESILIENCY-POST-END exit=%errorlevel% >> "%MSO99LOG%"
+rem SPP249 post: named registry surface (read-only,
+rem non-license keys only) + file trees again + events.
+call :spp249_dirs post
+for %%K in ("HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Word\InstallRoot" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\InstallRoot" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\General" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\FilesPaths" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\LanguageResources" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\Proofing Tools" "HKCU\Software\Microsoft\Office\16.0\Word\Options" "HKCU\Software\Microsoft\Office\16.0\Word\Data" "HKCU\Software\Microsoft\Office\16.0\Common\General" "HKCU\Software\Microsoft\Office\16.0\Common\LanguageResources" "HKCR\.docx" "HKCR\Word.Document.12" "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\WINWORD.EXE" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\WINWORD.EXE") do call :spp249_reg %%K
+call :spp249_file "%APPDATA%\Microsoft\Templates\Normal.dotm"
+call :spp249_file "%ProgramFiles%\Office2016\Office16\2052\WINWORDINTL.DLL"
+call :spp249_file "%ProgramFiles(x86)%\Common Files\Microsoft Shared\Office16\MSOXMLMF.DLL"
+call :spp249_file "%ProgramFiles(x86)%\Common Files\Microsoft Shared\Office16\MSOINTL.DLL"
+call :spp249_file "%ProgramFiles(x86)%\Common Files\Microsoft Shared\Office16\OART.DLL"
+if exist "%WinDir%\System32\wevtutil.exe" "%WinDir%\System32\wevtutil.exe" qe Application /c:40 /f:text /rd:true > "%WinDir%\Temp\spp249-events.txt" 2>&1
+if exist "%WinDir%\Temp\spp249-events.txt" findstr /I /C:"WINWORD" /C:"Office" /C:"SideBySide" "%WinDir%\Temp\spp249-events.txt" >> "%MSO99LOG%" 2>&1
+echo SPP249-CMD-DONE %TIME% >> "%MSO99LOG%"
 echo SPP248-DONE %TIME% >> "%MSO99LOG%"
 findstr /C:"SPP248-" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
+findstr /C:"SPP249-MODS" /C:"SPP249-IMPORTS" /C:"SPP249-REG" /C:"SPP249-FILE" /C:"SPP249-DIRS" /C:"SPP249-CMD-DONE" "%MSO99LOG%" >> "%VERDICTS%" 2>&1
 rem Repair-208bi SPP241 (moved to probe head, before
 rem com-probe section 18; run 421 verdicts never rescued
 rem and the late section timed out): osppsvc trigger
@@ -280,6 +301,20 @@ echo SPP248-CENSUS %~1 %TIME% >> "%MSO99LOG%"
 tasklist /v | find /I "WINWORD.EXE" >> "%MSO99LOG%" 2>&1
 if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" >> "%MSO99LOG%" 2>&1
 echo SPP248-DLGWATCH %~1 exit=%errorlevel% >> "%MSO99LOG%"
+goto :eof
+:spp249_reg
+echo SPP249-REG-BEGIN key=%~1 >> "%MSO99LOG%"
+reg query "%~1" >> "%MSO99LOG%" 2>&1
+echo SPP249-REG-END key=%~1 exit=%errorlevel% >> "%MSO99LOG%"
+goto :eof
+:spp249_dirs
+echo SPP249-DIRS %~1 %TIME% >> "%MSO99LOG%"
+for %%D in ("%APPDATA%\Microsoft\Office" "%APPDATA%\Microsoft\Templates" "%LOCALAPPDATA%\Microsoft\Office" "%ProgramData%\Microsoft\Office") do (if exist "%%~D" (echo SPP249-DIR %~1 %%~D exists=1 >> "%MSO99LOG%" & dir /s /b "%%~D" >> "%MSO99LOG%" 2>&1) else echo SPP249-DIR %~1 %%~D exists=0 >> "%MSO99LOG%")
+echo SPP249-DIRS-END %~1 >> "%MSO99LOG%"
+goto :eof
+:spp249_file
+if exist "%~1" echo SPP249-FILE %~1 present=1 >> "%MSO99LOG%"
+if not exist "%~1" echo SPP249-FILE %~1 present=0 >> "%MSO99LOG%"
 goto :eof
 :spp247_dir
 echo SPP247-CF-DIR %~1 >> "%MSO99LOG%"

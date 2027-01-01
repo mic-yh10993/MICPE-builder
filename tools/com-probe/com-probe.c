@@ -17504,6 +17504,238 @@ static void RunSpp245(FILE *f)
 }
 /*245-C-END*/
 
+/*249-C-BEGIN*/
+/* Parallel line B SPP249: non-license first-launch (6)
+ * census. Run 472 SPP248 proved clean first launch is
+ * the (6) dialog itself, no OpusApp. SPP249 runs inside
+ * that same single launch (t30): FULL WINWORD module
+ * list (SPP242 only counted 55 + interesting names),
+ * plus PE import/delay-import closure of WINWORD.EXE,
+ * WWLIB.DLL, MSO.DLL, MSO99LWIN32CLIENT.DLL with
+ * per-import on-disk presence in the real search dirs
+ * and loaded/not-loaded in the live Word. Read-only:
+ * no license-install surface, no key writes. */
+static char g249Loaded[256][64];
+static int g249LoadedN = 0;
+static int Loaded249(const char *name)
+{
+    int i;
+    for (i = 0; i < g249LoadedN; i++)
+        if (_stricmp(g249Loaded[i], name) == 0) return 1;
+    return 0;
+}
+static int Exists249(const char *dir, const char *name)
+{
+    char p[MAX_PATH];
+    if (dir == NULL || dir[0] == 0) return 0;
+    snprintf(p, sizeof(p), "%s\\%s", dir, name);
+    return GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES;
+}
+static unsigned Rd32249(const unsigned char *b, size_t n, size_t o)
+{
+    if (o + 4 > n) return 0;
+    return (unsigned)b[o] | ((unsigned)b[o+1] << 8) |
+           ((unsigned)b[o+2] << 16) | ((unsigned)b[o+3] << 24);
+}
+static unsigned Rd16249(const unsigned char *b, size_t n, size_t o)
+{
+    if (o + 2 > n) return 0;
+    return (unsigned)b[o] | ((unsigned)b[o+1] << 8);
+}
+static size_t RvaOff249(const unsigned char *b, size_t n,
+                        size_t secOff, int nSec, unsigned rva)
+{
+    int i;
+    for (i = 0; i < nSec; i++) {
+        size_t s = secOff + (size_t)i * 40;
+        unsigned vsize = Rd32249(b, n, s + 8);
+        unsigned vaddr = Rd32249(b, n, s + 12);
+        unsigned rawSize = Rd32249(b, n, s + 16);
+        unsigned rawPtr = Rd32249(b, n, s + 20);
+        unsigned span = vsize > rawSize ? vsize : rawSize;
+        if (rva >= vaddr && rva < vaddr + span) {
+            size_t o = (size_t)rawPtr + (rva - vaddr);
+            return o < n ? o : 0;
+        }
+    }
+    return rva < n ? (size_t)rva : 0;
+}
+static void ImportOne249(FILE *f, const char *owner,
+                         const char *kind, const char *dll,
+                         const char *off16, const char *cf16,
+                         const char *winDir)
+{
+    char syswow[MAX_PATH], sys32[MAX_PATH];
+    const char *where = "absent";
+    int apiset = (_strnicmp(dll, "api-ms-", 7) == 0 ||
+                  _strnicmp(dll, "ext-ms-", 7) == 0);
+    snprintf(syswow, sizeof(syswow), "%s\\SysWOW64", winDir);
+    snprintf(sys32, sizeof(sys32), "%s\\System32", winDir);
+    if (apiset) where = "apiset";
+    else if (Exists249(off16, dll)) where = "office16";
+    else if (Exists249(cf16, dll)) where = "commonfiles";
+    else if (Exists249(syswow, dll)) where = "syswow64";
+    else if (Exists249(sys32, dll)) where = "system32";
+    else if (Exists249(winDir, dll)) where = "windows";
+    EmitLang(f, "COM-PROBE-TF-SPP249 SPP249-IMPORT owner=%s kind=%s dll=%s present=%s loaded=%d",
+             owner, kind, dll, where, Loaded249(dll));
+}
+static void Imports249(FILE *f, const char *path,
+                       const char *off16, const char *cf16,
+                       const char *winDir)
+{
+    HANDLE hf = CreateFileA(path, GENERIC_READ,
+                            FILE_SHARE_READ, NULL,
+                            OPEN_EXISTING, 0, NULL);
+    DWORD fsz, got = 0;
+    unsigned char *b;
+    size_t n, pe, opt, secOff;
+    int nSec, is64, count = 0;
+    unsigned impRva, delRva;
+    const char *base = strrchr(path, '\\');
+    base = base != NULL ? base + 1 : path;
+    if (hf == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-SPP249 SPP249-IMPORTS owner=%s openfail gle=%lu",
+                 base, (unsigned long)GetLastError());
+        return;
+    }
+    fsz = GetFileSize(hf, NULL);
+    if (fsz == INVALID_FILE_SIZE || fsz == 0 || fsz > 67108864UL) {
+        EmitLang(f, "COM-PROBE-TF-SPP249 SPP249-IMPORTS owner=%s badsize=%lu",
+                 base, (unsigned long)fsz);
+        CloseHandle(hf);
+        return;
+    }
+    b = (unsigned char *)malloc(fsz);
+    if (b == NULL || !ReadFile(hf, b, fsz, &got, NULL) ||
+        got != fsz) {
+        EmitLang(f, "COM-PROBE-TF-SPP249 SPP249-IMPORTS owner=%s readfail gle=%lu",
+                 base, (unsigned long)GetLastError());
+        free(b);
+        CloseHandle(hf);
+        return;
+    }
+    CloseHandle(hf);
+    n = fsz;
+    pe = Rd32249(b, n, 0x3C);
+    if (pe + 24 > n || memcmp(b + pe, "PE\0\0", 4) != 0) {
+        EmitLang(f, "COM-PROBE-TF-SPP249 SPP249-IMPORTS owner=%s notpe", base);
+        free(b);
+        return;
+    }
+    nSec = (int)Rd16249(b, n, pe + 6);
+    opt = pe + 24;
+    is64 = Rd16249(b, n, opt) == 0x20B;
+    secOff = opt + Rd16249(b, n, pe + 20);
+    impRva = Rd32249(b, n, opt + (is64 ? 112 : 96) + 8);
+    delRva = Rd32249(b, n, opt + (is64 ? 112 : 96) + 13 * 8);
+    if (impRva != 0) {
+        size_t o = RvaOff249(b, n, secOff, nSec, impRva);
+        int guard;
+        for (guard = 0; o != 0 && guard < 256; guard++) {
+            unsigned nameRva = Rd32249(b, n, o + 12);
+            size_t no;
+            if (nameRva == 0) break;
+            no = RvaOff249(b, n, secOff, nSec, nameRva);
+            if (no != 0 && no < n) {
+                ImportOne249(f, base, "import",
+                             (const char *)(b + no),
+                             off16, cf16, winDir);
+                count++;
+            }
+            o += 20;
+            if (o + 20 > n) break;
+        }
+    }
+    if (delRva != 0) {
+        size_t o = RvaOff249(b, n, secOff, nSec, delRva);
+        int guard;
+        for (guard = 0; o != 0 && guard < 256; guard++) {
+            unsigned nameRva = Rd32249(b, n, o + 4);
+            size_t no;
+            if (nameRva == 0) break;
+            no = RvaOff249(b, n, secOff, nSec, nameRva);
+            if (no != 0 && no < n) {
+                ImportOne249(f, base, "delay",
+                             (const char *)(b + no),
+                             off16, cf16, winDir);
+                count++;
+            }
+            o += 32;
+            if (o + 32 > n) break;
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP249 SPP249-IMPORTS owner=%s total=%d path=%s",
+             base, count, path);
+    free(b);
+}
+static void RunSpp249(FILE *f)
+{
+    DWORD pid = Pid242("WINWORD.EXE");
+    char pf[MAX_PATH], pfx86[MAX_PATH], winDir[MAX_PATH];
+    char off16[MAX_PATH], cf16[MAX_PATH], p[MAX_PATH];
+    HANDLE h;
+    MODULEENTRY32 me;
+    int total = 0, nOffice = 0, nCommon = 0, nSyswow = 0, nOther = 0;
+    GetEnvironmentVariableA("ProgramFiles", pf, sizeof(pf));
+    GetEnvironmentVariableA("ProgramFiles(x86)", pfx86, sizeof(pfx86));
+    GetEnvironmentVariableA("WinDir", winDir, sizeof(winDir));
+    snprintf(off16, sizeof(off16), "%s\\Office2016\\Office16", pf);
+    snprintf(cf16, sizeof(cf16),
+             "%s\\Common Files\\Microsoft Shared\\Office16", pfx86);
+    EmitLang(f, "COM-PROBE-TF-SPP249 SPP249-BEGIN pid=%lu off16=%s cf16=%s",
+             (unsigned long)pid, off16, cf16);
+    g249LoadedN = 0;
+    if (pid != 0) {
+        h = CreateToolhelp32Snapshot(
+            TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+        if (h == INVALID_HANDLE_VALUE) {
+            EmitLang(f, "COM-PROBE-TF-SPP249 SPP249-MODS snapfail gle=%lu",
+                     (unsigned long)GetLastError());
+        } else {
+            me.dwSize = sizeof(me);
+            if (Module32First(h, &me)) {
+                do {
+                    total++;
+                    if (g249LoadedN < 256) {
+                        snprintf(g249Loaded[g249LoadedN],
+                                 sizeof(g249Loaded[0]), "%s",
+                                 me.szModule);
+                        g249LoadedN++;
+                    }
+                    if (strstr(me.szExePath, "Office2016") != NULL)
+                        nOffice++;
+                    else if (strstr(me.szExePath, "Common Files") != NULL)
+                        nCommon++;
+                    else if (strstr(me.szExePath, "SysWOW64") != NULL ||
+                             strstr(me.szExePath, "syswow64") != NULL)
+                        nSyswow++;
+                    else
+                        nOther++;
+                    EmitLang(f, "COM-PROBE-TF-SPP249 SPP249-MOD %s size=%lu path=%s",
+                             me.szModule,
+                             (unsigned long)me.modBaseSize,
+                             me.szExePath);
+                } while (Module32Next(h, &me));
+            }
+            CloseHandle(h);
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-SPP249 SPP249-MODS pid=%lu total=%d office=%d common=%d syswow64=%d other=%d",
+             (unsigned long)pid, total, nOffice, nCommon,
+             nSyswow, nOther);
+    snprintf(p, sizeof(p), "%s\\WINWORD.EXE", off16);
+    Imports249(f, p, off16, cf16, winDir);
+    snprintf(p, sizeof(p), "%s\\WWLIB.DLL", off16);
+    Imports249(f, p, off16, cf16, winDir);
+    snprintf(p, sizeof(p), "%s\\MSO.DLL", cf16);
+    Imports249(f, p, off16, cf16, winDir);
+    snprintf(p, sizeof(p), "%s\\MSO99LWIN32CLIENT.DLL", cf16);
+    Imports249(f, p, off16, cf16, winDir);
+    EmitLang(f, "COM-PROBE-TF-SPP249 SPP249-DONE");
+}
+/*249-C-END*/
+
 int main(int argc, char **argv)
 {
     /* Repair-208ag: unbuffered stdout from the first byte.
@@ -17600,6 +17832,11 @@ int main(int argc, char **argv)
     if (argc > 1 && argv[1] != NULL &&
         strcmp(argv[1], "spp245") == 0) {
         RunSpp245(NULL);
+        return 0;
+    }
+    if (argc > 1 && argv[1] != NULL &&
+        strcmp(argv[1], "spp249") == 0) {
+        RunSpp249(NULL);
         return 0;
     }
     if (argc > 1 && argv[1] != NULL &&

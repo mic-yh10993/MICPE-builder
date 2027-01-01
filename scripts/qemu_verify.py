@@ -2711,6 +2711,25 @@ def gate_shell(frames_dir):
         gates["spp248_text"] = " | ".join(
             ln for ln in _mso99.splitlines()
             if "SPP248" in ln or "DLGWATCH" in ln)[:90000]
+        # Parallel line B SPP249: full module list +
+        # import closure + named registry/file surface
+        # inside the SPP248 clean first launch.
+        gates["spp249_done_ok"] = (
+            "SPP249-DONE" in _mso99
+            and "SPP249-CMD-DONE" in _mso99)
+        gates["spp249_mods_ok"] = bool(
+            _re208i.search(
+                r"SPP249-MODS pid=[1-9][0-9]* total=[1-9]",
+                _mso99))
+        gates["spp249_imports_ok"] = (
+            _mso99.count("SPP249-IMPORTS owner=") >= 4)
+        gates["spp249_absent_text"] = " | ".join(
+            ln for ln in _mso99.splitlines()
+            if "SPP249-IMPORT " in ln
+            and "present=absent" in ln)[:20000]
+        gates["spp249_text"] = " | ".join(
+            ln for ln in _mso99.splitlines()
+            if "SPP249" in ln)[:120000]
         _dir208 = ""
         _dp208 = (frames_dir / "rescued-logs"
                   / "directory-assoc208.txt")
