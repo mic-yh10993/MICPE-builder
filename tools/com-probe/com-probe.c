@@ -2042,6 +2042,390 @@ static void RunDwm205(FILE *f)
     if (tok != NULL) CloseHandle(tok);
 }
 
+/* ---- DWM206: ApiPort/MPCManager connection-ACL census ----
+ * Run 519 cleared the launch mechanism and every token
+ * variant we can construct (AsUser B exit 0x80070005,
+ * C restricted exit 0xC0000022, composition=0); the real
+ * DWM-<n> account/session does not exist in this PE.
+ * Remaining named suspect: an internal connection ACL
+ * that only recognises S-1-5-90-0(-<session>) -- the
+ * session ApiPort (\Sessions\<n>\Windows\ApiPort, the
+ * CSRSS/win32k ALPC port dwminit/dwm must talk to) and
+ * the CoreMessaging MPCManager ALPC endpoint
+ * (\\.\AlpcPort\MPCManager, whose security descriptor
+ * lives in the registry under SecurityManager
+ * TransientObjects and is written at build time).
+ * This probe is READ-ONLY: it enumerates NT object
+ * directories (NtOpenDirectoryObject/NtQueryDirectoryObject),
+ * reads back directory security descriptors
+ * (GetSecurityInfo SE_KERNEL_OBJECT: owner/group/DACL
+ * ACEs + SDDL), probes candidate names by opening them
+ * as directories (a type-mismatch status proves the
+ * object exists and is not a directory; no ALPC
+ * connection is ever attempted), and decodes the
+ * MPCManager registry security descriptor. It launches
+ * nothing and writes nothing. If the MPCManager SD or
+ * the session Windows directory DACL names only
+ * S-1-5-90-0(-1), the refusal is pinned to the missing
+ * DWM account/session creation face (winlogon chain). */
+typedef struct {
+    unsigned short Length;
+    unsigned short MaximumLength;
+    const WCHAR *Buffer;
+} DWM206_US;
+typedef struct {
+    DWORD Length;
+    HANDLE RootDirectory;
+    void *ObjectName;
+    DWORD Attributes;
+    void *SecurityDescriptor;
+    void *SecurityQualityOfService;
+} DWM206_OA;
+typedef long (WINAPI *PFN_Dwm206OpenDir)(HANDLE *, DWORD, void *);
+typedef long (WINAPI *PFN_Dwm206QueryDir)(HANDLE, void *, DWORD,
+                                          int, int, DWORD *,
+                                          DWORD *);
+typedef void (WINAPI *PFN_Dwm206InitUs)(void *, const WCHAR *);
+
+static void Dwm206SdDump(FILE *f, const char *tag,
+                         PSECURITY_DESCRIPTOR sd)
+{
+    PSID owner = NULL, group = NULL;
+    PACL dacl = NULL;
+    BOOL present = FALSE, def = FALSE;
+    WCHAR sidText[256];
+    LPWSTR sddl = NULL;
+    ULONG sddlLen = 0;
+    if (sd == NULL) return;
+    if (GetSecurityDescriptorOwner(sd, &owner, &def) &&
+        owner != NULL) {
+        Dwm205SidText(owner, sidText, 256);
+        EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-SD %s owner=%ls",
+                 tag, sidText);
+    }
+    if (GetSecurityDescriptorGroup(sd, &group, &def) &&
+        group != NULL) {
+        Dwm205SidText(group, sidText, 256);
+        EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-SD %s group=%ls",
+                 tag, sidText);
+    }
+    if (GetSecurityDescriptorDacl(sd, &present, &dacl, &def)) {
+        EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-SD %s dacl-present=%d dacl=%p aces=%u",
+                 tag, present ? 1 : 0, (void *)dacl,
+                 dacl != NULL ? (unsigned)dacl->AceCount : 0);
+        if (present && dacl != NULL) {
+            unsigned ai;
+            for (ai = 0; ai < dacl->AceCount && ai < 64; ai++) {
+                void *ace = NULL;
+                if (GetAce(dacl, ai, &ace) && ace != NULL) {
+                    ACE_HEADER *hdr = (ACE_HEADER *)ace;
+                    /* ACCESS_ALLOWED/DENIED ACE layout:
+                     * header(4) + mask(4) + SID. */
+                    DWORD mask = *(DWORD *)((BYTE *)ace + 4);
+                    PSID sid = (PSID)((BYTE *)ace + 8);
+                    Dwm205SidText(sid, sidText, 256);
+                    EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-ACE %s idx=%u type=%u flags=0x%02X mask=0x%08X sid=%ls",
+                             tag, ai, (unsigned)hdr->AceType,
+                             (unsigned)hdr->AceFlags, mask,
+                             sidText);
+                }
+            }
+        }
+    } else {
+        EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-SD %s dacl-failed gle=%lu",
+                 tag, (unsigned long)GetLastError());
+    }
+    if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd, SDDL_REVISION_1,
+            OWNER_SECURITY_INFORMATION |
+            GROUP_SECURITY_INFORMATION |
+            DACL_SECURITY_INFORMATION, &sddl, &sddlLen) &&
+        sddl != NULL) {
+        ULONG off = 0;
+        int part = 0;
+        while (off < sddlLen && sddl[off] != 0 && part < 16) {
+            char chunk[301];
+            int i;
+            for (i = 0; i < 300 && off + (ULONG)i < sddlLen &&
+                 sddl[off + i] != 0; i++) {
+                WCHAR c = sddl[off + i];
+                chunk[i] = (c >= 32 && c < 127) ? (char)c : '?';
+            }
+            chunk[i] = 0;
+            EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-SDDL %s part=%d %s",
+                     tag, part, chunk);
+            if (i == 0) break;
+            off += (ULONG)i;
+            part++;
+        }
+        LocalFree(sddl);
+    } else {
+        EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-SDDL %s failed gle=%lu",
+                 tag, (unsigned long)GetLastError());
+    }
+}
+
+static void Dwm206HandleSd(FILE *f, const char *tag, HANDLE h)
+{
+    PSID owner = NULL, group = NULL;
+    PACL dacl = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    DWORD rc = GetSecurityInfo(h, SE_KERNEL_OBJECT,
+                 OWNER_SECURITY_INFORMATION |
+                 GROUP_SECURITY_INFORMATION |
+                 DACL_SECURITY_INFORMATION,
+                 &owner, &group, &dacl, NULL, &sd);
+    EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-HANDLE-SD %s rc=%lu gle=%lu",
+             tag, (unsigned long)rc,
+             (unsigned long)GetLastError());
+    if (rc == ERROR_SUCCESS && sd != NULL) Dwm206SdDump(f, tag, sd);
+    if (sd != NULL) LocalFree(sd);
+}
+
+static int Dwm206Interesting(const WCHAR *name, DWORD cch)
+{
+    static const WCHAR *keys[] = {
+        L"apiport", L"dwm", L"mpcmanager", L"coremessaging",
+        L"win32k", L"composition", L"windowmanager",
+        L"window manager", L"csr", L"themes", L"uxsms",
+        L"sessionport", L"sbapiport", NULL
+    };
+    WCHAR low[256];
+    DWORD i, n = cch < 255 ? cch : 255;
+    int ki;
+    for (i = 0; i < n; i++) low[i] = (WCHAR)towlower(name[i]);
+    low[n] = 0;
+    for (ki = 0; keys[ki] != NULL; ki++)
+        if (wcsstr(low, keys[ki]) != NULL) return 1;
+    return 0;
+}
+
+static long Dwm206OpenDir(PFN_Dwm206OpenDir pOpen,
+                          PFN_Dwm206InitUs pInit,
+                          const WCHAR *path, DWORD access,
+                          HANDLE *out)
+{
+    DWM206_US us;
+    DWM206_OA oa;
+    pInit(&us, path);
+    memset(&oa, 0, sizeof(oa));
+    oa.Length = sizeof(oa);
+    oa.ObjectName = &us;
+    oa.Attributes = 0x40; /* OBJ_CASE_INSENSITIVE */
+    *out = NULL;
+    return pOpen(out, access, &oa);
+}
+
+static void Dwm206ListDir(FILE *f, PFN_Dwm206OpenDir pOpen,
+                          PFN_Dwm206QueryDir pQuery,
+                          PFN_Dwm206InitUs pInit,
+                          const WCHAR *path, const char *tag,
+                          int listAll)
+{
+    HANDLE hd = NULL;
+    /* DIRECTORY_QUERY|DIRECTORY_TRAVERSE|READ_CONTROL */
+    long st = Dwm206OpenDir(pOpen, pInit, path,
+                            0x0001 | 0x0002 | 0x00020000, &hd);
+    EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-DIR %s path=%ls open-rc-status=0x%08X",
+             tag, path, (unsigned int)st);
+    if (st != 0 || hd == NULL) {
+        st = Dwm206OpenDir(pOpen, pInit, path, 0x0001 | 0x0002,
+                           &hd);
+        EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-DIR %s retry-query-only status=0x%08X",
+                 tag, (unsigned int)st);
+        if (st != 0 || hd == NULL) return;
+    }
+    Dwm206HandleSd(f, tag, hd);
+    {
+        BYTE *buf = (BYTE *)HeapAlloc(GetProcessHeap(), 0, 16384);
+        DWORD ctx = 0;
+        DWORD total = 0, interesting = 0;
+        int guard = 0;
+        if (buf == NULL) { CloseHandle(hd); return; }
+        while (guard++ < 128) {
+            DWORD ret = 0;
+            long qs = pQuery(hd, buf, 16384, 0, 0, &ctx, &ret);
+            BYTE *e;
+            DWORD entrySize = (DWORD)(2 * sizeof(DWM206_US));
+            if (qs != 0 && qs != (long)0x80000005 /*MORE_ENTRIES*/)
+                break;
+            for (e = buf; e + entrySize <= buf + 16384;
+                 e += entrySize) {
+                DWM206_US *nm = (DWM206_US *)e;
+                DWM206_US *tp = (DWM206_US *)(e + sizeof(DWM206_US));
+                int hit;
+                if (nm->Length == 0) break;
+                total++;
+                hit = Dwm206Interesting(nm->Buffer,
+                                        nm->Length / 2);
+                if (hit) interesting++;
+                if (listAll || hit)
+                    EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-ENTRY %s name=%.*ls type=%.*ls interesting=%d",
+                             tag, (int)(nm->Length / 2),
+                             nm->Buffer != NULL ? nm->Buffer : L"?",
+                             (int)(tp->Length / 2),
+                             tp->Buffer != NULL ? tp->Buffer : L"?",
+                             hit);
+            }
+            if (qs == 0) break;
+        }
+        EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-DIR-SUM %s total=%lu interesting=%lu",
+                 tag, (unsigned long)total,
+                 (unsigned long)interesting);
+        HeapFree(GetProcessHeap(), 0, buf);
+    }
+    CloseHandle(hd);
+}
+
+static void Dwm206ProbeName(FILE *f, PFN_Dwm206OpenDir pOpen,
+                            PFN_Dwm206InitUs pInit,
+                            const WCHAR *path, const char *tag)
+{
+    HANDLE hd = NULL;
+    /* Opening a non-directory (e.g. an ALPC port) as a
+     * directory fails with STATUS_OBJECT_TYPE_MISMATCH
+     * (0xC0000024) if it exists, STATUS_OBJECT_NAME_NOT_FOUND
+     * (0xC0000034) if it does not. Read-only either way;
+     * no ALPC connection is attempted. */
+    long st = Dwm206OpenDir(pOpen, pInit, path,
+                            0x0001 | 0x0002 | 0x00020000, &hd);
+    EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-PROBE %s path=%ls status=0x%08X",
+             tag, path, (unsigned int)st);
+    if (st == 0 && hd != NULL) {
+        Dwm206HandleSd(f, tag, hd);
+        CloseHandle(hd);
+    }
+}
+
+static void Dwm206MpcRegistry(FILE *f)
+{
+    HKEY hk = NULL;
+    LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\SecurityManager\\TransientObjects",
+        0, KEY_READ, &hk);
+    EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-MPCREG transient-open-rc=%ld",
+             (long)rc);
+    if (rc == ERROR_SUCCESS && hk != NULL) {
+        DWORD idx = 0;
+        for (;;) {
+            WCHAR name[512];
+            DWORD nl = 512;
+            LONG erc = RegEnumKeyExW(hk, idx, name, &nl, NULL,
+                                     NULL, NULL, NULL);
+            if (erc != ERROR_SUCCESS) break;
+            EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-MPCREG subkey idx=%lu name=%ls",
+                     (unsigned long)idx, name);
+            if (++idx >= 64) break;
+        }
+        RegCloseKey(hk);
+        hk = NULL;
+    }
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\SecurityManager\\TransientObjects\\%5C%5C.%5CAlpcPort%5CMPCManager",
+        0, KEY_READ, &hk);
+    EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-MPCREG mpcmanager-open-rc=%ld",
+             (long)rc);
+    if (rc == ERROR_SUCCESS && hk != NULL) {
+        DWORD type = 0, size = 0;
+        LONG qrc = RegQueryValueExW(hk, L"SecurityDescriptor",
+                                    NULL, &type, NULL, &size);
+        EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-MPCREG sd-query-rc=%ld type=%lu size=%lu",
+                 (long)qrc, (unsigned long)type,
+                 (unsigned long)size);
+        if (qrc == ERROR_SUCCESS && size > 0 && size < 65536) {
+            BYTE *sd = (BYTE *)HeapAlloc(GetProcessHeap(), 0, size);
+            if (sd != NULL) {
+                qrc = RegQueryValueExW(hk, L"SecurityDescriptor",
+                                       NULL, &type, sd, &size);
+                EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-MPCREG sd-read-rc=%ld valid=%d",
+                         (long)qrc,
+                         qrc == ERROR_SUCCESS &&
+                         IsValidSecurityDescriptor(sd) ? 1 : 0);
+                if (qrc == ERROR_SUCCESS &&
+                    IsValidSecurityDescriptor(sd))
+                    Dwm206SdDump(f, "mpcmanager-reg-sd",
+                                 (PSECURITY_DESCRIPTOR)sd);
+                HeapFree(GetProcessHeap(), 0, sd);
+            }
+        }
+        RegCloseKey(hk);
+    }
+}
+
+static void RunDwm206(FILE *f)
+{
+    DWORD session = 0xFFFFFFFF;
+    HMODULE hNt = LoadLibraryW(L"ntdll.dll");
+    PFN_Dwm206OpenDir pOpen = hNt != NULL ?
+        (PFN_Dwm206OpenDir)GetProcAddress(hNt,
+            "NtOpenDirectoryObject") : NULL;
+    PFN_Dwm206QueryDir pQuery = hNt != NULL ?
+        (PFN_Dwm206QueryDir)GetProcAddress(hNt,
+            "NtQueryDirectoryObject") : NULL;
+    PFN_Dwm206InitUs pInit = hNt != NULL ?
+        (PFN_Dwm206InitUs)GetProcAddress(hNt,
+            "RtlInitUnicodeString") : NULL;
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-BEGIN ptrsize=%u pid=%lu session=%lu comp=%d open=%p query=%p init=%p",
+             (unsigned)sizeof(void *),
+             (unsigned long)GetCurrentProcessId(),
+             (unsigned long)session, Dwm204Comp(),
+             (void *)pOpen, (void *)pQuery, (void *)pInit);
+    if (pOpen != NULL && pQuery != NULL && pInit != NULL) {
+        WCHAR path[256];
+        Dwm206ListDir(f, pOpen, pQuery, pInit, L"\\",
+                      "root", 0);
+        Dwm206ListDir(f, pOpen, pQuery, pInit, L"\\Windows",
+                      "windows", 1);
+        Dwm206ListDir(f, pOpen, pQuery, pInit, L"\\Sessions",
+                      "sessions", 1);
+        wsprintfW(path, L"\\Sessions\\%lu", session);
+        Dwm206ListDir(f, pOpen, pQuery, pInit, path,
+                      "session", 1);
+        wsprintfW(path, L"\\Sessions\\%lu\\Windows", session);
+        Dwm206ListDir(f, pOpen, pQuery, pInit, path,
+                      "session-windows", 1);
+        wsprintfW(path, L"\\Sessions\\%lu\\Windows\\WindowStations",
+                  session);
+        Dwm206ListDir(f, pOpen, pQuery, pInit, path,
+                      "session-windowstations", 1);
+        wsprintfW(path, L"\\Sessions\\%lu\\BaseNamedObjects",
+                  session);
+        Dwm206ListDir(f, pOpen, pQuery, pInit, path,
+                      "session-bno", 0);
+        Dwm206ListDir(f, pOpen, pQuery, pInit, L"\\RPC Control",
+                      "rpc-control", 0);
+        Dwm206ListDir(f, pOpen, pQuery, pInit,
+                      L"\\BaseNamedObjects", "bno", 0);
+        Dwm206ListDir(f, pOpen, pQuery, pInit,
+                      L"\\KernelObjects", "kernel-objects", 0);
+        wsprintfW(path, L"\\Sessions\\%lu\\Windows\\ApiPort",
+                  session);
+        Dwm206ProbeName(f, pOpen, pInit, path,
+                        "probe-session-apiport");
+        Dwm206ProbeName(f, pOpen, pInit, L"\\Windows\\ApiPort",
+                        "probe-windows-apiport");
+        wsprintfW(path, L"\\Sessions\\%lu\\Windows\\DwmApiPort",
+                  session);
+        Dwm206ProbeName(f, pOpen, pInit, path,
+                        "probe-session-dwmapiport");
+        Dwm206ProbeName(f, pOpen, pInit,
+                        L"\\RPC Control\\MPCManager",
+                        "probe-rpc-mpcmanager");
+        Dwm206ProbeName(f, pOpen, pInit,
+                        L"\\BaseNamedObjects\\MPCManager",
+                        "probe-bno-mpcmanager");
+        wsprintfW(path, L"\\Sessions\\%lu\\BaseNamedObjects\\MPCManager",
+                  session);
+        Dwm206ProbeName(f, pOpen, pInit, path,
+                        "probe-session-bno-mpcmanager");
+    }
+    Dwm206MpcRegistry(f);
+    Dwm204Svc(f, L"CoreMessagingRegistrar");
+    EmitLang(f, "COM-PROBE-TF-DWM206 DWM206-DONE");
+    if (hNt != NULL) FreeLibrary(hNt);
+}
+
 /* CLSID subtree read-back: subkey names + every value of the
  * CLSID key and of InProcServer32. String values print
  * verbatim (truncated); non-string values print type+size.
@@ -5659,6 +6043,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                 }
                                                 RunDwm204(f);
                                                 RunDwm205(f);
+                                                RunDwm206(f);
                                                 if (tok197 != NULL) CloseHandle(tok197);
                                                 if (hInit197 != NULL) FreeLibrary(hInit197);
                                             }
