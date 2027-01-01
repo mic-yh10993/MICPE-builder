@@ -1375,6 +1375,75 @@ Set-Content -LiteralPath (Join-Path $spp250ProgDataOffice 'MICPE-SPP250.txt') -V
 if (-not (Test-Path -LiteralPath (Join-Path $spp250ProgDataOffice 'MICPE-SPP250.txt'))) { throw 'SPP250 staging failed: ProgramData\Microsoft\Office placeholder missing' }
 Log 'SPP250 ProgramData\Microsoft\Office pre-created with placeholder'
 
+# --- SPP252 (parallel-word): no-source five sourcing arm.
+# SPP250/251 left WINWORDINTL/MSOXMLMF/Normal.dotm (not in
+# slim package) and Csi/msipc (not in install.wim SysWOW64).
+# Wider sourcing, census either way, nothing fabricated:
+# (a) install.wim ANY path for csi/msipc (WinSxS x86 copy ->
+# SysWOW64); (b) whole overlay Program Files trees for the
+# three Office files. No license surface touched.
+foreach ($spp252Dll in @('Csi.dll','msipc.dll')) {
+    $spp252Hits = @($installPaths | Where-Object { $_ -match ('\\' + [regex]::Escape($spp252Dll) + '$') })
+    Log "SPP252-CENSUS $spp252Dll install.wim hits=$($spp252Hits.Count)"
+    foreach ($spp252Hit in $spp252Hits) { Log "SPP252-CENSUS $spp252Dll hit=$spp252Hit" }
+    $spp252Dst = Join-Path $overlay "Windows\SysWOW64\$spp252Dll"
+    if (Test-Path -LiteralPath $spp252Dst) {
+        Log "SPP252-CENSUS $spp252Dll already-present dst=$spp252Dst"
+    } else {
+        $spp252X86 = @($spp252Hits | Where-Object { $_ -match '\\WinSxS\\x86_' }) | Select-Object -First 1
+        if ($spp252X86) {
+            $spp252Tmp = Join-Path $overlay 'spp252-tmp'
+            New-Item -ItemType Directory -Force -Path $spp252Tmp | Out-Null
+            Invoke-BuildTool $wimlib @('extract', $InstallWim, "$installIndex", $spp252X86.Replace('\','/'), "--dest-dir=$spp252Tmp", '--no-acls', '--preserve-dir-structure', '--quiet')
+            $spp252SrcFile = Get-ChildItem -LiteralPath $spp252Tmp -Recurse -File -Filter $spp252Dll | Select-Object -First 1
+            if (-not $spp252SrcFile) { throw "SPP252 staging failed: $spp252Dll not extracted from $spp252X86" }
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $spp252Dst) | Out-Null
+            Copy-Item -LiteralPath $spp252SrcFile.FullName -Destination $spp252Dst -Force
+            Remove-Item -LiteralPath $spp252Tmp -Recurse -Force
+            if (-not (Test-Path -LiteralPath $spp252Dst)) { throw "SPP252 staging failed: $spp252Dll not at $spp252Dst" }
+            Log "SPP252-CENSUS $spp252Dll copied src=$spp252X86 dst=$spp252Dst"
+        } else {
+            Log "SPP252-CENSUS $spp252Dll no-x86-source-in-install.wim dst-absent=$spp252Dst"
+        }
+    }
+}
+$spp252WideRoots = @((Join-Path $overlay 'Program Files'), (Join-Path $overlay 'Program Files (x86)')) | Where-Object { Test-Path -LiteralPath $_ }
+foreach ($spp252Target in $spp250Targets[0..1]) {
+    if (Test-Path -LiteralPath $spp252Target.Dst) {
+        Log "SPP252-CENSUS $($spp252Target.Name) already-present dst=$($spp252Target.Dst)"
+        continue
+    }
+    $spp252Src = $null
+    foreach ($spp252Root in $spp252WideRoots) {
+        $spp252Src = Get-ChildItem -LiteralPath $spp252Root -Recurse -File -Filter $spp252Target.Name -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -ne $spp252Target.Dst } | Select-Object -First 1
+        if ($spp252Src) { break }
+    }
+    if ($spp252Src) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $spp252Target.Dst) | Out-Null
+        Copy-Item -LiteralPath $spp252Src.FullName -Destination $spp252Target.Dst -Force
+        if (-not (Test-Path -LiteralPath $spp252Target.Dst)) { throw "SPP252 staging failed: $($spp252Target.Name) not at $($spp252Target.Dst)" }
+        Log "SPP252-CENSUS $($spp252Target.Name) copied src=$($spp252Src.FullName) dst=$($spp252Target.Dst)"
+    } else {
+        Log "SPP252-CENSUS $($spp252Target.Name) no-source-in-overlay-pf-trees dst-absent=$($spp252Target.Dst)"
+    }
+}
+if (Test-Path -LiteralPath $spp250DotmDst) {
+    Log "SPP252-CENSUS Normal.dotm already-present dst=$spp250DotmDst"
+} else {
+    $spp252DotmSrc = $null
+    foreach ($spp252Root in $spp252WideRoots) {
+        $spp252DotmSrc = Get-ChildItem -LiteralPath $spp252Root -Recurse -File -Filter '*.dotm' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($spp252DotmSrc) { break }
+    }
+    if ($spp252DotmSrc) {
+        Copy-Item -LiteralPath $spp252DotmSrc.FullName -Destination $spp250DotmDst -Force
+        Log "SPP252-CENSUS Normal.dotm copied src=$($spp252DotmSrc.FullName) dst=$spp250DotmDst"
+    } else {
+        Log 'SPP252-CENSUS Normal.dotm no-source-in-overlay-pf-trees; binary not fabricated'
+    }
+}
+
 
 # --- content-gates-repair-41 (supersedes repair-37): the four
 # Mso*Win32Client DLLs must NOT live in the Office application

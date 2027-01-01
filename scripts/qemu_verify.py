@@ -2746,6 +2746,12 @@ def gate_shell(frames_dir):
         gates["spp251_done_ok"] = (
             "SPP251-ENTRY" in _mso99
             and "SPP251-DONE" in _mso99)
+        gates["spp252_done_ok"] = (
+            "SPP252-ENTRY" in _mso99
+            and "SPP252-DONE" in _mso99)
+        gates["spp252_text"] = " | ".join(
+            ln.strip() for ln in _mso99.splitlines()
+            if "SPP252" in ln)[:20000]
         gates["spp251_text"] = " | ".join(
             ln for ln in _mso99.splitlines()
             if "SPP251" in ln)[:20000]
