@@ -163,6 +163,20 @@ foreach ($f in $shellFiles) {
     Copy-Item -LiteralPath (Join-Path $release $f) -Destination $components
 }
 Log "MICPE-Shell v0.6.0 layout staged: $($shellFiles -join ', ')"
+# User wallpaper decision 2027-01-01: snow-mountain sunrise
+# (config/branding/wallpaper.jpg, 1920x1080). The shell core
+# paints ##{JVAR_MODULEPATH}\wallpaper.jpg from its own
+# directory, so the packaged shell wallpaper must be overridden
+# here -- the DEFAULT-hive WallPaper registry value pointing at
+# MICPE\Branding\wallpaper.jpg alone never reaches the desktop
+# (503 VMware: blue shell wallpaper shown, branding image not).
+$wallpaperSrc = Join-Path $config 'branding\wallpaper.jpg'
+if (-not (Test-Path -LiteralPath $wallpaperSrc)) { throw "branding wallpaper missing: $wallpaperSrc" }
+Copy-Item -LiteralPath $wallpaperSrc -Destination (Join-Path $components 'wallpaper.jpg') -Force
+$wallpaperSrcHash = (Get-FileHash -LiteralPath $wallpaperSrc -Algorithm SHA256).Hash
+$wallpaperDstHash = (Get-FileHash -LiteralPath (Join-Path $components 'wallpaper.jpg') -Algorithm SHA256).Hash
+if ($wallpaperDstHash -ne $wallpaperSrcHash) { throw "wallpaper override hash mismatch: src $wallpaperSrcHash dst $wallpaperDstHash" }
+Log "WALLPAPER-MOUNTAIN staged over shell wallpaper.jpg sha256=$wallpaperDstHash bytes=$((Get-Item -LiteralPath $wallpaperSrc).Length)"
 # Repair-111 (MICPE-Shell v0.7.0): the unified theme file gained
 # JS_TASKBAR / JS_STARTMENU sections (Win11 taskbar/start config).
 # Assert both sections exist in the staged file so a shell package
