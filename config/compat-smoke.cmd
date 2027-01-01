@@ -157,6 +157,28 @@ call :killtool kb-noini KeyBoard.exe
 ren "%ProgramFiles%\MICPE-Tools\KeyBoard\FreeVK.ini.off" FreeVK.ini >> "%LOG%" 2>&1
 if exist "%ProgramFiles%\MICPE-Tools\KeyBoard\FreeVK.ini" (echo COMPAT209-TOOL2 kb-noini ini-restored ok >> "%LOG%") else (echo COMPAT209-TOOL2 kb-noini ini-RESTORE-FAILED >> "%LOG%")
 dir "%ProgramFiles%\MICPE-Tools\KeyBoard" >> "%LOG%" 2>&1
+rem run495 follow-up single arm: kb-front. run495 convicted the
+rem AV as activation/foreground-dependent (minimized compat
+rem launch: no AV dialog at t3/t12/after-ok, ini arm same;
+rem foreground shell-frame launch: AV 00463149 read 00000BC4
+rem within 9s). This arm changes ONLY foreground activation:
+rem same minimized launch, census pre-front (expect no AV),
+rem dlg-watch --front KeyBoard.exe, census after-front x2
+rem (AV dialog appears = activation path convicted), --ok
+rem dismiss, census, kill. Log-only, nothing to restore.
+call :launchwait kb-front "%ProgramFiles%\MICPE-Tools\KeyBoard\KeyBoard.exe" KeyBoard.exe 4
+call :census kb-front-pre KeyBoard.exe
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" --front KeyBoard.exe >> "%LOG%" 2>&1
+echo COMPAT209-TOOL2 kb-front-after-front %TIME% >> "%LOG%"
+ping -n 4 127.0.0.1 >nul
+call :census kb-front-t3 KeyBoard.exe
+ping -n 7 127.0.0.1 >nul
+call :census kb-front-t9 KeyBoard.exe
+if exist "%WinDir%\System32\dlg-watch.exe" "%WinDir%\System32\dlg-watch.exe" --ok KeyBoard.exe >> "%LOG%" 2>&1
+echo COMPAT209-TOOL2 kb-front-after-ok %TIME% >> "%LOG%"
+ping -n 5 127.0.0.1 >nul
+call :census kb-front-after-ok KeyBoard.exe
+call :killtool kb-front KeyBoard.exe
 if exist "%WinDir%\System32\ldr-snaps.exe" (
   "%WinDir%\System32\ldr-snaps.exe" --timeout 15000 --kill-on-timeout "%ProgramFiles%\MICPE-Tools\KeyBoard\KeyBoard.exe" >> "%LOG%" 2>&1
   echo COMPAT209-KB-SNAPS-RC=%errorlevel% >> "%LOG%"

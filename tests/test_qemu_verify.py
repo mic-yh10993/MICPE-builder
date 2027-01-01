@@ -13914,6 +13914,9 @@ class EasyGhostToolsSmokeTests(unittest.TestCase):
                       "C:\\MICPE-LOGS\\dism-temp",
                       "winos-after-front", "winos-after-show",
                       "--ok KeyBoard.exe", "--ok Dism++x64.exe",
+                      "kb-front-pre", "kb-front-t9",
+                      "--front KeyBoard.exe",
+                      "kb-front-after-ok",
                       "--front WinosInfo.exe",
                       "--show WinosInfo.exe",
                       "COMPAT209-TOOL2-DONE"):
