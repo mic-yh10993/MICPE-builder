@@ -85,14 +85,25 @@ rem via profile user.js (written before launch, both
 rem headless and GUI profiles) + env, and disables the
 rem crash reporter to test whether ConnectToPipe 0x5
 rem (run470 headless console) is the crashhelper pipe.
-rem Pipe census before/after via PowerShell if present.
+rem Pipe census before/after via PE-internal tools
+rem (dir + cscript/FSO; whoami/powershell absent).
 if /i "%MICPEBROWSERVARIANT%"=="swrender" (
 set MOZ_DISABLE_GPU_SANDBOX=1
 set MOZ_CRASHREPORTER_DISABLE=1
 set MOZ_ENABLE_WAYLAND=0
 echo BROWSER208-SWRENDER env-set crashreporter-off gpu-sandbox-off >> "%BLOG%"
 )
-echo BROWSER208-ENV userprofile=%USERPROFILE% appdata=%APPDATA% temp=%TEMP% session=%SESSIONNAME% >> "%BLOG%"
+echo BROWSER208-ENV userprofile=%USERPROFILE% appdata=%APPDATA% temp=%TEMP% session=%SESSIONNAME% username=%USERNAME% computer=%COMPUTERNAME% >> "%BLOG%"
+rem parallel-c run476 follow-up: engine self-proof.
+rem Census alone could not tell official firefox162 from
+rem SkyKakapo (same dir, firefox.exe name); application.ini
+rem Version/BuildID + platform.ini are authoritative.
+echo BROWSER208-ENGINE exe=%SKYEXE% dir=%SKYDIR% >> "%BLOG%"
+findstr /I "Version BuildID Name Vendor" "%SKYDIR%\application.ini" >> "%BLOG%" 2>&1
+echo BROWSER208-ENGINE-APPINI-END errorlevel=%errorlevel% >> "%BLOG%"
+type "%SKYDIR%\platform.ini" >> "%BLOG%" 2>&1
+type "%SKYDIR%\distribution\policies.json" >> "%BLOG%" 2>&1
+findstr /I "webrender layers.acceleration gfx." "%SKYDIR%\micpe.cfg" >> "%BLOG%" 2>&1
 echo micpe-browser launch %DATE% %TIME% args=%* >> "%BLOG%"
 if not exist "%SKYEXE%" echo micpe-browser MISSING exe >> "%BLOG%"
 if not exist "%SKYEXE%" exit /b 1
@@ -101,7 +112,26 @@ echo micpe-browser ready loose-in-wim >> "%BLOG%"
 echo BROWSER208-CENSUS-BEGIN >> "%BLOG%"
 dir "%SKYDIR%" >> "%BLOG%" 2>&1
 for %%F in (skykakapo.exe firefox.exe xul.dll mozglue.dll nss3.dll tmemutil.dll msvcp140.dll libEGL.dll libGLESv2.dll) do dir "%SKYDIR%\%%F" >> "%BLOG%" 2>&1
-for %%F in (D3DCompiler_47.dll d3d11.dll dxgi.dll d2d1.dll dwrite.dll d3d10warp.dll) do dir "%WinDir%\System32\%%F" >> "%BLOG%" 2>&1
+for %%F in (D3DCompiler_47.dll d3d11.dll dxgi.dll d2d1.dll dwrite.dll d3d10warp.dll opengl32.dll dcomp.dll dwmapi.dll uxtheme.dll win32u.dll dxcore.dll d3d12.dll ddraw.dll) do dir "%WinDir%\System32\%%F" >> "%BLOG%" 2>&1
+rem SWGL framebuffer + desktop-session layer census:
+rem RenderCompositorSWGL failed mapping default
+rem framebuffer (run470/476) with no DWM in PE; record
+rem session processes, DWM/theme services and the
+rem Winlogon/GraphicsDrivers registry surface so the
+rem framebuffer failure can be tied to a layer.
+echo BROWSER208-SESSION-CENSUS %DATE% %TIME% >> "%BLOG%"
+tasklist | findstr /I "dwm.exe winlogon.exe csrss.exe smss.exe fontdrvhost.exe conhost.exe winpeshl.exe pecmd" >> "%BLOG%" 2>&1
+tasklist /v | findstr /I "firefox skykakapo dwm winlogon csrss" >> "%BLOG%" 2>&1
+echo BROWSER208-SESSION-TASKLISTV-END errorlevel=%errorlevel% >> "%BLOG%"
+for %%F in (qwinsta.exe query.exe whoami.exe cscript.exe) do dir "%WinDir%\System32\%%F" >> "%BLOG%" 2>&1
+if exist "%WinDir%\System32\qwinsta.exe" qwinsta >> "%BLOG%" 2>&1
+if exist "%WinDir%\System32\query.exe" query session >> "%BLOG%" 2>&1
+sc query Themes >> "%BLOG%" 2>&1
+sc query UxSms >> "%BLOG%" 2>&1
+reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell >> "%BLOG%" 2>&1
+reg query "HKLM\SOFTWARE\Microsoft\Windows\DWM" >> "%BLOG%" 2>&1
+reg query "HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" >> "%BLOG%" 2>&1
+echo BROWSER208-SESSION-CENSUS-END >> "%BLOG%"
 type "%SKYDIR%\tmemutil.ini" >> "%BLOG%" 2>&1
 tasklist | findstr /I "skykakapo firefox" >> "%BLOG%" 2>&1
 echo BROWSER208-WRITE-TEST portabledata >> "%BLOG%"
@@ -220,11 +250,40 @@ echo BROWSER208-SWRENDER userjs-written %~1 >> "%BLOG%"
 type "%~1\user.js" >> "%BLOG%" 2>&1
 exit /b 0
 :pipecensus
-rem %~1 = label; named-pipe census + whoami/groups for
-rem ConnectToPipe 0x5 (ERROR_ACCESS_DENIED) attribution.
+rem %~1 = label; named-pipe census for ConnectToPipe
+rem 0x5 attribution. Run476 proved whoami/powershell
+rem are ABSENT in this PE (9009 x4), so enumerate
+rem \\.\pipe\ with PE-internal tools only: cmd dir
+rem (FindFirstFile on the pipe namespace) plus a
+rem cscript/VBScript FSO fallback (cscript+vbscript
+rem verified in-image). Each arm logs its own
+rem errorlevel so a failed enumeration cannot read
+rem as an empty pipe list.
 echo BROWSER208-PIPE-CENSUS %~1 %DATE% %TIME% >> "%BLOG%"
-whoami >> "%BLOG%" 2>&1
-whoami /groups >> "%BLOG%" 2>&1
-powershell -NoProfile -Command "Get-ChildItem \\.\pipe\ | Select-Object -ExpandProperty Name" >> "%BLOG%" 2>&1
+echo BROWSER208-PIPE-IDENTITY username=%USERNAME% session=%SESSIONNAME% userprofile=%USERPROFILE% >> "%BLOG%"
+dir \\.\pipe\ >> "%BLOG%" 2>&1
+echo BROWSER208-PIPE-DIR-END %~1 errorlevel=%errorlevel% >> "%BLOG%"
+set PIPEVBS=%TEMP%\micpe-pipe-census.vbs
+> "%PIPEVBS%" echo On Error Resume Next
+>> "%PIPEVBS%" echo Set fso = CreateObject("Scripting.FileSystemObject")
+>> "%PIPEVBS%" echo WScript.Echo "PIPE-FSO create err=" ^& Err.Number ^& " " ^& Err.Description
+>> "%PIPEVBS%" echo Err.Clear
+>> "%PIPEVBS%" echo Set fld = fso.GetFolder("\\.\pipe")
+>> "%PIPEVBS%" echo WScript.Echo "PIPE-FSO getfolder err=" ^& Err.Number ^& " " ^& Err.Description
+>> "%PIPEVBS%" echo If Err.Number = 0 Then
+>> "%PIPEVBS%" echo   n = 0
+>> "%PIPEVBS%" echo   For Each it In fld.Files
+>> "%PIPEVBS%" echo     WScript.Echo "PIPE-FSO file " ^& it.Name
+>> "%PIPEVBS%" echo     n = n + 1
+>> "%PIPEVBS%" echo   Next
+>> "%PIPEVBS%" echo   For Each it In fld.SubFolders
+>> "%PIPEVBS%" echo     WScript.Echo "PIPE-FSO sub " ^& it.Name
+>> "%PIPEVBS%" echo     n = n + 1
+>> "%PIPEVBS%" echo   Next
+>> "%PIPEVBS%" echo   WScript.Echo "PIPE-FSO count=" ^& n
+>> "%PIPEVBS%" echo End If
+if exist "%WinDir%\System32\cscript.exe" cscript //nologo "%PIPEVBS%" >> "%BLOG%" 2>&1
+echo BROWSER208-PIPE-FSO-END %~1 errorlevel=%errorlevel% >> "%BLOG%"
+tasklist /v | findstr /I "firefox skykakapo" >> "%BLOG%" 2>&1
 echo BROWSER208-PIPE-CENSUS-END %~1 errorlevel=%errorlevel% >> "%BLOG%"
 exit /b 0
