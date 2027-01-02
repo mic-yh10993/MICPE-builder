@@ -4494,7 +4494,9 @@ static void Dwm213Port(FILE *f, PFN_Dwm206OpenDir pOpen,
                        PFN_Dwm206InitUs pInit,
                        const WCHAR *path, const char *tag)
 {
-    long st = Dwm206OpenDir(pOpen, pInit, path, 0x0001);
+    HANDLE hd = NULL;
+    long st = Dwm206OpenDir(pOpen, pInit, path, 0x0001, &hd);
+    if (hd != NULL) CloseHandle(hd);
     EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-PORT tag=%s path=%ls status=0x%08X",
              tag, path, (unsigned int)st);
 }
