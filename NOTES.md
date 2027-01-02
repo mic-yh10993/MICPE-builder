@@ -107,3 +107,29 @@
 - census 双路逐条一致：显式裸名开 WM_* 三键 rc=2（真键名带 %5C 编码前缀），递归 walk 解全部 6 子键；6/6 SD valid，verdict 全 has90=0 hasSystem=1。WM_RegistrarServer 264B/8ACE（CO/IU GR/AU GR/SY 全权/BA 全权/capability+AC GR）；WM_WindowManagerRPC\Server 132B/4ACE（D:P CO/SY/BA/service-SID 全权，无 IU）。
 - 判读：TransientObjects SD 面整体清除，连接 ACL 只读可达面全阴性；剩余 DWM 账户/session 创建面（winlogon 链，run515 已证从未创建）或 ApiPort 对象自身 SD（用户态无只读路径）。下一步：账户/session 创建面 census 先行。
 - 证据：~/workspace/micpe-builder-bisect/content-gates-repair-45/run524-dwm/（verdict.md、bios/、uefi/；Range 提取，未下 ISO/WIM，home 余 49G）。
+
+## run526 DWM208 账户/session 创建面 census (2027-01-02)
+- commit 022543e, run 526 (id 53216781605), Manual,
+  publish=false, 未碰合并线; gate-proof/build success,
+  QEMU 双路 failure (内容门未齐), publish skipped.
+  本地 TestDwm20* 11/11, stub gcc 语法过.
+- 先报三项: BIOS desktop=True 首帧 4828ms, Word False,
+  中文 False, 音量 True; UEFI 首帧 4203ms, Word False,
+  中文全 False, 音量 False. 无回归, DWM204/205 对照
+  A/B 0x80070005, C 0xC0000022, comp=0 双路.
+- census 双路一致: DWM-0/1/Window Manager Group 与
+  S-1-5-90-0(-0/-1) lookup 全 1332; UMFD-0/1 与
+  S-1-5-96-0-0/-1 ok. SAM Users 仅 4 内置账户,
+  ProfileList 仅 18/19/20, DWM/UMFD 均不在 SAM/Profile
+  (烘焙模型清除); LSA Policy Accounts 含 S-1-5-90-0
+  权利条目已烘焙. DWM 键仅 DwmInitSessionActivityId,
+  OneCoreNoBootDWM absent, MiniNT 键在; LSM/DcomLaunch
+  RUNNING, TermService/SessionEnv/UmRdpService 1060;
+  dwminit/lsalso/termsrv 缺席, lsm/umpo 在. WTS 2
+  sessions user 空; fontdrvhost 双 session UMFD 持 96
+  组+logon SID, winlogon x2 SYSTEM 无 logon SID.
+- 判读: 缺运行时合成 DWM logon session; Manual 档
+  winlogon 从未被要求启动 DWM, 账户缺席与配置相容.
+  下一步单变量: OneCoreNoBootDWM=0 + dwminit 仍移出
+  System32, 看 winlogon 是否合成 DWM-1.
+- 证据: ~/workspace/micpe-builder-bisect/content-gates-repair-45/run526-dwm/ (verdict.md, bios/, uefi/; Range 提取, 未下 ISO/WIM, home 余 49G).
