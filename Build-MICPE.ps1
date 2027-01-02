@@ -881,13 +881,24 @@ if ($sourcePaths.Count -gt 0) {
     Log "install.wim extraction done in chunks of 80 ($($sourcePaths.Count) paths, repair-208)"
 }
 # Repair-196: relocate dwminit.dll to the probe path (see above).
+# DWM212 (user consent 2027-01-02): Manual tier single variable --
+# dwminit.dll BACK in System32, probe copy kept. New combo vs
+# run 500 (logon-init failure): OneCoreNoBootDWM=0 (read inside
+# dwminit itself, run 535) + Themes RUNNING + batch2-5 compat.
+# Everything else in Manual unchanged (prep-bg manual dwm start
+# kept, so placement is the only variable vs run 535).
 if ($DwmTier -ne 'Off') {
     $dwminitSrc = Join-Path $overlay 'Windows\System32\dwminit.dll'
     $dwminitDst = Join-Path $overlay 'Windows\System32\MICPE\dwminit-probe.dll'
     if (-not (Test-Path -LiteralPath $dwminitSrc)) { throw 'repair-196 dwminit.dll extraction missing for probe relocation' }
     New-Item -ItemType Directory -Path (Split-Path $dwminitDst) -Force | Out-Null
-    Move-Item -LiteralPath $dwminitSrc -Destination $dwminitDst -Force
-    Log 'dwminit.dll relocated to System32\MICPE\dwminit-probe.dll, NOT in System32 (Manual tier: winlogon bypass)'
+    if ($DwmTier -eq 'Manual') {
+        Copy-Item -LiteralPath $dwminitSrc -Destination $dwminitDst -Force
+        Log 'DWM212 dwminit.dll IN System32 + probe copy kept (Manual new combo: OneCoreNoBootDWM=0)'
+    } else {
+        Move-Item -LiteralPath $dwminitSrc -Destination $dwminitDst -Force
+        Log 'dwminit.dll relocated to System32\MICPE\dwminit-probe.dll, NOT in System32 (winlogon bypass)'
+    }
 }
 
 # repair-208bl: comdlg32 app-local staging. Tools that
@@ -1984,6 +1995,7 @@ if ($DwmTier -ne 'Off') {
     # Repair-196: dwminit out of System32 again; probe copy at
     # System32\MICPE\dwminit-probe.dll (asserted below).
     $required += '\Windows\System32\dwm.exe'
+    if ($DwmTier -eq 'Manual') { $required += '\Windows\System32\dwminit.dll' }
     $required += '\Windows\System32\MICPE\dwminit-probe.dll'
     $required += '\Windows\System32\dwmcore.dll'
     $required += '\Windows\System32\uDWM.dll'
@@ -2006,8 +2018,8 @@ if ($script:TipLocalServerPath) {
 $missing = @($required | Where-Object { $finalPaths -notcontains $_ })
 if ($missing.Count -gt 0) { throw "boot.wim assertion failed, missing: $($missing -join ', ')" }
 Log "boot.wim file assertions passed ($($required.Count) paths)"
-if ($DwmTier -eq 'Manual' -and ($finalPaths -contains '\Windows\System32\dwminit.dll')) { throw 'Manual tier assertion failed: dwminit.dll must NOT be in System32 (winlogon logon-init trigger, run 500 Reg retest desktop_candidate=False both)' }
-if ($DwmTier -eq 'Manual') { Log 'Manual tier assertion passed: dwminit.dll absent from System32, probe copy only' }
+if ($DwmTier -eq 'Manual' -and ($finalPaths -notcontains '\Windows\System32\dwminit.dll')) { throw 'DWM212 Manual tier assertion failed: dwminit.dll must BE in System32 (new combo retest, user consent 2027-01-02)' }
+if ($DwmTier -eq 'Manual') { Log 'DWM212 Manual tier assertion passed: dwminit.dll in System32 + probe copy' }
 
 # --- content-gates-repair-8 (worker-c): 32-bit SxS activation-chain
 # assertions. Run 122 proved the x86 SxS infrastructure itself broken
