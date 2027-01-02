@@ -144,3 +144,16 @@
 - 判读: 触发值单独不合成 DWM-1, 该面清除; 剩余
   MiniNT 门控或 dwminit 本体. 证据 run531-dwm/verdict.md
   (bisect 目录).
+
+## run534 DWM210 MiniNT 只读 census (2027-01-02)
+- 89eea8a Manual publish=false; gate-proof/build success,
+  QEMU 双路 failure (内容门), publish skipped.
+- 三项: BIOS desktop 首帧4985ms Word F 中文 F 音量 T;
+  UEFI 首帧6953ms Word F 中文 F 音量 F. 无回归.
+- MiniNT 空键与 MININT 启动项同源, SetupInProgress=1;
+  winlogon 引用 MiniNT x2/UMFD- x1, 不引用 dwminit/
+  DWM-/OneCoreNoBootDWM; dwm.exe 引用 dwminit.
+  DWM lookup 仍 1332, UMFD ok, comp=0.
+- 判读: 不单变量动 MiniNT (删键无效/去启动项风险大),
+  转 dwminit 本体执行者面. 证据 run534-dwm/verdict.md
+  (bisect 目录).
