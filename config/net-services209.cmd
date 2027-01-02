@@ -669,10 +669,20 @@ rem start attempt, then retry Tcpip provider query so
 rem driver-load errors (if any) land either way.
 dir "%WinDir%\System32\winevt\Logs\System.evtx" >> "%LOG%" 2>&1
 echo BATCH5NET-NSIRUN-EVTX-EXIT=%ERRORLEVEL% >> "%LOG%"
+dir "%WinDir%\System32\winevt\Logs" >> "%LOG%" 2>&1
+rem evt-priv census: RequiredPrivileges face in the image
+rem (208q append reverted at build time after run 518
+rem 1297) + channel state either side of the start attempt.
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\EventLog" /v RequiredPrivileges >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-EVTPRIV-EXIT=%ERRORLEVEL% >> "%LOG%"
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil gli System >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-GLI-BEFORE-EXIT=%ERRORLEVEL% >> "%LOG%"
 sc start EventLog >> "%LOG%" 2>&1
 echo BATCH5NET-NSIRUN-EVENTLOG-START-EXIT=%ERRORLEVEL% >> "%LOG%"
 ping -n 6 127.0.0.1 >nul
 sc queryex EventLog >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil gli System >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-GLI-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
 if exist "%WinDir%\System32\wevtutil.exe" wevtutil qe System "/q:*[System[(Provider[@Name='Tcpip'] or Provider[@Name='Dhcp'] or Provider[@Name='NSI'] or Provider[@Name='Microsoft-Windows-TCPIP'] or Provider[@Name='NetBT'] or Provider[@Name='NDIS'] or Provider[@Name='Microsoft-Windows-NDIS'])]]" /f:text /c:20 /rd:true >> "%LOG%" 2>&1
 echo BATCH5NET-NSIRUN-TCPIPEVENTS-EXIT=%ERRORLEVEL% >> "%LOG%"
 rem Activation arm: netcfg uninstall + reinstall ms_tcpip
@@ -700,6 +710,11 @@ netsh interface ipv4 show interfaces >> "%LOG%" 2>&1
 netsh interface ipv4 show addresses >> "%LOG%" 2>&1
 echo BATCH5NET-NSIRUN-AFTER-NETSH-EXIT=%ERRORLEVEL% >> "%LOG%"
 ipconfig /all >> "%LOG%" 2>&1
+ping -n 2 -w 2000 10.0.2.2 >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-AFTER-PINGGW-EXIT=%ERRORLEVEL% >> "%LOG%"
+sc queryex EventLog >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil qe System "/q:*[System[(Provider[@Name='Tcpip'] or Provider[@Name='Dhcp'] or Provider[@Name='NSI'] or Provider[@Name='Microsoft-Windows-TCPIP'] or Provider[@Name='NetBT'] or Provider[@Name='NDIS'] or Provider[@Name='Microsoft-Windows-NDIS'])]]" /f:text /c:20 /rd:true >> "%LOG%" 2>&1
+echo BATCH5NET-NSIRUN-TCPIPEVENTS-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
 reg query "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Linkage" /s >> "%LOG%" 2>&1
 echo BATCH5NET-NSIRUN-AFTER-LINKAGE-EXIT=%ERRORLEVEL% >> "%LOG%"
 for %%S in (NSI Tcpip Dhcp) do (

@@ -1073,27 +1073,41 @@ Edit-Hive 'SYSTEM' 'HKLM\MICPE_SYSTEM' {
     $cnRead = (Get-ItemProperty -Path "Registry::$m\$cs\Control\ComputerName\ComputerName" -Name 'ComputerName').ComputerName
     if ($cnRead -ne 'MIC-PE') { throw "repair-208 ComputerName readback failed: $cnRead" }
     Write-Host 'repair-208 ComputerName=MIC-PE written + read back'
-    # Repair-208q (EVT209): wevtsvc never creates the .evtx
-    # files in PE (channel config opens fail gle=2
-    # service-wide, EVT207). Log-file creation applies the
-    # ChannelAccess SD (owner BA), which needs
-    # SeRestorePrivilege in the service token; SCM filters
-    # the token to RequiredPrivileges, so EVT204's runtime
-    # LSA grant + restart never reached the token. Add the
-    # two privileges here; the LocalService grant itself is
-    # runtime LSA (repair-208r: the offline SECURITY-hive
-    # edit black-screened run 378).
+    # Repair-208q (EVT209) originally appended
+    # SeRestorePrivilege + SeTakeOwnershipPrivilege to
+    # EventLog RequiredPrivileges so the service token could
+    # create .evtx files with the ChannelAccess owner (BA).
+    # That premise is dead: 208t rewrote every ChannelAccess
+    # owner to LocalService and 208y pre-creates the five
+    # .evtx templates in the image (run 386 five channels
+    # cfg/query ok), so wevtsvc only opens existing files
+    # and needs no restore privilege. The append is now the
+    # fault itself: LocalService does not hold those two
+    # privileges by default, so SCM refuses every start
+    # with 1297 (ERROR_PRIVILEGE_NOT_HELD) -- AUTO_START at
+    # boot and prep-bg's restart alike. Run 518 both legs:
+    # prep-bg evt-grant209 LSA grant rc=0, restart still
+    # STOPPED, wevtutil 1722; the runtime grant is not
+    # honoured by SCM for this account in PE (389/391
+    # already showed the wevtsvc race, pid=0). Pre-208q the
+    # stock privilege face started fine (EVT204 START
+    # state=4). Build-time fix, single variable: strip the
+    # two appended privileges back out of
+    # RequiredPrivileges in the mounted SYSTEM hive and
+    # read back, restoring the stock list so EventLog
+    # auto-starts with no runtime grant dependency. The
+    # prep-bg runtime LSA grant stays (harmless, untouched
+    # this round); the offline SECURITY-hive edit stays
+    # reverted (208r, run 378 black screen).
     $evtSvcPath = "Registry::$m\$cs\Services\EventLog"
-    $evtPrivs = @((Get-ItemProperty -Path $evtSvcPath -Name 'RequiredPrivileges' -ErrorAction SilentlyContinue).RequiredPrivileges)
-    foreach ($evtPriv in @('SeRestorePrivilege', 'SeTakeOwnershipPrivilege')) {
-        if ($evtPrivs -notcontains $evtPriv) { $evtPrivs += $evtPriv }
-    }
+    $evtPrivsBefore = @((Get-ItemProperty -Path $evtSvcPath -Name 'RequiredPrivileges' -ErrorAction SilentlyContinue).RequiredPrivileges)
+    $evtPrivs = @($evtPrivsBefore | Where-Object { $_ -and $_ -notin @('SeRestorePrivilege', 'SeTakeOwnershipPrivilege') })
     New-ItemProperty -Path $evtSvcPath -Name 'RequiredPrivileges' -Value $evtPrivs -PropertyType MultiString -Force | Out-Null
     $evtPrivRead = @((Get-ItemProperty -Path $evtSvcPath -Name 'RequiredPrivileges').RequiredPrivileges)
     foreach ($evtPriv in @('SeRestorePrivilege', 'SeTakeOwnershipPrivilege')) {
-        if ($evtPrivRead -notcontains $evtPriv) { throw "repair-208q EventLog RequiredPrivileges readback missing $evtPriv" }
+        if ($evtPrivRead -contains $evtPriv) { throw "evt-priv EventLog RequiredPrivileges readback still contains $evtPriv" }
     }
-    Write-Host 'repair-208q EventLog RequiredPrivileges extended + read back'
+    Write-Host "evt-priv EventLog RequiredPrivileges stock face restored: before=[$($evtPrivsBefore -join ',')] after=[$($evtPrivRead -join ',')]"
     # content-gates-repair-44 (IME): CoreMessagingRegistrar is NOT a
     # DWM-only service. ctfmon's TextInputFramework creates its text
     # input server through CoreMessaging/CoreUI client objects
@@ -3208,9 +3222,12 @@ Edit-Hive 'DEFAULT' 'HKLM\MICPE_DEFAULT' {
 # Policy\Accounts tree into that stub hangs LSA/logon.
 # The LocalService grant therefore happens at runtime
 # via LSA (com-probe.exe evt-grant209, called by
-# prep-bg.cmd before its bounded EventLog restart);
-# the build-time half kept from 208q is the EventLog
-# RequiredPrivileges extension in the SYSTEM block, so
-# the restarted service token actually carries the
-# granted privileges (EVT204's runtime grant alone was
-# filtered out by the old RequiredPrivileges list).
+# prep-bg.cmd before its bounded EventLog restart).
+# Update (evt-priv, after run 518): the 208q build-time
+# RequiredPrivileges extension is reverted in the SYSTEM
+# block above -- SCM refused every EventLog start with
+# 1297 despite the runtime grant rc=0, and the 208t/208y
+# owner rewrite + pre-created .evtx templates removed
+# the need for SeRestorePrivilege in the service token.
+# The runtime grant remains as a harmless belt-and-braces
+# step; EventLog must auto-start on the stock face.
