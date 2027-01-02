@@ -1565,10 +1565,14 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # Repair-190: record the PE base original OneCoreNoBootDWM BEFORE
     # the DWM key copy below (offline diff: the whole DWM key is
     # absent in the PE base, install.wim has the key with 0 -- the
-    # copy would otherwise smuggle 0 into Reg/Manual). Reg/Manual
-    # restore the base original; Boot writes 0 (forces winlogon to
-    # start DWM during logon init -- the run-24 failure trigger);
-    # Off/Files keep the legacy explicit 1.
+    # copy would otherwise smuggle 0 into Reg/Manual). Reg restores
+    # the base original; Boot writes 0 (forces winlogon to start DWM
+    # during logon init -- the run-24 failure trigger); Off/Files
+    # keep the legacy explicit 1. DWM209 single variable (run526
+    # follow-up): Manual now also writes explicit 0 with dwminit.dll
+    # still relocated out of System32, to test whether the value
+    # alone makes winlogon synthesize the DWM-<session> logon
+    # session; no appearance values, no other tier change.
     $dwm = "Registry::$m\Microsoft\Windows\DWM"
     $ocnbdOrig = (Get-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -ErrorAction SilentlyContinue).OneCoreNoBootDWM
     if ($null -eq $ocnbdOrig) { $ocnbdOrig = 'absent' }
@@ -1593,7 +1597,7 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         Write-Host "repair-190 Svchost netsvcs contains Themes ($($netsvcsBack.Count) members)"
     }
     New-Item -Path $dwm -Force | Out-Null
-    if ($DwmTier -eq 'Boot') {
+    if ($DwmTier -in @('Boot', 'Manual')) {
         New-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -Value 0 -PropertyType DWord -Force | Out-Null
     } elseif ($DwmTier -in @('Off', 'Files')) {
         New-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -Value 1 -PropertyType DWord -Force | Out-Null
@@ -1605,6 +1609,7 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     $ocnbd = (Get-ItemProperty -Path $dwm -Name 'OneCoreNoBootDWM' -ErrorAction SilentlyContinue).OneCoreNoBootDWM
     if ($null -eq $ocnbd) { $ocnbd = 'absent' }
     Write-Host "repair-190 OneCoreNoBootDWM base-original=$ocnbdOrig final=$ocnbd (DwmTier=$DwmTier)"
+    if ($DwmTier -eq 'Manual' -and "$ocnbd" -ne '0') { throw "dwm209 Manual OneCoreNoBootDWM readback failed: final=$ocnbd expected 0" }
 
     # Repair-208: classic Photo Viewer + classic WMP registry
     # (user decision 2026-12-20; WB2 component references,
