@@ -321,7 +321,7 @@ ping -n 16 127.0.0.1 >nul
 tasklist | findstr /I "dwm.exe" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 echo DWM190-MANUAL-TASKLIST-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
 if exist "%WinDir%\System32\com-probe.exe" "%WinDir%\System32\com-probe.exe" > "%WinDir%\Temp\com-probe-dwm190.txt" 2>&1
-findstr /I "DWM190 DWM204 DWM205 DWM206 DWM207 DWM208 DWM210 DWM211" "%WinDir%\Temp\com-probe-dwm190.txt" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
+findstr /I "DWM190 DWM204 DWM205 DWM206 DWM207 DWM208 DWM210 DWM211 DWM213" "%WinDir%\Temp\com-probe-dwm190.txt" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 wevtutil qe Application /c:20 /rd:true /f:text > "%WinDir%\Temp\dwm190-app.txt" 2>&1
 findstr /I /C:"dwm" /C:"1000" /C:"1001" "%WinDir%\Temp\dwm190-app.txt" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 echo DWM190-MANUAL-DONE >> "%WinDir%\Temp\prep-verdict.txt"

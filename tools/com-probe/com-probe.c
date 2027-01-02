@@ -4411,6 +4411,263 @@ static void RunDwm211(FILE *f)
     EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-DONE");
 }
 
+/* ---- DWM213: dwminit internal execution-face census ----
+ * Run 538: dwminit.dll in System32 + OneCoreNoBootDWM=0
+ * synthesizes DWM-1 both legs but logon-init still fails,
+ * comp=0. Failure is after account synthesis, before
+ * composition. Probe-only, read-only: (1) import/delay-
+ * import closure of dwminit + dwm.exe resolved against
+ * files actually in the image; (2) ApiPort/DwmApiPort
+ * runtime presence; (3) every dwm.exe process: parent,
+ * session, token user/groups (90-group?), loaded dwm
+ * modules -- distinguishes prep-manual dwm from any
+ * winlogon session-chain dwm. */
+static int g_dwm213Missing, g_dwm213DwmProcs, g_dwm213Dwm90;
+
+static void Dwm213ClosureDll(FILE *f, const char *owner,
+                             const char *kind,
+                             const char *dll)
+{
+    WCHAR sys[MAX_PATH], path[MAX_PATH], wname[MAX_PATH];
+    DWORD attr;
+    int inSys = 0, inWow = 0, loaded;
+    if (dll == NULL || dll[0] == 0) return;
+    MultiByteToWideChar(CP_ACP, 0, dll, -1, wname, MAX_PATH);
+    GetSystemDirectoryW(sys, MAX_PATH);
+    wsprintfW(path, L"%s\\%s", sys, wname);
+    attr = GetFileAttributesW(path);
+    inSys = attr != INVALID_FILE_ATTRIBUTES;
+    wsprintfW(path, L"%s\\..\\SysWOW64\\%s", sys, wname);
+    attr = GetFileAttributesW(path);
+    inWow = attr != INVALID_FILE_ATTRIBUTES;
+    loaded = GetModuleHandleA(dll) != NULL;
+    if (!inSys && !inWow && !loaded &&
+        !Dwm211ContainsI(dll, "api-ms-") &&
+        !Dwm211ContainsI(dll, "ext-ms-")) {
+        g_dwm213Missing++;
+        EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-MISSING owner=%s kind=%s dll=%s sys32=0 wow64=0 loaded=0",
+                 owner, kind, dll);
+    }
+}
+
+static void Dwm213Closure(FILE *f, const char *owner,
+                          const WCHAR *path)
+{
+    long len = 0;
+    unsigned char *buf = Dwm211ReadFile(path, &len);
+    DWORD impRva, dlyRva;
+    int idx, imp = 0, dly = 0, before = g_dwm213Missing;
+    if (buf == NULL) {
+        EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-CLOSURE owner=%s present=0 gle=%lu",
+                 owner, (unsigned long)GetLastError());
+        return;
+    }
+    impRva = Dwm211DirRva(buf, len, 1);
+    dlyRva = Dwm211DirRva(buf, len, 13);
+    for (idx = 0; idx < 256 && impRva != 0; idx++) {
+        long off = Dwm211RvaOff(buf, len, impRva + idx * 20);
+        DWORD nameRva = 0;
+        if (off < 0 || off + 20 > len) break;
+        memcpy(&nameRva, buf + off + 12, 4);
+        if (nameRva == 0) break;
+        imp++;
+        Dwm213ClosureDll(f, owner, "import",
+                         Dwm211StrAt(buf, len, nameRva));
+    }
+    for (idx = 0; idx < 256 && dlyRva != 0; idx++) {
+        long off = Dwm211RvaOff(buf, len, dlyRva + idx * 32);
+        DWORD nameRva = 0;
+        if (off < 0 || off + 32 > len) break;
+        memcpy(&nameRva, buf + off + 4, 4);
+        if (nameRva == 0) break;
+        dly++;
+        Dwm213ClosureDll(f, owner, "delay",
+                         Dwm211StrAt(buf, len, nameRva));
+    }
+    EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-CLOSURE owner=%s present=1 size=%ld imports=%d delay=%d missing=%d",
+             owner, len, imp, dly,
+             g_dwm213Missing - before);
+    HeapFree(GetProcessHeap(), 0, buf);
+}
+
+static void Dwm213Port(FILE *f, PFN_Dwm206OpenDir pOpen,
+                       PFN_Dwm206InitUs pInit,
+                       const WCHAR *path, const char *tag)
+{
+    long st = Dwm206OpenDir(pOpen, pInit, path, 0x0001);
+    EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-PORT tag=%s path=%ls status=0x%08X",
+             tag, path, (unsigned int)st);
+}
+
+static void Dwm213Proc(FILE *f, PROCESSENTRY32W *pe)
+{
+    HANDLE hp, tok = NULL;
+    DWORD session = 0xFFFFFFFF;
+    WCHAR user[128] = L"?", dom[128] = L"?";
+    int has90 = 0, total = 0, shown = 0;
+    HANDLE msnap;
+    MODULEENTRY32W me;
+    ProcessIdToSessionId(pe->th32ProcessID, &session);
+    hp = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE,
+                     pe->th32ProcessID);
+    if (hp != NULL &&
+        OpenProcessToken(hp, TOKEN_QUERY, &tok)) {
+        DWORD need = 0;
+        GetTokenInformation(tok, TokenUser, NULL, 0, &need);
+        if (need > 0) {
+            void *tb = HeapAlloc(GetProcessHeap(), 0, need);
+            if (tb != NULL &&
+                GetTokenInformation(tok, TokenUser, tb,
+                                    need, &need)) {
+                DWORD nl = 128, dl = 128;
+                SID_NAME_USE use;
+                LookupAccountSidW(NULL,
+                    ((TOKEN_USER *)tb)->User.Sid,
+                    user, &nl, dom, &dl, &use);
+            }
+            if (tb != NULL) HeapFree(GetProcessHeap(), 0, tb);
+        }
+        need = 0;
+        GetTokenInformation(tok, TokenGroups, NULL, 0, &need);
+        if (need > 0) {
+            void *tb = HeapAlloc(GetProcessHeap(), 0, need);
+            if (tb != NULL &&
+                GetTokenInformation(tok, TokenGroups, tb,
+                                    need, &need)) {
+                TOKEN_GROUPS *tg = (TOKEN_GROUPS *)tb;
+                DWORD i;
+                for (i = 0; i < tg->GroupCount; i++) {
+                    LPWSTR s = NULL;
+                    if (ConvertSidToStringSidW(
+                            tg->Groups[i].Sid, &s) &&
+                        s != NULL) {
+                        if (wcsstr(s, L"S-1-5-90-0") != NULL)
+                            has90 = 1;
+                        LocalFree(s);
+                    }
+                }
+            }
+            if (tb != NULL) HeapFree(GetProcessHeap(), 0, tb);
+        }
+        CloseHandle(tok);
+    }
+    if (hp != NULL) CloseHandle(hp);
+    EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-PROC pid=%lu ppid=%lu exe=%ls session=%lu user=%ls\\%ls has90=%d",
+             (unsigned long)pe->th32ProcessID,
+             (unsigned long)pe->th32ParentProcessID,
+             pe->szExeFile, (unsigned long)session,
+             dom, user, has90);
+    if (_wcsicmp(pe->szExeFile, L"dwm.exe") == 0) {
+        g_dwm213DwmProcs++;
+        if (has90) g_dwm213Dwm90++;
+    }
+    msnap = CreateToolhelp32Snapshot(
+        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32,
+        pe->th32ProcessID);
+    if (msnap == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-MODSUM pid=%lu exe=%ls snap=0 gle=%lu",
+                 (unsigned long)pe->th32ProcessID,
+                 pe->szExeFile,
+                 (unsigned long)GetLastError());
+        return;
+    }
+    me.dwSize = sizeof(me);
+    if (Module32FirstW(msnap, &me)) {
+        do {
+            WCHAR low[MAX_PATH];
+            int i;
+            total++;
+            for (i = 0; me.szModule[i] && i < MAX_PATH - 1; i++)
+                low[i] = (WCHAR)towlower(me.szModule[i]);
+            low[i] = 0;
+            if (wcsstr(low, L"dwm") != NULL ||
+                wcsstr(low, L"udwm") != NULL ||
+                wcsstr(low, L"theme") != NULL) {
+                shown++;
+                EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-MOD pid=%lu exe=%ls mod=%ls path=%ls",
+                         (unsigned long)pe->th32ProcessID,
+                         pe->szExeFile, me.szModule,
+                         me.szExePath);
+            }
+        } while (Module32NextW(msnap, &me));
+    }
+    CloseHandle(msnap);
+    EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-MODSUM pid=%lu exe=%ls total=%d shown=%d",
+             (unsigned long)pe->th32ProcessID, pe->szExeFile,
+             total, shown);
+}
+
+static void RunDwm213(FILE *f)
+{
+    WCHAR sys[MAX_PATH], path[MAX_PATH];
+    DWORD session = 0xFFFFFFFF;
+    HMODULE hNt;
+    PFN_Dwm206OpenDir pOpen;
+    PFN_Dwm206InitUs pInit;
+    HANDLE snap;
+    PROCESSENTRY32W pe;
+    static const WCHAR *targets[] = {
+        L"dwm.exe", L"winlogon.exe", L"wininit.exe",
+        L"csrss.exe", NULL
+    };
+    g_dwm213Missing = 0;
+    g_dwm213DwmProcs = 0;
+    g_dwm213Dwm90 = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-BEGIN session=%lu comp=%d",
+             (unsigned long)session, Dwm204Comp());
+    GetSystemDirectoryW(sys, MAX_PATH);
+    wsprintfW(path, L"%s\\MICPE\\dwminit-probe.dll", sys);
+    Dwm213Closure(f, "dwminit", path);
+    wsprintfW(path, L"%s\\dwm.exe", sys);
+    Dwm213Closure(f, "dwm", path);
+    hNt = LoadLibraryW(L"ntdll.dll");
+    pOpen = hNt != NULL ? (PFN_Dwm206OpenDir)
+        GetProcAddress(hNt, "NtOpenDirectoryObject") : NULL;
+    pInit = hNt != NULL ? (PFN_Dwm206InitUs)
+        GetProcAddress(hNt, "RtlInitUnicodeString") : NULL;
+    if (pOpen != NULL && pInit != NULL) {
+        wsprintfW(path, L"\\Sessions\\%lu\\Windows\\ApiPort",
+                  session);
+        Dwm213Port(f, pOpen, pInit, path, "session-apiport");
+        Dwm213Port(f, pOpen, pInit, L"\\Windows\\ApiPort",
+                   "windows-apiport");
+        wsprintfW(path,
+                  L"\\Sessions\\%lu\\Windows\\DwmApiPort",
+                  session);
+        Dwm213Port(f, pOpen, pInit, path,
+                   "session-dwmapiport");
+        Dwm213Port(f, pOpen, pInit, L"\\Windows\\DwmApiPort",
+                   "windows-dwmapiport");
+    } else {
+        EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-PORT fn-missing open=%p init=%p",
+                 (void *)pOpen, (void *)pInit);
+    }
+    if (hNt != NULL) FreeLibrary(hNt);
+    snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        pe.dwSize = sizeof(pe);
+        if (Process32FirstW(snap, &pe)) {
+            do {
+                int ti, isT = 0;
+                for (ti = 0; targets[ti] != NULL; ti++)
+                    if (_wcsicmp(pe.szExeFile,
+                                 targets[ti]) == 0)
+                        isT = 1;
+                if (isT) Dwm213Proc(f, &pe);
+            } while (Process32NextW(snap, &pe));
+        }
+        CloseHandle(snap);
+    } else {
+        EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-PROC snap=0 gle=%lu",
+                 (unsigned long)GetLastError());
+    }
+    EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-VERDICT missing-dlls=%d dwm-procs=%d dwm-has90=%d comp=%d",
+             g_dwm213Missing, g_dwm213DwmProcs, g_dwm213Dwm90,
+             Dwm204Comp());
+    EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-DONE");
+}
+
 /* CLSID subtree read-back: subkey names + every value of the
  * CLSID key and of InProcServer32. String values print
  * verbatim (truncated); non-string values print type+size.
@@ -8033,6 +8290,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                 RunDwm208(f);
                                                 RunDwm210(f);
                                                 RunDwm211(f);
+                                                RunDwm213(f);
                                                 if (tok197 != NULL) CloseHandle(tok197);
                                                 if (hInit197 != NULL) FreeLibrary(hInit197);
                                             }
