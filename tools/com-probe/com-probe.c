@@ -3555,6 +3555,862 @@ static void RunDwm210(FILE *f)
     EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-DONE");
 }
 
+/* ---- DWM211: dwminit executor-face read-only census ----
+ * Run 534: MiniNT is an empty key projected from the
+ * MININT boot option; winlogon references MiniNT x2 and
+ * UMFD- x1 but never dwminit/DWM-/OneCoreNoBootDWM,
+ * while dwm.exe references dwminit. Removing MiniNT is
+ * not a single variable. Next face: who executes
+ * dwminit.dll in normal Windows, and what is missing
+ * here -- the file, the executor, or the trigger?
+ * Manual tier keeps dwminit OUT of System32 (run 500
+ * logon-init failure path stays closed); the image
+ * carries the same-build install.wim copy at
+ * System32\MICPE\dwminit-probe.dll. This batch only
+ * reads bytes and registry: PE-parse the probe copy
+ * (imports, delay imports, exports, strings), scan
+ * candidate executor binaries for a dwminit import or
+ * a reference to any dwminit export name, census the
+ * UxSms/Themes/DWM/Winlogon/KnownDLLs registry face,
+ * and walk every process module table for dwminit.
+ * Nothing is loaded, launched, or written. */
+static char g_dwm211Exports[128][128];
+static int g_dwm211ExportCount;
+static int g_dwm211Sys32Present;
+static int g_dwm211ProbePresent;
+static long g_dwm211ProbeSize;
+static int g_dwm211ImportDlls;
+static int g_dwm211CandImportHits;
+static int g_dwm211CandExportHits;
+static DWORD g_dwm211WinlogonHits;
+static int g_dwm211ProcLoaded;
+static int g_dwm211KnownDll;
+static int g_dwm211DwmLookupOk;
+static int g_dwm211UmfdLookupOk;
+
+static unsigned char *Dwm211ReadFile(const WCHAR *path,
+                                     long *lenOut)
+{
+    FILE *in = _wfopen(path, L"rb");
+    long len;
+    unsigned char *buf;
+    size_t got;
+    *lenOut = 0;
+    if (in == NULL) return NULL;
+    fseek(in, 0, SEEK_END);
+    len = ftell(in);
+    fseek(in, 0, SEEK_SET);
+    if (len <= 0 || len > 64 * 1024 * 1024) {
+        fclose(in);
+        *lenOut = len;
+        return NULL;
+    }
+    buf = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)len);
+    if (buf == NULL) { fclose(in); return NULL; }
+    got = fread(buf, 1, (size_t)len, in);
+    fclose(in);
+    *lenOut = (long)got;
+    return buf;
+}
+
+static int Dwm211Fold(int c)
+{
+    return (c >= 'A' && c <= 'Z') ? c + 32 : c;
+}
+
+static void Dwm211CountNeedle(const unsigned char *buf,
+                              long len, const char *nd,
+                              DWORD *asciiOut,
+                              DWORD *utf16Out)
+{
+    size_t nl = strlen(nd), i, j;
+    DWORD a = 0, u = 0;
+    if (nl == 0) { *asciiOut = 0; *utf16Out = 0; return; }
+    for (i = 0; i + nl <= (size_t)len; i++) {
+        for (j = 0; j < nl; j++)
+            if (Dwm211Fold(buf[i + j]) !=
+                Dwm211Fold((unsigned char)nd[j]))
+                break;
+        if (j == nl) a++;
+    }
+    for (i = 0; i + nl * 2 <= (size_t)len; i++) {
+        for (j = 0; j < nl; j++)
+            if (Dwm211Fold(buf[i + j * 2]) !=
+                    Dwm211Fold((unsigned char)nd[j]) ||
+                buf[i + j * 2 + 1] != 0)
+                break;
+        if (j == nl) u++;
+    }
+    *asciiOut = a;
+    *utf16Out = u;
+}
+
+static int Dwm211ContainsI(const char *hay, const char *nd)
+{
+    size_t hl = strlen(hay), nl = strlen(nd), i, j;
+    if (nl > hl) return 0;
+    for (i = 0; i + nl <= hl; i++) {
+        for (j = 0; j < nl; j++)
+            if (Dwm211Fold((unsigned char)hay[i + j]) !=
+                Dwm211Fold((unsigned char)nd[j]))
+                break;
+        if (j == nl) return 1;
+    }
+    return 0;
+}
+
+
+/* Manual NT-header offsets: the x86 probe must parse a
+ * 64-bit dwminit, so struct optional-header layouts
+ * (which differ by build arch) are never used. */
+static long Dwm211NtOff(const unsigned char *buf, long len)
+{
+    long lfanew;
+    DWORD sig;
+    if (len < 64 || buf[0] != 'M' || buf[1] != 'Z')
+        return -1;
+    memcpy(&lfanew, buf + 60, 4);
+    if (lfanew < 0 || lfanew + 24 > len) return -1;
+    memcpy(&sig, buf + lfanew, 4);
+    if (sig != 0x00004550UL) return -1;
+    return lfanew;
+}
+
+static DWORD Dwm211DirRva(const unsigned char *buf, long len,
+                          int idx)
+{
+    long nt = Dwm211NtOff(buf, len);
+    long opt;
+    WORD magic;
+    long dd;
+    DWORD rva = 0;
+    if (nt < 0) return 0;
+    opt = nt + 24;
+    if (opt + 2 > len) return 0;
+    memcpy(&magic, buf + opt, 2);
+    dd = opt + (magic == 0x20B ? 112 : 96) + idx * 8;
+    if (dd + 4 > len) return 0;
+    memcpy(&rva, buf + dd, 4);
+    return rva;
+}
+
+static WORD Dwm211OptMagic(const unsigned char *buf, long len)
+{
+    long nt = Dwm211NtOff(buf, len);
+    WORD magic = 0;
+    if (nt >= 0 && nt + 26 <= len)
+        memcpy(&magic, buf + nt + 24, 2);
+    return magic;
+}
+
+/* RVA -> file offset via section table; -1 if unmapped. */
+static long Dwm211RvaOff(const unsigned char *buf, long len,
+                         DWORD rva)
+{
+    long nt = Dwm211NtOff(buf, len);
+    WORD nsec = 0, sizeOpt = 0;
+    long sec;
+    int i;
+    if (nt < 0) return -1;
+    memcpy(&nsec, buf + nt + 6, 2);
+    memcpy(&sizeOpt, buf + nt + 20, 2);
+    sec = nt + 24 + sizeOpt;
+    for (i = 0; i < nsec; i++) {
+        long so = sec + i * 40;
+        DWORD vs = 0, va = 0, rs = 0, rp = 0, span;
+        if (so + 40 > len) break;
+        memcpy(&vs, buf + so + 8, 4);
+        memcpy(&va, buf + so + 12, 4);
+        memcpy(&rs, buf + so + 16, 4);
+        memcpy(&rp, buf + so + 20, 4);
+        span = vs > rs ? vs : rs;
+        if (rva >= va && rva < va + span) {
+            long off = (long)rp + (long)(rva - va);
+            return (off >= 0 && off < len) ? off : -1;
+        }
+    }
+    return (rva < (DWORD)len) ? (long)rva : -1;
+}
+
+static const char *Dwm211StrAt(const unsigned char *buf,
+                               long len, DWORD rva)
+{
+    long off = Dwm211RvaOff(buf, len, rva);
+    if (off < 0) return NULL;
+    return (const char *)(buf + off);
+}
+
+/* Import + delay-import census. verbose=1 prints every
+ * DLL and function (dwminit itself); verbose=0 prints
+ * only dwm/theme/ux/session-flavoured DLLs (candidates).
+ * Returns count of dwminit.dll imports seen. */
+static int Dwm211Imports(FILE *f, const char *tag,
+                         const unsigned char *buf, long len,
+                         int verbose)
+{
+    long nt = Dwm211NtOff(buf, len);
+    DWORD impRva, dlyRva;
+    int dwminitHits = 0, dllCount = 0, idx;
+    if (nt < 0) {
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PE %s bad-header len=%ld",
+                 tag, len);
+        return 0;
+    }
+    impRva = Dwm211DirRva(buf, len, 1);
+    dlyRva = Dwm211DirRva(buf, len, 13);
+    if (verbose) {
+        WORD machine = 0, nsec = 0, chars = 0, subsys = 0;
+        WORD dllChars = 0;
+        DWORD tstamp = 0, entry = 0;
+        unsigned long long imageBase = 0;
+        long opt = nt + 24;
+        memcpy(&machine, buf + nt + 4, 2);
+        memcpy(&nsec, buf + nt + 6, 2);
+        memcpy(&tstamp, buf + nt + 8, 4);
+        memcpy(&chars, buf + nt + 22, 2);
+        if (opt + 72 <= len) {
+            memcpy(&entry, buf + opt + 16, 4);
+            if (Dwm211OptMagic(buf, len) == 0x20B) {
+                memcpy(&imageBase, buf + opt + 24, 8);
+                memcpy(&subsys, buf + opt + 68, 2);
+                memcpy(&dllChars, buf + opt + 70, 2);
+            } else {
+                DWORD ib32 = 0;
+                memcpy(&ib32, buf + opt + 28, 4);
+                imageBase = ib32;
+                memcpy(&subsys, buf + opt + 68, 2);
+                memcpy(&dllChars, buf + opt + 70, 2);
+            }
+        }
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PE %s machine=0x%04X sections=%u timestamp=0x%08X characteristics=0x%04X opt-magic=0x%04X entry-rva=0x%08X image-base=0x%llX subsystem=%u dll-char=0x%04X",
+                 tag, (unsigned)machine, (unsigned)nsec,
+                 (unsigned)tstamp, (unsigned)chars,
+                 (unsigned)Dwm211OptMagic(buf, len),
+                 (unsigned)entry, imageBase,
+                 (unsigned)subsys, (unsigned)dllChars);
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PE %s import-rva=0x%08X delay-rva=0x%08X export-rva=0x%08X tls-rva=0x%08X",
+                 tag, (unsigned)impRva, (unsigned)dlyRva,
+                 (unsigned)Dwm211DirRva(buf, len, 0),
+                 (unsigned)Dwm211DirRva(buf, len, 9));
+    }
+    for (idx = 0; idx < 256 && impRva != 0; idx++) {
+        long off = Dwm211RvaOff(buf, len,
+                                impRva + idx *
+                                sizeof(IMAGE_IMPORT_DESCRIPTOR));
+        const IMAGE_IMPORT_DESCRIPTOR *d;
+        const char *dll;
+        int interesting;
+        if (off < 0 ||
+            off + (long)sizeof(IMAGE_IMPORT_DESCRIPTOR) > len)
+            break;
+        d = (const IMAGE_IMPORT_DESCRIPTOR *)(buf + off);
+        if (d->Name == 0) break;
+        dll = Dwm211StrAt(buf, len, d->Name);
+        if (dll == NULL) continue;
+        dllCount++;
+        if (Dwm211ContainsI(dll, "dwminit")) dwminitHits++;
+        interesting = verbose ||
+            Dwm211ContainsI(dll, "dwm") ||
+            Dwm211ContainsI(dll, "theme") ||
+            Dwm211ContainsI(dll, "ux") ||
+            Dwm211ContainsI(dll, "winlogon") ||
+            Dwm211ContainsI(dll, "session") ||
+            Dwm211ContainsI(dll, "lsm") ||
+            Dwm211ContainsI(dll, "umpo");
+        if (interesting)
+            EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-IMPORT %s dll=%s",
+                     tag, dll);
+        if (verbose) {
+            DWORD thunkRva = d->OriginalFirstThunk != 0
+                ? d->OriginalFirstThunk : d->FirstThunk;
+            int ti, shown = 0;
+            int is64 = Dwm211OptMagic(buf, len) == 0x20B;
+            for (ti = 0; ti < 512 && thunkRva != 0; ti++) {
+                long toff = Dwm211RvaOff(
+                    buf, len,
+                    thunkRva + ti * (is64 ? 8 : 4));
+                unsigned long long tv;
+                const char *fn;
+                if (toff < 0 || toff + 8 > len) break;
+                if (is64) memcpy(&tv, buf + toff, 8);
+                else { DWORD v32; memcpy(&v32, buf + toff, 4); tv = v32; }
+                if (tv == 0) break;
+                if (tv & (is64 ? 0x8000000000000000ULL
+                               : 0x80000000ULL)) {
+                    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-IMPORTFN %s dll=%s ordinal=%llu",
+                             tag, dll,
+                             tv & 0xFFFFULL);
+                    shown++;
+                    continue;
+                }
+                fn = Dwm211StrAt(buf, len,
+                                 (DWORD)tv + 2);
+                if (fn != NULL) {
+                    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-IMPORTFN %s dll=%s fn=%s",
+                             tag, dll, fn);
+                    shown++;
+                }
+            }
+            EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-IMPORTSUM %s dll=%s fns=%d",
+                     tag, dll, shown);
+        }
+    }
+    for (idx = 0; idx < 256 && dlyRva != 0; idx++) {
+        /* IMAGE_DELAYLOAD_DESCRIPTOR: 32 bytes, name at +4 */
+        long off = Dwm211RvaOff(buf, len, dlyRva + idx * 32);
+        DWORD nameRva;
+        const char *dll;
+        if (off < 0 || off + 32 > len) break;
+        memcpy(&nameRva, buf + off + 4, 4);
+        if (nameRva == 0) break;
+        dll = Dwm211StrAt(buf, len, nameRva);
+        if (dll == NULL) continue;
+        dllCount++;
+        if (Dwm211ContainsI(dll, "dwminit")) dwminitHits++;
+        if (verbose || Dwm211ContainsI(dll, "dwm") ||
+            Dwm211ContainsI(dll, "theme") ||
+            Dwm211ContainsI(dll, "ux"))
+            EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-DELAYIMPORT %s dll=%s",
+                     tag, dll);
+    }
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-IMPORTS-SUM %s dlls=%d dwminit-imports=%d",
+             tag, dllCount, dwminitHits);
+    if (verbose) g_dwm211ImportDlls = dllCount;
+    return dwminitHits;
+}
+
+/* Export census of the dwminit probe copy; names are
+ * kept for the candidate reference scan. */
+static void Dwm211Exports(FILE *f, const unsigned char *buf,
+                          long len)
+{
+    DWORD expRva;
+    long off;
+    const IMAGE_EXPORT_DIRECTORY *ed;
+    const char *dllName;
+    DWORD i;
+    g_dwm211ExportCount = 0;
+    if (Dwm211NtOff(buf, len) < 0) return;
+    expRva = Dwm211DirRva(buf, len, 0);
+    if (expRva == 0) {
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-EXPORTS none");
+        return;
+    }
+    off = Dwm211RvaOff(buf, len, expRva);
+    if (off < 0 ||
+        off + (long)sizeof(IMAGE_EXPORT_DIRECTORY) > len)
+        return;
+    ed = (const IMAGE_EXPORT_DIRECTORY *)(buf + off);
+    dllName = Dwm211StrAt(buf, len, ed->Name);
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-EXPORTS dll-name=%s base=%lu functions=%lu names=%lu",
+             dllName != NULL ? dllName : "(null)",
+             (unsigned long)ed->Base,
+             (unsigned long)ed->NumberOfFunctions,
+             (unsigned long)ed->NumberOfNames);
+    for (i = 0; i < ed->NumberOfNames && i < 256; i++) {
+        long noff = Dwm211RvaOff(buf, len,
+                                 ed->AddressOfNames + i * 4);
+        long ooff = Dwm211RvaOff(
+            buf, len, ed->AddressOfNameOrdinals + i * 2);
+        DWORD nameRva;
+        WORD ord = 0;
+        const char *nm;
+        if (noff < 0 || noff + 4 > len) break;
+        memcpy(&nameRva, buf + noff, 4);
+        if (ooff >= 0 && ooff + 2 <= len)
+            memcpy(&ord, buf + ooff, 2);
+        nm = Dwm211StrAt(buf, len, nameRva);
+        if (nm == NULL) continue;
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-EXPORT name=%s ordinal=%lu",
+                 nm, (unsigned long)(ed->Base + ord));
+        if (g_dwm211ExportCount < 128) {
+            strncpy(g_dwm211Exports[g_dwm211ExportCount],
+                    nm, 127);
+            g_dwm211Exports[g_dwm211ExportCount][127] = 0;
+            g_dwm211ExportCount++;
+        }
+    }
+}
+
+/* Printable-string dump of the dwminit probe copy:
+ * registry paths / service names / session strings are
+ * the executor clues. ASCII runs >=6 and UTF-16LE runs
+ * >=6, capped, truncation is a line. */
+static void Dwm211Strings(FILE *f, const unsigned char *buf,
+                          long len)
+{
+    long i;
+    int shown = 0, total = 0;
+    for (i = 0; i < len; ) {
+        long start;
+        if (buf[i] < 32 || buf[i] > 126) { i++; continue; }
+        start = i;
+        while (i < len && buf[i] >= 32 && buf[i] <= 126) i++;
+        if (i - start >= 6) {
+            total++;
+            if (shown < 600) {
+                char tmp[201];
+                long n = i - start;
+                if (n > 200) n = 200;
+                memcpy(tmp, buf + start, (size_t)n);
+                tmp[n] = 0;
+                EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-STR-A %s",
+                         tmp);
+                shown++;
+            }
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-STR-A-SUM shown=%d total=%d",
+             shown, total);
+    shown = 0; total = 0;
+    for (i = 0; i + 1 < len; ) {
+        long start;
+        if (buf[i] < 32 || buf[i] > 126 || buf[i + 1] != 0) {
+            i++;
+            continue;
+        }
+        start = i;
+        while (i + 1 < len && buf[i] >= 32 &&
+               buf[i] <= 126 && buf[i + 1] == 0)
+            i += 2;
+        if ((i - start) / 2 >= 6) {
+            total++;
+            if (shown < 400) {
+                char tmp[201];
+                long n = (i - start) / 2, k;
+                if (n > 200) n = 200;
+                for (k = 0; k < n; k++)
+                    tmp[k] = (char)buf[start + k * 2];
+                tmp[n] = 0;
+                EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-STR-W %s",
+                         tmp);
+                shown++;
+            }
+        }
+    }
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-STR-W-SUM shown=%d total=%d",
+             shown, total);
+}
+
+static void Dwm211FileLine(FILE *f, const WCHAR *rel)
+{
+    WCHAR path[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    GetSystemDirectoryW(path, MAX_PATH);
+    lstrcatW(path, L"\\");
+    lstrcatW(path, rel);
+    if (GetFileAttributesExW(path, GetFileExInfoStandard,
+                             &fad)) {
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-FILE %ls present=1 size=%lu attrs=0x%08X",
+                 rel, (unsigned long)fad.nFileSizeLow,
+                 (unsigned)fad.dwFileAttributes);
+        if (_wcsicmp(rel, L"dwminit.dll") == 0)
+            g_dwm211Sys32Present = 1;
+        if (_wcsicmp(rel, L"MICPE\\dwminit-probe.dll") == 0) {
+            g_dwm211ProbePresent = 1;
+            g_dwm211ProbeSize = (long)fad.nFileSizeLow;
+        }
+    } else {
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-FILE %ls present=0 gle=%lu",
+                 rel, (unsigned long)GetLastError());
+    }
+}
+
+/* Candidate executor: import face + reference scan for
+ * "dwminit" and every dwminit export name. */
+static void Dwm211Candidate(FILE *f, const WCHAR *name)
+{
+    WCHAR path[MAX_PATH];
+    char tag[64];
+    long len = 0;
+    unsigned char *buf;
+    int impHits, ei, exportHitNames = 0;
+    DWORD a = 0, u = 0;
+    WideCharToMultiByte(65001, 0, name, -1, tag,
+                        sizeof(tag), NULL, NULL);
+    GetSystemDirectoryW(path, MAX_PATH);
+    lstrcatW(path, L"\\");
+    lstrcatW(path, name);
+    buf = Dwm211ReadFile(path, &len);
+    if (buf == NULL) {
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-CAND %s present=0 size=%ld gle=%lu",
+                 tag, len, (unsigned long)GetLastError());
+        return;
+    }
+    impHits = Dwm211Imports(f, tag, buf, len, 0);
+    if (impHits > 0) g_dwm211CandImportHits++;
+    Dwm211CountNeedle(buf, len, "dwminit", &a, &u);
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-CAND %s present=1 size=%ld dwminit-ascii=%lu dwminit-utf16=%lu dwminit-imports=%d",
+             tag, len, (unsigned long)a, (unsigned long)u,
+             impHits);
+    if (_wcsicmp(name, L"winlogon.exe") == 0)
+        g_dwm211WinlogonHits = a + u;
+    for (ei = 0; ei < g_dwm211ExportCount; ei++) {
+        DWORD ea = 0, eu = 0;
+        if (strlen(g_dwm211Exports[ei]) < 4) continue;
+        Dwm211CountNeedle(buf, len,
+                          g_dwm211Exports[ei], &ea, &eu);
+        if (ea + eu > 0) {
+            exportHitNames++;
+            EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-CANDREF %s export=%s ascii=%lu utf16=%lu",
+                     tag, g_dwm211Exports[ei],
+                     (unsigned long)ea, (unsigned long)eu);
+        }
+    }
+    if (exportHitNames > 0) g_dwm211CandExportHits++;
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-CANDSUM %s export-ref-names=%d exports-scanned=%d",
+             tag, exportHitNames, g_dwm211ExportCount);
+    HeapFree(GetProcessHeap(), 0, buf);
+}
+
+static void Dwm211RegKey(FILE *f, const WCHAR *path,
+                         const char *tag)
+{
+    HKEY hk = NULL;
+    LONG rc;
+    DWORD idx, subCount = 0, valCount = 0;
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0,
+                       KEY_READ, &hk);
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-REGKEY %s path=%ls open-rc=%ld",
+             tag, path, (long)rc);
+    if (rc != ERROR_SUCCESS || hk == NULL) return;
+    for (idx = 0; idx < 128; idx++) {
+        WCHAR sub[256];
+        DWORD subLen = 256;
+        rc = RegEnumKeyExW(hk, idx, sub, &subLen, NULL,
+                           NULL, NULL, NULL);
+        if (rc != ERROR_SUCCESS) break;
+        subCount++;
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-REGSUB %s idx=%lu name=%ls",
+                 tag, (unsigned long)idx, sub);
+    }
+    for (idx = 0; idx < 128; idx++) {
+        WCHAR vname[256];
+        DWORD vlen = 256, type = 0, size = 0;
+        rc = RegEnumValueW(hk, idx, vname, &vlen, NULL,
+                           &type, NULL, &size);
+        if (rc != ERROR_SUCCESS) break;
+        valCount++;
+        if ((type == REG_SZ || type == REG_EXPAND_SZ ||
+             type == REG_MULTI_SZ) && size > 0 &&
+            size <= 8192) {
+            WCHAR *b = HeapAlloc(GetProcessHeap(),
+                                 HEAP_ZERO_MEMORY,
+                                 size + sizeof(WCHAR) * 2);
+            if (b != NULL) {
+                DWORD sz2 = size;
+                LONG rc2 = RegQueryValueExW(
+                    hk, vname, NULL, NULL, (LPBYTE)b, &sz2);
+                b[200] = 0;
+                EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-REGVAL %s name=%ls type=%lu size=%lu rc=%ld str=%ls",
+                         tag, vname, (unsigned long)type,
+                         (unsigned long)size, (long)rc2, b);
+                if (strcmp(tag, "knowndlls") == 0 &&
+                    _wcsicmp(vname, L"dwminit.dll") == 0)
+                    g_dwm211KnownDll = 1;
+                HeapFree(GetProcessHeap(), 0, b);
+                continue;
+            }
+        }
+        if (type == REG_DWORD && size == 4) {
+            DWORD v = 0, sz2 = 4;
+            LONG rc2 = RegQueryValueExW(hk, vname, NULL,
+                                        NULL, (LPBYTE)&v,
+                                        &sz2);
+            EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-REGVAL %s name=%ls type=%lu size=%lu rc=%ld dword=%lu",
+                     tag, vname, (unsigned long)type,
+                     (unsigned long)size, (long)rc2,
+                     (unsigned long)v);
+            continue;
+        }
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-REGVAL %s name=%ls type=%lu size=%lu",
+                 tag, vname, (unsigned long)type,
+                 (unsigned long)size);
+    }
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-REGKEY-SUM %s subkeys=%lu values=%lu",
+             tag, (unsigned long)subCount,
+             (unsigned long)valCount);
+    RegCloseKey(hk);
+}
+
+static void Dwm211Svc(FILE *f, const WCHAR *svc)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL,
+                                   SC_MANAGER_CONNECT);
+    SC_HANDLE h;
+    SERVICE_STATUS_PROCESS ssp;
+    DWORD need = 0;
+    if (scm == NULL) {
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-SVC %ls scm=0 gle=%lu",
+                 svc, (unsigned long)GetLastError());
+        return;
+    }
+    h = OpenServiceW(scm, svc, SERVICE_QUERY_STATUS |
+                     SERVICE_QUERY_CONFIG);
+    if (h == NULL) {
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-SVC %ls present=0 gle=%lu",
+                 svc, (unsigned long)GetLastError());
+        CloseServiceHandle(scm);
+        return;
+    }
+    memset(&ssp, 0, sizeof(ssp));
+    if (QueryServiceStatusEx(h, SC_STATUS_PROCESS_INFO,
+                             (LPBYTE)&ssp, sizeof(ssp),
+                             &need))
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-SVC %ls present=1 state=%lu pid=%lu type=0x%08X",
+                 svc, (unsigned long)ssp.dwCurrentState,
+                 (unsigned long)ssp.dwProcessId,
+                 (unsigned)ssp.dwServiceType);
+    else
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-SVC %ls present=1 status-failed gle=%lu",
+                 svc, (unsigned long)GetLastError());
+    CloseServiceHandle(h);
+    CloseServiceHandle(scm);
+}
+
+/* Every process module table: any dwminit loaded
+ * anywhere, plus dwm-flavoured modules of the session
+ * chain processes. */
+static void Dwm211ProcMods(FILE *f)
+{
+    static const WCHAR *targets[] = {
+        L"winlogon.exe", L"wininit.exe", L"services.exe",
+        L"svchost.exe", L"dwm.exe", L"fontdrvhost.exe",
+        L"csrss.exe", L"smss.exe", L"lsass.exe", NULL
+    };
+    HANDLE snap = CreateToolhelp32Snapshot(
+        TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W pe;
+    int procs = 0;
+    if (snap == INVALID_HANDLE_VALUE) {
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PROCMOD snap=0 gle=%lu",
+                 (unsigned long)GetLastError());
+        return;
+    }
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            HANDLE msnap;
+            MODULEENTRY32W me;
+            int total = 0, shown = 0, isTarget = 0, ti;
+            procs++;
+            if (procs > 256) break;
+            for (ti = 0; targets[ti] != NULL; ti++)
+                if (_wcsicmp(pe.szExeFile,
+                             targets[ti]) == 0)
+                    isTarget = 1;
+            msnap = CreateToolhelp32Snapshot(
+                TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32,
+                pe.th32ProcessID);
+            if (msnap == INVALID_HANDLE_VALUE) {
+                if (isTarget)
+                    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PROCMOD pid=%lu exe=%ls snap=0 gle=%lu",
+                             (unsigned long)pe.th32ProcessID,
+                             pe.szExeFile,
+                             (unsigned long)GetLastError());
+                continue;
+            }
+            me.dwSize = sizeof(me);
+            if (Module32FirstW(msnap, &me)) {
+                do {
+                    WCHAR low[MAX_PATH];
+                    int i;
+                    total++;
+                    for (i = 0; me.szModule[i] &&
+                         i < MAX_PATH - 1; i++)
+                        low[i] = (WCHAR)towlower(
+                            me.szModule[i]);
+                    low[i] = 0;
+                    if (wcsstr(low, L"dwminit") != NULL) {
+                        g_dwm211ProcLoaded++;
+                        shown++;
+                        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PROCMOD pid=%lu exe=%ls mod=%ls path=%ls dwminit-loaded=1",
+                                 (unsigned long)pe.th32ProcessID,
+                                 pe.szExeFile, me.szModule,
+                                 me.szExePath);
+                    } else if (isTarget &&
+                        (wcsstr(low, L"dwm") != NULL ||
+                         wcsstr(low, L"theme") != NULL ||
+                         wcsstr(low, L"uxtheme") != NULL ||
+                         wcsstr(low, L"lsm") != NULL ||
+                         wcsstr(low, L"umpo") != NULL ||
+                         wcsstr(low, L"winlogon") != NULL)) {
+                        shown++;
+                        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PROCMOD pid=%lu exe=%ls mod=%ls path=%ls",
+                                 (unsigned long)pe.th32ProcessID,
+                                 pe.szExeFile, me.szModule,
+                                 me.szExePath);
+                    }
+                } while (Module32NextW(msnap, &me));
+            }
+            CloseHandle(msnap);
+            if (isTarget)
+                EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PROCMODSUM pid=%lu exe=%ls total=%d shown=%d",
+                         (unsigned long)pe.th32ProcessID,
+                         pe.szExeFile, total, shown);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PROCMOD-ALL procs=%d dwminit-loaded-procs=%d",
+             procs, g_dwm211ProcLoaded);
+}
+
+static void Dwm211Lookup(FILE *f, const WCHAR *name)
+{
+    DWORD cbSid = 0, cchDom = 0, gle;
+    SID_NAME_USE use = SidTypeUnknown;
+    LookupAccountNameW(NULL, name, NULL, &cbSid, NULL,
+                       &cchDom, &use);
+    gle = GetLastError();
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-LOOKUP name=%ls ok=%d gle=%lu",
+             name, cbSid != 0 ? 1 : 0,
+             (unsigned long)(cbSid != 0 ? 0 : gle));
+    if (cbSid != 0 && Dwm208HasPrefixI(name, L"DWM-"))
+        g_dwm211DwmLookupOk = 1;
+    if (cbSid != 0 && Dwm208HasPrefixI(name, L"UMFD-"))
+        g_dwm211UmfdLookupOk = 1;
+}
+
+static void RunDwm211(FILE *f)
+{
+    static const WCHAR *files[] = {
+        L"dwminit.dll", L"MICPE\\dwminit-probe.dll",
+        L"dwm.exe", L"winlogon.exe", L"wininit.exe",
+        L"themeservice.dll", L"themeui.dll",
+        L"dwmghost.dll", L"dwmredir.dll", L"dwmapi.dll",
+        L"uxtheme.dll", L"lsm.dll", L"umpo.dll",
+        L"lsalso.dll", L"termsrv.dll", NULL
+    };
+    static const WCHAR *cands[] = {
+        L"winlogon.exe", L"wininit.exe", L"dwm.exe",
+        L"lsm.dll", L"umpo.dll", L"services.exe",
+        L"svchost.exe", L"themeservice.dll",
+        L"themeui.dll", L"dwmapi.dll", L"uxtheme.dll",
+        L"winsta.dll", L"csrss.exe", L"smss.exe",
+        L"fontdrvhost.exe", L"dwmghost.dll",
+        L"dwmredir.dll", L"user32.dll", NULL
+    };
+    WCHAR probePath[MAX_PATH];
+    long len = 0;
+    unsigned char *buf;
+    int i;
+    g_dwm211ExportCount = 0;
+    g_dwm211Sys32Present = 0;
+    g_dwm211ProbePresent = 0;
+    g_dwm211ProbeSize = 0;
+    g_dwm211ImportDlls = 0;
+    g_dwm211CandImportHits = 0;
+    g_dwm211CandExportHits = 0;
+    g_dwm211WinlogonHits = 0;
+    g_dwm211ProcLoaded = 0;
+    g_dwm211KnownDll = 0;
+    g_dwm211DwmLookupOk = 0;
+    g_dwm211UmfdLookupOk = 0;
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-BEGIN comp=%d",
+             Dwm204Comp());
+    for (i = 0; files[i] != NULL; i++)
+        Dwm211FileLine(f, files[i]);
+    GetSystemDirectoryW(probePath, MAX_PATH);
+    lstrcatW(probePath, L"\\MICPE\\dwminit-probe.dll");
+    buf = Dwm211ReadFile(probePath, &len);
+    if (buf == NULL) {
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PROBE present=0 size=%ld gle=%lu",
+                 len, (unsigned long)GetLastError());
+    } else {
+        static const char *needles[] = {
+            "DWM-", "Window Manager", "MiniNT",
+            "OneCoreNoBootDWM", "dwm.exe", "Winlogon",
+            "UxSms", "Themes", "Session", NULL
+        };
+        int ni;
+        EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PROBE present=1 size=%ld",
+                 len);
+        Dwm211Imports(f, "dwminit-probe", buf, len, 1);
+        Dwm211Exports(f, buf, len);
+        for (ni = 0; needles[ni] != NULL; ni++) {
+            DWORD a = 0, u = 0;
+            Dwm211CountNeedle(buf, len, needles[ni],
+                              &a, &u);
+            EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PROBE-NEEDLE needle=%s ascii=%lu utf16=%lu",
+                     needles[ni], (unsigned long)a,
+                     (unsigned long)u);
+        }
+        Dwm211Strings(f, buf, len);
+        HeapFree(GetProcessHeap(), 0, buf);
+    }
+    for (i = 0; cands[i] != NULL; i++)
+        Dwm211Candidate(f, cands[i]);
+    Dwm211RegKey(f,
+        L"SYSTEM\\CurrentControlSet\\Services\\UxSms",
+        "svc-uxsms");
+    Dwm211RegKey(f,
+        L"SYSTEM\\CurrentControlSet\\Services\\UxSms\\Parameters",
+        "svc-uxsms-params");
+    Dwm211RegKey(f,
+        L"SYSTEM\\CurrentControlSet\\Services\\Themes",
+        "svc-themes");
+    Dwm211RegKey(f,
+        L"SYSTEM\\CurrentControlSet\\Services\\Themes\\Parameters",
+        "svc-themes-params");
+    Dwm211RegKey(f,
+        L"SYSTEM\\CurrentControlSet\\Services\\DWM",
+        "svc-dwm");
+    Dwm211RegKey(f, L"SOFTWARE\\Microsoft\\Windows\\DWM",
+                 "dwm-key");
+    Dwm211RegKey(f,
+        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+        "winlogon-key");
+    Dwm211RegKey(f,
+        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Notify",
+        "winlogon-notify");
+    {
+        HKEY hk = NULL;
+        LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+            L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Notify",
+            0, KEY_READ, &hk);
+        if (rc == ERROR_SUCCESS && hk != NULL) {
+            DWORD idx;
+            for (idx = 0; idx < 32; idx++) {
+                WCHAR sub[256], child[1024];
+                DWORD subLen = 256;
+                rc = RegEnumKeyExW(hk, idx, sub, &subLen,
+                                   NULL, NULL, NULL, NULL);
+                if (rc != ERROR_SUCCESS) break;
+                wsprintfW(child,
+                    L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Notify\\%s",
+                    sub);
+                Dwm211RegKey(f, child, "notify-sub");
+            }
+            RegCloseKey(hk);
+        }
+    }
+    Dwm211RegKey(f,
+        L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\KnownDLLs",
+        "knowndlls");
+    Dwm211RegKey(f,
+        L"SYSTEM\\CurrentControlSet\\Control\\Session Manager",
+        "session-manager");
+    Dwm211Svc(f, L"UxSms");
+    Dwm211Svc(f, L"Themes");
+    Dwm211Svc(f, L"DWM");
+    Dwm211Svc(f, L"LSM");
+    Dwm211ProcMods(f);
+    Dwm211Lookup(f, L"DWM-0");
+    Dwm211Lookup(f, L"DWM-1");
+    Dwm211Lookup(f, L"UMFD-0");
+    Dwm211Lookup(f, L"UMFD-1");
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-VERDICT sys32-dwminit=%d probe-present=%d probe-size=%ld exports=%d import-dlls=%d cand-import-hits=%d cand-export-ref-hits=%d winlogon-dwminit-hits=%lu proc-dwminit-loaded=%d knowndll-dwminit=%d dwm-lookup-ok=%d umfd-lookup-ok=%d comp=%d",
+             g_dwm211Sys32Present, g_dwm211ProbePresent,
+             g_dwm211ProbeSize, g_dwm211ExportCount,
+             g_dwm211ImportDlls, g_dwm211CandImportHits,
+             g_dwm211CandExportHits,
+             (unsigned long)g_dwm211WinlogonHits,
+             g_dwm211ProcLoaded, g_dwm211KnownDll,
+             g_dwm211DwmLookupOk, g_dwm211UmfdLookupOk,
+             Dwm204Comp());
+    EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-DONE");
+}
+
 /* CLSID subtree read-back: subkey names + every value of the
  * CLSID key and of InProcServer32. String values print
  * verbatim (truncated); non-string values print type+size.
@@ -7176,6 +8032,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                 RunDwm207(f);
                                                 RunDwm208(f);
                                                 RunDwm210(f);
+                                                RunDwm211(f);
                                                 if (tok197 != NULL) CloseHandle(tok197);
                                                 if (hInit197 != NULL) FreeLibrary(hInit197);
                                             }
