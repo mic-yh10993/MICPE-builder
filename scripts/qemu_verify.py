@@ -755,6 +755,7 @@ def _extract_rescue_logs(hdd_path, attempt_dir):
                      "micpe-open.log", "micpe-crash.log",
                      "micpe-watchdog.log", "input-probe.log",
                      "com-probe.txt", "com-probe-dwm190.txt",
+                     "com-probe-dwm215-early.txt",
                      "com-probe-x86.txt",
                      "com-probe-dwm190b.txt", "com-probe-spp186.txt",
                      "shell-watch.log", "evtx-rescue.log",

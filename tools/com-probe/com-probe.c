@@ -1640,7 +1640,9 @@ static void Dwm205LogonSessions(FILE *f)
              (unsigned long)LsaNtStatusToWinError(st),
              (unsigned long)count);
     if (st != 0 || luids == NULL) return;
-    for (i = 0; i < count && i < 64; i++) {
+    {
+    ULONG skipped215 = 0, maxSess215 = 0;
+    for (i = 0; i < count && i < 256; i++) {
         PSECURITY_LOGON_SESSION_DATA d = NULL;
         WCHAR user[128], dom[128], pkg[128], sidText[256];
         int dwmMatch;
@@ -1659,6 +1661,15 @@ static void Dwm205LogonSessions(FILE *f)
         Dwm205LsaStr(&d->AuthenticationPackage, pkg, 128);
         Dwm205SidText(d->Sid, sidText, 256);
         dwmMatch = _wcsnicmp(user, L"DWM-", 4) == 0 ? 1 : 0;
+        /* dwm215: cap census detail to session<=1; respawn
+         * loop sessions are counted, not detailed, so the
+         * verdict lines are reached (run542 truncation). */
+        if (d->Session > maxSess215) maxSess215 = d->Session;
+        if (d->Session > 1 && !dwmMatch) {
+            skipped215++;
+            LsaFreeReturnBuffer(d);
+            continue;
+        }
         EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LOGON idx=%lu luid=%ld:%lu user=%ls domain=%ls pkg=%ls type=%lu session=%lu sid=%ls dwm-match=%d",
                  (unsigned long)i, (long)d->LogonId.HighPart,
                  (unsigned long)d->LogonId.LowPart, user, dom,
@@ -1668,6 +1679,10 @@ static void Dwm205LogonSessions(FILE *f)
             EmitLang(f, "COM-PROBE-TF-DWM205 DWM205-LOGON-DWM user=%ls session=%lu note=no-supported-api-to-take-session-token-not-attempted",
                      user, (unsigned long)d->Session);
         LsaFreeReturnBuffer(d);
+    }
+    EmitLang(f, "COM-PROBE-TF-DWM215 DWM215-CAP205 skipped-session-gt1=%lu max-session=%lu total=%lu",
+             (unsigned long)skipped215,
+             (unsigned long)maxSess215, (unsigned long)count);
     }
     LsaFreeReturnBuffer(luids);
 }
@@ -2937,6 +2952,8 @@ static void Dwm208ProcTokens(FILE *f)
     HANDLE snap;
     PROCESSENTRY32W pe;
     int wi, found[8];
+    int skipped215 = 0;
+    DWORD maxSess215 = 0;
     memset(found, 0, sizeof(found));
     snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-PROC snap-ok=%d gle=%lu",
@@ -2961,10 +2978,17 @@ static void Dwm208ProcTokens(FILE *f)
             void *buf;
             if (_wcsicmp(pe.szExeFile, want[wi]) != 0)
                 continue;
+            ProcessIdToSessionId(pe.th32ProcessID, &sess);
+            /* dwm215 cap: detail session<=1 only. */
+            if (sess != 0xFFFFFFFF && sess > maxSess215)
+                maxSess215 = sess;
+            if (sess > 1 && sess != 0xFFFFFFFF) {
+                skipped215++;
+                continue;
+            }
             found[wi] = 1;
             if (wi == 0) g_dwm208WinlogonProc = 1;
             if (wi == 5) g_dwm208FontdrvProc = 1;
-            ProcessIdToSessionId(pe.th32ProcessID, &sess);
             hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
                              FALSE, pe.th32ProcessID);
             openGle = hp != NULL ? 0 : GetLastError();
@@ -3014,6 +3038,8 @@ static void Dwm208ProcTokens(FILE *f)
         }
     } while (Process32NextW(snap, &pe));
     CloseHandle(snap);
+    EmitLang(f, "COM-PROBE-TF-DWM215 DWM215-CAP208 skipped-session-gt1=%d max-session=%lu",
+             skipped215, (unsigned long)maxSess215);
     for (wi = 0; want[wi] != NULL; wi++)
         if (!found[wi])
             EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-PROC %ls absent=1",
@@ -3054,7 +3080,14 @@ static void Dwm208WtsSessions(FILE *f)
              (unsigned long)(ok ? 0 : GetLastError()),
              (unsigned long)count);
     if (ok && infos != NULL) {
-        for (i = 0; i < count && i < 32; i++) {
+        DWORD skipped215 = 0, maxSess215 = 0;
+        for (i = 0; i < count && i < 256; i++) {
+            if (infos[i].SessionId > maxSess215)
+                maxSess215 = infos[i].SessionId;
+            if (infos[i].SessionId > 1) {
+                skipped215++;
+                continue;
+            }
             LPWSTR user = NULL;
             DWORD bytes = 0;
             BOOL uok = FALSE;
@@ -3070,6 +3103,10 @@ static void Dwm208WtsSessions(FILE *f)
                      user != NULL ? user : L"(null)");
             if (user != NULL && pFree != NULL) pFree(user);
         }
+        EmitLang(f, "COM-PROBE-TF-DWM215 DWM215-CAP208WTS skipped-session-gt1=%lu max-session=%lu total=%lu",
+                 (unsigned long)skipped215,
+                 (unsigned long)maxSess215,
+                 (unsigned long)count);
         if (pFree != NULL) pFree(infos);
     }
     if (h != NULL) FreeLibrary(h);
@@ -4181,7 +4218,8 @@ static void Dwm211ProcMods(FILE *f)
     HANDLE snap = CreateToolhelp32Snapshot(
         TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W pe;
-    int procs = 0;
+    int procs = 0, skipped215 = 0;
+    DWORD maxSess215 = 0;
     if (snap == INVALID_HANDLE_VALUE) {
         EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PROCMOD snap=0 gle=%lu",
                  (unsigned long)GetLastError());
@@ -4194,7 +4232,22 @@ static void Dwm211ProcMods(FILE *f)
             MODULEENTRY32W me;
             int total = 0, shown = 0, isTarget = 0, ti;
             procs++;
-            if (procs > 256) break;
+            if (procs > 1024) break;
+            /* dwm215 cap: no module snapshot for
+             * respawn-loop sessions >1. */
+            {
+                DWORD sess215 = 0xFFFFFFFF;
+                ProcessIdToSessionId(pe.th32ProcessID,
+                                     &sess215);
+                if (sess215 != 0xFFFFFFFF &&
+                    sess215 > maxSess215)
+                    maxSess215 = sess215;
+                if (sess215 > 1 &&
+                    sess215 != 0xFFFFFFFF) {
+                    skipped215++;
+                    continue;
+                }
+            }
             for (ti = 0; targets[ti] != NULL; ti++)
                 if (_wcsicmp(pe.szExeFile,
                              targets[ti]) == 0)
@@ -4253,6 +4306,8 @@ static void Dwm211ProcMods(FILE *f)
     CloseHandle(snap);
     EmitLang(f, "COM-PROBE-TF-DWM211 DWM211-PROCMOD-ALL procs=%d dwminit-loaded-procs=%d",
              procs, g_dwm211ProcLoaded);
+    EmitLang(f, "COM-PROBE-TF-DWM215 DWM215-CAP211 skipped-session-gt1=%d max-session=%lu",
+             skipped215, (unsigned long)maxSess215);
 }
 
 static void Dwm211Lookup(FILE *f, const WCHAR *name)
@@ -4646,23 +4701,42 @@ static void RunDwm213(FILE *f)
                  (void *)pOpen, (void *)pInit);
     }
     if (hNt != NULL) FreeLibrary(hNt);
+    {
+    int skipped215 = 0;
+    DWORD maxSess215 = 0;
     snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
         pe.dwSize = sizeof(pe);
         if (Process32FirstW(snap, &pe)) {
             do {
                 int ti, isT = 0;
+                DWORD sess215 = 0xFFFFFFFF;
                 for (ti = 0; targets[ti] != NULL; ti++)
                     if (_wcsicmp(pe.szExeFile,
                                  targets[ti]) == 0)
                         isT = 1;
-                if (isT) Dwm213Proc(f, &pe);
+                if (!isT) continue;
+                ProcessIdToSessionId(pe.th32ProcessID,
+                                     &sess215);
+                if (sess215 != 0xFFFFFFFF &&
+                    sess215 > maxSess215)
+                    maxSess215 = sess215;
+                /* dwm215 cap session<=1 detail. */
+                if (sess215 > 1 &&
+                    sess215 != 0xFFFFFFFF) {
+                    skipped215++;
+                    continue;
+                }
+                Dwm213Proc(f, &pe);
             } while (Process32NextW(snap, &pe));
         }
         CloseHandle(snap);
+        EmitLang(f, "COM-PROBE-TF-DWM215 DWM215-CAP213 skipped-session-gt1=%d max-session=%lu",
+                 skipped215, (unsigned long)maxSess215);
     } else {
         EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-PROC snap=0 gle=%lu",
                  (unsigned long)GetLastError());
+    }
     }
     EmitLang(f, "COM-PROBE-TF-DWM213 DWM213-VERDICT missing-dlls=%d dwm-procs=%d dwm-has90=%d comp=%d",
              g_dwm213Missing, g_dwm213DwmProcs, g_dwm213Dwm90,
@@ -20858,6 +20932,22 @@ int main(int argc, char **argv)
     if (argc > 1 && argv[1] != NULL &&
         strcmp(argv[1], "spp242") == 0) {
         RunSpp242(NULL);
+        return 0;
+    }
+    /* dwm215 early census mode: read-only DWM census
+     * (208/211/213, session<=1 capped), no dwm launch
+     * arms. prep-bg runs this at begin (Manual tier) to
+     * capture dwm proc/token before the winlogon respawn
+     * loop explodes sessions (run542: 1..26+). */
+    if (argc > 1 && argv[1] != NULL &&
+        strcmp(argv[1], "dwm215") == 0) {
+        EmitLang(NULL, "COM-PROBE-TF-DWM215 DWM215-EARLY-BEGIN comp=%d",
+                 Dwm204Comp());
+        RunDwm208(NULL);
+        RunDwm211(NULL);
+        RunDwm213(NULL);
+        EmitLang(NULL, "COM-PROBE-TF-DWM215 DWM215-EARLY-DONE comp=%d",
+                 Dwm204Comp());
         return 0;
     }
     if (argc > 1 && argv[1] != NULL &&
