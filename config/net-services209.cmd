@@ -685,6 +685,36 @@ if exist "%WinDir%\System32\wevtutil.exe" wevtutil gli System >> "%LOG%" 2>&1
 echo BATCH5NET-NSIRUN-GLI-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
 if exist "%WinDir%\System32\wevtutil.exe" wevtutil qe System "/q:*[System[(Provider[@Name='Tcpip'] or Provider[@Name='Dhcp'] or Provider[@Name='NSI'] or Provider[@Name='Microsoft-Windows-TCPIP'] or Provider[@Name='NetBT'] or Provider[@Name='NDIS'] or Provider[@Name='Microsoft-Windows-NDIS'])]]" /f:text /c:20 /rd:true >> "%LOG%" 2>&1
 echo BATCH5NET-NSIRUN-TCPIPEVENTS-EXIT=%ERRORLEVEL% >> "%LOG%"
+rem Event-write discrimination (run 528 next step): EventLog
+rem RUNNING + gli/qe exit=0 but System records=0 and Tcpip
+rem query empty. Test whether ANY write lands: eventcreate
+rem if present, else SCM dummy-service start failure (SCM
+rem logs 7000/7009 to System). gli delta + unfiltered qe
+rem either side decide write face vs Tcpip silence.
+echo BATCH5NET-EVTWRITE-BEGIN >> "%LOG%"
+if exist "%WinDir%\System32\eventcreate.exe" (echo BATCH5NET-EVTWRITE-EVENTCREATE=present >> "%LOG%") else (echo BATCH5NET-EVTWRITE-EVENTCREATE=absent >> "%LOG%")
+reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels\System" >> "%LOG%" 2>&1
+echo BATCH5NET-EVTWRITE-CHANNELREG-EXIT=%ERRORLEVEL% >> "%LOG%"
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil gl System >> "%LOG%" 2>&1
+echo BATCH5NET-EVTWRITE-GL-EXIT=%ERRORLEVEL% >> "%LOG%"
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil gli System >> "%LOG%" 2>&1
+echo BATCH5NET-EVTWRITE-GLI-BEFORE-EXIT=%ERRORLEVEL% >> "%LOG%"
+if exist "%WinDir%\System32\eventcreate.exe" "%WinDir%\System32\eventcreate.exe" /L System /T INFORMATION /SO MICPE-NIC-PROBE /ID 528 /D "micpe nic event-write discrimination probe" >> "%LOG%" 2>&1
+echo BATCH5NET-EVTWRITE-EVENTCREATE-EXIT=%ERRORLEVEL% >> "%LOG%"
+sc create MicpeNicProbe binpath= "%WinDir%\System32\cmd.exe /c exit" start= demand >> "%LOG%" 2>&1
+echo BATCH5NET-EVTWRITE-SCCREATE-EXIT=%ERRORLEVEL% >> "%LOG%"
+sc start MicpeNicProbe >> "%LOG%" 2>&1
+echo BATCH5NET-EVTWRITE-SCSTART-EXIT=%ERRORLEVEL% >> "%LOG%"
+ping -n 8 127.0.0.1 >nul
+sc delete MicpeNicProbe >> "%LOG%" 2>&1
+echo BATCH5NET-EVTWRITE-SCDELETE-EXIT=%ERRORLEVEL% >> "%LOG%"
+ping -n 4 127.0.0.1 >nul
+dir "%WinDir%\System32\winevt\Logs\System.evtx" >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil gli System >> "%LOG%" 2>&1
+echo BATCH5NET-EVTWRITE-GLI-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil qe System /f:text /c:20 /rd:true >> "%LOG%" 2>&1
+echo BATCH5NET-EVTWRITE-QE-UNFILTERED-EXIT=%ERRORLEVEL% >> "%LOG%"
+echo BATCH5NET-EVTWRITE-END >> "%LOG%"
 rem Activation arm: netcfg uninstall + reinstall ms_tcpip
 rem protocol component (binding install face), bounded by
 rem parent poll. Census component list either side.
