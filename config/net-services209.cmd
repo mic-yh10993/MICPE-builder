@@ -737,6 +737,15 @@ set "EVTXACL_OK=0"
 if "!EVTXW_EVERYONE!"=="1" set "EVTXACL_OK=1"
 if "!EVTXW_SERVICE!"=="1" if "!EVTXW_LOCALSVC!"=="1" set "EVTXACL_OK=1"
 echo BATCH5NET-EVTXARM-DECIDE everyone=!EVTXW_EVERYONE! service=!EVTXW_SERVICE! localsvc=!EVTXW_LOCALSVC! acl_ok=!EVTXACL_OK! >> "%LOG%"
+rem evt-file-acl batch: file ACL is now baked at BUILD time
+rem (Build-MICPE.ps1), so wevtsvc opens System.evtx with
+rem write access from boot. Both runtime arms below are
+rem neutralized this round -- Arm A would re-grant what is
+rem already baked, Arm B (template rename) would confound
+rem attribution. Census + DECIDE above judge whether the
+rem bake landed; EVTWRITE below judges whether writes land.
+echo BATCH5NET-EVTXARM=none-baked-file-acl >> "%LOG%"
+goto evtxarmdone
 if "!EVTXACL_OK!"=="1" goto evtxarmtemplate
 rem Arm A: file ACL gap. Fix ONLY System.evtx file ACL
 rem (LocalService + SERVICE + Everyone write), no restart,
@@ -779,6 +788,15 @@ rem if present, else SCM dummy-service start failure (SCM
 rem logs 7000/7009 to System). gli delta + unfiltered qe
 rem either side decide write face vs Tcpip silence.
 echo BATCH5NET-EVTWRITE-BEGIN >> "%LOG%"
+rem evt-file-acl census: file-body ACL/owner/attrib as baked
+rem at build time (run 533 write face; dir ACL alone did not
+rem land writes). icacls may be absent in PE -- record either way.
+if exist "%WinDir%\System32\icacls.exe" (icacls "%WinDir%\System32\winevt\Logs\System.evtx" >> "%LOG%" 2>&1) else (echo BATCH5NET-EVTWRITE-ICACLS=absent >> "%LOG%")
+echo BATCH5NET-EVTWRITE-ICACLS-FILE-EXIT=%ERRORLEVEL% >> "%LOG%"
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" >> "%LOG%" 2>&1
+echo BATCH5NET-EVTWRITE-ICACLS-DIR-EXIT=%ERRORLEVEL% >> "%LOG%"
+attrib "%WinDir%\System32\winevt\Logs\System.evtx" >> "%LOG%" 2>&1
+echo BATCH5NET-EVTWRITE-ATTRIB-EXIT=%ERRORLEVEL% >> "%LOG%"
 if exist "%WinDir%\System32\eventcreate.exe" (echo BATCH5NET-EVTWRITE-EVENTCREATE=present >> "%LOG%") else (echo BATCH5NET-EVTWRITE-EVENTCREATE=absent >> "%LOG%")
 reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels\System" >> "%LOG%" 2>&1
 echo BATCH5NET-EVTWRITE-CHANNELREG-EXIT=%ERRORLEVEL% >> "%LOG%"

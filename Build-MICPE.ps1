@@ -648,6 +648,38 @@ foreach ($evtxItem208y in $evtxHarvest208y) {
     if ($evtxMagic208y -ne 'ElfFile' -or $evtxBytes208y.Length -lt 69632) { throw "repair-208y evtx harvest invalid for $($evtxItem208y.File): magic=$evtxMagic208y len=$($evtxBytes208y.Length)" }
     Log "repair-208y evtx template harvested: $($evtxItem208y.File) ($($evtxBytes208y.Length) bytes)"
 }
+# parallel-nic evt-file-acl (after run 533): EventLog RUNNING,
+# gli/qe exit=0, but ANY write fails to land -- SCM dummy-service
+# 7000/7009 left System records=0, System.evtx 69632 bytes
+# unchanged both legs. ChannelAccess DACL gives SY write, so
+# the remaining write face is the .evtx file body itself: the
+# Logs DIRECTORY ACL above is granted BEFORE harvest (files
+# only inherit it, and WIM capture may not carry inherited
+# ACEs / the runner-account owner into the image), and no
+# step ever set ACL/owner on the harvested files themselves.
+# Single variable: bake explicit file-body ACL at build time
+# on every harvested .evtx -- owner LocalService (S-1-5-19,
+# matching the 208t ChannelAccess owner), inheritance cut,
+# explicit Full for LocalService/SYSTEM/SERVICE/Everyone
+# (write-restricted token SIDs, repair-195; directory already
+# grants the same set, so no widening), read-only cleared,
+# SDDL read back and asserted per file.
+foreach ($evtxItem208y in $evtxHarvest208y) {
+    $evtxDst208y = Join-Path $winevtLogs $evtxItem208y.File
+    & attrib.exe -R $evtxDst208y | Out-Null
+    & icacls.exe $evtxDst208y /setowner '*S-1-5-19' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "evt-file-acl icacls setowner failed for $($evtxItem208y.File): exit=$LASTEXITCODE" }
+    & icacls.exe $evtxDst208y /inheritance:r /grant '*S-1-5-19:F' /grant '*S-1-5-18:F' /grant '*S-1-5-6:F' /grant '*S-1-1-0:F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "evt-file-acl icacls grant failed for $($evtxItem208y.File): exit=$LASTEXITCODE" }
+    $evtxSddl = (Get-Acl -LiteralPath $evtxDst208y).Sddl
+    # SDDL spells well-known SIDs as aliases (LS/SY/SU/WD);
+    # accept either spelling per identity, owner included.
+    foreach ($evtxSidPair in @(@('O:S-1-5-19', 'O:LS'), @('S-1-5-19', ';;;LS)'), @('S-1-5-18', ';;;SY)'), @('S-1-5-6', ';;;SU)'), @('S-1-1-0', ';;;WD)'))) {
+        if ($evtxSddl -notmatch [regex]::Escape($evtxSidPair[0]) -and $evtxSddl -notmatch [regex]::Escape($evtxSidPair[1])) { throw "evt-file-acl SDDL readback failed for $($evtxItem208y.File): missing $($evtxSidPair[0])/$($evtxSidPair[1]) in $evtxSddl" }
+    }
+    if ((Get-Item -LiteralPath $evtxDst208y).IsReadOnly) { throw "evt-file-acl $($evtxItem208y.File) still read-only after attrib -R" }
+    Log "evt-file-acl baked: $($evtxItem208y.File) sddl=$evtxSddl"
+}
 if ($prepBgText -notmatch 'sc start AudioEndpointBuilder' -or $prepBgText -notmatch 'sc start Audiosrv') { throw 'prep-bg.cmd assertion failed: audio services must be started explicitly, detached and bounded (diag-audio-probe.md §1.8 R-A1; repair-161)' }
 if ($prepText -notmatch 'prep-done\.flag') { throw 'prep.cmd assertion failed: prep-done.flag touch missing (repair-67 probe trigger waits on it)' }
 if ($prepBgText -notmatch '/inslic:' -or $prepBgText -notmatch 'sppsvc-restart155' -or $prepBgText -notmatch 'prep-bg-done\.flag') { throw 'prep-bg.cmd assertion failed: detached licensing prep incomplete (repair-156)' }
