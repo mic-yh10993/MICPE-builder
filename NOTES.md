@@ -172,3 +172,15 @@
 - 判读: 缺文件落点/触发非缺执行者; 下一步 dwminit 回
   System32 + OneCoreNoBootDWM=0 现组合单变量 (须用户同意).
   证据 bisect content-gates-repair-45/run535-dwm/verdict.md.
+
+## run538 DWM212 dwminit back in System32 new combo (2027-01-02)
+- 24511b5 Manual publish=false; gate-proof/build success, QEMU
+  both failure, publish skipped. Single variable vs run535:
+  dwminit.dll in System32 (probe copy kept), OneCoreNoBootDWM=0.
+- DWM-1 synthesized both legs (lookup ok=1 S-1-5-90-0-1,
+  dwm-lookup-ok=1 vs 1332 in 535) BUT logon-init failure
+  dialog both legs (frames seen), desktop_candidate=False,
+  comp=0, Word/IME/volume not measured. Account face cured,
+  logon-init face not; failure after synthesis, before
+  composition. Next: dwminit internal execution census or
+  disable prep manual dwm start single variable.
