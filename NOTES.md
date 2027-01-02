@@ -187,3 +187,6 @@
 
 ## dwm213 run542 verdict
 Manual publish=false, intermediate. Closure missing=0 (dwminit 34+6, dwm 52+6); ApiPort present, DwmApiPort absent; winlogon/csrss sessions 1..26+ respawn loop, all winlogon SYSTEM has90=0 dwminit loaded, dwm only exited (gle87), comp=0, desktop false both legs, Word/IME/volume unmeasured. Next: disable prep manual dwm / cap census session<=1.
+
+## dwm214 run544 verdict
+Manual publish=false, intermediate, VMware untested. Prep manual dwm launch removed (winlogon chain only); both legs still logon-init failure dialog, desktop false, Word/IME/volume unmeasured. Manual launch cleared. Next: census cap session<=1 / dwminit return-code face.
