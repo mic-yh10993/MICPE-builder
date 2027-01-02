@@ -184,3 +184,6 @@
   logon-init face not; failure after synthesis, before
   composition. Next: dwminit internal execution census or
   disable prep manual dwm start single variable.
+
+## dwm213 run542 verdict
+Manual publish=false, intermediate. Closure missing=0 (dwminit 34+6, dwm 52+6); ApiPort present, DwmApiPort absent; winlogon/csrss sessions 1..26+ respawn loop, all winlogon SYSTEM has90=0 dwminit loaded, dwm only exited (gle87), comp=0, desktop false both legs, Word/IME/volume unmeasured. Next: disable prep manual dwm / cap census session<=1.
