@@ -2987,6 +2987,13 @@ def gate_shell(frames_dir):
             (_pec208.exists() and "SAS208-CHOICE" in
              _pec208.read_text(encoding="utf-8",
                                  errors="replace")))
+        _pec208_body = (_pec208.read_text(encoding="utf-8", errors="replace")
+                        if _pec208.exists() else "")
+        gates["initscreen_ok"] = bool(
+            "INITSCREEN-ON" in _pec208_body
+            and "INITSCREEN-OFF" in _pec208_body
+            and _pec208_body.index("INITSCREEN-ON")
+            < _pec208_body.index("INITSCREEN-OFF"))
         gates["sas_taskmgr_ok"] = bool(
             _hotk208 and ("任务管理器" in _sas_text or "任务管理器" in _sas2_text
                           or "进程" in _sas_text or "进程" in _sas2_text))
