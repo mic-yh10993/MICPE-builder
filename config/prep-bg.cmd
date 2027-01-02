@@ -316,7 +316,7 @@ for /L %%i in (1,1,15) do ( sc query Themes | find "RUNNING" >nul && goto themes
 sc query Themes | find "STATE" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 if exist "%WinDir%\System32\dwminit.dll" (echo DWM190-DWMINIT-IN-SYSTEM32=1 >> "%WinDir%\Temp\prep-verdict.txt") else (echo DWM190-DWMINIT-IN-SYSTEM32=0 >> "%WinDir%\Temp\prep-verdict.txt")
 echo DWM190-MANUAL-START %TIME% >> "%WinDir%\Temp\prep-verdict.txt"
-start "" "%WinDir%\System32\dwm.exe"
+echo DWM214-MANUAL-DISABLED winlogon-chain-only >> "%WinDir%\Temp\prep-verdict.txt"
 ping -n 16 127.0.0.1 >nul
 tasklist | findstr /I "dwm.exe" >> "%WinDir%\Temp\prep-verdict.txt" 2>&1
 echo DWM190-MANUAL-TASKLIST-EXIT=%ERRORLEVEL% >> "%WinDir%\Temp\prep-verdict.txt"
