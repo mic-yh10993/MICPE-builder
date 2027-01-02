@@ -157,3 +157,18 @@
 - 判读: 不单变量动 MiniNT (删键无效/去启动项风险大),
   转 dwminit 本体执行者面. 证据 run534-dwm/verdict.md
   (bisect 目录).
+
+## run535 DWM211 dwminit 执行者面 census (2027-01-02)
+- bf0eb9a Manual publish=false, gate/build success, QEMU 双路
+  内容门 failure, publish skipped; 三项 BIOS Word F 中文 F
+  音量 T / UEFI Word F 中文 F 音量 F, desktop 双 True 无回归.
+- dwminit 导出7 (DwmpCreateSessionProcess/NotifyUserLogon/
+  Logoff/TerminateSessionProcess/IsInitialSessionInteractive/
+  WinlogonMouseThread x2); 18 候选无一导入 dwminit, 导出名
+  引用仅 winlogon 6/7 + wininit 4/7 = 动态加载执行者;
+  UxSms/DWM 服务不存在, Themes RUNNING, KnownDLLs/Notify
+  无 dwminit, 系统进程无一加载 dwminit. OneCoreNoBootDWM
+  字符串只在 dwminit 本体.
+- 判读: 缺文件落点/触发非缺执行者; 下一步 dwminit 回
+  System32 + OneCoreNoBootDWM=0 现组合单变量 (须用户同意).
+  证据 bisect content-gates-repair-45/run535-dwm/verdict.md.
