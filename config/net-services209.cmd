@@ -685,6 +685,93 @@ if exist "%WinDir%\System32\wevtutil.exe" wevtutil gli System >> "%LOG%" 2>&1
 echo BATCH5NET-NSIRUN-GLI-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
 if exist "%WinDir%\System32\wevtutil.exe" wevtutil qe System "/q:*[System[(Provider[@Name='Tcpip'] or Provider[@Name='Dhcp'] or Provider[@Name='NSI'] or Provider[@Name='Microsoft-Windows-TCPIP'] or Provider[@Name='NetBT'] or Provider[@Name='NDIS'] or Provider[@Name='Microsoft-Windows-NDIS'])]]" /f:text /c:20 /rd:true >> "%LOG%" 2>&1
 echo BATCH5NET-NSIRUN-TCPIPEVENTS-EXIT=%ERRORLEVEL% >> "%LOG%"
+rem Evtx write-face census + single arm (run 533 next step):
+rem EventLog RUNNING, gli/qe exit=0, System records=0,
+rem System.evtx 69632 harvest template unchanged, dummy SCM
+rem write did not land, ChannelAccess SY write present.
+rem Census FIRST (Logs dir + System.evtx file ACL/owner/
+rem attrib, EventLog qc/qsidtype/registry, host PID), then
+rem exactly ONE arm: file ACL lacks a write ACE for the
+rem LocalService/write-restricted side -> fix ONLY the
+rem System.evtx file ACL; ACL has no gap -> rename ONLY the
+rem pre-created System.evtx template away and restart
+rem EventLog so wevtsvc creates a fresh log itself. The
+rem EVTWRITE dummy-service discrimination below then judges
+rem whether writes land. Runtime probe only; the winning
+rem arm gets baked at build time in a later batch.
+echo BATCH5NET-EVTXCENSUS-BEGIN >> "%LOG%"
+dir /q "%WinDir%\System32\winevt\Logs\System.evtx" >> "%LOG%" 2>&1
+echo BATCH5NET-EVTXCENSUS-DIRQ-EXIT=!ERRORLEVEL! >> "%LOG%"
+attrib "%WinDir%\System32\winevt\Logs" >> "%LOG%" 2>&1
+attrib "%WinDir%\System32\winevt\Logs\System.evtx" >> "%LOG%" 2>&1
+echo BATCH5NET-EVTXCENSUS-ATTRIB-EXIT=!ERRORLEVEL! >> "%LOG%"
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs" >> "%LOG%" 2>&1
+echo BATCH5NET-EVTXCENSUS-ICACLS-DIR-EXIT=!ERRORLEVEL! >> "%LOG%"
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs\System.evtx" > "%WinDir%\Temp\evtx-file-acl.txt" 2>&1
+echo BATCH5NET-EVTXCENSUS-ICACLS-FILE-EXIT=!ERRORLEVEL! >> "%LOG%"
+type "%WinDir%\Temp\evtx-file-acl.txt" >> "%LOG%" 2>&1
+sc qc EventLog >> "%LOG%" 2>&1
+echo BATCH5NET-EVTXCENSUS-QC-EXIT=!ERRORLEVEL! >> "%LOG%"
+sc qsidtype EventLog >> "%LOG%" 2>&1
+echo BATCH5NET-EVTXCENSUS-QSIDTYPE-EXIT=!ERRORLEVEL! >> "%LOG%"
+sc queryex EventLog >> "%LOG%" 2>&1
+echo BATCH5NET-EVTXCENSUS-QUERYEX-EXIT=!ERRORLEVEL! >> "%LOG%"
+reg query "HKLM\SYSTEM\CurrentControlSet\Services\EventLog" >> "%LOG%" 2>&1
+echo BATCH5NET-EVTXCENSUS-SVCKEY-EXIT=!ERRORLEVEL! >> "%LOG%"
+echo BATCH5NET-EVTXCENSUS-END >> "%LOG%"
+rem Decide the arm from the file DACL just captured. Write
+rem ACE = (F)/(M)/(W) for Everyone, or SERVICE plus
+rem LocalService / NT SERVICE\EventLog (write-restricted
+rem token must pass on both SID sets). SID spellings cover
+rem icacls name-resolution failure on a zh-CN PE.
+set "EVTXW_EVERYONE=0"
+set "EVTXW_SERVICE=0"
+set "EVTXW_LOCALSVC=0"
+findstr /I /C:"Everyone" /C:"S-1-1-0" "%WinDir%\Temp\evtx-file-acl.txt" | findstr /C:"(F)" /C:"(M)" /C:"(W)" >nul 2>&1
+if !ERRORLEVEL! EQU 0 set "EVTXW_EVERYONE=1"
+findstr /I /C:"AUTHORITY\SERVICE" /C:"S-1-5-6" /C:"S-1-5-33" "%WinDir%\Temp\evtx-file-acl.txt" | findstr /C:"(F)" /C:"(M)" /C:"(W)" >nul 2>&1
+if !ERRORLEVEL! EQU 0 set "EVTXW_SERVICE=1"
+findstr /I /C:"LOCAL SERVICE" /C:"NT SERVICE\EventLog" /C:"S-1-5-19" "%WinDir%\Temp\evtx-file-acl.txt" | findstr /C:"(F)" /C:"(M)" /C:"(W)" >nul 2>&1
+if !ERRORLEVEL! EQU 0 set "EVTXW_LOCALSVC=1"
+set "EVTXACL_OK=0"
+if "!EVTXW_EVERYONE!"=="1" set "EVTXACL_OK=1"
+if "!EVTXW_SERVICE!"=="1" if "!EVTXW_LOCALSVC!"=="1" set "EVTXACL_OK=1"
+echo BATCH5NET-EVTXARM-DECIDE everyone=!EVTXW_EVERYONE! service=!EVTXW_SERVICE! localsvc=!EVTXW_LOCALSVC! acl_ok=!EVTXACL_OK! >> "%LOG%"
+if "!EVTXACL_OK!"=="1" goto evtxarmtemplate
+rem Arm A: file ACL gap. Fix ONLY System.evtx file ACL
+rem (LocalService + SERVICE + Everyone write), no restart,
+rem no template touch, then EVTWRITE below discriminates.
+echo BATCH5NET-EVTXARM=acl-fix-file-only >> "%LOG%"
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs\System.evtx" /grant "*S-1-5-19:F" /grant "*S-1-5-6:F" /grant "*S-1-1-0:F" >> "%LOG%" 2>&1
+echo BATCH5NET-EVTXARM-ACLGRANT-EXIT=!ERRORLEVEL! >> "%LOG%"
+if exist "%WinDir%\System32\icacls.exe" icacls "%WinDir%\System32\winevt\Logs\System.evtx" >> "%LOG%" 2>&1
+goto evtxarmdone
+:evtxarmtemplate
+rem Arm B: ACL has no gap. Rename ONLY the pre-created
+rem System.evtx template away under a stopped EventLog,
+rem restart bounded, let wevtsvc create a fresh log.
+echo BATCH5NET-EVTXARM=template-rename-restart >> "%LOG%"
+start /b sc stop EventLog >> "%LOG%" 2>&1
+for /L %%i in (1,1,10) do ( sc query EventLog | find "STOPPED" >nul && goto evtxarmstopped & ping -n 2 127.0.0.1 >nul )
+:evtxarmstopped
+sc queryex EventLog >> "%LOG%" 2>&1
+if exist "%WinDir%\System32\winevt\Logs\System.evtx.micpe-template" del /q "%WinDir%\System32\winevt\Logs\System.evtx.micpe-template" >> "%LOG%" 2>&1
+ren "%WinDir%\System32\winevt\Logs\System.evtx" System.evtx.micpe-template >> "%LOG%" 2>&1
+echo BATCH5NET-EVTXARM-REN-EXIT=!ERRORLEVEL! >> "%LOG%"
+dir "%WinDir%\System32\winevt\Logs" >> "%LOG%" 2>&1
+start /b sc start EventLog >> "%LOG%" 2>&1
+for /L %%i in (1,1,10) do ( sc query EventLog | find "RUNNING" >nul && goto evtxarmrunning & ping -n 2 127.0.0.1 >nul )
+:evtxarmrunning
+ping -n 6 127.0.0.1 >nul
+sc queryex EventLog >> "%LOG%" 2>&1
+:evtxarmdone
+dir "%WinDir%\System32\winevt\Logs\System.evtx" >> "%LOG%" 2>&1
+echo BATCH5NET-EVTXARM-DIR-AFTER-EXIT=!ERRORLEVEL! >> "%LOG%"
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil gli System >> "%LOG%" 2>&1
+echo BATCH5NET-EVTXARM-GLI-AFTER-EXIT=!ERRORLEVEL! >> "%LOG%"
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil qe System /f:text /c:20 /rd:true >> "%LOG%" 2>&1
+echo BATCH5NET-EVTXARM-QE-AFTER-EXIT=!ERRORLEVEL! >> "%LOG%"
+echo BATCH5NET-EVTXARM-END >> "%LOG%"
 rem Event-write discrimination (run 528 next step): EventLog
 rem RUNNING + gli/qe exit=0 but System records=0 and Tcpip
 rem query empty. Test whether ANY write lands: eventcreate
@@ -715,6 +802,8 @@ echo BATCH5NET-EVTWRITE-GLI-AFTER-EXIT=%ERRORLEVEL% >> "%LOG%"
 if exist "%WinDir%\System32\wevtutil.exe" wevtutil qe System /f:text /c:20 /rd:true >> "%LOG%" 2>&1
 echo BATCH5NET-EVTWRITE-QE-UNFILTERED-EXIT=%ERRORLEVEL% >> "%LOG%"
 echo BATCH5NET-EVTWRITE-END >> "%LOG%"
+if exist "%WinDir%\System32\wevtutil.exe" wevtutil qe System "/q:*[System[(Provider[@Name='Tcpip'] or Provider[@Name='Dhcp'] or Provider[@Name='NSI'] or Provider[@Name='Microsoft-Windows-TCPIP'] or Provider[@Name='NetBT'] or Provider[@Name='NDIS'] or Provider[@Name='Microsoft-Windows-NDIS'])]]" /f:text /c:20 /rd:true >> "%LOG%" 2>&1
+echo BATCH5NET-EVTWRITE-TCPIPEVENTS-EXIT=!ERRORLEVEL! >> "%LOG%"
 rem Activation arm: netcfg uninstall + reinstall ms_tcpip
 rem protocol component (binding install face), bounded by
 rem parent poll. Census component list either side.
