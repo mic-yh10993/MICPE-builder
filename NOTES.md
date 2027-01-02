@@ -133,3 +133,14 @@
   下一步单变量: OneCoreNoBootDWM=0 + dwminit 仍移出
   System32, 看 winlogon 是否合成 DWM-1.
 - 证据: ~/workspace/micpe-builder-bisect/content-gates-repair-45/run526-dwm/ (verdict.md, bios/, uefi/; Range 提取, 未下 ISO/WIM, home 余 49G).
+
+## run531 DWM209 OneCoreNoBootDWM=0 触发 (2027-01-02)
+- 6539cb5 Manual publish=false; gate-proof/build success,
+  QEMU 双路 failure (内容门), publish skipped.
+- 三项: BIOS desktop 首帧3687ms Word F 中文 F 音量 T;
+  UEFI 首帧5109ms Word F 中文 F 音量 F. 无回归.
+- 探针自证 OneCoreNoBootDWM dword=0 双路, DWM-0/1
+  lookup 仍 1332, UMFD ok, comp=0.
+- 判读: 触发值单独不合成 DWM-1, 该面清除; 剩余
+  MiniNT 门控或 dwminit 本体. 证据 run531-dwm/verdict.md
+  (bisect 目录).
