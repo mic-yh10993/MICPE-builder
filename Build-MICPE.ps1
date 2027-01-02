@@ -1797,6 +1797,15 @@ $wimCommands = @(
     'delete --force /Windows/System32/explorer.exe'
     'delete --force /Windows/System32/taskmgr.exe'
     ('add --no-acls "{0}" /' -f $overlay)
+    # evt-file-acl: run 540 baked SDDL was correct in staging
+    # (O:LS ... WD/SU/SY/LS Full) yet PE census showed stock
+    # file DACL + owner SYSTEM -- the overlay add above is
+    # --no-acls, so every baked ACL is stripped at capture
+    # and files inherit base-image parent ACLs. Re-add ONLY
+    # the winevt Logs dir WITH ACLs after the overlay so the
+    # harvested .evtx file-body ACLs actually land in the
+    # image; global --no-acls stays (runner SIDs elsewhere).
+    ('add "{0}" /Windows/System32/winevt/Logs' -f $winevtLogs)
 )
 $themecplMun = Join-Path (Split-Path $system32) 'SystemResources\themecpl.dll.mun'
 $themecplDll = Join-Path $system32 'themecpl.dll'
@@ -1807,6 +1816,18 @@ if (-not (Test-Path -LiteralPath $themecplDll)) { throw 'repair-171 themecpl.dll
 $wimCommands | & $wimlib update $wim 1 --rebuild --check --quiet
 if ($LASTEXITCODE -ne 0) { throw "wimlib update failed with exit code $LASTEXITCODE" }
 Invoke-BuildTool $wimlib @('verify', $wim, '--quiet')
+# evt-file-acl final-WIM readback: extract System.evtx WITH
+# ACLs from the shipped image and assert the baked SDDL
+# survived capture (run 540 staging-only bake did not).
+$evtxReadbackTmp = Join-Path $work 'evtx-acl-readback'
+if (Test-Path -LiteralPath $evtxReadbackTmp) { Remove-Item -LiteralPath $evtxReadbackTmp -Recurse -Force }
+New-Item -ItemType Directory -Force $evtxReadbackTmp | Out-Null
+Invoke-BuildTool $wimlib @('extract', $wim, '1', '/Windows/System32/winevt/Logs/System.evtx', "--dest-dir=$evtxReadbackTmp", '--quiet')
+$evtxFinalSddl = (Get-Acl -LiteralPath (Join-Path $evtxReadbackTmp 'System.evtx')).Sddl
+foreach ($evtxSidPair in @(@('O:S-1-5-19', 'O:LS'), @('S-1-5-19', ';;;LS)'), @('S-1-5-6', ';;;SU)'), @('S-1-1-0', ';;;WD)'))) {
+    if ($evtxFinalSddl -notmatch [regex]::Escape($evtxSidPair[0]) -and $evtxFinalSddl -notmatch [regex]::Escape($evtxSidPair[1])) { throw "evt-file-acl final-WIM SDDL readback failed: missing $($evtxSidPair[0])/$($evtxSidPair[1]) in $evtxFinalSddl" }
+}
+Log "evt-file-acl final-WIM readback ok: System.evtx sddl=$evtxFinalSddl"
 
 $finalPaths = & $wimlib dir $wim 1
 $required = @(
