@@ -58,6 +58,12 @@ if exist "%WinDir%\System32\wowreg32.exe" (echo COMPAT209-VC wowreg32-64=present
 dir /b "%WinDir%\WinSxS" | findstr /I "vc80 vc90 servicingstack" >> "%LOG%" 2>&1
 echo COMPAT209-VC-END (WinSxS dirs listed above; none = SxS VC face absent) >> "%LOG%"
 :smoke2
+rem parallel/media-photoviewer-wmp: 503 VMware photo/audio assoc census
+for %%F in ("%ProgramFiles%\Windows Photo Viewer\PhotoViewer.dll" "%ProgramFiles%\Windows Photo Viewer\PhotoBase.dll" "%ProgramFiles%\Windows Media Player\wmplayer.exe" "%WinDir%\System32\d3d9.dll" "%WinDir%\System32\gdiplus.dll" "%WinDir%\System32\WindowsCodecs.dll") do (if exist %%F (echo MEDIA503 %%~nxF=present >> "%LOG%") else (echo MEDIA503 %%~nxF=ABSENT >> "%LOG%"))
+reg query "HKCR\.jpg" /ve >> "%LOG%" 2>&1
+reg query "HKCR\.wav" /ve >> "%LOG%" 2>&1
+reg query "HKCR\PhotoViewer.FileAssoc.Tiff\shell\open\command" /ve >> "%LOG%" 2>&1
+reg query "HKCR\WMP11.AssocFile.WAV\shell\open\command" /ve >> "%LOG%" 2>&1
 rem --- repair-209 batch2 fixed smoke extensions (bounded, log-only) ---
 echo COMPAT209-SMOKE2-BEGIN %TIME% >> "%LOG%"
 rem --- parallel/easyghost-tools: per-tool bounded launch smoke ---

@@ -1845,6 +1845,10 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # (user decision 2026-12-20; WB2 component references,
     # self-written copies). PhotoViewer.FileAssoc.Tiff is the
     # classic viewer's ProgId; WMP11.AssocFile.* are WMP's.
+    # parallel/media-photoviewer-wmp: New-Item -Force on an existing
+    # registry key deletes+recreates it (run477 Tcpip / 208o media);
+    # after the batch2 whole-Classes import every key below exists,
+    # so all media assoc creates are Test-Path guarded.
     Copy-InstallKey 'SOFTWARE' 'Classes\PhotoViewer.FileAssoc.Tiff' $m 'Classes\PhotoViewer.FileAssoc.Tiff' -Critical
     # Capabilities lives under SOFTWARE\Microsoft (not Classes)
     # in install.wim; run 359 proved the Classes copy target
@@ -1852,7 +1856,7 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     # FileAssociations subkey explicitly before writing.
     Copy-InstallKey 'SOFTWARE' 'Microsoft\Windows Photo Viewer\Capabilities' $m 'Microsoft\Windows Photo Viewer\Capabilities'
     $pvCaps = "Registry::$m\Microsoft\Windows Photo Viewer\Capabilities"
-    New-Item -Path "$pvCaps\FileAssociations" -Force | Out-Null
+    if (-not (Test-Path "$pvCaps\FileAssociations")) { New-Item -Path "$pvCaps\FileAssociations" -Force | Out-Null }
     if (-not (Get-ItemProperty -Path $pvCaps -Name 'ApplicationName' -ErrorAction SilentlyContinue)) {
         New-ItemProperty -Path $pvCaps -Name 'ApplicationName' -Value 'Windows Photo Viewer' -PropertyType String -Force | Out-Null
     }
@@ -1869,12 +1873,12 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
         # verb and drop DelegateExecute so ShellExecute never
         # needs the COM registration.
         $wmpCmd = "Registry::$m\Classes\$wmpProg\shell\open\command"
-        New-Item -Path $wmpCmd -Force | Out-Null
+        if (-not (Test-Path $wmpCmd)) { New-Item -Path $wmpCmd -Force | Out-Null }
         New-ItemProperty -Path $wmpCmd -Name '(Default)' -Value '"%ProgramFiles%\Windows Media Player\wmplayer.exe" /prefetch:1 /Open "%L"' -PropertyType ExpandString -Force | Out-Null
         Remove-ItemProperty -Path $wmpCmd -Name 'DelegateExecute' -ErrorAction SilentlyContinue
     }
     foreach ($wmpExt in @(@('.mp3','WMP11.AssocFile.MP3'),@('.wav','WMP11.AssocFile.WAV'),@('.wma','WMP11.AssocFile.WMA'),@('.avi','WMP11.AssocFile.AVI'),@('.mov','WMP11.AssocFile.MOV'),@('.mp4','WMP11.AssocFile.MP4'),@('.mkv','WMP11.AssocFile.MKV'),@('.wmv','WMP11.AssocFile.WMV'))) {
-        New-Item -Path "Registry::$m\Classes\$($wmpExt[0])" -Force | Out-Null
+        if (-not (Test-Path "Registry::$m\Classes\$($wmpExt[0])")) { New-Item -Path "Registry::$m\Classes\$($wmpExt[0])" -Force | Out-Null }
         New-ItemProperty -Path "Registry::$m\Classes\$($wmpExt[0])" -Name '(Default)' -Value $wmpExt[1] -PropertyType String -Force | Out-Null
     }
     $pvRead = (Get-ItemProperty -Path "Registry::$m\Classes\PhotoViewer.FileAssoc.Tiff\shell\open\command" -Name '(Default)' -ErrorAction SilentlyContinue).'(Default)'
@@ -1897,12 +1901,12 @@ Edit-Hive 'SOFTWARE' 'HKLM\MICPE_SOFTWARE' {
     $pvCmd = '"%SystemRoot%\System32\rundll32.exe" "%ProgramFiles%\Windows Photo Viewer\PhotoViewer.dll", ImageView_FullscreenW %1'
     foreach ($pvProg in @('PhotoViewer.FileAssoc.Tiff', 'jpegfile', 'pngfile', 'giffile', 'bmpfile', 'tifffile')) {
         $pvCmdPath = "Registry::$m\Classes\$pvProg\shell\open\command"
-        New-Item -Path $pvCmdPath -Force | Out-Null
+        if (-not (Test-Path $pvCmdPath)) { New-Item -Path $pvCmdPath -Force | Out-Null }
         New-ItemProperty -Path $pvCmdPath -Name '(Default)' -Value $pvCmd -PropertyType ExpandString -Force | Out-Null
         Remove-ItemProperty -Path $pvCmdPath -Name 'DelegateExecute' -ErrorAction SilentlyContinue
     }
     foreach ($pvExt in @('.bmp', '.jpg', '.jpeg', '.png', '.gif', '.jfif', '.tif', '.tiff')) {
-        New-Item -Path "Registry::$m\Classes\$pvExt" -Force | Out-Null
+        if (-not (Test-Path "Registry::$m\Classes\$pvExt")) { New-Item -Path "Registry::$m\Classes\$pvExt" -Force | Out-Null }
         New-ItemProperty -Path "Registry::$m\Classes\$pvExt" -Name '(Default)' -Value 'PhotoViewer.FileAssoc.Tiff' -PropertyType String -Force | Out-Null
     }
     Write-Host 'repair-208j PhotoViewer direct verbs pinned; image extensions default to PhotoViewer'
