@@ -13882,8 +13882,8 @@ class TestDwm204StationDesktop(unittest.TestCase):
                        "DWM204-LAUNCH-SKIP x86"):
             self.assertIn(needle, self.c)
         # census/launch wiring into rescued evidence
-        self.assertIn("DWM208 DWM207 DWM206 DWM205 DWM204 DWM203", self.verify)
-        self.assertIn('"DWM190 DWM204 DWM205 DWM206 DWM207 DWM208"', self.prepbg)
+        self.assertIn("DWM210 DWM208 DWM207 DWM206 DWM205 DWM204 DWM203", self.verify)
+        self.assertIn('"DWM190 DWM204 DWM205 DWM206 DWM207 DWM208 DWM210"', self.prepbg)
 
 
 class TestDwm205TokenAccount(unittest.TestCase):
@@ -13941,8 +13941,8 @@ class TestDwm205TokenAccount(unittest.TestCase):
                        "si.lpDesktop = NULL"):
             self.assertIn(needle, self.c)
         # census/launch wiring into rescued evidence
-        self.assertIn("DWM208 DWM207 DWM206 DWM205 DWM204 DWM203", self.verify)
-        self.assertIn('"DWM190 DWM204 DWM205 DWM206 DWM207 DWM208"', self.prepbg)
+        self.assertIn("DWM210 DWM208 DWM207 DWM206 DWM205 DWM204 DWM203", self.verify)
+        self.assertIn('"DWM190 DWM204 DWM205 DWM206 DWM207 DWM208 DWM210"', self.prepbg)
 
     def test_seclogon_census_and_quota_privilege(self):
         for needle in ("Dwm205SeclogonCensus(f)",
@@ -13993,9 +13993,9 @@ class TestDwm206ApiPortMpcCensus(unittest.TestCase):
                        'Dwm204Svc(f, L"CoreMessagingRegistrar")',
                        "no ALPC"):
             self.assertIn(needle, self.c)
-        self.assertIn("DWM208 DWM207 DWM206 DWM205 DWM204 DWM203",
+        self.assertIn("DWM210 DWM208 DWM207 DWM206 DWM205 DWM204 DWM203",
                       self.verify)
-        self.assertIn('"DWM190 DWM204 DWM205 DWM206 DWM207 DWM208"',
+        self.assertIn('"DWM190 DWM204 DWM205 DWM206 DWM207 DWM208 DWM210"',
                       self.prepbg)
 
     def test_read_only(self):
@@ -14036,10 +14036,10 @@ class TestDwm207WmTransientSd(unittest.TestCase):
                        "WM_WindowManagerRPC",
                        "Dwm207Walk", "RegEnumValueW"):
             self.assertIn(needle, self.c)
-        self.assertIn("DWM208 DWM207 DWM206 DWM205 DWM204 DWM203",
+        self.assertIn("DWM210 DWM208 DWM207 DWM206 DWM205 DWM204 DWM203",
                       self.verify)
         self.assertIn(
-            '"DWM190 DWM204 DWM205 DWM206 DWM207 DWM208"',
+            '"DWM190 DWM204 DWM205 DWM206 DWM207 DWM208 DWM210"',
             self.prepbg)
 
     def test_read_only(self):
@@ -14084,10 +14084,10 @@ class TestDwm208AccountSessionCensus(unittest.TestCase):
                        "WTSEnumerateSessionsW",
                        "OpenProcessToken"):
             self.assertIn(needle, self.c)
-        self.assertIn("DWM208 DWM207 DWM206 DWM205 DWM204 DWM203",
+        self.assertIn("DWM210 DWM208 DWM207 DWM206 DWM205 DWM204 DWM203",
                       self.verify)
         self.assertIn(
-            '"DWM190 DWM204 DWM205 DWM206 DWM207 DWM208"',
+            '"DWM190 DWM204 DWM205 DWM206 DWM207 DWM208 DWM210"',
             self.prepbg)
 
     def test_read_only(self):
@@ -14099,4 +14099,55 @@ class TestDwm208AccountSessionCensus(unittest.TestCase):
                        "CreateFileW", "RegCreateKey",
                        "AdjustTokenPrivileges",
                        "LsaAddAccountRights"):
+            self.assertNotIn(banned, section)
+
+
+class TestDwm210MinintCensus(unittest.TestCase):
+    """DWM210: MiniNT / PE-mode gating read-only census
+    (run 531 cleared the OneCoreNoBootDWM=0 trigger face).
+    Control/MiniNT/Select/Setup/ProductOptions/SubSystems/
+    WinPE registry face, named winlogon/DWM candidates, OS
+    product type, DWM vs UMFD lookup contrast, and binary
+    string census of the session-creation chain. Probe-only,
+    launches/writes nothing, MiniNT untouched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.c = (REPO / "tools" / "com-probe"
+                 / "com-probe.c").read_text()
+        cls.verify = (REPO / "scripts"
+                      / "qemu_verify.py").read_text()
+        cls.prepbg = (REPO / "config"
+                      / "prep-bg.cmd").read_text()
+
+    def test_census(self):
+        for needle in ("RunDwm210(f)", "DWM210-BEGIN",
+                       "DWM210-REGKEY", "DWM210-REGSUB",
+                       "DWM210-REGVAL", "DWM210-MININT-WALK",
+                       "DWM210-NAMED", "DWM210-VERSION",
+                       "DWM210-LOOKUP", "DWM210-SCAN",
+                       "DWM210-VERDICT", "minint-current",
+                       "minint-cs001", "product-options",
+                       "subsystems", "winpe",
+                       "SystemSetupInProgress",
+                       "OneCoreNoBootDWM", "winlogon.exe",
+                       "RtlGetVersion"):
+            self.assertIn(needle, self.c)
+        self.assertIn(
+            "DWM210 DWM208 DWM207 DWM206 DWM205 DWM204 DWM203",
+            self.verify)
+        self.assertIn(
+            '"DWM190 DWM204 DWM205 DWM206 DWM207 DWM208 DWM210"',
+            self.prepbg)
+
+    def test_read_only(self):
+        start = self.c.index("DWM210: MiniNT")
+        end = self.c.index("CLSID subtree read-back")
+        section = self.c[start:end]
+        for banned in ("NtAlpcConnectPort", "CreateProcess",
+                       "RegSetValue", "SetSecurityInfo",
+                       "CreateFileW", "RegCreateKey",
+                       "AdjustTokenPrivileges",
+                       "LsaAddAccountRights",
+                       "RegDeleteKey", "RegDeleteValue"):
             self.assertNotIn(banned, section)

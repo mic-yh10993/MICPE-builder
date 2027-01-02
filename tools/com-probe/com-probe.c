@@ -3155,6 +3155,406 @@ static void RunDwm208(FILE *f)
     EmitLang(f, "COM-PROBE-TF-DWM208 DWM208-DONE");
 }
 
+/* ---- DWM210: MiniNT / PE-mode gating census ----
+ * Run 531: OneCoreNoBootDWM=0 landed yet DWM-1 lookup
+ * stayed gle=1332, comp=0, manual dwm 0x80070005; the
+ * trigger-value face is cleared. Remaining candidates:
+ * the MiniNT PE-mode flag gating winlogon's DWM session
+ * synthesis, or dwminit.dll itself as the executor.
+ * This batch is read-only census only (no image value is
+ * changed, MiniNT untouched): full Control key face
+ * (subkeys + values incl. SystemBootDevice), MiniNT in
+ * CurrentControlSet/ControlSet001/002 recursively, the
+ * Select/Setup/ProductOptions/SubSystems/WinPE keys,
+ * explicit named-value presence lines for winlogon/DWM
+ * candidates (absence is a line), OS product type and
+ * suite mask, DWM vs UMFD lookup contrast, and a binary
+ * string census of the session-creation chain binaries
+ * (winlogon/wininit/dwm/lsm/umpo/fontdrvhost) for the
+ * needles MiniNT / OneCoreNoBootDWM / dwminit / DWM- /
+ * Window Manager / UMFD- in ASCII and UTF-16LE. A
+ * winlogon binary that never references MiniNT weakens
+ * the direct-gating hypothesis; a reference keeps it
+ * alive for a later single-variable batch. Launches
+ * nothing, writes nothing. */
+static int g_dwm210MinintPresent;
+static DWORD g_dwm210MinintSubs;
+static DWORD g_dwm210MinintVals;
+static long g_dwm210SetupInProgress;
+static int g_dwm210DwmLookupOk;
+static int g_dwm210UmfdLookupOk;
+static DWORD g_dwm210WinlogonMinintHits;
+static DWORD g_dwm210WinlogonDwminitHits;
+
+static void Dwm210RegKey(FILE *f, const WCHAR *path,
+                         const char *tag)
+{
+    HKEY hk = NULL;
+    LONG rc;
+    DWORD idx, subCount = 0, valCount = 0;
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0,
+                       KEY_READ, &hk);
+    EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-REGKEY %s path=%ls open-rc=%ld",
+             tag, path, (long)rc);
+    if (rc != ERROR_SUCCESS || hk == NULL) return;
+    for (idx = 0; idx < 256; idx++) {
+        WCHAR sub[256];
+        DWORD subLen = 256;
+        rc = RegEnumKeyExW(hk, idx, sub, &subLen, NULL,
+                           NULL, NULL, NULL);
+        if (rc != ERROR_SUCCESS) break;
+        subCount++;
+        EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-REGSUB %s idx=%lu name=%ls",
+                 tag, (unsigned long)idx, sub);
+    }
+    if (idx >= 256)
+        EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-REGSUB %s cap-reached", tag);
+    for (idx = 0; idx < 256; idx++) {
+        WCHAR vname[256];
+        DWORD vlen = 256, type = 0, size = 0;
+        rc = RegEnumValueW(hk, idx, vname, &vlen, NULL,
+                           &type, NULL, &size);
+        if (rc != ERROR_SUCCESS) break;
+        valCount++;
+        if ((type == REG_SZ || type == REG_EXPAND_SZ ||
+             type == REG_MULTI_SZ) && size > 0 &&
+            size <= 8192) {
+            WCHAR *buf = HeapAlloc(GetProcessHeap(),
+                                   HEAP_ZERO_MEMORY,
+                                   size + sizeof(WCHAR) * 2);
+            if (buf != NULL) {
+                DWORD sz2 = size;
+                LONG rc2 = RegQueryValueExW(hk, vname, NULL,
+                                            NULL, (LPBYTE)buf,
+                                            &sz2);
+                buf[200] = 0;
+                EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-REGVAL %s name=%ls type=%lu size=%lu rc=%ld str=%ls",
+                         tag, vname, (unsigned long)type,
+                         (unsigned long)size, (long)rc2, buf);
+                HeapFree(GetProcessHeap(), 0, buf);
+                continue;
+            }
+        }
+        if (type == REG_DWORD && size == 4) {
+            DWORD v = 0, sz2 = 4;
+            LONG rc2 = RegQueryValueExW(hk, vname, NULL,
+                                        NULL, (LPBYTE)&v,
+                                        &sz2);
+            EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-REGVAL %s name=%ls type=%lu size=%lu rc=%ld dword=%lu",
+                     tag, vname, (unsigned long)type,
+                     (unsigned long)size, (long)rc2,
+                     (unsigned long)v);
+            if (strcmp(tag, "setup") == 0 &&
+                _wcsicmp(vname, L"SystemSetupInProgress") == 0)
+                g_dwm210SetupInProgress = (long)v;
+            continue;
+        }
+        EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-REGVAL %s name=%ls type=%lu size=%lu",
+                 tag, vname, (unsigned long)type,
+                 (unsigned long)size);
+    }
+    if (idx >= 256)
+        EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-REGVAL %s cap-reached", tag);
+    EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-REGKEY-SUM %s subkeys=%lu values=%lu",
+             tag, (unsigned long)subCount,
+             (unsigned long)valCount);
+    if (strcmp(tag, "minint-current") == 0) {
+        g_dwm210MinintPresent = 1;
+        g_dwm210MinintSubs = subCount;
+        g_dwm210MinintVals = valCount;
+    }
+    RegCloseKey(hk);
+}
+
+/* Recursive MiniNT walk (depth-capped): every subkey and
+ * value under the flag key, so an empty key is proven
+ * empty at every level, not just the top. */
+static void Dwm210MinintWalk(FILE *f, const WCHAR *path,
+                             int depth)
+{
+    HKEY hk = NULL;
+    LONG rc;
+    DWORD idx;
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0,
+                       KEY_READ, &hk);
+    EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-MININT-WALK depth=%d path=%ls open-rc=%ld",
+             depth, path, (long)rc);
+    if (rc != ERROR_SUCCESS || hk == NULL) return;
+    for (idx = 0; idx < 64; idx++) {
+        WCHAR sub[256], child[1024];
+        DWORD subLen = 256;
+        rc = RegEnumKeyExW(hk, idx, sub, &subLen, NULL,
+                           NULL, NULL, NULL);
+        if (rc != ERROR_SUCCESS) break;
+        EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-MININT-SUB depth=%d idx=%lu name=%ls",
+                 depth, (unsigned long)idx, sub);
+        if (depth < 3) {
+            wsprintfW(child, L"%s\\%s", path, sub);
+            Dwm210MinintWalk(f, child, depth + 1);
+        }
+    }
+    for (idx = 0; idx < 64; idx++) {
+        WCHAR vname[256];
+        DWORD vlen = 256, type = 0, size = 0;
+        rc = RegEnumValueW(hk, idx, vname, &vlen, NULL,
+                           &type, NULL, &size);
+        if (rc != ERROR_SUCCESS) break;
+        EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-MININT-VAL depth=%d idx=%lu name=%ls type=%lu size=%lu",
+                 depth, (unsigned long)idx, vname,
+                 (unsigned long)type, (unsigned long)size);
+    }
+    RegCloseKey(hk);
+}
+
+/* Explicit named-value presence: candidates that a
+ * winlogon DWM gate could read; absence prints rc. */
+static void Dwm210Named(FILE *f, const WCHAR *path,
+                        const char *tag,
+                        const WCHAR *const *names)
+{
+    HKEY hk = NULL;
+    LONG rc;
+    int i;
+    rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0,
+                       KEY_READ, &hk);
+    EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-NAMED-KEY %s path=%ls open-rc=%ld",
+             tag, path, (long)rc);
+    if (rc != ERROR_SUCCESS || hk == NULL) return;
+    for (i = 0; names[i] != NULL; i++) {
+        DWORD type = 0, size = 0;
+        BYTE data[512];
+        DWORD sz = sizeof(data);
+        LONG rc2 = RegQueryValueExW(hk, names[i], NULL,
+                                    &type, data, &sz);
+        if (rc2 == ERROR_SUCCESS && type == REG_DWORD &&
+            sz == 4) {
+            DWORD v;
+            memcpy(&v, data, 4);
+            EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-NAMED %s name=%ls present=1 type=%lu dword=%lu",
+                     tag, names[i], (unsigned long)type,
+                     (unsigned long)v);
+        } else if (rc2 == ERROR_SUCCESS &&
+                   (type == REG_SZ ||
+                    type == REG_EXPAND_SZ)) {
+            WCHAR *w = (WCHAR *)data;
+            w[200] = 0;
+            EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-NAMED %s name=%ls present=1 type=%lu size=%lu str=%ls",
+                     tag, names[i], (unsigned long)type,
+                     (unsigned long)sz, w);
+        } else {
+            EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-NAMED %s name=%ls present=%d rc=%ld type=%lu size=%lu",
+                     tag, names[i],
+                     rc2 == ERROR_SUCCESS ? 1 : 0,
+                     (long)rc2, (unsigned long)type,
+                     (unsigned long)size);
+        }
+    }
+    RegCloseKey(hk);
+}
+
+static void Dwm210Lookup(FILE *f, const WCHAR *name)
+{
+    DWORD cbSid = 0, cchDom = 0, gle;
+    SID_NAME_USE use = SidTypeUnknown;
+    LookupAccountNameW(NULL, name, NULL, &cbSid, NULL,
+                       &cchDom, &use);
+    gle = GetLastError();
+    EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-LOOKUP name=%ls ok=%d gle=%lu",
+             name, cbSid != 0 ? 1 : 0,
+             (unsigned long)(cbSid != 0 ? 0 : gle));
+    if (cbSid != 0 && Dwm208HasPrefixI(name, L"DWM-"))
+        g_dwm210DwmLookupOk = 1;
+    if (cbSid != 0 && Dwm208HasPrefixI(name, L"UMFD-"))
+        g_dwm210UmfdLookupOk = 1;
+}
+
+static int Dwm210Fold(int c)
+{
+    return (c >= 'A' && c <= 'Z') ? c + 32 : c;
+}
+
+/* Count case-insensitive needle hits, ASCII and UTF-16LE,
+ * in a System32 binary read as plain bytes. */
+static void Dwm210ScanFile(FILE *f, const WCHAR *name)
+{
+    static const char *needles[] = {
+        "MiniNT", "OneCoreNoBootDWM", "dwminit", "DWM-",
+        "Window Manager", "UMFD-", NULL
+    };
+    WCHAR path[MAX_PATH];
+    FILE *in;
+    unsigned char *buf;
+    long len;
+    size_t got;
+    int ni;
+    GetSystemDirectoryW(path, MAX_PATH);
+    lstrcatW(path, L"\\");
+    lstrcatW(path, name);
+    in = _wfopen(path, L"rb");
+    if (in == NULL) {
+        EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-SCAN %ls present=0 gle=%lu",
+                 name, (unsigned long)GetLastError());
+        return;
+    }
+    fseek(in, 0, SEEK_END);
+    len = ftell(in);
+    fseek(in, 0, SEEK_SET);
+    if (len <= 0 || len > 64 * 1024 * 1024) {
+        EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-SCAN %ls present=1 size=%ld scan-skipped=1",
+                 name, len);
+        fclose(in);
+        return;
+    }
+    buf = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)len);
+    if (buf == NULL) {
+        fclose(in);
+        return;
+    }
+    got = fread(buf, 1, (size_t)len, in);
+    fclose(in);
+    for (ni = 0; needles[ni] != NULL; ni++) {
+        const char *nd = needles[ni];
+        size_t nl = strlen(nd), i, j;
+        DWORD asciiHits = 0, utf16Hits = 0;
+        for (i = 0; i + nl <= got; i++) {
+            for (j = 0; j < nl; j++)
+                if (Dwm210Fold(buf[i + j]) !=
+                    Dwm210Fold((unsigned char)nd[j]))
+                    break;
+            if (j == nl) asciiHits++;
+        }
+        for (i = 0; i + nl * 2 <= got; i++) {
+            for (j = 0; j < nl; j++)
+                if (Dwm210Fold(buf[i + j * 2]) !=
+                        Dwm210Fold((unsigned char)nd[j]) ||
+                    buf[i + j * 2 + 1] != 0)
+                    break;
+            if (j == nl) utf16Hits++;
+        }
+        EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-SCAN %ls needle=%s ascii=%lu utf16=%lu size=%lu",
+                 name, nd, (unsigned long)asciiHits,
+                 (unsigned long)utf16Hits,
+                 (unsigned long)got);
+        if (_wcsicmp(name, L"winlogon.exe") == 0 &&
+            strcmp(nd, "MiniNT") == 0)
+            g_dwm210WinlogonMinintHits =
+                asciiHits + utf16Hits;
+        if (_wcsicmp(name, L"winlogon.exe") == 0 &&
+            strcmp(nd, "dwminit") == 0)
+            g_dwm210WinlogonDwminitHits =
+                asciiHits + utf16Hits;
+    }
+    HeapFree(GetProcessHeap(), 0, buf);
+}
+
+static void RunDwm210(FILE *f)
+{
+    static const WCHAR *winlogonNames[] = {
+        L"Shell", L"Userinit", L"WinStationsDisabled",
+        L"DisableCAD", L"DwmInitSessionActivityId",
+        L"EnableDwm", L"DwmEnabled", L"AllowDwm",
+        L"ForceDwm", L"NoDwm", L"DisableDwm", NULL
+    };
+    static const WCHAR *dwmNames[] = {
+        L"OneCoreNoBootDWM", L"Composition",
+        L"EnableAeroPeek", L"DisallowAnimations", NULL
+    };
+    static const WCHAR *controlNames[] = {
+        L"SystemBootDevice", L"SystemStartOptions",
+        L"FirmwareBootDevice", L"PEFirmwareType",
+        L"MiniNT", NULL
+    };
+    static const WCHAR *scanFiles[] = {
+        L"winlogon.exe", L"wininit.exe", L"dwm.exe",
+        L"lsm.dll", L"umpo.dll", L"fontdrvhost.exe", NULL
+    };
+    typedef LONG (WINAPI *PFN_Dwm210RtlVer)(
+        OSVERSIONINFOEXW *);
+    HMODULE hNt;
+    PFN_Dwm210RtlVer pVer;
+    OSVERSIONINFOEXW osvi;
+    DWORD prod = 0;
+    int i;
+    g_dwm210MinintPresent = 0;
+    g_dwm210MinintSubs = 0;
+    g_dwm210MinintVals = 0;
+    g_dwm210SetupInProgress = -1;
+    g_dwm210DwmLookupOk = 0;
+    g_dwm210UmfdLookupOk = 0;
+    g_dwm210WinlogonMinintHits = 0;
+    g_dwm210WinlogonDwminitHits = 0;
+    EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-BEGIN comp=%d",
+             Dwm204Comp());
+    Dwm210RegKey(f,
+        L"SYSTEM\\CurrentControlSet\\Control\\MiniNT",
+        "minint-current");
+    Dwm210MinintWalk(f,
+        L"SYSTEM\\CurrentControlSet\\Control\\MiniNT", 0);
+    Dwm210RegKey(f,
+        L"SYSTEM\\ControlSet001\\Control\\MiniNT",
+        "minint-cs001");
+    Dwm210RegKey(f,
+        L"SYSTEM\\ControlSet002\\Control\\MiniNT",
+        "minint-cs002");
+    Dwm210RegKey(f, L"SYSTEM\\CurrentControlSet\\Control",
+                 "control");
+    Dwm210RegKey(f, L"SYSTEM\\Select", "select");
+    Dwm210RegKey(f, L"SYSTEM\\Setup", "setup");
+    Dwm210RegKey(f,
+        L"SYSTEM\\CurrentControlSet\\Control\\ProductOptions",
+        "product-options");
+    Dwm210RegKey(f,
+        L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\SubSystems",
+        "subsystems");
+    Dwm210RegKey(f,
+        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\WinPE",
+        "winpe");
+    Dwm210Named(f,
+        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+        "winlogon", winlogonNames);
+    Dwm210Named(f, L"SOFTWARE\\Microsoft\\Windows\\DWM",
+                "dwm", dwmNames);
+    Dwm210Named(f, L"SYSTEM\\CurrentControlSet\\Control",
+                "control", controlNames);
+    memset(&osvi, 0, sizeof(osvi));
+    osvi.dwOSVersionInfoSize = sizeof(osvi);
+    hNt = GetModuleHandleW(L"ntdll.dll");
+    pVer = hNt != NULL
+        ? (PFN_Dwm210RtlVer)(void *)GetProcAddress(
+              hNt, "RtlGetVersion") : NULL;
+    if (pVer != NULL) pVer(&osvi);
+    GetProductInfo(osvi.dwMajorVersion,
+                   osvi.dwMinorVersion,
+                   osvi.wServicePackMajor,
+                   osvi.wServicePackMinor, &prod);
+    EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-VERSION major=%lu minor=%lu build=%lu platform=%lu product-type=%u suite=0x%04X product-info=%lu csd=%ls",
+             (unsigned long)osvi.dwMajorVersion,
+             (unsigned long)osvi.dwMinorVersion,
+             (unsigned long)osvi.dwBuildNumber,
+             (unsigned long)osvi.dwPlatformId,
+             (unsigned)osvi.wProductType,
+             (unsigned)osvi.wSuiteMask,
+             (unsigned long)prod, osvi.szCSDVersion);
+    Dwm210Lookup(f, L"DWM-0");
+    Dwm210Lookup(f, L"DWM-1");
+    Dwm210Lookup(f, L"UMFD-0");
+    Dwm210Lookup(f, L"UMFD-1");
+    for (i = 0; scanFiles[i] != NULL; i++)
+        Dwm210ScanFile(f, scanFiles[i]);
+    EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-VERDICT minint-present=%d minint-subkeys=%lu minint-values=%lu setup-in-progress=%ld product-type=%u suite=0x%04X dwm-lookup-ok=%d umfd-lookup-ok=%d winlogon-minint-hits=%lu winlogon-dwminit-hits=%lu comp=%d",
+             g_dwm210MinintPresent,
+             (unsigned long)g_dwm210MinintSubs,
+             (unsigned long)g_dwm210MinintVals,
+             g_dwm210SetupInProgress,
+             (unsigned)osvi.wProductType,
+             (unsigned)osvi.wSuiteMask,
+             g_dwm210DwmLookupOk, g_dwm210UmfdLookupOk,
+             (unsigned long)g_dwm210WinlogonMinintHits,
+             (unsigned long)g_dwm210WinlogonDwminitHits,
+             Dwm204Comp());
+    EmitLang(f, "COM-PROBE-TF-DWM210 DWM210-DONE");
+}
+
 /* CLSID subtree read-back: subkey names + every value of the
  * CLSID key and of InProcServer32. String values print
  * verbatim (truncated); non-string values print type+size.
@@ -6775,6 +7175,7 @@ static void ReportTfThreadMgr(FILE *f)
                                                 RunDwm206(f);
                                                 RunDwm207(f);
                                                 RunDwm208(f);
+                                                RunDwm210(f);
                                                 if (tok197 != NULL) CloseHandle(tok197);
                                                 if (hInit197 != NULL) FreeLibrary(hInit197);
                                             }
